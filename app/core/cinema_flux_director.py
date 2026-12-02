@@ -109,7 +109,7 @@ def _clean_en(text: str) -> str:
     txt = re.sub(r"[^\x20-\x7E]+", " ", str(text or ""))
     txt = re.sub(r"\b(?:strictly|zero|no)\s+(?:text|words|letters|numbers|watermark|borders|split\s+screen)\b", " ", txt, flags=re.I)
     txt = re.sub(r"\bnational\s+geographic\b", "documentary", txt, flags=re.I)
-    txt = re.sub(r"["\x27\[\]{}()<>]", " ", txt)
+    txt = txt.translate(str.maketrans({c: " " for c in "\"'[]{}()<>"}))
     return " ".join(txt.split()).strip()
 
 
