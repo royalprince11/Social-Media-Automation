@@ -209,7 +209,7 @@ class QualityCouncil:
                         url = "https://integrate.api.nvidia.com/v1/chat/completions"
                         resp = client.post(
                             url,
-                            headers={"Authorization": f"Bearer {key}"},
+                            headers={"Authorization": f"Bearer {str(key).strip()}"},
                             json={
                                 "model": model_name,
                                 "temperature": 0.2,

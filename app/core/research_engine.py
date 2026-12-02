@@ -842,12 +842,12 @@ def _model_chain(client, models):
     if models == MODELS[2:]:
         models = tuple(item for item in models if item[1] == "NVIDIA_API_KEY")
     yield from models
-    key = os.getenv("NVIDIA_API_KEY")
+    key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if not key or not any(variable == "NVIDIA_API_KEY" for _, variable in models):
         return
     try:
         response = client.get("https://integrate.api.nvidia.com/v1/models",
-                              headers={"Authorization": f"Bearer {key}"}, timeout=5)
+                              headers={"Authorization": f"Bearer {str(key).strip()}"}, timeout=5)
         response.raise_for_status()
         available = {row["id"] for row in response.json()["data"]}
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
@@ -893,7 +893,7 @@ def request_json(prompt, validate, models=MODELS):
                         if thinking_option:
                             body["chat_template_kwargs"] = {"enable_thinking": False}
                         resp = client.post("https://integrate.api.nvidia.com/v1/chat/completions",
-                            headers={"Authorization": f"Bearer {key}"}, json=body)
+                            headers={"Authorization": f"Bearer {str(key).strip()}"}, json=body)
                     if thinking_option and resp.status_code in ((400,) if gemini else (400, 422)):
                         log.warning("%s: HTTP %s. Retrying without thinking options.", model, resp.status_code)
                         thinking_option = False
