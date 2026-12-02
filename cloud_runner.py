@@ -116,6 +116,13 @@ def main() -> int:
     print(f"[CloudRunner] Channel={channel_id} | Mode={os.environ['CONTENT_MODE']} | TTS={os.environ['TTS_PROVIDER']}")
     print(f"[CloudRunner] Topic={auto_topic}")
 
+    try:
+        from app.database import init_db
+        init_db()
+        print("[CloudRunner] Initialized SQLite schema & default channels.")
+    except Exception as exc:
+        print(f"[CloudRunner] DB init warning: {exc}")
+
     from app.core.agentic_brain import AgenticBrain
 
     fn = AgenticBrain.generate_video_with_agentic_brain
