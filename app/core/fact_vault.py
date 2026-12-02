@@ -230,6 +230,7 @@ def _lane_c_youtube_transcripts(topic: str, max_videos: int = 2) -> List[Dict[st
     entries: List[Dict[str, Any]] = []
 
     def _yt_search():
+        if os.getenv("CLOUD_MODE") == "1": return []
         import yt_dlp
         opts = {
             "quiet": True,

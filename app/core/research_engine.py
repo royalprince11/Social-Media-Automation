@@ -601,10 +601,10 @@ FRAMEWORKS = {
 MOODS = ("tech_futuristic", "sports_hype", "investigative_tension", "epic_editorial")
 ROLES = ("hook", "setup", "twist", "proof", "cta")
 MODELS = (
-    ("gemini-3.5-flash-lite", "GEMINI_API_KEY"),
     ("gemini-3.8-flash", "GEMINI_API_KEY"),
     ("nvidia/nemotron-3.5-lightning-30b-a3b", "NVIDIA_API_KEY"),
     ("gemini-3.5-flash", "GEMINI_API_KEY"),
+    ("gemini-3.5-flash-lite", "GEMINI_API_KEY"),
 )
 BANNED = re.compile(r"\bstep[\s_-]*(?:[123]|one|two|three)\b|\u0938\u094d\u091f\u0947\u092a\s*[\u0967\u0968\u0969123]", re.I)
 CLICHE = re.compile(r"^(?:aapko lagta hai|kya aapko pata hai|\u0906\u092a\u0915\u094b \u0932\u0917\u0924\u093e \u0939\u0948|\u0915\u094d\u092f\u093e \u0906\u092a\u0915\u094b \u092a\u0924\u093e \u0939\u0948)", re.I)

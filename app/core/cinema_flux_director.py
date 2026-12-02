@@ -151,6 +151,9 @@ def enforce_cinema_916_flux(
     Guarantees 100% edge-to-edge vertical 9:16 visuals, zero broken cards/maps, zero fake badges.
     """
     mode = (os.getenv("CONTENT_MODE") or "").strip().lower()
+    if mode in ("facttechz", "ai_hacks") and os.getenv("EDITORIAL_PRO_MODE", "1").strip() != "0":
+        from app.core.editorial_pro_director import build_editorial_pro_deck
+        return build_editorial_pro_deck(scene_spec, research_data, workspace, task_id=task_id)
     api_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if mode not in ("facttechz", "ai_hacks") or not api_key:
         return scene_spec

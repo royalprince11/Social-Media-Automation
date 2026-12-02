@@ -1375,6 +1375,7 @@ class RealMediaSourcer:
         topic_words = {w.casefold() for w in (core_tokens or all_tokens)}
 
         def _yt_search_worker() -> List[Dict[str, Any]]:
+            if os.getenv("CLOUD_MODE") == "1": return None
             import yt_dlp
             ydl_opts = {
                 "quiet": True,

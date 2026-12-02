@@ -158,7 +158,16 @@ def main() -> int:
     shutil.copy2(video_path, final_mp4)
 
     thumb_src = res.get("thumbnail_path")
-    if thumb_src and Path(str(thumb_src)).is_file():
+    # EDITORIAL_HERO_THUMB: Capture crisp neon-highlighted hero frame directly from final MP4
+    _thumb_done = False
+    if os.getenv("EDITORIAL_PRO_MODE", "1").strip() != "0" and (OUT_DIR / "short_final.mp4").is_file():
+        try:
+            import subprocess as _sp
+            _r = _sp.run(["ffmpeg", "-y", "-ss", "2.5", "-i", str(OUT_DIR / "short_final.mp4"), "-vframes", "1", "-q:v", "2", str(OUT_DIR / "thumbnail.jpg")], capture_output=True)
+            _thumb_done = _r.returncode == 0 and (OUT_DIR / "thumbnail.jpg").is_file()
+        except Exception:
+            _thumb_done = False
+    if (not _thumb_done) and thumb_src and Path(str(thumb_src)).is_file():
         shutil.copy2(Path(str(thumb_src)), OUT_DIR / "thumbnail.jpg")
 
     meta = {

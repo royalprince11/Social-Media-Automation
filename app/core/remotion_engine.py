@@ -1645,9 +1645,15 @@ class RemotionEngine:
         if 0 in visual_order:
             visual_order = [0] + [idx for idx in visual_order if idx != 0]
 
+        _editorial_pro_skip_media = (
+            (not is_3d_mode)
+            and (os.getenv("CONTENT_MODE") or "").strip().lower() in ("facttechz", "ai_hacks")
+            and os.getenv("EDITORIAL_PRO_MODE", "1").strip() != "0"
+        )
         # CINEMA_916_FLUX_FIRST: In facttechz / ai_hacks mode, generate bespoke full-bleed 9:16 NVIDIA FLUX visuals
         _flux_first_mode = (
-            (not is_3d_mode)
+            (not _editorial_pro_skip_media)
+            and (not is_3d_mode)
             and (not nvidia_flux_dead)
             and (os.getenv("CONTENT_MODE") or "").strip().lower() in ("facttechz", "ai_hacks")
         )
@@ -1657,7 +1663,7 @@ class RemotionEngine:
                 assets.pop(_drop_k, None)
 
         # Priority 1: Real topic-anchored web photography FIRST (disabled in 3D Explainer & FLUX-First Cinema modes)
-        if is_3d_mode or _flux_first_mode:
+        if is_3d_mode or _flux_first_mode or _editorial_pro_skip_media:
             web_slots = []
         else:
             web_slots = (
@@ -1677,7 +1683,7 @@ class RemotionEngine:
 
         # Priority 2: Bespoke Kaggle 2x T4 Flux / NIM Flux visuals (all beats in 3D & FLUX-First Cinema modes)
         desired_ai_target = n if (is_3d_mode or _flux_first_mode) else target_broll_count
-        if (not kaggle_flux_dead or not nvidia_flux_dead) and len(assets) < desired_ai_target:
+        if (not _editorial_pro_skip_media) and (not kaggle_flux_dead or not nvidia_flux_dead) and len(assets) < desired_ai_target:
             ai_candidates = [idx for idx in visual_order if idx not in assets]
             ai_priority = [idx for idx in ai_candidates if idx == 0 or _is_abstract_or_dramatic_shot(idx, plan[idx])]
             ai_rest = [idx for idx in ai_candidates if idx not in ai_priority]
@@ -1711,7 +1717,7 @@ class RemotionEngine:
                         ai_generated_count += 1
 
         # Priority 1 Recovery: Topic-anchored Web Photo Recovery (NEVER run in 3D Explainer mode)
-        if (not is_3d_mode) and (not _flux_first_mode) and len(assets) < min_visual_shots:
+        if (not _editorial_pro_skip_media) and (not is_3d_mode) and (not _flux_first_mode) and len(assets) < min_visual_shots:
             all_visual_slots = [idx for idx in ([0] + _spread_slot_order([k for k in range(n) if k != 0], n)) if idx not in assets]
             still_needed = max(0, min_visual_shots - len(assets))
             fallback_slots = [idx for idx in all_visual_slots if idx not in accents][:still_needed] or all_visual_slots[:still_needed]

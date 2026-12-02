@@ -34,7 +34,11 @@ export type ComponentArchetype =
   | "four_d_depth_scene"
   | "three_d_globe"
   | "tactical_map"
-  | "code_explainer";
+  | "code_explainer"
+  | "editorial_highlight_card"
+  | "editorial_benchmark_chart"
+  | "editorial_spec_grid"
+  | "editorial_speed_meter";
 
 export type VisualTheme = 
   | "editorial_doc"

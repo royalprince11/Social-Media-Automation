@@ -358,6 +358,19 @@ class SubtitleEngine:
         if caption_style and caption_style in _CAPTION_STYLE_HIGHLIGHT:
             highlight_color = _CAPTION_STYLE_HIGHLIGHT[caption_style]
         font = font_name or _font()
+        # EDITORIAL_PRO_BLUE_PILL: Clean royal-blue bar + crisp uppercase white/yellow pop captions
+        _is_editorial_pro = (
+            (os.getenv('CONTENT_MODE') or '').strip().lower() in ('facttechz', 'ai_hacks')
+            and os.getenv('EDITORIAL_PRO_MODE', '1').strip() != '0'
+        )
+        if _is_editorial_pro:
+            font_size = 54
+            margin_v = 255
+            primary_color = '&H00FFFFFF'
+            highlight_color = '&H0000EAFF'
+            _style_line = f'Style: Pop,{font},{font_size},{primary_color},{highlight_color},&H14C84214,&H00000000,-1,0,0,0,100,100,1,0,3,13,0,2,65,65,{margin_v},1'
+        else:
+            _style_line = f'{_style_line}'
         header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -377,6 +390,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
             start = float(row.get("start_sec",0))
             duration = float(row["end_sec"])-start
             words = re.sub(r"[{}\\]", "", devanagari_to_roman(row.get("text",""))).split()
+            if _is_editorial_pro:
+                words = [w.upper() for w in words]
             if not words or duration <= 0:
                 continue
             timings = _timings(words,row.get("boundaries") or [],duration)

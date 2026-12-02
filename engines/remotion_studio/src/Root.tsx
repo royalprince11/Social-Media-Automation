@@ -23,6 +23,12 @@ import { GeoVectorMap } from "./components/GeoVectorMap";
 import { ThreeDExplainerShot } from "./components/ThreeDExplainerShot";
 import { TacticalMapShot } from "./components/TacticalMapShot";
 import { CodeExplainerScene } from "./components/CodeExplainerScene";
+import {
+  EditorialHighlightCard,
+  EditorialBenchmarkChart,
+  EditorialSpecGrid,
+  EditorialSpeedMeter,
+} from "./components/EditorialProCards";
 import { ViralEffectsLayer, resolveShotEffect } from "./components/effects/ViralEffectsLayer";
 import { sanitizeDocColors } from "./styles/typography";
 import {
@@ -134,6 +140,14 @@ const ShotDispatcher: React.FC<{ shot: ShotSpec }> = ({ shot }) => {
       return <TacticalMapShot {...shot.props} />;
     case "code_explainer":
       return <CodeExplainerScene {...shot.props} />;
+    case "editorial_highlight_card":
+      return <EditorialHighlightCard {...shot.props} />;
+    case "editorial_benchmark_chart":
+      return <EditorialBenchmarkChart {...shot.props} />;
+    case "editorial_spec_grid":
+      return <EditorialSpecGrid {...shot.props} />;
+    case "editorial_speed_meter":
+      return <EditorialSpeedMeter {...shot.props} />;
     case "three_d_explainer":
       return <ThreeDExplainerShot mode="three_d_explainer" {...cleanProps} />;
     case "four_d_depth_scene":

@@ -42,7 +42,9 @@ CONTENT_MODES: Dict[str, Dict[str, str]] = {
             "CONTENT MODE: FACTTECHZ CURIOSITY & HIDDEN TRUTHS.\n"
             "- Open with a jaw-dropping curiosity gap or counter-intuitive mystery.\n"
             "- Build suspense beat-by-beat like FactTechz / GetSetFly / Veritasium Hindi.\n"
-            "- Keep Hinglish crisp, dramatic, fast-paced, and backed by 1 verifiable real fact or science/history proof.\n"
+            "- Pack 6 to 8 REAL verifiable numbers, measurements, thresholds, and named technical terms (zero vague textbook filler!).\n"
+            "- Include at least 1 concrete side-by-side comparison (e.g., X vs Y numbers, distance saved, time limit, or benchmark score).\n"
+            "- Keep Hinglish crisp, investigative, fast-paced like top-tier Veritasium / FactTechz / tech breakdown reels.\n"
             "- End with a mind-bending takeaway + comment-bait question."
         ),
     },

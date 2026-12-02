@@ -269,6 +269,7 @@ def analyze_trending_creator_videos(query_or_channel_url: str, max_items: int = 
     Uses yt-dlp (extract_flat=True, skip_download=True) to pull top recent Shorts/Reels titles,
     view counts, and durations for trend & hook intelligence.
     """
+    if os.getenv("CLOUD_MODE") == "1": return []
     import yt_dlp
 
     ydl_opts = {
