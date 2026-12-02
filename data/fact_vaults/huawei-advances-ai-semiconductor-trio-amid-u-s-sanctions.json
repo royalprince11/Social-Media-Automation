@@ -1,0 +1,137 @@
+{
+  "topic": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+  "niche": "AI, Future Tech & Gadgets",
+  "sources_count": 3,
+  "articles_count": 2,
+  "has_wikipedia_timeline": false,
+  "youtube_transcripts_count": 1,
+  "fact_vault": [
+    {
+      "fact": "Huawei bets on speed over shrinking transistors to sidestep US chip sanctions.",
+      "entity": "Huawei",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "sanctions, though whether it represents a true breakthrough remains to be seen.",
+      "entity": "Huawei Advances AI",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "For decades, the semiconductor industry has been governed by Moore's Law - the observation that the number of transistors on a microchip doubles roughly every two years.",
+      "entity": "Moore's Law",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "Huawei this week unveiled an alternative approach: cutting the time signals take to move through chips and larger computing systems using a principle it calls the Tau Scaling Law.",
+      "entity": "Huawei",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "Its central technique, LogicFolding, aims to arrange logic, analogue and memory circuits in stacked, more tightly connected structures, potentially improving density, efficiency and clock speeds over the next decade.",
+      "entity": "Its",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "Proponents see it as a way to extend chip progress as manufacturing advances begin to slow.",
+      "entity": "Proponents",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "\"For Huawei, chips face two key constraints.",
+      "entity": "Huawei Advances AI",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "One is inevitable that Moore's Law will hit a physical 'wall' within the next decade,\" He Tingbo, the president of Huawei's semiconductor business, told China's People's Daily this week.",
+      "entity": "Moore's Law",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "\"The other is accidental because of the external restrictions that Huawei encountered this 'wall' earlier than its peers,\" she said, in a likely reference to U.S.",
+      "entity": "Huawei",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "sanctions on importing advanced EUV machines.",
+      "entity": "EUV",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "But others argue that reducing latency has always been part of semiconductor design and that many of the underlying ideas resemble existing work in three-dimensional stacking, advanced packaging and system optimisation.",
+      "entity": "Huawei Advances AI",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "\"This is a breakthrough for Huawei, but it's not a threat for TSMC,\" Nvidia CEO Jensen Huang told reporters in Taipei on Thursday.",
+      "entity": "Huawei",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "\"TSMC has been using die stacking and 3D packaging for how long now?",
+      "entity": "TSMC",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "And so TSMC's technology is very advanced.\" NOT A NEW CONCEPT?",
+      "entity": "TSMC's",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "In the race to build more powerful computing systems, the chip industry has already embraced advanced packaging technologies that stack chips vertically.",
+      "entity": "Huawei Advances AI",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    },
+    {
+      "fact": "TSMC has been at the forefront with its packaging technology called SoIC, which enables more tightly integrated heterogeneous chiplets to reduce size and improve performance.",
+      "entity": "TSMC",
+      "context": "Huawei Advances AI Semiconductor Trio Amid U.S. Sanctions",
+      "year": "",
+      "source_name": "Mint"
+    }
+  ],
+  "visual_evidence": [
+    {
+      "quote": "\"TSMC has been using die stacking and 3D packaging for how long now?",
+      "headline": "Huawei bets on speed over shrinking transistors to sidestep US chip sanctions",
+      "publisher": "Mint",
+      "url": "https://www.livemint.com/technology/huawei-bets-on-speed-over-shrinking-transistors-to-sidestep-us-chip-sanctions-11780026125949.html"
+    },
+    {
+      "quote": "Huawei proposes new path for chip development amid US sanctions",
+      "headline": "Huawei proposes new path for chip development amid US sanctions",
+      "publisher": "ETTelecom.com",
+      "url": "https://telecom.economictimes.indiatimes.com/news/devices/huawei-sets-ambitious-goal-for-advanced-chip-development-despite-us-sanctions/131299593"
+    }
+  ],
+  "elapsed_sec": 4.71
+}

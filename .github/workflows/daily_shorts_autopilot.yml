@@ -1,0 +1,90 @@
+name: Science Warp 24x7 Shorts Autopilot
+
+on:
+  schedule:
+    # Daily at 5:00 PM IST (11:30 UTC)
+    - cron: '30 11 * * *'
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: 'Custom Topic (leave blank for auto-topic)'
+        required: false
+        default: ''
+      channel_id:
+        description: 'Channel ID'
+        required: false
+        default: 'channel_04'
+      content_mode:
+        description: 'Content Mode (facttechz / ai_hacks / news)'
+        required: false
+        default: 'facttechz'
+      yt_privacy:
+        description: 'YouTube Privacy if OAuth set (unlisted / public / private)'
+        required: false
+        default: 'unlisted'
+
+jobs:
+  render-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies (FFmpeg, Fonts, Chromium libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-core fonts-liberation             libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0             libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libgl1 libglib2.0-0
+          sudo apt-get install -y -qq libasound2t64 || sudo apt-get install -y -qq libasound2 || true
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python dependencies (Linux-safe)
+        run: |
+          python -m pip install --upgrade pip
+          grep -viE '^(pywin32|pypiwin32|win32|windows-curses|comtypes)' requirements.txt > /tmp/req_linux.txt
+          pip install -r /tmp/req_linux.txt
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: engines/remotion_studio/package-lock.json
+
+      - name: Install Remotion Studio & Chromium browser
+        working-directory: engines/remotion_studio
+        run: |
+          npm ci || npm install --no-audit --no-fund
+          npx remotion browser ensure
+
+      - name: Render 9:16 Cinema Short (Pascal Voice + NVIDIA FLUX)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+          TTS_PROVIDER: nvidia_nim
+          NVIDIA_TTS_VOICE: Magpie-Multilingual.HI-IN.Pascal
+          EDGE_TTS_VOICE: hi-IN-MadhurNeural
+          CHANNEL_ID: ${{ github.event.inputs.channel_id || 'channel_04' }}
+          CONTENT_MODE: ${{ github.event.inputs.content_mode || 'facttechz' }}
+          CUSTOM_TOPIC: ${{ github.event.inputs.topic || '' }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          YT_PRIVACY: ${{ github.event.inputs.yt_privacy || 'unlisted' }}
+        run: python cloud_runner.py
+
+      - name: Upload Short + Thumbnail + Metadata Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: science-warp-short-${{ github.run_number }}
+          path: cloud_output/
+          retention-days: 30
+          if-no-files-found: warn

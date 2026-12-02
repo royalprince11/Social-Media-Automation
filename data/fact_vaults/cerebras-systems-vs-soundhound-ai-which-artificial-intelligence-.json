@@ -1,0 +1,137 @@
+{
+  "topic": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligence Stock Is a Better Buy for 2027?",
+  "niche": "AI, Future Tech & Gadgets",
+  "sources_count": 6,
+  "articles_count": 4,
+  "has_wikipedia_timeline": false,
+  "youtube_transcripts_count": 2,
+  "fact_vault": [
+    {
+      "fact": "SoundHound: One Sells Compute, the Other Buys Revenue.",
+      "entity": "SoundHound",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "SoundHound AI is down 76% over the past 12 months.",
+      "entity": "SoundHound",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "Both are now pitching 2027 as the year the story turns.",
+      "entity": "Both",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "2027",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "The useful question is not which story sounds better.",
+      "entity": "Cerebras Systems vs.",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "It is what each company's 2027 revenue would actually be made of.",
+      "entity": "Cerebras Systems vs.",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "2027",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "CerebrasCBRS-- sells computing capacity it has contracted to deliver.",
+      "entity": "CerebrasCBRS",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "SoundHoundSOUN-- has been buying revenue with stock and cutting the cost base underneath it.",
+      "entity": "SoundHoundSOUN",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "Those are different businesses wearing the same \"AI\" label, and they carry different risks.",
+      "entity": "Cerebras Systems vs.",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "Here is the shared record, using the Nov.",
+      "entity": "Nov",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "27, 2026 close and the latest reported balance sheets.",
+      "entity": "Cerebras Systems vs.",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "2026",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "Enterprise value is market value minus net cash: roughly what a buyer would pay for the operating business.",
+      "entity": "Enterprise",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "The first surprise is how similar the income statements look.",
+      "entity": "Cerebras Systems vs.",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "Over the past year Cerebras lost about 99 cents at the operating line for every dollar of revenue; SoundHound lost about 91 cents.",
+      "entity": "Cerebras",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "Both figures include large non-cash charges, so they are not pure cash burn, but neither company has demonstrated that its business works at scale.",
+      "entity": "Both",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "The duel is over which one is closer, and which can afford to wait.",
+      "entity": "Cerebras Systems vs.",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    },
+    {
+      "fact": "The comparison below lets you inspect the two stocks' recent price performance and basic operating metrics side by side.",
+      "entity": "Cerebras Systems vs.",
+      "context": "Cerebras Systems vs. SoundHound AI: Which Artificial Intelligenc",
+      "year": "",
+      "source_name": "AInvest"
+    }
+  ],
+  "visual_evidence": [
+    {
+      "quote": "SoundHound AI is down 76% over the past 12 months.",
+      "headline": "Cerebras vs. SoundHound: One Sells Compute, the Other Buys Revenue",
+      "publisher": "AInvest",
+      "url": "https://www.ainvest.com/news/cerebras-soundhound-sells-compute-buys-revenue-2611/"
+    },
+    {
+      "quote": "That larger revenue stream is apparently possible if OpenAI has Cerebras build an additional 1.25 gigawatts of ca",
+      "headline": "Cerebras Readies CS-5 Systems For 2027 Launch As It Bags Another Hyperscaler",
+      "publisher": "Nextplatform",
+      "url": "https://www.nextplatform.com/compute/2026/11/14/cerebras-readies-cs-5-systems-for-2027-launch-as-it-bags-another-hyperscaler/5309932"
+    }
+  ],
+  "elapsed_sec": 6.72
+}

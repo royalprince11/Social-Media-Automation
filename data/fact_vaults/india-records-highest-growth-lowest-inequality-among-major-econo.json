@@ -1,0 +1,137 @@
+{
+  "topic": "India records highest growth, lowest inequality among major economies post-Covid: EY report",
+  "niche": "AI, Future Tech & Gadgets",
+  "sources_count": 4,
+  "articles_count": 2,
+  "has_wikipedia_timeline": true,
+  "youtube_transcripts_count": 1,
+  "fact_vault": [
+    {
+      "fact": "India’s poverty rate drops to 2.6%, inequality lowest among major economies: Report.",
+      "entity": "India",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "NEW DELHI: India has recorded the highest economic growth and lowest inequality among major economies in the post-Covid period, according to an EY report citing the World Bank’s assessment.",
+      "entity": "India",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "The report also highlighted a sharp decline in extreme poverty, with the poverty headcount ratio falling to 2.6 per cent in FY24 from 59.7 per cent in FY78.",
+      "entity": "FY24",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "The report noted that India's Gini coefficient of per capita consumption expenditure declined over time, although it initially rose between FY94 and FY12.",
+      "entity": "India's Gini",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "The World Bank has projected India's real GDP growth at 7.1 per cent in FY27, despite global economic headwinds.",
+      "entity": "India's",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "\"Thus, in spite of continuing global headwinds, the Indian economy has shown a stellar performance, with the highest real GDP growth, projected by the World Bank at 7.1% in FY27.",
+      "entity": "Thus",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "Further, India has shown near eradication of extreme poverty and has the lowest per capita consumption expenditure/income inequality among major global economies,\" it added.",
+      "entity": "Further",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "For the second quarter of FY27, rating agencies and economists projected GDP growth in the range of 7.2-8 per cent, with a median estimate of 7.6 per cent, against the Reserve Bank of India's October projection of 7.2 per cent.",
+      "entity": "FY27",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "Economic indicators also showed momentum in exports and industrial activity.",
+      "entity": "Economic",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "Merchandise exports grew 22.9 per cent in the second quarter, compared with 15.8 per cent in the first quarter, while combined goods and services exports rose 17.2 per cent.",
+      "entity": "Merchandise",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "The Index of Services Production increased 14 per cent year-on-year in August, while second-quarter industrial production growth averaged 7.3 per cent.",
+      "entity": "Services Production",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "Consumer Price Index (CPI) inflation rose to 6.1 per cent in October, exceeding the Reserve Bank of India's upper tolerance limit of 6 per cent.",
+      "entity": "Consumer Price Index",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "Wholesale Price Index (WPI) inflation stood at 12.3 per cent.",
+      "entity": "Wholesale Price Index",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "On the fiscal front, gross tax revenue grew 8.3 per cent in the second quarter, while the fiscal deficit reached 42.1 per cent of the annual budgeted target in the first half of FY27.",
+      "entity": "FY27",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "Net foreign direct investment outflows stood at $4.9 bi",
+      "entity": "Net",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "The Times of India"
+    },
+    {
+      "fact": "India Posts Highest Growth, Lowest Inequality Among Major Economies: EY.",
+      "entity": "India Posts Highest",
+      "context": "India records highest growth, lowest inequality among major econ",
+      "year": "",
+      "source_name": "Dainik Jagran English"
+    }
+  ],
+  "visual_evidence": [
+    {
+      "quote": "The World Bank has projected India's real GDP growth at 7.1 per cent in FY27, despite global economic headwinds.",
+      "headline": "India’s poverty rate drops to 2.6%, inequality lowest among major economies: Report",
+      "publisher": "The Times of India",
+      "url": "https://timesofindia.indiatimes.com/business/india-business/indias-poverty-rate-drops-to-2-6-inequality-lowest-among-major-economies-report/articleshow/136259475.cms"
+    },
+    {
+      "quote": "The World Bank has projected India's GDP growth at 7.1 per cent for FY27, according to the report's cited estimates.",
+      "headline": "India Posts Highest Growth, Lowest Inequality Among Major Economies: EY",
+      "publisher": "Dainik Jagran English",
+      "url": "https://english.dainikjagranmpcg.com/business/india-posts-highest-growth-lowest-inequality-among-major-economies-ey/article-47310"
+    }
+  ],
+  "elapsed_sec": 7.04
+}

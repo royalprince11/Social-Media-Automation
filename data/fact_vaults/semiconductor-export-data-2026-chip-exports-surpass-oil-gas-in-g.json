@@ -1,0 +1,137 @@
+{
+  "topic": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas in Global Trade Amid AI Boom",
+  "niche": "AI, Future Tech & Gadgets",
+  "sources_count": 8,
+  "articles_count": 5,
+  "has_wikipedia_timeline": true,
+  "youtube_transcripts_count": 2,
+  "fact_vault": [
+    {
+      "fact": "Global semiconductor revenue surges as AI reshapes the chip market.",
+      "entity": "Global",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "Global semiconductor revenue is set to nearly double in 2026 as artificial intelligence (AI) infrastructure spending and an extraordinary surge in memory revenue reshape the economics of the chip industry.",
+      "entity": "Global",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "2026",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "Gartner's latest worldwide semiconductor forecast, released on August 24, puts 2026 revenue at USD 1.56 trillion, up 92% from USD 809 billion in 2025.",
+      "entity": "Gartner's",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "2026",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "That represents an annual increase of about USD 746 billion.",
+      "entity": "USD",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "The research firm expects the market to reach USD 1.94 trillion in 2027.",
+      "entity": "USD",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "2027",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "Aggressive global AI data centre construction and a stronger-than-anticipated memory pricing cycle are driving the expansion, according to Gartner.",
+      "entity": "Aggressive",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "“The semiconductor industry is entering a fundamentally new phase of growth,” said Ben Lee, Director Analyst at Gartner.",
+      "entity": "Ben Lee",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "He attributed the acceleration to sustained investment in AI infrastructure and a stronger-than-expected memory pricing cycle.",
+      "entity": "Semiconductor Export Data",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "AI data centre shift and memory surge AI infrastructure is changing where value is being captured across the semiconductor industry.",
+      "entity": "Semiconductor Export Data",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "Gartner predicts that the AI data centre ecosystem will account for 36.5% of global semiconductor revenue in 2026, rising to more than 53% by 2030.",
+      "entity": "Gartner",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "2026",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "Memory is the primary driver of this growth.",
+      "entity": "Memory",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "Gartner forecasts memory revenue will reach USD 837 billion in 2026 and exceed USD 1 trillion in 2027.",
+      "entity": "Gartner",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "2026",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "Demand for high-bandwidth memory (HBM), along with increasing memory capacity per AI server, is expected to push memory's share of total semiconductor revenue to 54% in 2026, up from 27% in 2025.",
+      "entity": "Demand",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "2026",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "Dynamic random-access memory (DRAM) revenue is expected to rise by 246.6% in 2026, while NAND flash revenue is forecast to increase by 371.9%.",
+      "entity": "Dynamic",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "2026",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "“AI infrastructure has fundamentally changed the dynamics of the memory market,” said Shrish Pant, Director Analyst at Gartner.",
+      "entity": "Shrish Pant",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "",
+      "source_name": "DQ"
+    },
+    {
+      "fact": "Continued AI infrastructure deployment, higher memory capacity per server, and sustained HBM demand are expected to support growth through 2027 and beyond.",
+      "entity": "Continued",
+      "context": "Semiconductor Export Data 2026: Chip Exports Surpass Oil & Gas i",
+      "year": "2027",
+      "source_name": "DQ"
+    }
+  ],
+  "visual_evidence": [
+    {
+      "quote": "That represents an annual increase of about USD 746 billion.",
+      "headline": "Global semiconductor revenue surges as AI reshapes the chip market",
+      "publisher": "DQ",
+      "url": "https://www.dqindia.com/semiconductors/global-semiconductor-revenue-2026-ai-memory-gartner-forecast-12441841"
+    },
+    {
+      "quote": "Global semiconductor market to exceed USD 2 trillion by 2030, driven by AI demand",
+      "headline": "Global semiconductor market to exceed USD 2 trillion by 2030, driven by AI demand",
+      "publisher": "ETCIO.com",
+      "url": "https://cio.economictimes.indiatimes.com/news/next-gen-technologies/global-semiconductor-market-to-exceed-usd-2-trillion-by-2030-driven-by-ai-demand/133672705"
+    }
+  ],
+  "elapsed_sec": 8.21
+}
