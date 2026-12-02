@@ -1616,15 +1616,15 @@ class AudioEngine:
             primary = (
                 f"[0:a]{norm},apad=pad_dur=0.9,asplit=2[voice_mix][voice_sc_bgm];"
                 f"[1:a]{norm},volume=0.52[sfx_clean];"
-                f"[2:a]{norm},highpass=f=45,lowpass=f=9000,afade=t=in:st=0:d=0.35,volume=0.22[bgm_raw];"
-                "[bgm_raw][voice_sc_bgm]sidechaincompress=threshold=0.04:ratio=3.2:attack=25:release=380:knee=4[bgm_ducked];"
+                f"[2:a]{norm},highpass=f=45,lowpass=f=9000,afade=t=in:st=0:d=0.35,volume=0.28[bgm_raw];"
+                "[bgm_raw][voice_sc_bgm]sidechaincompress=threshold=0.06:ratio=2.2:attack=25:release=360:knee=4[bgm_ducked];"
                 "[voice_mix][sfx_clean][bgm_ducked]amix=inputs=3:duration=first:dropout_transition=0.3:normalize=0,"
                 "alimiter=limit=0.95:level=disabled,loudnorm=I=-14:TP=-1.2:LRA=8,aresample=44100[aout]"
             )
             fallback = (
                 f"[0:a]{norm},apad=pad_dur=0.9,volume=1.0[voice_mix];"
                 f"[1:a]{norm},volume=0.45[sfx_clean];"
-                f"[2:a]{norm},highpass=f=45,lowpass=f=9000,volume=0.14[bgm_raw];"
+                f"[2:a]{norm},highpass=f=45,lowpass=f=9000,volume=0.20[bgm_raw];"
                 "[voice_mix][sfx_clean][bgm_raw]amix=inputs=3:duration=first:dropout_transition=0.3:normalize=0,"
                 "alimiter=limit=0.95:level=disabled,loudnorm=I=-14:TP=-1.2:LRA=8,aresample=44100[aout]"
             )
@@ -1698,7 +1698,8 @@ class AudioEngine:
             expr += "[pad];anoisesrc=c=brown:d=16:r=44100,bandpass=f=155:w=70,volume=0.10[air];[pad][air]amix=inputs=2:normalize=0"
         elif mood=="tech_futuristic":
             expr += ",chorus=0.7:0.7:35:0.35:0.25:1.2"
-        return _cached_audio(BGM_DIR/"generated_v2"/(mood+".mp3"),expr)
+        expr += ",loudnorm=I=-16:TP=-2:LRA=9"
+        return _cached_audio(BGM_DIR/"generated_v3"/(mood+".mp3"),expr)
 
 
 def _cached_audio(path,expr):

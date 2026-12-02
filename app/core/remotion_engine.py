@@ -1689,7 +1689,7 @@ class RemotionEngine:
                     sp = _format_flux_prompt(plan[s_idx])
                     dest_p = dest / f"shot_{s_idx+1:02}_flux.jpg"
                     return s_idx, _ai_visual_capped(sp, out_path=dest_p)
-                with _FluxPool(max_workers=1) as _fp:
+                with _FluxPool(max_workers=2) as _fp:
                     for fut in _flux_done([_fp.submit(_gen_one_flux, si) for si in ordered_ai_slots]):
                         try:
                             s_idx, (out_img, src_lbl, credit_dom) = fut.result()
