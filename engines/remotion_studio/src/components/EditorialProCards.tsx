@@ -23,7 +23,7 @@ const EditorialCanvas: React.FC<{
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        justifyContent: "flex-start",
+        justifyContent: "center",
         paddingTop: 145,
         paddingLeft: 56,
         paddingRight: 56,

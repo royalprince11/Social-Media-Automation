@@ -154,7 +154,10 @@ def enforce_cinema_916_flux(
     if mode in ("facttechz", "ai_hacks") and os.getenv("FORCE_CARDS_ONLY", "0").strip() == "1":
         from app.core.editorial_pro_director import build_editorial_pro_deck
         return build_editorial_pro_deck(scene_spec, research_data, workspace, task_id=task_id)
-    # Milestone 1 Restore: Do not overwrite RealMediaSourcer visuals with flaky 55s NVIDIA FLUX
+    # Milestone 3: Apply 50/25/25 Hybrid Visual Director + Playwright Web Evidence + Native Captions
+    if os.getenv("HYBRID_VISUAL_DIRECTOR", "1").strip() != "0":
+        from app.core.hybrid_visual_director import apply_hybrid_visual_director
+        scene_spec = apply_hybrid_visual_director(scene_spec, research_data, workspace, task_id=task_id)
     if os.getenv("ENABLE_NVIDIA_FLUX", "0").strip() != "1":
         return scene_spec
     api_key = (os.getenv("NVIDIA_API_KEY") or "").strip()

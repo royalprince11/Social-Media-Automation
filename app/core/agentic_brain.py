@@ -693,11 +693,15 @@ class AgenticBrain:
         )
 
         final_video_path = workspace / f"{task_id}_master.mp4"
+        use_native_caps = bool(spec.get("use_native_captions") and spec.get("native_captions"))
         cmd = [
             ffmpeg_bin, "-y",
             "-i", str(raw_visuals),
             "-i", str(mixed_audio_path),
-            "-vf", "subtitles=subtitles.ass",
+        ]
+        if not use_native_caps:
+            cmd.extend(["-vf", "subtitles=subtitles.ass"])
+        cmd.extend([
             "-map", "0:v:0",
             "-map", "1:a:0",
             "-c:v", "libx264",
@@ -706,7 +710,7 @@ class AgenticBrain:
             "-pix_fmt", "yuv420p",
             "-c:a", "aac",
             "-b:a", "192k",
-        ]
+        ])
         if mux_dur and mux_dur > 1.0:
             cmd.extend(["-t", f"{mux_dur:.3f}"])
         cmd.append(str(final_video_path.name))

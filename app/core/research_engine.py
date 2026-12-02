@@ -1021,11 +1021,11 @@ def script_contract():
 }
 
 MASTER INDIAN STORYTELLER CONTRACT (NITISH RAJPUT / MOHAK MANGAL / THINK SCHOOL / VOX STYLE — 42-52s):
-- SHOT COUNT & PACING: Write 10-13 connected shots (prefer 11-12), totalling 122-148 spoken words (11-14 words per beat). NEVER write 4-word PowerPoint bullet fragments!
+- SHOT COUNT & PACING: Write 8-10 tight connected shots (STRICTLY 112-136 spoken words total, 12-15 words per beat — NEVER exceed 140 words so zero interior beats get trimmed!).
 - EVERY SINGLE FACT, NAME & NUMBER MUST COME FROM `fact_vault`.
 
 STORYTELLING RHYTHM PATTERN (adapt 100% to the ACTUAL topic — NEVER copy generic placeholder phrases):
-- Beat 1 (hook): Open with a sharp, surprising fact or tension directly from `fact_vault` (11-14 spoken words).
+- Beat 1 (hook): Open IMMEDIATELY with a high-contrast shocking fact or stakes directly from `fact_vault` (11-15 words). HARD BAN on boring hooks like "Kya aapko pata hai", "Kya aap jante hain", or "Did you know".
 - Beats 2-4 (setup): Connect each sentence smoothly in fresh conversational Indian Hinglish (NEVER copy canned template lines like "लेकिन असली ट्विस्ट यहीं आता है" or "अब ज़रा इस नंबर पर ध्यान दीजिए").
 - Beats 5-7 (twist): Reveal the hidden turning point or core conflict directly from `fact_vault`.
 - Beats 8-10 (proof): Back the twist with concrete real-world evidence/numbers.

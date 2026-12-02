@@ -103,7 +103,8 @@ export const FullBleedBroll: React.FC<FullBleedBrollProps> = ({
   // floating 16:9 card appears ONLY when explicitly requested via forceCinemaCard or anamorphic_letterbox.
   const aspectRatio = mediaWidth > 0 && mediaHeight > 0 ? mediaWidth / mediaHeight : 0;
   const detectedWide = Boolean((isLandscape && aspectRatio === 0) || aspectRatio > 1.08);
-  const landscapeMode = Boolean(forceCinemaCard || isLetterbox || detectedWide);
+  // Milestone 3 Fix: Always render real photos true 9:16 edge-to-edge unless explicitly forced
+  const landscapeMode = Boolean(forceCinemaCard || isLetterbox);
 
   // 1. Gentle smooth reveal (zero jarring spring overshoot bounce)
   const punchSpring = spring({

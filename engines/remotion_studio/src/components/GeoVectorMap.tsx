@@ -1,6 +1,6 @@
 import React, { useMemo } from "react";
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
-import { geoMercator, geoPath, geoGraticule10 } from "d3-geo";
+import { geoMercator, geoPath, geoGraticule10, geoInterpolate } from "d3-geo";
 import { feature } from "topojson-client";
 import worldAtlas from "world-atlas/countries-110m.json";
 
@@ -232,9 +232,11 @@ export const GeoVectorMap: React.FC<GeoVectorMapProps> = ({
   // Build D3 Mercator projection for vertical 1080x1920 viewport (map centered around y=1020)
   const projection = useMemo(() => {
     return geoMercator()
-      .center(mapCenter)
+      .rotate([-mapCenter[0], 0])
+      .center([0, mapCenter[1]])
       .scale(currentScale)
-      .translate([540, 1020]);
+      .translate([540, 1020])
+      .clipExtent([[0, 0], [1080, 1920]]);
   }, [mapCenter, currentScale]);
 
   const pathGen = useMemo(() => geoPath(projection), [projection]);
@@ -242,11 +244,11 @@ export const GeoVectorMap: React.FC<GeoVectorMapProps> = ({
   // Animated route LineString (if originCoords & destCoords provided)
   const routeSvgPath = useMemo(() => {
     if (!originCoords || !destCoords) return null;
-    const midLon = (originCoords[0] + destCoords[0]) / 2;
-    const midLat = (originCoords[1] + destCoords[1]) / 2 + Math.abs(destCoords[0] - originCoords[0]) * 0.14;
+    const interp = geoInterpolate(originCoords, destCoords);
+    const arcCoords = Array.from({ length: 25 }, (_, i) => interp(i / 24));
     const lineGeo: any = {
       type: "LineString",
-      coordinates: [originCoords, [midLon, midLat], destCoords],
+      coordinates: arcCoords,
     };
     return pathGen(lineGeo);
   }, [originCoords, destCoords, pathGen]);

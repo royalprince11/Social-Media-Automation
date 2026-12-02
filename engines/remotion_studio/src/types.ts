@@ -38,7 +38,8 @@ export type ComponentArchetype =
   | "editorial_highlight_card"
   | "editorial_benchmark_chart"
   | "editorial_spec_grid"
-  | "editorial_speed_meter";
+  | "editorial_speed_meter"
+  | "web_evidence_card";
 
 export type VisualTheme = 
   | "editorial_doc"
@@ -100,4 +101,11 @@ export interface SceneSpec {
   total_duration_seconds: number;
   total_frames: number;
   shots: ShotSpec[];
+  use_native_captions?: boolean;
+  caption_style?: string;
+  native_captions?: Array<{
+    startFrame: number;
+    endFrame: number;
+    words: Array<{ text: string; startFrame: number; endFrame: number }>;
+  }>;
 }

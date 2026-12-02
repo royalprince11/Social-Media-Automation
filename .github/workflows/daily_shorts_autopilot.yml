@@ -15,13 +15,23 @@ on:
         required: false
         default: 'channel_04'
       content_mode:
-        description: 'Content Mode (facttechz / ai_hacks / news)'
+        description: 'Content Mode'
         required: false
+        type: choice
         default: 'facttechz'
+        options:
+          - facttechz
+          - ai_hacks
+          - news
       yt_privacy:
-        description: 'YouTube Privacy if OAuth set (unlisted / public / private)'
+        description: 'YouTube Privacy (if OAuth secrets configured)'
         required: false
+        type: choice
         default: 'unlisted'
+        options:
+          - unlisted
+          - private
+          - public
 
 jobs:
   render-and-publish:
@@ -63,7 +73,7 @@ jobs:
           npm ci || npm install --no-audit --no-fund
           npx remotion browser ensure
 
-      - name: Render 9:16 Cinema Short (Pascal Voice + NVIDIA FLUX)
+      - name: Render 9:16 Hybrid Studio Short (Sarvam-105B + 50/25/25 Director)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}

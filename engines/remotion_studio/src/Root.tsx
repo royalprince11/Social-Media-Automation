@@ -29,6 +29,8 @@ import {
   EditorialSpecGrid,
   EditorialSpeedMeter,
 } from "./components/EditorialProCards";
+import { WebEvidenceCard } from "./components/WebEvidenceCard";
+import { EditorialCaptionsOverlay } from "./components/EditorialCaptionsOverlay";
 import { ViralEffectsLayer, resolveShotEffect } from "./components/effects/ViralEffectsLayer";
 import { sanitizeDocColors } from "./styles/typography";
 import {
@@ -148,6 +150,8 @@ const ShotDispatcher: React.FC<{ shot: ShotSpec }> = ({ shot }) => {
       return <EditorialSpecGrid {...shot.props} />;
     case "editorial_speed_meter":
       return <EditorialSpeedMeter {...shot.props} />;
+    case "web_evidence_card":
+      return <WebEvidenceCard {...shot.props} />;
     case "three_d_explainer":
       return <ThreeDExplainerShot mode="three_d_explainer" {...cleanProps} />;
     case "four_d_depth_scene":
@@ -334,6 +338,12 @@ export const RemotionStudioMain: React.FC<SceneSpec> = (props) => {
           zIndex: 6,
         }}
       />
+      {anySpec.use_native_captions && Array.isArray(anySpec.native_captions) && anySpec.native_captions.length > 0 && (
+        <EditorialCaptionsOverlay
+          segments={anySpec.native_captions}
+          styleVariant={String(anySpec.caption_style || "royal_blue_pill")}
+        />
+      )}
     </div>
   );
 };
