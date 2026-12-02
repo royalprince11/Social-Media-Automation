@@ -159,66 +159,113 @@ def _lane_a_news_articles(topic: str, extra_signals: Optional[List[Dict[str, Any
     return out
 
 
+def _extract_wiki_queries(topic: str) -> List[str]:
+    clean = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(topic or "")).strip()
+    stop = {
+        "why", "how", "what", "when", "where", "who", "the", "a", "an", "is", "are", "was", "were",
+        "has", "have", "had", "never", "ever", "actually", "really", "still", "from", "into", "over",
+        "under", "with", "that", "this", "these", "those", "does", "did", "can", "could", "will",
+        "would", "explained", "truth", "secret", "mystery", "facttechz", "hindi", "shorts", "new",
+        "about", "behind", "inside", "between", "through", "than", "your", "their", "its", "of", "in", "on", "to", "for", "and",
+    }
+    words = [w for w in clean.split() if len(w) > 1]
+    core = [w for w in words if w.lower() not in stop]
+    # Also extract proper-noun phrases (capitalized runs)
+    proper = re.findall(r"(?:[A-Z][a-zA-Z0-9\-]+(?:\s+[A-Z0-9][a-zA-Z0-9\-]+){0,3})", clean)
+    proper = [p.strip() for p in proper if len(p.strip()) >= 4 and p.strip().lower() not in stop]
+
+    queries: List[str] = []
+    if core:
+        queries.append(" ".join(core[:6]))
+    for p in proper[:3]:
+        if p not in queries:
+            queries.append(p)
+    if len(core) >= 2:
+        q2 = " ".join(core[:3])
+        if q2 not in queries:
+            queries.append(q2)
+    if clean and clean not in queries:
+        queries.append(clean)
+    return queries[:4]
+
+
 def _lane_b_wikipedia_timeline(topic: str) -> Dict[str, Any]:
-    """Lane B: Fetch Wikipedia summary & chronological year-anchored timeline."""
-    headers = {"User-Agent": "EmpireShortsStudio/2.0 (research)"}
+    """Lane B: Smart multi-query Wikipedia extractor with real URL, full extract & timeline."""
+    headers = {"User-Agent": "EmpireShortsStudio/2.0 (https://github.com/royalprince11/Social-Media-Automation)"}
     out: Dict[str, Any] = {
         "source_type": "encyclopedic_archive",
-        "source_name": "Encyclopedic Timeline Archive",
+        "source_name": "Wikipedia Research Archive",
         "title": "",
+        "url": "",
         "summary": "",
         "timeline": [],
         "article_body": "",
     }
     try:
-        with httpx.Client(timeout=5.0, headers=headers, follow_redirects=True) as client:
-            sr = client.get(
-                "https://en.wikipedia.org/w/api.php",
-                params={
-                    "action": "query",
-                    "list": "search",
-                    "srsearch": topic,
-                    "srlimit": 2,
-                    "format": "json",
-                },
-            )
-            if sr.status_code != 200:
-                return out
-            hits = (sr.json().get("query") or {}).get("search") or []
+        queries = _extract_wiki_queries(topic)
+        with httpx.Client(timeout=8.0, headers=headers, follow_redirects=True) as client:
+            hits = []
+            for q in queries:
+                sr = client.get(
+                    "https://en.wikipedia.org/w/api.php",
+                    params={
+                        "action": "query",
+                        "list": "search",
+                        "srsearch": q,
+                        "srlimit": 3,
+                        "format": "json",
+                    },
+                )
+                if sr.status_code == 200:
+                    cand = (sr.json().get("query") or {}).get("search") or []
+                    if cand:
+                        hits = cand
+                        break
             if not hits:
                 return out
-            page_title = str(hits[0].get("title") or "").strip()
-            if not page_title:
-                return out
-            out["title"] = page_title
 
-            # Fetch clean full extract + intro summary
-            ex_r = client.get(
-                "https://en.wikipedia.org/w/api.php",
-                params={
-                    "action": "query",
-                    "prop": "extracts",
-                    "explaintext": 1,
-                    "titles": page_title,
-                    "format": "json",
-                },
-            )
-            if ex_r.status_code == 200:
+            bodies: List[str] = []
+            timeline_rows: List[str] = []
+            for h_idx, h in enumerate(hits[:2]):
+                page_title = str(h.get("title") or "").strip()
+                if not page_title:
+                    continue
+                ex_r = client.get(
+                    "https://en.wikipedia.org/w/api.php",
+                    params={
+                        "action": "query",
+                        "prop": "extracts|info",
+                        "inprop": "url",
+                        "explaintext": 1,
+                        "exchars": 5500,
+                        "titles": page_title,
+                        "format": "json",
+                    },
+                )
+                if ex_r.status_code != 200:
+                    continue
                 pages = ((ex_r.json().get("query") or {}).get("pages") or {})
                 for page_obj in pages.values():
                     extract = str(page_obj.get("extract") or "").strip()
-                    if extract:
-                        out["summary"] = extract[:600]
-                        out["article_body"] = extract[:4500]
-                        timeline_rows: List[str] = []
-                        for sent in _SENT_SPLIT_RE.split(extract[:6000]):
-                            s_clean = " ".join(sent.split()).strip()
-                            if 35 <= len(s_clean) <= 240 and _YEAR_RE.search(s_clean):
+                    fullurl = str(page_obj.get("fullurl") or "").strip()
+                    if not extract:
+                        continue
+                    if h_idx == 0:
+                        out["title"] = page_title
+                        out["url"] = fullurl or f"https://en.wikipedia.org/wiki/{urllib.parse.quote(page_title.replace(' ', '_'))}"
+                        out["summary"] = extract[:800]
+                    bodies.append(f"[{page_title}]\n{extract[:3500]}")
+                    for sent in _SENT_SPLIT_RE.split(extract[:5500]):
+                        s_clean = " ".join(sent.split()).strip()
+                        if 35 <= len(s_clean) <= 240 and (_YEAR_RE.search(s_clean) or re.search(r"\b\d+(?:[.,]\d+)?\s*(?:%|km|m|ft|million|billion|years|tons|degrees|kg|liters|hours|days)\b", s_clean, re.I)):
+                            if s_clean not in timeline_rows:
                                 timeline_rows.append(s_clean)
-                            if len(timeline_rows) >= 8:
-                                break
-                        out["timeline"] = timeline_rows
-                        break
+                        if len(timeline_rows) >= 12:
+                            break
+                    break
+
+            out["article_body"] = "\n\n".join(bodies)[:6500]
+            out["timeline"] = timeline_rows
     except Exception as exc:
         log.debug("[FactVault-LaneB] Wikipedia timeline skipped cleanly: %s", exc)
     return out
@@ -414,101 +461,167 @@ class FactVaultEngine:
         retrieval: Dict[str, Any],
         max_facts: int = 20,
     ) -> List[Dict[str, str]]:
-        """Extracts entity- and era-locked verified facts into structured `fact_vault` list."""
-        gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+        """Extracts entity-, number-, and URL-locked verified facts into structured `fact_vault`."""
         corpus_docs: List[Dict[str, Any]] = []
-        for art in (retrieval.get("articles") or [])[:4]:
+        source_url_map: Dict[str, str] = {}
+
+        for art in (retrieval.get("articles") or [])[:5]:
+            pub = str(art.get("publisher_name") or "Editorial Desk").strip()
+            url = str(art.get("url") or "").strip()
+            body = str(art.get("article_body") or art.get("summary") or "").strip()
+            if len(body) < 80:
+                continue
+            if url:
+                source_url_map[pub.lower()] = url
             corpus_docs.append({
-                "source_name": art.get("publisher_name") or "Editorial Desk",
-                "title": art.get("title"),
-                "text": str(art.get("article_body") or art.get("summary") or "")[:1800],
+                "source_name": pub,
+                "source_url": url,
+                "title": art.get("title") or topic,
+                "text": body[:2200],
             })
+
         wiki = retrieval.get("wikipedia") or {}
-        if wiki.get("summary") or wiki.get("timeline"):
+        if wiki.get("summary") or wiki.get("article_body") or wiki.get("timeline"):
+            w_url = str(wiki.get("url") or "").strip()
+            w_name = f"Wikipedia: {wiki.get('title') or topic}"
+            if w_url:
+                source_url_map[w_name.lower()] = w_url
+                source_url_map["wikipedia"] = w_url
+                source_url_map["encyclopedic timeline archive"] = w_url
             corpus_docs.append({
-                "source_name": "Encyclopedic Timeline Archive",
+                "source_name": w_name,
+                "source_url": w_url,
                 "title": wiki.get("title") or topic,
-                "timeline": wiki.get("timeline") or [],
-                "text": str(wiki.get("summary") or "")[:1200],
+                "timeline": (wiki.get("timeline") or [])[:12],
+                "text": str(wiki.get("article_body") or wiki.get("summary") or "")[:3600],
             })
+
         for yt in (retrieval.get("youtube_transcripts") or [])[:2]:
+            txt = str(yt.get("transcript_excerpt") or "").strip()
+            if len(txt) < 80:
+                continue
             corpus_docs.append({
                 "source_name": yt.get("source_name") or "YouTube Archive",
+                "source_url": str(yt.get("url") or ""),
                 "title": yt.get("title"),
-                "text": str(yt.get("transcript_excerpt") or "")[:1400],
+                "text": txt[:1400],
             })
 
         extracted: List[Dict[str, str]] = []
-        if gemini_key and corpus_docs:
+        if corpus_docs:
             prompt = (
-                f"Analyze this multi-source research corpus on '{topic}' (niche: {niche}).\n"
-                "Extract 10 to 16 strictly verifiable, distinct factual items for a high-retention Hindi/Hinglish explainer.\n"
-                "Return ONE JSON object with key `fact_vault` as a list of objects matching this EXACT schema:\n"
+                f"Analyze this verified multi-source research corpus on '{topic}' (niche: {niche}).\n"
+                "Extract 10 to 16 distinct, concrete, strictly verifiable facts (prioritize hard numbers, dates, measurements, mechanisms, and comparisons) grounded ONLY in the corpus.\n"
+                "Return ONE valid JSON object with key `fact_vault` matching this EXACT schema:\n"
                 "{\n"
                 '  "fact_vault": [\n'
-                '    {\n'
-                '      "fact": "Concise verified claim or stat directly grounded in corpus",\n'
-                '      "entity": "Exact person, company, team, or object (e.g. Rohit Sharma, TSMC)",\n'
-                '      "context": "Exact event, league, technology, or domain (e.g. Mumbai Indians IPL, Semiconductor Fab)",\n'
-                '      "year": "Exact 4-digit year if relevant (e.g. 2013) or empty string",\n'
-                '      "source_name": "Exact publisher or archive name from corpus (NEVER en.wikipedia.org)"\n'
+                "    {\n"
+                '      "fact": "Concise verified claim with exact number/mechanism from corpus",\n'
+                '      "entity": "Exact person, place, object, or organization",\n'
+                '      "context": "Exact scientific/technical/event domain",\n'
+                '      "year": "4-digit year if mentioned in corpus, else empty string",\n'
+                '      "source_name": "Exact source_name from corpus",\n'
+                '      "source_url": "Exact source_url from corpus"\n'
                 "    }\n"
                 "  ]\n"
                 "}\n"
-                "RULES:\n"
-                "- Lock every fact to its exact entity, event context, and year.\n"
-                "- NEVER fabricate quotes, numbers, or statistics.\n"
-                "- NEVER write `en.wikipedia.org` or `wikipedia.org` in `source_name`.\n"
+                "RULES: NEVER fabricate stats or copy the topic title as a fact. Use ONLY facts present in CORPUS.\n"
                 "CORPUS:\n" + json.dumps(corpus_docs, ensure_ascii=False)
             )
+
+            sarvam_key = (os.getenv("SARVAM_API_KEY") or "").strip()
+            gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+            raw_json = None
+
             try:
                 from app.core.research_engine import _extract_json_obj
-                with httpx.Client(timeout=12.0) as client:
-                    for model in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-3.5-flash"):
+                with httpx.Client(timeout=22.0) as client:
+                    # 1. Fast & reliable Sarvam-105B
+                    if sarvam_key and raw_json is None:
                         try:
                             resp = client.post(
-                                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                                headers={"x-goog-api-key": gemini_key},
+                                "https://api.sarvam.ai/v1/chat/completions",
+                                headers={"api-subscription-key": sarvam_key, "Content-Type": "application/json"},
                                 json={
-                                    "contents": [{"parts": [{"text": prompt}]}],
-                                    "generationConfig": {"responseMimeType": "application/json", "temperature": 0.1},
+                                    "model": "sarvam-105b-conversations",
+                                    "temperature": 0.15,
+                                    "max_tokens": 2800,
+                                    "messages": [
+                                        {"role": "system", "content": "Return ONLY a valid JSON object with key fact_vault."},
+                                        {"role": "user", "content": prompt},
+                                    ],
                                 },
                             )
-                            if resp.status_code != 200:
-                                continue
-                            cand = (resp.json().get("candidates") or [{}])[0]
-                            parts = (cand.get("content") or {}).get("parts") or []
-                            raw_txt = " ".join(p.get("text", "") for p in parts if not p.get("thought"))
-                            parsed = _extract_json_obj(raw_txt)
-                            rows = parsed.get("fact_vault") if isinstance(parsed, dict) else None
-                            if isinstance(rows, list) and len(rows) >= 3:
-                                for row in rows[:max_facts]:
-                                    if not isinstance(row, dict):
-                                        continue
-                                    f_txt = " ".join(str(row.get("fact") or "").split()).strip()
-                                    ent_txt = " ".join(str(row.get("entity") or "").split()).strip()
-                                    ctx_txt = " ".join(str(row.get("context") or "").split()).strip()
-                                    yr_raw = str(row.get("year") or "").strip()
-                                    yr_m = _YEAR_RE.search(yr_raw)
-                                    yr_txt = yr_m.group(1) if yr_m else ""
-                                    src_txt = _clean_source_label(row.get("source_name") or "Editorial Archive")
-                                    if len(f_txt) >= 18 and ent_txt and ctx_txt:
-                                        extracted.append({
-                                            "fact": f_txt,
-                                            "entity": ent_txt,
-                                            "context": ctx_txt,
-                                            "year": yr_txt,
-                                            "source_name": src_txt,
-                                        })
-                                if extracted:
-                                    break
-                        except Exception:
-                            continue
-            except Exception as exc:
-                log.debug("[FactVault-Stage2] LLM vault extraction fallback (%s)", exc)
+                            if resp.status_code == 200:
+                                txt = ((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                                parsed = _extract_json_obj(txt)
+                                if isinstance(parsed, dict) and parsed.get("fact_vault"):
+                                    raw_json = parsed
+                        except Exception as exc_s:
+                            log.debug("[FactVault] Sarvam extraction note: %s", exc_s)
 
-        if not extracted:
-            extracted = _deterministic_fact_extract(topic, retrieval, max_facts=min(16, max_facts))
+                    # 2. Gemini fallback (verified active models only)
+                    if gemini_key and raw_json is None:
+                        for model in ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.5-flash"):
+                            try:
+                                resp = client.post(
+                                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                                    headers={"x-goog-api-key": gemini_key},
+                                    json={
+                                        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.15},
+                                        "contents": [{"parts": [{"text": prompt}]}],
+                                    },
+                                )
+                                if resp.status_code == 200:
+                                    parts = (((resp.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+                                    txt = "".join(p.get("text") or "" for p in parts if not p.get("thought"))
+                                    parsed = _extract_json_obj(txt)
+                                    if isinstance(parsed, dict) and parsed.get("fact_vault"):
+                                        raw_json = parsed
+                                        break
+                            except Exception:
+                                continue
+            except Exception as exc_llm:
+                log.debug("[FactVault] Stage 2 LLM fallback: %s", exc_llm)
+
+            if isinstance(raw_json, dict):
+                default_url = next((d["source_url"] for d in corpus_docs if d.get("source_url")), "")
+                for row in (raw_json.get("fact_vault") or []):
+                    if not isinstance(row, dict):
+                        continue
+                    fact_txt = " ".join(str(row.get("fact") or "").split()).strip()
+                    if len(fact_txt) < 20 or fact_txt.lower().startswith("detailed factual breakdown"):
+                        continue
+                    sname = str(row.get("source_name") or "").strip() or (corpus_docs[0]["source_name"])
+                    surl = str(row.get("source_url") or "").strip()
+                    if not surl:
+                        surl = source_url_map.get(sname.lower()) or source_url_map.get("wikipedia") or default_url
+                    extracted.append({
+                        "fact": fact_txt[:260],
+                        "entity": str(row.get("entity") or topic)[:80],
+                        "context": str(row.get("context") or niche)[:90],
+                        "year": str(row.get("year") or "")[:12],
+                        "source_name": sname[:70],
+                        "source_url": surl[:300],
+                    })
+                    if len(extracted) >= max_facts:
+                        break
+
+        if len(extracted) < 4:
+            det = _deterministic_fact_extract(topic, retrieval, max_facts=max_facts)
+            default_url = str((retrieval.get("wikipedia") or {}).get("url") or "")
+            if not default_url:
+                default_url = next((str(a.get("url") or "") for a in (retrieval.get("articles") or []) if a.get("url")), "")
+            seen_f = {x["fact"].lower() for x in extracted}
+            for row in det:
+                ft = str(row.get("fact") or "").strip()
+                if ft and ft.lower() not in seen_f and not ft.lower().startswith("detailed factual breakdown"):
+                    if not row.get("source_url"):
+                        row["source_url"] = default_url
+                    extracted.append(row)
+                    seen_f.add(ft.lower())
+                    if len(extracted) >= max_facts:
+                        break
 
         return extracted[:max_facts]
 

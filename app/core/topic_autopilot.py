@@ -6,7 +6,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 import httpx
 
@@ -14,33 +14,48 @@ log = logging.getLogger(__name__)
 
 HISTORY_PATH = Path("data/topic_history.json")
 
+BANNED_TITLE_PAT = re.compile(
+    r"\b(unboxing|first\s+look|giveaway|vlog|reaction|roast|prank|meme|trailer|teaser|"
+    r"live\s+stream|q\s*&\s*a|haul|behind\s+the\s+scenes|shorts\s+compilation|subscribe|"
+    r"my\s+new|room\s+tour|setup\s+tour|buying|cheap\s+vs\s+expensive)\b",
+    re.I,
+)
+
+COMPETITOR_NOISE_PAT = re.compile(
+    r"\b(facttechz|fact\s*techz|getsetfly\w*|dhruv\s+rathee|nitish\s+rajput|mohak\s+mangal|"
+    r"think\s+school|aevy\s+tv|technical\s+guruji|zem\s+tv|kurzgesagt|veritasium|"
+    r"shorts|ytshorts|youtubeshorts|viral|trending|must\s+watch|shocking\s+truth|"
+    r"explained\s+in\s+hindi|in\s+hindi)\b",
+    re.I,
+)
+
 MODE_RSS_QUERIES = {
     "facttechz": [
-        "NASA OR ISRO OR space discovery OR physics mystery",
-        "deep ocean OR earth science OR human brain scientific breakthrough",
+        "NASA OR ISRO OR James Webb OR space discovery OR physics breakthrough",
+        "deep ocean OR volcano OR human brain OR earth science discovery",
     ],
     "ai_hacks": [
-        "AI model release OR OpenAI OR Anthropic OR Google Gemini OR NVIDIA AI",
-        "free AI tool OR coding agent OR automation workflow breakthrough",
+        "OpenAI OR Anthropic OR Google Gemini OR NVIDIA AI new model release",
+        "AI coding agent OR open weights LLM OR AI benchmark breakthrough",
     ],
     "news": [
-        "India economy OR RBI OR UPI OR semiconductor OR ISRO major update",
-        "India geopolitics OR global tech policy breaking impact",
+        "India economy OR RBI OR UPI OR ISRO OR semiconductor policy",
+        "India geopolitics OR global trade OR energy infrastructure news",
     ],
 }
 
 EVERGREEN_BACKUP = {
     "facttechz": [
         "Why Deep Sea Submarines Implode Faster Than Your Brain Can Feel Pain",
-        "Why Time Runs Faster on Mount Everest Than at Sea Level",
-        "How Voyager 1 Still Sends Data From 24 Billion Kilometers Away",
+        "How Voyager 1 Still Sends Signals From 24 Billion Kilometers Away",
+        "Why Time Runs Slightly Faster on Mount Everest Than at Sea Level",
         "Why Antarctica Has a Blood Red Waterfall That Never Freezes",
         "Why the Ocean Floor Is Less Mapped Than the Surface of Mars",
     ],
     "ai_hacks": [
         "How Autonomous AI Coding Agents Debug Entire Repositories in Minutes",
         "Why Open-Weight AI Models Are Disrupting Paid Cloud Subscriptions",
-        "How Long-Context 1M Token AI Models Process Entire Codebases Locally",
+        "How 1 Million Token Context Windows Analyze Entire Codebases at Once",
     ],
     "news": [
         "How India UPI Cross-Border Payments Are Expanding Across Global Markets",
@@ -51,6 +66,17 @@ EVERGREEN_BACKUP = {
 
 def _norm_key(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+def sanitize_topic_title(raw: str) -> str:
+    txt = str(raw or "").strip()
+    txt = re.sub(r"#\w+", " ", txt)
+    txt = re.sub(r"\s*[\|\-–—:]\s*(?:facttechz|zem\s*tv|getsetfly\w*|technical\s+guruji|dhruv\s+rathee).*$", "", txt, flags=re.I)
+    txt = COMPETITOR_NOISE_PAT.sub(" ", txt)
+    txt = re.sub(r"\bexplained\s*$", "", txt, flags=re.I)
+    txt = re.sub(r"[\[\](){}\"']", " ", txt)
+    txt = " ".join(txt.split()).strip(" -:|,.")
+    return txt
 
 
 def load_topic_history() -> List[Dict[str, str]]:
@@ -104,10 +130,10 @@ def _fetch_google_news_rss(query: str, limit: int = 8) -> List[Dict[str, Any]]:
         root = ET.fromstring(r.text)
         for item in root.findall(".//item")[:limit]:
             raw_title = (item.findtext("title") or "").strip()
-            clean_title = re.sub(r"\s+-\s+[^-]+$", "", raw_title).strip()
+            clean_title = sanitize_topic_title(re.sub(r"\s+-\s+[^-]+$", "", raw_title))
             link = (item.findtext("link") or "").strip()
-            if len(clean_title) >= 20:
-                out.append({"title": clean_title, "url": link, "source": "google_news_rss", "score": 82.0})
+            if len(clean_title) >= 22 and not BANNED_TITLE_PAT.search(clean_title):
+                out.append({"title": clean_title, "url": link, "source": "google_news_rss", "score": 88.0})
     except Exception as exc:
         log.warning("[TopicAutopilot] Google News RSS failed (%s): %s", query[:30], exc)
     return out
@@ -115,22 +141,22 @@ def _fetch_google_news_rss(query: str, limit: int = 8) -> List[Dict[str, Any]]:
 
 def _fetch_hackernews_ai(limit: int = 10) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
-    ai_kw = re.compile(r"\b(ai|llm|gpt|claude|gemini|nvidia|agent|model|open[- ]source|robot|chip|gpu)\b", re.I)
+    ai_kw = re.compile(r"\b(ai|llm|gpt|claude|gemini|nvidia|agent|model|open[- ]source|robot|chip|gpu|anthropic|openai)\b", re.I)
     try:
         with httpx.Client(timeout=10.0) as client:
-            ids = client.get("https://hacker-news.firebaseio.com/v0/topstories.json").json()[:30]
+            ids = client.get("https://hacker-news.firebaseio.com/v0/topstories.json").json()[:35]
             for sid in ids:
                 if len(out) >= limit:
                     break
                 item = client.get(f"https://hacker-news.firebaseio.com/v0/item/{sid}.json").json() or {}
-                title = str(item.get("title") or "").strip()
+                title = sanitize_topic_title(str(item.get("title") or ""))
                 score = int(item.get("score") or 0)
-                if title and score >= 80 and ai_kw.search(title):
+                if title and score >= 90 and ai_kw.search(title) and not BANNED_TITLE_PAT.search(title):
                     out.append({
                         "title": title,
                         "url": str(item.get("url") or f"https://news.ycombinator.com/item?id={sid}"),
                         "source": "hackernews_top",
-                        "score": min(99.0, 70.0 + score / 15.0),
+                        "score": min(99.0, 76.0 + score / 15.0),
                     })
     except Exception as exc:
         log.warning("[TopicAutopilot] HackerNews fetch failed: %s", exc)
@@ -138,15 +164,16 @@ def _fetch_hackernews_ai(limit: int = 10) -> List[Dict[str, Any]]:
 
 
 def _sharpen_explainer_angle(raw_title: str, mode: str) -> str:
-    """Turn a raw news/RSS headline into a crisp, factual explainer topic (never clickbait gibberish)."""
+    clean_raw = sanitize_topic_title(raw_title)
     s_key = (os.getenv("SARVAM_API_KEY") or "").strip()
     if not s_key:
-        return raw_title
+        return clean_raw
     prompt = (
-        f"Convert this live headline into ONE crisp, factual English YouTube Shorts explainer topic title "
-        f"(8-14 words, no clickbait emojis, preserve the exact real entity/discovery/company name, mode={mode}).\n"
-        f"Headline: {raw_title}\n"
-        f"Return ONLY the single topic title line."
+        f"Rewrite this into ONE clean, factual English explainer topic title (7-12 words) suitable for Wikipedia/news research.\n"
+        f"RULES: Keep the exact real entity/science/tech subject. NEVER include any YouTuber/channel name, '#shorts', or 'Explained'.\n"
+        f"Mode: {mode}\n"
+        f"Source Headline: {clean_raw}\n"
+        f"Return ONLY the clean topic line."
     )
     try:
         with httpx.Client(
@@ -158,18 +185,18 @@ def _sharpen_explainer_angle(raw_title: str, mode: str) -> str:
                 json={
                     "model": "sarvam-105b-conversations",
                     "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.3,
-                    "max_tokens": 60,
+                    "temperature": 0.25,
+                    "max_tokens": 55,
                 },
             )
             if r.status_code == 200:
                 txt = (r.json().get("choices", [{}])[0].get("message", {}).get("content") or "").strip()
-                txt = txt.splitlines()[0].strip(" \"'`-•*")
-                if 18 <= len(txt) <= 115:
+                txt = sanitize_topic_title(txt.splitlines()[0])
+                if 18 <= len(txt) <= 105 and not BANNED_TITLE_PAT.search(txt):
                     return txt
     except Exception:
         pass
-    return raw_title
+    return clean_raw
 
 
 def pick_fresh_topic(content_mode: str = "facttechz", channel_id: str = "channel_04", record: bool = False) -> Dict[str, Any]:
@@ -179,37 +206,41 @@ def pick_fresh_topic(content_mode: str = "facttechz", channel_id: str = "channel
     history = load_topic_history()
     candidates: List[Dict[str, Any]] = []
 
-    # 1. Free YouTube Public Atom RSS Outliers (0 quota, 0 yt-dlp)
+    # 1. HackerNews Top AI/Tech stories (highest signal for ai_hacks)
+    if mode == "ai_hacks":
+        candidates.extend(_fetch_hackernews_ai(limit=8))
+
+    # 2. Credible Google News India RSS (clean researchable entities & real articles)
+    for q in MODE_RSS_QUERIES[mode]:
+        candidates.extend(_fetch_google_news_rss(q, limit=6))
+
+    # 3. Filtered YouTube Public Atom RSS Outliers (strictly cleaned of unboxing/competitor tags)
     try:
         from app.core.viral_youtube_radar import ViralYouTubeRadar
         scan = ViralYouTubeRadar.scan(mode=mode, max_channels=12, max_age_days=14, top_n=10, resolve_missing=False)
         for it in (scan.get("items") or []):
-            t = str(it.get("title") or "").strip()
-            if len(t) >= 18:
+            raw_t = str(it.get("title") or "").strip()
+            if BANNED_TITLE_PAT.search(raw_t):
+                continue
+            clean_t = sanitize_topic_title(raw_t)
+            if len(clean_t) >= 22 and len(clean_t.split()) >= 4:
                 candidates.append({
-                    "title": t,
+                    "title": clean_t,
                     "url": str(it.get("url") or ""),
                     "source": f"youtube_rss:{it.get('channel_name', '')}",
-                    "score": float(it.get("viral_score") or 75.0),
+                    "score": min(86.0, float(it.get("viral_score") or 72.0)),
                 })
     except Exception as exc:
         log.warning("[TopicAutopilot] ViralYouTubeRadar skipped: %s", exc)
 
-    # 2. HackerNews Top AI/Tech stories for ai_hacks
-    if mode == "ai_hacks":
-        candidates.extend(_fetch_hackernews_ai(limit=8))
-
-    # 3. Free Google News India RSS (mode-specific credible topics)
-    for q in MODE_RSS_QUERIES[mode]:
-        candidates.extend(_fetch_google_news_rss(q, limit=6))
-
-    # Sort highest score first & drop duplicates
     candidates.sort(key=lambda x: float(x.get("score") or 0), reverse=True)
     for cand in candidates:
         title = cand["title"]
-        if _is_recent_duplicate(title, history):
+        if BANNED_TITLE_PAT.search(title) or _is_recent_duplicate(title, history):
             continue
         angle = _sharpen_explainer_angle(title, mode)
+        if _is_recent_duplicate(angle, history):
+            continue
         if record:
             record_topic_used(angle, mode, cand["source"])
         return {
@@ -217,16 +248,15 @@ def pick_fresh_topic(content_mode: str = "facttechz", channel_id: str = "channel
             "raw_headline": title,
             "source": cand["source"],
             "source_url": cand.get("url", ""),
-            "score": cand.get("score", 80.0),
+            "score": cand.get("score", 82.0),
         }
 
-    # Offline evergreen rotation (also deduplicated)
     backups = EVERGREEN_BACKUP.get(mode, EVERGREEN_BACKUP["facttechz"])
     for b in backups:
         if not _is_recent_duplicate(b, history):
             if record:
                 record_topic_used(b, mode, "evergreen_backup")
-            return {"topic": b, "raw_headline": b, "source": "evergreen_backup", "source_url": "", "score": 70.0}
+            return {"topic": b, "raw_headline": b, "source": "evergreen_backup", "source_url": "", "score": 75.0}
 
     chosen = backups[datetime.now(timezone.utc).timetuple().tm_yday % len(backups)]
-    return {"topic": chosen, "raw_headline": chosen, "source": "evergreen_rotate", "source_url": "", "score": 70.0}
+    return {"topic": chosen, "raw_headline": chosen, "source": "evergreen_rotate", "source_url": "", "score": 75.0}

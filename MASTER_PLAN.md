@@ -22,7 +22,7 @@
 
 ## Milestone Tracker
 - [x] **Milestone 1:** (Completed — `sarvam-105b-conversations` verified in 2.5s; Run #6-#8 overrides safely disabled; `RealMediaSourcer` restored) Full audit + `sarvam-105b` Hinglish benchmark + safe cleanup of Run #6-#8 destructive overrides.
-- [x] **Milestone 2:** (Completed — Live Topic Autopilot + FactVault + `sarvam-105b-conversations` natural Hinglish + 0.45s tail pad + Micro-SFX) Live Web Research (`fact_dossier.json`) + Natural Hinglish Scriptwriter + Word-Timestamp Sync + CC0 Micro-SFX wiring.
+- [x] **Milestone 2:** (M2.5 Verified — 10 real sourced web facts + clean topic hygiene + natural `sarvam-105b-conversations` Hinglish) (Completed — Live Topic Autopilot + FactVault + `sarvam-105b-conversations` natural Hinglish + 0.45s tail pad + Micro-SFX) Live Web Research (`fact_dossier.json`) + Natural Hinglish Scriptwriter + Word-Timestamp Sync + CC0 Micro-SFX wiring.
 - [ ] **Milestone 3:** Hybrid Visual Director (50/25/25) + Playwright Evidence Capture + Fixed GeoVectorMap + Native Remotion React Captions + 1 verified Cloud Render.
 - [ ] **Milestone 4:** Shorts Empire Studio Web UI (Cloudflare Pages) + Supabase DB/Storage + 1-click Cloud Render trigger.
 - [ ] **Milestone 5:** Daily IST Autopilot Scheduler + YouTube Data API v3 & Instagram Reels Graph API auto-publish.

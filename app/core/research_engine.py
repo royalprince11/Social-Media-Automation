@@ -744,6 +744,27 @@ ROBOTIC_HINDI_REPLACEMENTS = [
     (r"पवेलियन\s+भेजा", "आउट कर दिया"),
     (r"\bexpertso\b", "experts"),
     (r"एक्सपर्ट्सो", "एक्सपर्ट्स"),
+    # Natural Creator Hinglish (Kill textbook Sanskritized words & mangled phonetic Roman)
+    (r"मरुस्थल", "रेगिस्तान"),
+    (r"चट्टानी\s+संरचना", "रॉक स्ट्रक्चर"),
+    (r"संरचना", "स्ट्रक्चर"),
+    (r"सामान्य", "नॉर्मल"),
+    (r"प्रति\s+घंटा", "हर घंटे"),
+    (r"प्रति\s+सेकंड", "हर सेकंड"),
+    (r"प्रवाह", "फ्लो"),
+    (r"शून्य", "ज़ीरो"),
+    (r"इतिहास", "हिस्ट्री"),
+    (r"रहस्य", "मिस्ट्री"),
+    (r"\bmarusthal\b", "registan"),
+    (r"\bchattani\s+sanrachna\b", "rock structure"),
+    (r"\bsanrachna\b", "structure"),
+    (r"\bsamany\b", "normal"),
+    (r"\bprati\s+ghanta\b", "har ghante"),
+    (r"\bphlo\b", "flow"),
+    (r"\bjiro\b", "zero"),
+    (r"\blitar\b", "liter"),
+    (r"\brahasy\b", "mystery"),
+    (r"\bkoee\b", "koi"),
     (r"\bjeet\s+ka\s+pratishat\b", "win rate"),
     (r"जीत\s+का\s+प्रतिशत", "विन रेट"),
     (r"\bkya\s+aapke\s+anusaa?r\b", "aapko kya lagta hai"),
@@ -1005,7 +1026,7 @@ MASTER INDIAN STORYTELLER CONTRACT (NITISH RAJPUT / MOHAK MANGAL / THINK SCHOOL 
 
 STORYTELLING RHYTHM PATTERN (adapt 100% to the ACTUAL topic — NEVER copy generic placeholder phrases):
 - Beat 1 (hook): Open with a sharp, surprising fact or tension directly from `fact_vault` (11-14 spoken words).
-- Beats 2-4 (setup): Connect each sentence smoothly ("लेकिन असली खेल यहीं शुरू होता है...", "अब ज़रा यह नंबर देखिए...") with zero bullet-list dumping.
+- Beats 2-4 (setup): Connect each sentence smoothly in fresh conversational Indian Hinglish (NEVER copy canned template lines like "लेकिन असली ट्विस्ट यहीं आता है" or "अब ज़रा इस नंबर पर ध्यान दीजिए").
 - Beats 5-7 (twist): Reveal the hidden turning point or core conflict directly from `fact_vault`.
 - Beats 8-10 (proof): Back the twist with concrete real-world evidence/numbers.
 - Final Beat (cta): One crisp topic-specific closing question (NEVER "अभी फॉलो करो और कमेंट में बताओ!").
