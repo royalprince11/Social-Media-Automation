@@ -642,8 +642,17 @@ class AgenticBrain:
                 whoosh_times.append(t0)
             if s.get("archetype") == "tactical_map":
                 pop_times.extend([t0 + 0.35, t0 + 0.85])
-            elif p_s.get("calloutLabel") or s.get("archetype") == "news_highlight_cutout":
+            elif p_s.get("calloutLabel") or s.get("archetype") in (
+                "news_highlight_cutout",
+                "editorial_highlight_card",
+                "editorial_benchmark_chart",
+                "editorial_spec_grid",
+                "editorial_speed_meter",
+                "web_evidence_card",
+            ):
                 pop_times.append(t0 + 0.08)
+                if s.get("archetype") in ("editorial_highlight_card", "web_evidence_card"):
+                    pop_times.append(t0 + 0.45)
         twist = next((s["start_frame"]/fps for s in shots if s["beat_type"]=="twist"),None)
         AudioEngine.generate_timed_sfx_bed(
             total_duration=narrator_data["total_duration_sec"],

@@ -1662,7 +1662,7 @@ class AudioEngine:
             "equalizer=f=7200:t=q:w=2.0:g=-2.2,"
             "acompressor=threshold=-16dB:ratio=2.8:attack=15:release=120:makeup=2,"
             "loudnorm=I=-14:TP=-1.5:LRA=9,"
-            "apad=pad_dur=0.100"
+            "apad=pad_dur=0.450"
         )
         ffmpeg(["-i", raw_voice_path, "-af", vocal_filters, "-ar", "44100", output_path])
         return Path(output_path)

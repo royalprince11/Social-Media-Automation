@@ -111,7 +111,17 @@ def main() -> int:
 
     channel_id = (os.getenv("CHANNEL_ID") or "channel_04").strip()
     custom_topic = (os.getenv("CUSTOM_TOPIC") or "").strip()
-    auto_topic = custom_topic or _pick_fallback_topic()
+    if custom_topic:
+        auto_topic = custom_topic
+    else:
+        try:
+            from app.core.topic_autopilot import pick_fresh_topic
+            picked = pick_fresh_topic(os.environ["CONTENT_MODE"], channel_id, record=True)
+            auto_topic = picked["topic"]
+            print(f"[TopicAutopilot] Live pick ({picked.get('source')}): {auto_topic}")
+        except Exception as _tp_exc:
+            print(f"[TopicAutopilot] Fallback ({_tp_exc})")
+            auto_topic = _pick_fallback_topic()
 
     print(f"[CloudRunner] Channel={channel_id} | Mode={os.environ['CONTENT_MODE']} | TTS={os.environ['TTS_PROVIDER']}")
     print(f"[CloudRunner] Topic={auto_topic}")

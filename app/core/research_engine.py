@@ -601,6 +601,7 @@ FRAMEWORKS = {
 MOODS = ("tech_futuristic", "sports_hype", "investigative_tension", "epic_editorial")
 ROLES = ("hook", "setup", "twist", "proof", "cta")
 MODELS = (
+    ("sarvam-105b-conversations", "SARVAM_API_KEY"),
     ("gemini-3.8-flash", "GEMINI_API_KEY"),
     ("gemini-3.5-flash-lite", "GEMINI_API_KEY"),
     ("gemini-3.5-flash", "GEMINI_API_KEY"),
@@ -871,6 +872,7 @@ def request_json(prompt, validate, models=MODELS):
                 log.warning("%s", errors[-1])
                 continue
             gemini = variable == "GEMINI_API_KEY"
+            sarvam = variable == "SARVAM_API_KEY"
             thinking_option = (gemini and "lite" not in model) or model in (
                 "nvidia/nemotron-3.5-lightning-30b-a3b", "minimaxai/minimax-m3.1-flash")
             transient_retry = repair = True
@@ -886,6 +888,29 @@ def request_json(prompt, validate, models=MODELS):
                         resp = client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
                             headers={"x-goog-api-key": key}, json={"generationConfig": config,
                             "contents": [{"parts": [{"text": instruction}]}]})
+                    elif sarvam:
+                        body = {
+                            "model": model,
+                            "temperature": .55,
+                            "max_tokens": 6144,
+                            "stream": False,
+                            "messages": [
+                                {
+                                    "role": "system",
+                                    "content": (
+                                        "Return one valid JSON object only (no prose outside JSON). "
+                                        "Write crisp, natural, conversational Indian Hinglish like top Indian "
+                                        "science/tech explainers with accurate Hindi grammar and zero awkward translation."
+                                    ),
+                                },
+                                {"role": "user", "content": instruction},
+                            ],
+                        }
+                        resp = client.post(
+                            "https://api.sarvam.ai/v1/chat/completions",
+                            headers={"api-subscription-key": str(key).strip(), "Content-Type": "application/json"},
+                            json=body,
+                        )
                     else:
                         body = {"model": model, "temperature": .55, "max_tokens": 8192, "stream": False,
                                 "messages": [{"role": "system", "content": "Return one JSON object only."},
