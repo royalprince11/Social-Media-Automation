@@ -362,7 +362,7 @@ class SubtitleEngine:
         # EDITORIAL_PRO_BLUE_PILL: Clean royal-blue bar + crisp uppercase white/yellow pop captions
         _is_editorial_pro = (
             (os.getenv('CONTENT_MODE') or '').strip().lower() in ('facttechz', 'ai_hacks')
-            and os.getenv('EDITORIAL_PRO_MODE', '1').strip() != '0'
+            and os.getenv('EDITORIAL_PRO_ASS_PILL', '0').strip() == '1'
         )
         if _is_editorial_pro:
             font_size = 54

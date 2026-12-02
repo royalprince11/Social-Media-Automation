@@ -1645,14 +1645,12 @@ class RemotionEngine:
         if 0 in visual_order:
             visual_order = [0] + [idx for idx in visual_order if idx != 0]
 
-        _editorial_pro_skip_media = (
-            (not is_3d_mode)
-            and (os.getenv("CONTENT_MODE") or "").strip().lower() in ("facttechz", "ai_hacks")
-            and os.getenv("EDITORIAL_PRO_MODE", "1").strip() != "0"
-        )
+        # Milestone 1 Restore: NEVER skip RealMediaSourcer real photos unless explicitly forced
+        _editorial_pro_skip_media = os.getenv("FORCE_CARDS_ONLY", "0").strip() == "1"
         # CINEMA_916_FLUX_FIRST: In facttechz / ai_hacks mode, generate bespoke full-bleed 9:16 NVIDIA FLUX visuals
         _flux_first_mode = (
-            (not _editorial_pro_skip_media)
+            (os.getenv("ENABLE_NVIDIA_FLUX", "0").strip() == "1")
+            and (not _editorial_pro_skip_media)
             and (not is_3d_mode)
             and (not nvidia_flux_dead)
             and (os.getenv("CONTENT_MODE") or "").strip().lower() in ("facttechz", "ai_hacks")
