@@ -11,6 +11,7 @@ Features:
 - Output retrieval with SHA256 checksum verification before moving into library/ready/.
 - Built-in local emulation mode for zero-wait laptop processing.
 """
+from typing import Set
 import os
 import sys
 import json

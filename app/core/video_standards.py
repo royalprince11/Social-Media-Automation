@@ -2,6 +2,7 @@
 Video Standards & Integrity Verification Gate for Shorts & Reels Empire.
 Centralizes visual palettes, audio standards, and strict post-render media integrity checks.
 """
+from typing import Optional
 import os
 import json
 import subprocess

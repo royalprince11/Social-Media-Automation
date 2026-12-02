@@ -4,6 +4,7 @@ All 3 judges (Judge_A, Judge_B, Judge_C) execute the EXACT SAME FULL END-TO-END
 QUALITY AUDIT independently in parallel against one shared MASTER_CRITERIA.
 Enforces 2-of-3 majority consensus at both Pre-Render and Post-Render/Pre-Schedule gates.
 """
+from typing import Union
 import os
 import io
 import json

@@ -1,4 +1,5 @@
 """Shot-specific editorial photography and generative scene sourcing."""
+from typing import Tuple, Set
 import base64
 import hashlib
 import io
