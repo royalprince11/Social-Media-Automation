@@ -18,7 +18,7 @@ const EditorialCanvas: React.FC<{
         height: 1920,
         position: "relative",
         overflow: "hidden",
-        backgroundColor: "#060B16",
+        backgroundColor: "#0A1326",
         fontFamily: "'Poppins', sans-serif",
         display: "flex",
         flexDirection: "column",
@@ -36,7 +36,7 @@ const EditorialCanvas: React.FC<{
           position: "absolute",
           inset: -60,
           backgroundImage:
-            "radial-gradient(rgba(148, 163, 184, 0.22) 1.6px, transparent 1.6px)",
+            "radial-gradient(rgba(148, 163, 184, 0.28) 1.6px, transparent 1.6px)",
           backgroundSize: "30px 30px",
           transform: `translate(${driftX}px, ${driftY}px)`,
         }}
@@ -209,7 +209,7 @@ export const EditorialHighlightCard: React.FC<EditorialHighlightCardProps> = ({
           width: "100%",
           marginTop: 24,
           transform: `translateY(${(1 - cardPop) * 55}px) scale(${(0.94 + 0.06 * cardPop) * microZoom})`,
-          opacity: cardPop,
+          opacity: 0.85 + 0.15 * cardPop,
         }}
       >
         {/* Stacked depth shadow card behind */}
@@ -231,7 +231,7 @@ export const EditorialHighlightCard: React.FC<EditorialHighlightCardProps> = ({
           style={{
             position: "relative",
             borderRadius: 32,
-            backgroundColor: isLight ? "#F8FAFC" : "#0F172A",
+            backgroundColor: isLight ? "#F8FAFC" : "#15233D",
             border: isLight ? "1px solid rgba(15,23,42,0.10)" : "1.5px solid rgba(148,163,184,0.22)",
             boxShadow: "0 34px 90px rgba(0, 0, 0, 0.65)",
             padding: "46px 46px 50px 46px",
@@ -384,7 +384,7 @@ export const EditorialBenchmarkChart: React.FC<EditorialBenchmarkChartProps> = (
           padding: "46px 42px 50px 42px",
           boxShadow: "0 36px 90px rgba(0,0,0,0.65)",
           transform: `translateY(${(1 - cardSpring) * 50}px) scale(${0.95 + 0.05 * cardSpring})`,
-          opacity: cardSpring,
+          opacity: 0.85 + 0.15 * cardSpring,
           marginTop: 18,
         }}
       >
@@ -577,7 +577,7 @@ export const EditorialSpecGrid: React.FC<EditorialSpecGridProps> = ({
           lineHeight: 1.15,
           marginBottom: 42,
           transform: `translateY(${(1 - headerSpring) * -24}px)`,
-          opacity: headerSpring,
+          opacity: 0.88 + 0.12 * headerSpring,
         }}
       >
         {headline}
@@ -605,7 +605,7 @@ export const EditorialSpecGrid: React.FC<EditorialSpecGridProps> = ({
               style={{
                 borderRadius: 28,
                 padding: "42px 28px",
-                backgroundColor: isActive ? "#0F1E1A" : "rgba(15, 23, 42, 0.92)",
+                backgroundColor: isActive ? "#132E24" : "rgba(21, 35, 61, 0.95)",
                 border: isActive
                   ? `2.5px solid #A3FF12`
                   : "1.5px solid rgba(148, 163, 184, 0.22)",
@@ -620,7 +620,7 @@ export const EditorialSpecGrid: React.FC<EditorialSpecGridProps> = ({
                 transform: `translateY(${(1 - tilePop) * 35 + (isActive ? -8 : 0)}px) scale(${
                   (0.92 + 0.08 * tilePop) * (isActive ? 1.03 : 1)
                 })`,
-                opacity: tilePop,
+                opacity: 0.82 + 0.18 * tilePop,
               }}
             >
               <div
@@ -702,13 +702,13 @@ export const EditorialSpeedMeter: React.FC<EditorialSpeedMeterProps> = ({
         style={{
           width: "100%",
           borderRadius: 34,
-          backgroundColor: "rgba(15, 23, 42, 0.94)",
+          backgroundColor: "rgba(21, 35, 61, 0.96)",
           border: "1.5px solid rgba(148,163,184,0.24)",
           padding: "56px 44px",
           boxShadow: "0 36px 90px rgba(0,0,0,0.65)",
           marginTop: 48,
           transform: `translateY(${(1 - enter) * 45}px) scale(${0.95 + 0.05 * enter})`,
-          opacity: enter,
+          opacity: 0.85 + 0.15 * enter,
           textAlign: "center",
         }}
       >

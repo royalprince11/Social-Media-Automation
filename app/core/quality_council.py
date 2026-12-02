@@ -1439,8 +1439,8 @@ class QualityCouncil:
             s_dev = float(np.std(gray))
             brightness_vals.append(b_mean)
             std_vals.append(s_dev)
-            if b_mean < 12.0:
-                reasons.append(f"Near-black frame #{i + 1}: mean_brightness={b_mean:.2f} < 12")
+            if b_mean < 7.5:
+                reasons.append(f"Near-black frame #{i + 1}: mean_brightness={b_mean:.2f} < 7.5")
             if s_dev < 8.0:
                 reasons.append(f"Flat/blank frame #{i + 1}: std_dev={s_dev:.2f} < 8")
             if prev_bgr is not None:
