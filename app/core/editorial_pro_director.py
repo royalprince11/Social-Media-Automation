@@ -51,7 +51,7 @@ def _call_editorial_llm(prompt: str) -> Optional[Dict[str, Any]]:
                     {"role": "user", "content": prompt},
                 ],
                 "temperature": 0.25,
-                "max_tokens": 3500,
+                "max_tokens": 8192,
             }
             if "nemotron" in model.lower():
                 body["chat_template_kwargs"] = {"enable_thinking": False}

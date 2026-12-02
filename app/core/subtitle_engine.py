@@ -1,4 +1,5 @@
 """Active-word ASS captions on the same local clock as the decoded narration."""
+import os
 import re
 import shutil
 import subprocess
