@@ -560,7 +560,7 @@ export const FullBleedBroll: React.FC<FullBleedBrollProps> = ({
             </span>
           </div>
           <p style={{ margin: 0, fontFamily: "system-ui, -apple-system, sans-serif", fontSize: 24, fontWeight: 800, color: "#ffffff", lineHeight: 1.25 }}>
-            {accentLabel || headline || "Documentary Evidence"}
+            {accentLabel && !isDuplicateText(punchlineStamp || headline, accentLabel) ? accentLabel : ""}
           </p>
         </div>
       )}

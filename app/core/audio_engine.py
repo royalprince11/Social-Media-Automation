@@ -27,11 +27,73 @@ from app.core.research_engine import load_studio_env
 load_studio_env()
 
 
+_PHONETIC_ACRONYMS = {
+    "RBI": "??????", "GDP": "??????", "UPI": "??????", "ISRO": "????", "NASA": "????",
+    "NSE": "?????", "BSE": "?????", "FII": "??????", "DII": "??????", "FIIs": "??????",
+    "DIIs": "??????", "AI": "???", "VPN": "??????", "USA": "?????", "US": "????",
+    "USD": "????", "GIFT": "?????", "EMI": "?????", "SIP": "??????", "IPO": "?????",
+    "MPC": "??????", "NSA": "?????", "CEO": "????", "GPU": "??????", "CPU": "??????",
+    "LLM": "??????", "API": "?????", "IT": "????", "EV": "???", "IMF": "??????",
+    "BRENT": "??????", "SUPPORT": "??????", "NIFTY": "??????", "SENSEX": "????????",
+    "CRUDE": "?????", "BANK": "????", "STOCK": "?????", "MARKET": "???????",
+}
+
+
+def _de_spell_latin_for_hindi_tts(text: str) -> str:
+    """Guarantee zero ALL-CAPS Latin words survive to NVIDIA Magpie hi-IN (prevents G-I-F-T / S-U-P-P-O-R-T spelling)."""
+    def _rep(m: re.Match) -> str:
+        tok = m.group(0)
+        up = tok.upper()
+        if up in _PHONETIC_ACRONYMS:
+            return _PHONETIC_ACRONYMS[up]
+        if tok.isupper() and len(tok) >= 2:
+            return tok.capitalize()
+        return tok
+    return re.sub(r"\b[A-Za-z]{2,}\b", _rep, text)
+
+
 def _hinglish_to_hindi_tts(text: str) -> str:
-    """Convert Roman Hinglish to natural Devanagari Hindi (keeping English tech words) for hi-IN TTS."""
+    """Convert Roman Hinglish into natural Devanagari phonetic Hindi (including English words & acronyms) for hi-IN TTS."""
     raw = str(text or "").strip()
     if not raw:
         return raw
+    if any("\u0900" <= ch <= "\u097f" for ch in raw):
+        return _de_spell_latin_for_hindi_tts(raw)
+    api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
+    if not api_key:
+        return _de_spell_latin_for_hindi_tts(raw)
+    import httpx as _httpx
+    sys_prompt = (
+        "Convert the given Romanized Hinglish narration into natural Devanagari Hindi script for an Indian voiceover. "
+        "CRITICAL: Also transliterate ALL English words, acronyms, and brand names into how an Indian speaker naturally pronounces them in Devanagari "
+        "(e.g., GIFT Nifty -> ????? ??????, Support -> ??????, Brent Crude -> ?????? ?????, RBI -> ??????, Sensex -> ????????, AI -> ???, VPN -> ??????, Banking -> ???????). "
+        "Keep digits/numbers as digits (e.g., 25,500 or 95). "
+        "NEVER leave any ALL-CAPS English words in the output. Preserve every sentence completely. Return ONLY the Devanagari text."
+    )
+    for model_name in ("sarvam-m", "sarvam-105b-conversations"):
+        try:
+            resp = _httpx.post(
+                "https://api.sarvam.ai/v1/chat/completions",
+                headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "model": model_name,
+                    "temperature": 0.1,
+                    "max_tokens": 650,
+                    "messages": [
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": raw},
+                    ],
+                },
+                timeout=15.0,
+            )
+            if resp.status_code == 200:
+                out = ((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                out = out.strip().strip('"').strip("'")
+                if out and any("\u0900" <= ch <= "\u097f" for ch in out) and len(out) >= len(raw) * 0.40:
+                    return _de_spell_latin_for_hindi_tts(out)
+        except Exception:
+            continue
+    return _de_spell_latin_for_hindi_tts(raw)
     if any("\u0900" <= ch <= "\u097f" for ch in raw):
         return raw
     api_key = (os.getenv("SARVAM_API_KEY") or "").strip()

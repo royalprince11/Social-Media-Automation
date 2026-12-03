@@ -32,31 +32,84 @@ def _extract_highlight_phrase(beat_text: str, fact_text: str) -> str:
     return " ".join(words[:5]) if words else ""
 
 
-def _match_best_fact(beat_text: str, fact_vault: List[Dict[str, Any]], used_indices: set) -> Tuple[Optional[int], Optional[Dict[str, Any]]]:
-    if not fact_vault:
-        return None, None
-    b_tokens = set(re.findall(r"[a-z0-9]+", str(beat_text or "").lower()))
-    b_nums = set(re.findall(r"\d+(?:\.\d+)?", str(beat_text or "")))
-    best_idx, best_score = None, -1.0
+_DANGLING_TAIL = {
+    "the", "a", "an", "of", "in", "on", "at", "to", "for", "with", "by", "from",
+    "and", "or", "as", "is", "are", "was", "were", "be", "before", "after",
+    "under", "over", "into", "through", "leading", "during", "about", "near",
+    "amid", "against", "between", "ahead", "towards", "ki", "ka", "ke", "ko", "se", "mein",
+}
 
+_FACT_STOP = {
+    "this", "that", "with", "from", "have", "been", "were", "will", "into", "over",
+    "than", "then", "also", "just", "more", "most", "very", "such", "about", "after",
+    "before", "their", "there", "these", "those", "would", "could", "should", "where",
+    "which", "while", "when", "what", "ahead", "today", "india", "indian", "market",
+    "aaj", "aajkal", "hai", "hain", "ki", "ka", "ke", "ko", "se", "mein", "par",
+    "bhi", "aur", "nahi", "kar", "raha", "rahi", "gaya", "gayi", "hue", "liye",
+}
+
+
+def _clean_short_headline(text: str, max_chars: int = 34) -> str:
+    """Word-boundary headline cleaner: removes 'Shot XX', mid-word cuts, and dangling prepositions."""
+    s = re.sub(r"(?:\s*[-\u2013\u2014:]\s*)?\bshot\s*\d+\b", "", str(text or ""), flags=re.I)
+    s = re.sub(r"\s+", " ", s).strip(" -:|,.;")
+    if not s:
+        return ""
+    if len(s) > max_chars:
+        words = s.split()
+        built = []
+        for w in words:
+            cand = (" ".join(built + [w])).strip()
+            if len(cand) <= max_chars:
+                built.append(w)
+            else:
+                break
+        if built:
+            s = " ".join(built)
+    # Strip trailing dangling prepositions/connectors ("SENSEX CRASHES BEFORE" -> "SENSEX CRASHES")
+    words = s.split()
+    while len(words) > 2 and words[-1].lower().strip(".,:;!?") in _DANGLING_TAIL:
+        words.pop()
+    return " ".join(words).strip(" -:|,.")
+
+
+def _score_fact_alignment(beat_text: str, fact_item: Dict[str, Any]) -> float:
+    """Compute strict semantic overlap between spoken beat and a verified fact."""
+    b_low = str(beat_text or "").lower()
+    f_blob = " ".join([
+        str(fact_item.get("fact") or ""),
+        str(fact_item.get("entity") or ""),
+        str(fact_item.get("source_name") or ""),
+    ]).lower()
+    if not b_low.strip() or not f_blob.strip():
+        return 0.0
+    b_nums = set(re.findall(r"\b\d+(?:[.,]\d+)?\b", b_low))
+    f_nums = set(re.findall(r"\b\d+(?:[.,]\d+)?\b", f_blob))
+    b_words = {w for w in re.findall(r"[a-z]{3,}", b_low) if w not in _FACT_STOP}
+    f_words = {w for w in re.findall(r"[a-z]{3,}", f_blob) if w not in _FACT_STOP}
+    score = 0.0
+    for n in (b_nums & f_nums):
+        score += 3.5 if len(n) >= 2 else 1.5
+    shared = b_words & f_words
+    for w in shared:
+        score += 2.2 if len(w) >= 5 else 1.2
+    return score
+
+
+def _match_best_fact(beat_text: str, fact_vault: List[Dict[str, Any]], used_facts: set) -> Tuple[int, Optional[Dict[str, Any]]]:
+    """Return the best-aligned unused fact ONLY if alignment score >= 3.0 (never force unrelated facts)."""
+    best_i, best_item, best_score = -1, None, 0.0
     for idx, item in enumerate(fact_vault):
-        if idx in used_indices or not isinstance(item, dict):
+        if idx in used_facts or not isinstance(item, dict):
             continue
-        ft = str(item.get("fact") or "")
-        if len(ft) < 20:
-            continue
-        f_tokens = set(re.findall(r"[a-z0-9]+", ft.lower()))
-        f_nums = set(re.findall(r"\d+(?:\.\d+)?", ft))
-        score = float(len(b_tokens & f_tokens)) + 4.0 * float(len(b_nums & f_nums))
-        if item.get("source_url"):
-            score += 2.5
-        if score > best_score:
-            best_score = score
-            best_idx = idx
-
-    if best_idx is not None:
-        return best_idx, fact_vault[best_idx]
-    return None, None
+        sc = _score_fact_alignment(beat_text, item)
+        if sc > best_score:
+            best_score = sc
+            best_i = idx
+            best_item = item
+    if best_score < 3.0:
+        return -1, None
+    return best_i, best_item
 
 
 def _build_verified_data_card_props(
@@ -159,7 +212,7 @@ def build_native_captions_from_narration(
         end_sec = start_sec + dur_sec
         raw_txt = str(b.get("caption_text") or b.get("narration") or "").strip()
         roman_txt = " ".join(devanagari_to_roman(raw_txt).split()).strip()
-        words = [w for w in roman_txt.split() if w]
+        words = [w for w in re.sub(r"[-\u2013\u2014/]+", " ", str(roman_txt)).split() if w]
         if not words:
             continue
 
@@ -275,9 +328,23 @@ def apply_hybrid_visual_director(
 
     from app.core.web_evidence_capturer import capture_web_evidence_screenshot
 
-    # 2. Allocate ~25% Real Web Evidence Beats (spaced out, never back-to-back)
-    step = max(2, len(interior) // max(1, target_web))
-    web_candidates = [interior[i] for i in range(0, len(interior), step)][:target_web]
+    # 2. Allocate ~25% Real Web Evidence Beats (ranked by STRICT beat-to-fact semantic score, never back-to-back)
+    scored_web_slots = []
+    for cand_idx in interior:
+        _pr_c = shots_plan[cand_idx] if cand_idx < len(shots_plan) else {}
+        _bt_c = str(_pr_c.get("caption_hinglish") or _pr_c.get("spoken_devanagari") or shots[cand_idx].get("headline") or "")
+        _best_sc = max((_score_fact_alignment(_bt_c, fi) for fi in fact_vault if isinstance(fi, dict)), default=0.0)
+        if _best_sc >= 3.0:
+            scored_web_slots.append((_best_sc, cand_idx))
+    scored_web_slots.sort(key=lambda x: x[0], reverse=True)
+    web_candidates = []
+    for _sc_v, cand_idx in scored_web_slots:
+        if len(web_candidates) >= target_web:
+            break
+        if any(abs(cand_idx - chosen) <= 1 for chosen in web_candidates):
+            continue
+        web_candidates.append(cand_idx)
+    web_candidates.sort()
     for idx in web_candidates:
         if web_upgraded >= target_web or not fact_vault:
             break
@@ -313,7 +380,7 @@ def apply_hybrid_visual_director(
             "bgMediaUrl": bg_media,
             "publisherName": pub_name[:42],
             "sourceUrl": src_url,
-            "headline": str(shot.get("headline") or f_item.get("entity") or "VERIFIED PROOF")[:54],
+            "headline": _clean_short_headline(str(f_item.get("entity") or shot.get("headline") or "VERIFIED PROOF"), 34),
             "evidenceQuote": fact_txt[:220],
             "highlightPhrase": hl_phrase[:45],
             "yearBadge": str(f_item.get("year") or "")[:10],
@@ -365,17 +432,44 @@ def apply_hybrid_visual_director(
         except Exception as exc_cap:
             log.warning("[HybridDirector] Native caption build skipped: %s", exc_cap)
 
-    # Sanitize any leaked "Shot 13" / "- Shot 17" debug strings from titles/headlines
-    import re as _re_shot
-    _strip_shot_tag = lambda v: _re_shot.sub(r"(?:\s*[-\u2013\u2014:]\s*)?\bshot\s*\d+\b", "", str(v or ""), flags=_re_shot.I).strip()
-    for _s in shots:
-        if _s.get("headline"):
-            _s["headline"] = _strip_shot_tag(_s["headline"])
+    # Final Editorial Polish: clean cut-off headlines, remove duplicate labels, fix broken node_network cards
+    for _s_idx, _s in enumerate(shots):
+        _arch_s = _s.get("archetype")
         _pr = _s.get("props")
-        if isinstance(_pr, dict):
-            for _k in ("headline", "title", "subheadline", "eyebrow", "leftLabel", "rightLabel"):
-                if isinstance(_pr.get(_k), str) and "shot" in _pr[_k].lower():
-                    _pr[_k] = _strip_shot_tag(_pr[_k])
+        if not isinstance(_pr, dict):
+            _pr = {}
+            _s["props"] = _pr
+        # Replace clunky legacy node_network with clean full_bleed_broll whenever a photo exists, or sanitize its labels
+        if _arch_s == "node_network":
+            if _pr.get("mediaUrl") or _pr.get("bgMediaUrl"):
+                _s["archetype"] = "full_bleed_broll"
+                _pr["mediaUrl"] = _pr.get("mediaUrl") or _pr.get("bgMediaUrl")
+                _pr["forceCinemaCard"] = False
+                _arch_s = "full_bleed_broll"
+            else:
+                for _nd in (_pr.get("nodes") or []):
+                    if isinstance(_nd, dict) and _nd.get("label"):
+                        _nd["label"] = _clean_short_headline(_nd["label"], 18)
+                for _fk in ("footerLeftValue", "footerRightValue"):
+                    if isinstance(_pr.get(_fk), str) and len(_pr[_fk].split()) < 2:
+                        _pr[_fk] = _clean_short_headline(_s.get("headline") or "KEY IMPACT", 20)
+        # Clean top-level & prop headlines (word-boundary, no dangling prepositions, no Shot XX)
+        if _s.get("headline"):
+            _s["headline"] = _clean_short_headline(_s["headline"], 34)
+        for _k, _lim in (("headline", 34), ("title", 34), ("punchlineStamp", 34), ("subHeadline", 52), ("subheadline", 52), ("eyebrow", 26), ("hookTopLine", 26), ("hookYellowLine", 26), ("leftLabel", 24), ("rightLabel", 24)):
+            if isinstance(_pr.get(_k), str) and _pr[_k].strip():
+                _pr[_k] = _clean_short_headline(_pr[_k], _lim)
+        # Prevent duplicate overlapping headline + accentLabel on FullBleedBroll
+        if _arch_s in ("full_bleed_broll", "photo"):
+            _pr["accentLabel"] = ""
+            if _pr.get("punchlineStamp") and _pr.get("headline") and _pr["punchlineStamp"].lower() == _pr["headline"].lower():
+                _pr["punchlineStamp"] = ""
+            # Keep final CTA shot ultra-clean (no heavy banner fighting with captions)
+            if _s_idx == len(shots) - 1:
+                _pr["showOverlay"] = False
+        # Prevent duplicate header bar on WebEvidenceCard
+        if _arch_s == "web_evidence_card":
+            _s["headline"] = _pr.get("headline") or _s.get("headline") or ""
 
     real_photo_count = sum(1 for s in shots if s.get("archetype") in ("full_bleed_broll", "photo", "three_d_explainer"))
     print(

@@ -1,4 +1,4 @@
-﻿import React from "react";
+import React from "react";
 import { Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import { FONT_BODY, FONT_DISPLAY } from "../styles/typography";
 
@@ -358,7 +358,7 @@ export const WebEvidenceCard: React.FC<WebEvidenceCardProps> = ({
                   lineHeight: 1.15,
                 }}
               >
-                {headline}
+                {publisherName}
               </div>
               <div
                 style={{

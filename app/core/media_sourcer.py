@@ -39,12 +39,22 @@ _HINGLISH_STOP = {
     "hota", "hoti", "hote", "diya", "diye", "kiye", "kiya", "mil", "sake", "khaas", "taur",
 }
 
+_GENERIC_CTA_PHRASES = (
+    "your prediction", "your choice", "your opinion", "your security", "your view",
+    "what do you think", "comment below", "tell us", "which one", "submit prediction",
+    "vote now", "who will win", "final verdict", "your take",
+)
+
 def _sanitize_cloud_visual_query(query: str, fallback_topic: str = "") -> str:
     q = re.sub(r"(?:\s*[-\u2013\u2014:]\s*)?\bshot\s*\d+\b", "", str(query or ""), flags=re.I).strip()
+    q_low = q.lower()
+    topic_words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-]*", str(fallback_topic or "")) if len(w) > 2 and w.lower() not in _HINGLISH_STOP]
+    # Generic CTA / audience-question beats pull random quiz/app screenshots -> force editorial topic photo
+    if any(p in q_low for p in _GENERIC_CTA_PHRASES) or len(q_low) < 4:
+        if topic_words:
+            return " ".join(topic_words[:5]) + " editorial photo"
     words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-]*", q) if w.lower() not in _HINGLISH_STOP]
-    # If query was mostly Hinglish or generic filler, pivot to crisp English topic keywords
     if len(words) < 2 or (q and len(words) < max(2, len(q.split()) * 0.45)):
-        topic_words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-]*", str(fallback_topic or "")) if len(w) > 2 and w.lower() not in _HINGLISH_STOP]
         merged = list(dict.fromkeys(words + topic_words[:5]))
         if merged:
             return " ".join(merged[:6])
@@ -1961,7 +1971,13 @@ class RealMediaSourcer:
                         continue
                 # Parallel Vision Verification Gate for real web photos before committing slot
                 is_ai = any(k in str(asset.get("attribution") or asset.get("credit_domain") or "").lower() for k in ("flux", "imagen", "2d editorial", "ai illustration"))
-                _bad_ad_domains = ("meshy.ai", "canva.com", "behance.net", "dribbble.com", "fiverr.com", "shutterstock", "istockphoto", "alamy", "gettyimages", "dreamstime", "123rf")
+                _bad_ad_domains = (
+                    "meshy.ai", "canva.com", "behance.net", "dribbble.com", "fiverr.com",
+                    "shutterstock", "istockphoto", "alamy", "gettyimages", "dreamstime", "123rf",
+                    "ytimg.com", "img.youtube.com", "pinterest.", "pinimg.com", "slideshare",
+                    "scribd.com", "quora.com", "quiz", "prediction", "infographic", "screenshot",
+                    "thumbnail", "maxresdefault", "hqdefault", "sddefault", "app-store", "play-lh.googleusercontent",
+                )
                 _cand_meta = (str(asset.get("url") or "") + " " + str(asset.get("credit_domain") or "") + " " + str(asset.get("attribution") or "")).lower()
                 if any(bd in _cand_meta for bd in _bad_ad_domains):
                     continue
