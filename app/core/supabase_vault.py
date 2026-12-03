@@ -1,5 +1,16 @@
-﻿import logging
+import logging
 import os
+from urllib.parse import urlparse as _urlparse
+
+def _clean_sb_url(raw: str) -> str:
+    raw = str(raw or "").strip().strip('"').strip("'")
+    if not raw:
+        return ""
+    if not raw.startswith(("http://", "https://")):
+        raw = "https://" + raw
+    parsed = _urlparse(raw)
+    return f"{parsed.scheme}://{parsed.netloc}".rstrip("/") if parsed.netloc else raw.rstrip("/")
+
 import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -82,7 +93,7 @@ def sync_render_to_supabase(
     inserts metadata into `studio_videos` & `topic_history`, and prunes >14d files.
     Gracefully skips if SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are unset.
     """
-    sb_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+    sb_url = _clean_sb_url(os.getenv("SUPABASE_URL") or "")
     sb_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
     if not (sb_url and sb_key):
         print("[SupabaseVault] SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set -> skipping cloud vault sync.")
@@ -161,7 +172,7 @@ def update_studio_job(
 ) -> None:
     """Update studio_jobs lifecycle (running / completed / failed) in Supabase."""
     jid = str(job_id or "").strip()
-    sb_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+    sb_url = _clean_sb_url(os.getenv("SUPABASE_URL") or "")
     sb_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
     if not (jid and sb_url and sb_key):
         return

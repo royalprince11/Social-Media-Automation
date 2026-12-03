@@ -1,6 +1,17 @@
-﻿import json
+import json
 import logging
 import os
+from urllib.parse import urlparse as _urlparse
+
+def _clean_sb_url(raw: str) -> str:
+    raw = str(raw or "").strip().strip('"').strip("'")
+    if not raw:
+        return ""
+    if not raw.startswith(("http://", "https://")):
+        raw = "https://" + raw
+    parsed = _urlparse(raw)
+    return f"{parsed.scheme}://{parsed.netloc}".rstrip("/") if parsed.netloc else raw.rstrip("/")
+
 import re
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -88,7 +99,7 @@ def load_topic_history() -> List[Dict[str, str]]:
                 rows.extend(data)
         except Exception:
             pass
-    sb_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+    sb_url = _clean_sb_url(os.getenv("SUPABASE_URL") or "")
     sb_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
     if sb_url and sb_key:
         try:

@@ -1,4 +1,4 @@
-﻿function jsonResp(data, status = 200) {
+function jsonResp(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
@@ -14,7 +14,7 @@ export async function onRequestGet({ request, env }) {
       }
     }
 
-    const sbUrl = (env.SUPABASE_URL || "").replace(/\/+$/, "");
+    const sbUrl = (() => { try { const u = new URL((env.SUPABASE_URL || "").trim()); return u.origin; } catch { return (env.SUPABASE_URL || "").trim().replace(/\/+$/, ""); } })();
     const sbKey = (env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
     const ghToken = (env.GITHUB_PAT || "").trim();
     const ghRepo = (env.GITHUB_REPO || "royalprince11/Social-Media-Automation").trim();
