@@ -3,18 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Shorts Empire Studio — Autonomous Control Center</title>
+  <title>Shorts Empire Studio</title>
   <style>
     :root {
-      --bg: #050814;
-      --surface: rgba(15, 23, 42, 0.72);
-      --surface-hi: rgba(24, 36, 62, 0.85);
-      --border: rgba(148, 163, 184, 0.18);
+      --bg: #040711;
+      --glass: rgba(15, 23, 42, 0.68);
+      --glass-2: rgba(20, 30, 52, 0.82);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-hi: rgba(96, 165, 250, 0.45);
       --text: #f8fafc;
       --muted: #94a3b8;
       --blue: #3b82f6;
+      --blue-deep: #1d4ed8;
       --green: #22c55e;
-      --lime: #a3e635;
       --amber: #f59e0b;
       --red: #ef4444;
     }
@@ -22,126 +23,206 @@
     body {
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
       background:
-        radial-gradient(circle at 15% 10%, rgba(59, 130, 246, 0.18), transparent 36%),
-        radial-gradient(circle at 85% 18%, rgba(163, 230, 53, 0.12), transparent 32%),
+        radial-gradient(60% 45% at 12% 0%, rgba(37, 99, 235, 0.22), transparent 65%),
+        radial-gradient(50% 40% at 92% 8%, rgba(34, 197, 94, 0.14), transparent 60%),
         var(--bg);
       color: var(--text);
       min-height: 100vh;
-      line-height: 1.45;
+      line-height: 1.5;
     }
-    .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 18px 64px; }
-    header {
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px 16px 64px; }
+
+    /* Top Nav */
+    .topbar {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 14px; padding: 16px 20px; border-radius: 20px;
-      background: var(--surface); border: 1px solid var(--border);
-      backdrop-filter: blur(18px); margin-bottom: 20px;
+      gap: 14px; padding: 14px 20px; border-radius: 20px;
+      background: var(--glass); border: 1px solid var(--border);
+      backdrop-filter: blur(22px); margin-bottom: 20px;
     }
     .brand { display: flex; align-items: center; gap: 12px; }
     .logo {
-      width: 40px; height: 40px; border-radius: 12px;
-      background: linear-gradient(135deg, #2563eb, #22c55e);
-      display: grid; place-items: center; font-weight: 900; font-size: 18px;
-      box-shadow: 0 8px 24px rgba(37, 99, 235, 0.35);
+      width: 42px; height: 42px; border-radius: 13px;
+      background: linear-gradient(135deg, #2563eb, #10b981);
+      display: grid; place-items: center; font-weight: 900; font-size: 17px;
+      box-shadow: 0 10px 26px rgba(37, 99, 235, 0.35);
     }
-    .brand h1 { font-size: 18px; font-weight: 800; letter-spacing: -0.02em; }
+    .brand h1 { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
     .brand p { font-size: 12px; color: var(--muted); }
-    .pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .pill {
-      font-size: 12px; font-weight: 600; padding: 6px 12px; border-radius: 999px;
-      background: rgba(30, 41, 59, 0.9); border: 1px solid var(--border); color: var(--muted);
-    }
-    .pill.ok { color: #86efac; border-color: rgba(34, 197, 94, 0.35); }
-    .pill.warn { color: #fde047; border-color: rgba(245, 158, 11, 0.35); }
+    .top-actions { display: flex; align-items: center; gap: 10px; }
 
-    .tabs { display: flex; gap: 8px; margin-bottom: 18px; overflow-x: auto; padding-bottom: 4px; }
+    /* Status Strip */
+    .stats {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 20px;
+    }
+    @media (max-width: 720px) { .stats { grid-template-columns: 1fr; } }
+    .stat-card {
+      background: var(--glass); border: 1px solid var(--border); border-radius: 18px;
+      padding: 15px 18px; display: flex; align-items: center; justify-content: space-between;
+      backdrop-filter: blur(18px);
+    }
+    .stat-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .stat-val { font-size: 16px; font-weight: 800; margin-top: 2px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+    .dot.ok { background: var(--green); box-shadow: 0 0 12px rgba(34, 197, 94, 0.8); }
+    .dot.warn { background: var(--amber); box-shadow: 0 0 12px rgba(245, 158, 11, 0.8); }
+
+    /* Tabs */
+    .tabs {
+      display: inline-flex; gap: 6px; padding: 5px; border-radius: 15px;
+      background: var(--glass); border: 1px solid var(--border); margin-bottom: 20px;
+      max-width: 100%; overflow-x: auto;
+    }
     .tab {
-      border: 1px solid var(--border); background: var(--surface); color: var(--muted);
-      padding: 10px 16px; border-radius: 12px; font-weight: 700; font-size: 13px;
+      border: none; background: transparent; color: var(--muted);
+      padding: 9px 16px; border-radius: 11px; font-weight: 700; font-size: 13px;
       cursor: pointer; white-space: nowrap; transition: 0.18s;
     }
     .tab.active {
-      background: rgba(37, 99, 235, 0.25); color: #fff;
-      border-color: rgba(96, 165, 250, 0.6);
+      background: linear-gradient(135deg, rgba(37, 99, 235, 0.9), rgba(29, 78, 216, 0.9));
+      color: #fff; box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);
     }
 
-    .grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; }
-    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    /* Main Grid */
+    .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 18px; }
+    @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
 
     .card {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 20px; padding: 20px; backdrop-filter: blur(18px);
+      background: var(--glass); border: 1px solid var(--border);
+      border-radius: 22px; padding: 22px; backdrop-filter: blur(20px);
     }
-    .card h2 { font-size: 15px; font-weight: 800; margin-bottom: 14px; display: flex; align-items: center; justify-content: space-between; }
-    label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin: 12px 0 6px; text-transform: uppercase; letter-spacing: 0.05em; }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 16px; gap: 10px;
+    }
+    .card-head h2 { font-size: 16px; font-weight: 800; }
+    .card-head span { font-size: 12px; color: var(--muted); }
+
+    /* Visual Mode Cards */
+    .mode-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+    @media (max-width: 560px) { .mode-grid { grid-template-columns: 1fr; } }
+    .mode-card {
+      text-align: left; padding: 13px 14px; border-radius: 15px; cursor: pointer;
+      background: rgba(5, 10, 24, 0.72); border: 1.5px solid var(--border);
+      color: var(--text); transition: 0.18s;
+    }
+    .mode-card:hover { border-color: rgba(148, 163, 184, 0.45); }
+    .mode-card.selected {
+      background: rgba(37, 99, 235, 0.18); border-color: var(--blue);
+      box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.35);
+    }
+    .mode-card .m-title { font-size: 13px; font-weight: 800; margin-top: 4px; }
+    .mode-card .m-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    label {
+      display: block; font-size: 11px; font-weight: 700; color: var(--muted);
+      margin: 14px 0 6px; text-transform: uppercase; letter-spacing: 0.06em;
+    }
     input, select {
-      width: 100%; padding: 12px 14px; border-radius: 12px;
-      background: rgba(5, 10, 24, 0.85); border: 1px solid var(--border);
-      color: var(--text); font-size: 14px; outline: none;
+      width: 100%; padding: 12px 14px; border-radius: 13px;
+      background: rgba(4, 9, 20, 0.85); border: 1px solid var(--border);
+      color: var(--text); font-size: 14px; outline: none; transition: 0.15s;
     }
-    input:focus, select:focus { border-color: var(--blue); }
+    input:focus, select:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15); }
     .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
     @media (max-width: 520px) { .row2 { grid-template-columns: 1fr; } }
 
     .btn {
-      width: 100%; margin-top: 16px; padding: 13px 18px; border-radius: 13px; border: none;
+      width: 100%; margin-top: 18px; padding: 14px 18px; border-radius: 14px; border: none;
       background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff;
       font-weight: 800; font-size: 14px; cursor: pointer; transition: 0.18s;
-      box-shadow: 0 10px 28px rgba(37, 99, 235, 0.35);
+      box-shadow: 0 12px 28px rgba(37, 99, 235, 0.38);
     }
     .btn:hover { transform: translateY(-1px); filter: brightness(1.08); }
     .btn:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
-    .btn-sm {
-      padding: 7px 12px; border-radius: 10px; border: 1px solid rgba(96, 165, 250, 0.4);
-      background: rgba(37, 99, 235, 0.2); color: #bfdbfe; font-size: 12px; font-weight: 700; cursor: pointer;
+
+    .btn-ghost {
+      padding: 8px 13px; border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.7); color: #e2e8f0; font-size: 12px;
+      font-weight: 700; cursor: pointer; text-decoration: none; display: inline-flex;
+      align-items: center; justify-content: center; gap: 6px; transition: 0.15s;
     }
-    .btn-sm:hover { background: rgba(37, 99, 235, 0.38); color: #fff; }
+    .btn-ghost:hover { border-color: var(--border-hi); background: rgba(37, 99, 235, 0.25); }
 
     .toast {
-      margin-top: 12px; padding: 11px 14px; border-radius: 12px; font-size: 13px; font-weight: 600; display: none;
+      margin-top: 13px; padding: 12px 14px; border-radius: 12px; font-size: 13px;
+      font-weight: 600; display: none;
     }
-    .toast.ok { display: block; background: rgba(34, 197, 94, 0.16); border: 1px solid rgba(34, 197, 94, 0.4); color: #bbf7d0; }
-    .toast.err { display: block; background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.4); color: #fecaca; }
+    .toast.ok { display: block; background: rgba(34, 197, 94, 0.15); border: 1px solid rgba(34, 197, 94, 0.4); color: #bbf7d0; }
+    .toast.err { display: block; background: rgba(239, 68, 68, 0.16); border: 1px solid rgba(239, 68, 68, 0.42); color: #fecaca; }
 
-    .run-item {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px;
-      padding: 11px 13px; border-radius: 13px; background: rgba(5, 10, 24, 0.55);
-      border: 1px solid var(--border); margin-bottom: 9px; font-size: 13px;
-    }
-    .badge { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; text-transform: uppercase; }
-    .b-success { background: rgba(34, 197, 94, 0.2); color: #86efac; }
-    .b-running { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
-    .b-failed { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
-    .b-queued { background: rgba(245, 158, 11, 0.2); color: #fde047; }
-
-    .trends-list { display: grid; gap: 10px; }
-    .trend-row {
+    /* Runs & Trends */
+    .list { display: grid; gap: 10px; }
+    .row-item {
       display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 13px 15px; border-radius: 14px; background: rgba(5, 10, 24, 0.6);
+      padding: 13px 15px; border-radius: 14px; background: rgba(5, 10, 24, 0.65);
       border: 1px solid var(--border);
     }
-    .trend-row h3 { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
-    .trend-row span { font-size: 12px; color: var(--muted); }
+    .row-item h3 { font-size: 13.5px; font-weight: 700; }
+    .row-item small { font-size: 11.5px; color: var(--muted); }
 
-    .vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 800; text-transform: uppercase; }
+    .b-ok { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .b-run { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+    .b-err { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+    .b-q { background: rgba(245, 158, 11, 0.2); color: #fde047; }
+
+    /* Video Vault */
+    .vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
     .v-card {
-      background: rgba(5, 10, 24, 0.72); border: 1px solid var(--border);
+      background: rgba(5, 10, 24, 0.78); border: 1px solid var(--border);
       border-radius: 18px; overflow: hidden; display: flex; flex-direction: column;
     }
-    .v-card video { width: 100%; aspect-ratio: 9/16; background: #000; object-fit: cover; max-height: 460px; }
+    .v-card video { width: 100%; aspect-ratio: 9/16; background: #000; object-fit: cover; max-height: 450px; }
     .v-body { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
     .v-body h3 { font-size: 14px; font-weight: 800; }
     .v-meta { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 8px; }
-    .v-actions { display: flex; gap: 8px; margin-top: 6px; }
-    .v-actions a, .v-actions button { flex: 1; text-align: center; text-decoration: none; }
+    .v-actions { display: flex; gap: 8px; margin-top: 4px; }
+    .v-actions a { flex: 1; }
+
+    /* Centered Lock Screen Overlay */
+    .lock-overlay {
+      position: fixed; inset: 0; z-index: 50;
+      background: rgba(3, 6, 16, 0.84); backdrop-filter: blur(18px);
+      display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .lock-box {
+      width: 100%; max-width: 400px; background: var(--glass-2);
+      border: 1px solid var(--border-hi); border-radius: 24px; padding: 28px 24px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65); text-align: center;
+    }
+    .lock-box .logo { margin: 0 auto 14px; width: 52px; height: 52px; font-size: 20px; }
+    .lock-box h2 { font-size: 19px; font-weight: 800; margin-bottom: 6px; }
+    .lock-box p { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
+    .pin-wrap { position: relative; }
+    .pin-wrap input { padding-right: 68px; text-align: center; font-size: 16px; letter-spacing: 0.12em; }
+    .eye-btn {
+      position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+      border: none; background: rgba(51, 65, 85, 0.75); color: #e2e8f0;
+      padding: 6px 10px; border-radius: 8px; font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .lock-err { margin-top: 12px; font-size: 12.5px; font-weight: 700; color: #fca5a5; min-height: 18px; }
 
     .hidden { display: none !important; }
-    .pin-bar { display: flex; gap: 8px; align-items: center; }
-    .pin-bar input { width: 130px; padding: 7px 10px; font-size: 12px; }
   </style>
 </head>
 <body>
+  <!-- CLEAN PIN LOCK MODAL (Shown only when STUDIO_PIN is required) -->
+  <div id="lock-overlay" class="lock-overlay hidden">
+    <div class="lock-box">
+      <div class="logo">SE</div>
+      <h2>Unlock Shorts Empire</h2>
+      <p>Wahi <strong>STUDIO_PIN</strong> daalo jo Cloudflare Pages Environment Variables mein set kiya tha.</p>
+      <div class="pin-wrap">
+        <input id="pin-input" type="password" autocomplete="new-password" placeholder="Enter Studio PIN" />
+        <button type="button" class="eye-btn" onclick="togglePinEye()">Show</button>
+      </div>
+      <button id="btn-unlock" type="button" class="btn" onclick="submitPin()">Unlock Studio</button>
+      <div id="lock-err" class="lock-err"></div>
+    </div>
+  </div>
+
   <div class="wrap">
-    <header>
+    <header class="topbar">
       <div class="brand">
         <div class="logo">SE</div>
         <div>
@@ -149,43 +230,85 @@
           <p>Sarvam-105B • 50/25/25 Hybrid Engine • Zero-Cost Cloud Autopilot</p>
         </div>
       </div>
-      <div class="pills">
-        <span id="pill-gh" class="pill">GitHub: Checking...</span>
-        <span id="pill-sb" class="pill">Supabase: Checking...</span>
-        <div class="pin-bar">
-          <input id="pin-input" type="password" placeholder="Studio PIN" />
-          <button class="btn-sm" onclick="savePin()">Unlock</button>
-        </div>
+      <div class="top-actions">
+        <button class="btn-ghost" onclick="loadVault(true)">↻ Sync</button>
+        <button id="btn-lock" class="btn-ghost hidden" onclick="lockStudio()">🔒 Lock</button>
       </div>
     </header>
 
+    <!-- 3-CARD STATUS STRIP -->
+    <div class="stats">
+      <div class="stat-card">
+        <div>
+          <div class="stat-label">Cloud Render Engine</div>
+          <div id="st-gh" class="stat-val">Checking...</div>
+        </div>
+        <div id="dot-gh" class="dot"></div>
+      </div>
+      <div class="stat-card">
+        <div>
+          <div class="stat-label">Supabase Video Vault</div>
+          <div id="st-sb" class="stat-val">Checking...</div>
+        </div>
+        <div id="dot-sb" class="dot"></div>
+      </div>
+      <div class="stat-card">
+        <div>
+          <div class="stat-label">Ready Shorts</div>
+          <div id="st-cnt" class="stat-val">0 Videos</div>
+        </div>
+        <div class="dot ok"></div>
+      </div>
+    </div>
+
+    <!-- NAVIGATION TABS -->
     <div class="tabs">
-      <button class="tab active" data-tab="create" onclick="switchTab('create', this)">⚡ Command Center</button>
-      <button class="tab" data-tab="trends" onclick="switchTab('trends', this)">📡 Live Trend Radar</button>
+      <button class="tab active" data-tab="create" onclick="switchTab('create', this)">⚡ Create Short</button>
+      <button class="tab" data-tab="trends" onclick="switchTab('trends', this)">📡 Live Trends</button>
       <button class="tab" data-tab="vault" onclick="switchTab('vault', this)">🎬 Video Vault (<span id="vault-count">0</span>)</button>
     </div>
 
-    <!-- TAB 1: COMMAND CENTER -->
+    <!-- TAB 1: CREATE SHORT -->
     <section id="tab-create" class="grid">
       <div class="card">
-        <h2>Generate New 9:16 Short</h2>
-        <label>Content Mode</label>
-        <select id="in-mode">
-          <option value="facttechz">Science &amp; Mysteries (FactTechz / Dhruv Style)</option>
-          <option value="ai_hacks">AI &amp; Tech Breakdown (Amazon Ergo Style)</option>
-          <option value="news">India Economy &amp; Geopolitics News</option>
-        </select>
+        <div class="card-head">
+          <h2>1. Choose Style &amp; Generate</h2>
+          <span>9:16 HD • ~6-8 min cloud render</span>
+        </div>
 
-        <label>Custom Topic (Leave Blank for Auto-Trend Radar)</label>
+        <label style="margin-top:0;">Content Style</label>
+        <div class="mode-grid">
+          <button type="button" class="mode-card selected" data-mode="facttechz" onclick="selectMode('facttechz', this)">
+            <div>🔬</div>
+            <div class="m-title">Science &amp; Space</div>
+            <div class="m-sub">FactTechz / Dhruv style</div>
+          </button>
+          <button type="button" class="mode-card" data-mode="ai_hacks" onclick="selectMode('ai_hacks', this)">
+            <div>🤖</div>
+            <div class="m-title">AI &amp; Tech</div>
+            <div class="m-sub">Tools &amp; breakdowns</div>
+          </button>
+          <button type="button" class="mode-card" data-mode="news" onclick="selectMode('news', this)">
+            <div>🇮🇳</div>
+            <div class="m-title">India News</div>
+            <div class="m-sub">Economy &amp; policy</div>
+          </button>
+        </div>
+
+        <label>Topic (Khali chhod do for Auto-Trending Topic)</label>
         <input id="in-topic" type="text" placeholder="e.g. How Voyager 1 still sends data from 24 billion km away" />
 
         <div class="row2">
           <div>
-            <label>Channel ID</label>
-            <input id="in-channel" type="text" value="channel_04" />
+            <label>Channel Preset</label>
+            <select id="in-channel">
+              <option value="channel_04">Science Warp (Default)</option>
+              <option value="channel_01">AI Hacks Studio</option>
+              <option value="channel_02">India News Desk</option>
+            </select>
           </div>
           <div>
-            <label>YouTube Privacy</label>
+            <label>YouTube Upload Mode</label>
             <select id="in-privacy">
               <option value="unlisted">Unlisted (Safe Review)</option>
               <option value="private">Private</option>
@@ -194,61 +317,121 @@
           </div>
         </div>
 
-        <button id="btn-run" class="btn" onclick="triggerRender()">🚀 Create &amp; Render Short in Cloud</button>
+        <button id="btn-run" type="button" class="btn" onclick="triggerRender()">🚀 Create &amp; Render Short in Cloud</button>
         <div id="toast" class="toast"></div>
       </div>
 
       <div class="card">
-        <h2>
-          <span>Live Cloud Runs</span>
-          <button class="btn-sm" onclick="loadVault()">Refresh</button>
-        </h2>
-        <div id="runs-list"><p style="color:var(--muted);font-size:13px;">Loading cloud status...</p></div>
+        <div class="card-head">
+          <h2>2. Live Cloud Runs</h2>
+          <button class="btn-ghost" onclick="loadVault(true)">Refresh</button>
+        </div>
+        <div id="runs-list" class="list">
+          <p style="color:var(--muted);font-size:13px;">Connecting to GitHub Actions...</p>
+        </div>
       </div>
     </section>
 
-    <!-- TAB 2: LIVE TREND RADAR -->
+    <!-- TAB 2: LIVE TRENDS -->
     <section id="tab-trends" class="card hidden">
-      <h2>
-        <span>Fresh Verified Trends (Zero Repeats)</span>
-        <div style="display:flex;gap:8px;">
-          <select id="trend-mode" style="width:auto;padding:7px 10px;font-size:12px;" onchange="loadTrends()">
+      <div class="card-head">
+        <h2>Fresh Trending Topics (Zero Repeats)</h2>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="trend-mode" style="width:auto;padding:8px 12px;font-size:12px;" onchange="loadTrends()">
             <option value="facttechz">Science / Space</option>
             <option value="ai_hacks">AI / Tech (HN + News)</option>
             <option value="news">India News / Economy</option>
           </select>
-          <button class="btn-sm" onclick="loadTrends()">Scan Now</button>
+          <button class="btn-ghost" onclick="loadTrends()">Scan Now</button>
         </div>
-      </h2>
-      <div id="trends-list" class="trends-list"><p style="color:var(--muted);font-size:13px;">Click Scan Now to load live trends...</p></div>
+      </div>
+      <div id="trends-list" class="list">
+        <p style="color:var(--muted);font-size:13px;">Loading live trends...</p>
+      </div>
     </section>
 
     <!-- TAB 3: VIDEO VAULT -->
     <section id="tab-vault" class="card hidden">
-      <h2>
-        <span>Rendered Shorts Vault (Direct Browser Playback)</span>
-        <button class="btn-sm" onclick="loadVault()">Refresh Vault</button>
-      </h2>
+      <div class="card-head">
+        <h2>Rendered Shorts Vault</h2>
+        <button class="btn-ghost" onclick="loadVault(true)">Refresh Vault</button>
+      </div>
       <div id="vault-grid" class="vault-grid">
-        <p style="color:var(--muted);font-size:13px;">No rendered videos in Supabase yet.</p>
+        <p style="color:var(--muted);font-size:13px;">Abhi Vault khali hai — pehla Short render hote hi yahin play hoga.</p>
       </div>
     </section>
   </div>
 
   <script>
+    let selectedMode = "facttechz";
     const getPin = () => localStorage.getItem("studio_pin") || "";
-    const authHeaders = () => {
+
+    function authHeaders() {
       const h = { "Content-Type": "application/json" };
       const p = getPin();
       if (p) h["x-studio-pin"] = p;
       return h;
-    };
+    }
 
-    document.getElementById("pin-input").value = getPin();
+    function togglePinEye() {
+      const inp = document.getElementById("pin-input");
+      const btn = document.querySelector(".eye-btn");
+      if (inp.type === "password") {
+        inp.type = "text";
+        btn.textContent = "Hide";
+      } else {
+        inp.type = "password";
+        btn.textContent = "Show";
+      }
+    }
 
-    function savePin() {
-      localStorage.setItem("studio_pin", document.getElementById("pin-input").value.trim());
-      loadVault();
+    function showLockModal(errMsg = "") {
+      document.getElementById("lock-overlay").classList.remove("hidden");
+      document.getElementById("lock-err").textContent = errMsg;
+      setTimeout(() => document.getElementById("pin-input").focus(), 60);
+    }
+
+    function hideLockModal() {
+      document.getElementById("lock-overlay").classList.add("hidden");
+      document.getElementById("lock-err").textContent = "";
+    }
+
+    function lockStudio() {
+      localStorage.removeItem("studio_pin");
+      document.getElementById("pin-input").value = "";
+      showLockModal("Studio locked.");
+    }
+
+    async function submitPin() {
+      const val = document.getElementById("pin-input").value.trim();
+      const errEl = document.getElementById("lock-err");
+      const btn = document.getElementById("btn-unlock");
+      if (!val) {
+        errEl.textContent = "Pehle apna STUDIO_PIN type karo.";
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = "Checking PIN...";
+      errEl.textContent = "";
+      localStorage.setItem("studio_pin", val);
+      const ok = await loadVault(false, true);
+      btn.disabled = false;
+      btn.textContent = "Unlock Studio";
+      if (!ok) {
+        errEl.textContent = "Wrong PIN! Cloudflare Pages -> Settings -> Variables mein STUDIO_PIN check karo.";
+      }
+    }
+
+    document.getElementById("pin-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") submitPin();
+    });
+
+    function selectMode(mode, el) {
+      selectedMode = mode;
+      document.querySelectorAll(".mode-card").forEach((c) => c.classList.remove("selected"));
+      if (el) el.classList.add("selected");
+      const chMap = { facttechz: "channel_04", ai_hacks: "channel_01", news: "channel_02" };
+      document.getElementById("in-channel").value = chMap[mode] || "channel_04";
     }
 
     function switchTab(id, btn) {
@@ -257,7 +440,7 @@
       document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
       if (btn) btn.classList.add("active");
       if (id === "trends") loadTrends();
-      if (id === "vault") loadVault();
+      if (id === "vault") loadVault(false);
     }
 
     function showToast(msg, ok = true) {
@@ -266,15 +449,15 @@
       el.textContent = msg;
     }
 
-    async function triggerRender(customTopic = null, customMode = null) {
+    async function triggerRender() {
       const btn = document.getElementById("btn-run");
       btn.disabled = true;
-      btn.textContent = "Dispatching to Cloud Runner...";
+      btn.textContent = "Starting Cloud Render...";
       try {
         const payload = {
-          topic: customTopic !== null ? customTopic : document.getElementById("in-topic").value.trim(),
-          content_mode: customMode || document.getElementById("in-mode").value,
-          channel_id: document.getElementById("in-channel").value.trim() || "channel_04",
+          topic: document.getElementById("in-topic").value.trim(),
+          content_mode: selectedMode,
+          channel_id: document.getElementById("in-channel").value,
           yt_privacy: document.getElementById("in-privacy").value,
         };
         const res = await fetch("/api/trigger", {
@@ -282,12 +465,16 @@
           headers: authHeaders(),
           body: JSON.stringify(payload),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 401) {
+          showLockModal("Session locked — enter Studio PIN.");
+          return;
+        }
         if (!res.ok || !data.ok) {
           showToast(data.error || "Trigger failed", false);
         } else {
-          showToast(data.message || "Render started!", true);
-          setTimeout(loadVault, 3500);
+          showToast(data.message || "Cloud render start ho gaya!", true);
+          setTimeout(() => loadVault(false), 3500);
         }
       } catch (e) {
         showToast("Network error: " + e.message, false);
@@ -299,9 +486,10 @@
 
     function pickTrend(title, mode) {
       document.getElementById("in-topic").value = title;
-      document.getElementById("in-mode").value = mode;
+      const card = document.querySelector(`.mode-card[data-mode="${mode}"]`);
+      selectMode(mode, card);
       switchTab("create", document.querySelector(".tab[data-tab='create']"));
-      showToast("Topic loaded! Ab 'Create & Render Short' dabao.", true);
+      showToast("Topic load ho gaya — ab 'Create & Render Short' dabao!", true);
     }
 
     async function loadTrends() {
@@ -312,18 +500,18 @@
         const res = await fetch(`/api/trends?mode=${encodeURIComponent(mode)}`);
         const data = await res.json();
         if (!data.items || !data.items.length) {
-          box.innerHTML = "<p style='color:var(--muted);font-size:13px;'>No trends returned right now.</p>";
+          box.innerHTML = "<p style='color:var(--muted);font-size:13px;'>Abhi koi fresh trend nahi mila.</p>";
           return;
         }
         box.innerHTML = data.items
           .map(
             (it) => `
-          <div class="trend-row">
+          <div class="row-item">
             <div>
               <h3>${it.title.replace(/</g, "&lt;")}</h3>
-              <span>${it.source.replace(/</g, "&lt;")}</span>
+              <small>${it.source.replace(/</g, "&lt;")}</small>
             </div>
-            <button class="btn-sm" onclick='pickTrend(${JSON.stringify(it.title)}, ${JSON.stringify(mode)})'>Use Topic</button>
+            <button class="btn-ghost" onclick='pickTrend(${JSON.stringify(it.title)}, ${JSON.stringify(mode)})'>Use Topic</button>
           </div>`
           )
           .join("");
@@ -332,53 +520,57 @@
       }
     }
 
-    function badgeClass(status, conclusion) {
-      if (status === "completed" && conclusion === "success") return ["b-success", "Ready"];
-      if (status === "completed") return ["b-failed", conclusion || "Failed"];
-      if (status === "in_progress") return ["b-running", "Rendering"];
-      return ["b-queued", status || "Queued"];
+    function badgeInfo(status, conclusion) {
+      if (status === "completed" && conclusion === "success") return ["b-ok", "Ready"];
+      if (status === "completed") return ["b-err", conclusion || "Failed"];
+      if (status === "in_progress") return ["b-run", "Rendering"];
+      return ["b-q", status || "Queued"];
     }
 
-    async function loadVault() {
+    async function loadVault(manual = false, fromPinSubmit = false) {
       try {
         const res = await fetch("/api/vault", { headers: authHeaders() });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (res.status === 401) {
-          document.getElementById("runs-list").innerHTML = "<p style='color:#fde047;font-size:13px;'>Enter your Studio PIN at top-right to unlock.</p>";
-          return;
+          document.getElementById("st-gh").textContent = "Locked";
+          document.getElementById("st-sb").textContent = "Locked";
+          if (!fromPinSubmit) showLockModal("");
+          return false;
         }
-        const pGh = document.getElementById("pill-gh");
-        const pSb = document.getElementById("pill-sb");
-        pGh.textContent = data.github_configured ? "GitHub: Connected" : "GitHub: Set GITHUB_PAT";
-        pGh.className = "pill " + (data.github_configured ? "ok" : "warn");
-        pSb.textContent = data.supabase_configured ? "Supabase: Connected" : "Supabase: Set Keys";
-        pSb.className = "pill " + (data.supabase_configured ? "ok" : "warn");
+        hideLockModal();
+        if (getPin()) document.getElementById("btn-lock").classList.remove("hidden");
+
+        document.getElementById("st-gh").textContent = data.github_configured ? "Connected" : "Set GITHUB_PAT";
+        document.getElementById("dot-gh").className = "dot " + (data.github_configured ? "ok" : "warn");
+        document.getElementById("st-sb").textContent = data.supabase_configured ? "Connected" : "Set Supabase Keys";
+        document.getElementById("dot-sb").className = "dot " + (data.supabase_configured ? "ok" : "warn");
 
         const runsBox = document.getElementById("runs-list");
         if (data.runs && data.runs.length) {
           runsBox.innerHTML = data.runs
             .map((r) => {
-              const [cls, lbl] = badgeClass(r.status, r.conclusion);
+              const [cls, lbl] = badgeInfo(r.status, r.conclusion);
               const dt = new Date(r.created_at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" });
               return `
-              <div class="run-item">
+              <div class="row-item">
                 <div>
-                  <strong>Run #${r.run_number}</strong>
-                  <div style="font-size:11px;color:var(--muted)">${dt} • ${r.event}</div>
+                  <h3>Run #${r.run_number}</h3>
+                  <small>${dt} • ${r.event}</small>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
                   <span class="badge ${cls}">${lbl}</span>
-                  <a class="btn-sm" href="${r.html_url}" target="_blank" style="text-decoration:none;">Log</a>
+                  <a class="btn-ghost" href="${r.html_url}" target="_blank">Log</a>
                 </div>
               </div>`;
             })
             .join("");
         } else {
-          runsBox.innerHTML = "<p style='color:var(--muted);font-size:13px;'>No workflow runs found yet.</p>";
+          runsBox.innerHTML = "<p style='color:var(--muted);font-size:13px;'>Abhi koi run nahi chala hai.</p>";
         }
 
         const vids = data.videos || [];
         document.getElementById("vault-count").textContent = vids.length;
+        document.getElementById("st-cnt").textContent = `${vids.length} Video${vids.length === 1 ? "" : "s"}`;
         const vGrid = document.getElementById("vault-grid");
         if (vids.length) {
           vGrid.innerHTML = vids
@@ -389,28 +581,30 @@
               <div class="v-body">
                 <h3>${(v.title || v.topic || "Short").replace(/</g, "&lt;")}</h3>
                 <div class="v-meta">
-                  <span>Mode: ${v.content_mode}</span>
-                  <span>QA: ${v.qa_score || "-"}/100</span>
+                  <span>${v.content_mode}</span>
+                  <span>QA ${v.qa_score || "-"}/100</span>
                   <span>${v.duration_sec ? Math.round(v.duration_sec) + "s" : ""}</span>
                   <span>${v.file_size_mb ? v.file_size_mb + " MB" : ""}</span>
                 </div>
                 <div class="v-actions">
-                  <a class="btn-sm" href="${v.video_url}" download target="_blank">Download MP4</a>
-                  ${v.youtube_url ? `<a class="btn-sm" href="${v.youtube_url}" target="_blank">YouTube</a>` : ""}
+                  <a class="btn-ghost" href="${v.video_url}" download target="_blank">Download MP4</a>
+                  ${v.youtube_url ? `<a class="btn-ghost" href="${v.youtube_url}" target="_blank">YouTube</a>` : ""}
                 </div>
               </div>
             </div>`
             )
             .join("");
         } else {
-          vGrid.innerHTML = "<p style='color:var(--muted);font-size:13px;'>Abhi Vault mein koi video nahi hai — pehla cloud render chalate hi yahin play hoga!</p>";
+          vGrid.innerHTML = "<p style='color:var(--muted);font-size:13px;'>Abhi Vault khali hai — pehla Short render hote hi yahin play hoga!</p>";
         }
+        return true;
       } catch (e) {
-        console.error(e);
+        if (manual) showToast("Sync error: " + e.message, false);
+        return false;
       }
     }
 
-    loadVault();
+    loadVault(false);
   </script>
 </body>
 </html>
