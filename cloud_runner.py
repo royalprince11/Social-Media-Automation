@@ -204,7 +204,17 @@ def main() -> int:
         print(f"[YouTube] Upload warning (artifact still saved): {exc}")
         meta["youtube_error"] = str(exc)
 
-    (OUT_DIR / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        from app.core.supabase_vault import sync_render_to_supabase
+        sb_res = sync_render_to_supabase(final_mp4, OUT_DIR / "thumbnail.jpg", meta)
+        if sb_res.get("ok"):
+            meta["supabase_video_url"] = sb_res.get("video_url")
+            meta["supabase_thumbnail_url"] = sb_res.get("thumbnail_url")
+    except Exception as exc:
+        print(f"[SupabaseVault] Sync warning (artifact still saved): {exc}")
+        meta["supabase_error"] = str(exc)
+
+        (OUT_DIR / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[CloudRunner] DONE in {elapsed}s -> {final_mp4} ({meta['file_size_mb']} MB)")
     return 0
 
