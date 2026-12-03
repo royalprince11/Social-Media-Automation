@@ -246,11 +246,11 @@ BLUEPRINT_ARCHETYPE_SEQUENCES: Dict[str, List[str]] = {
         "headline_cutout", "geo_map",
         "stat_bar_chart", "media_cutaway",
         "comparison_split", "rapid_stat_burst",
-        "node_network", "full_bleed_broll", "web_evidence_card", "editorial_benchmark_chart", "editorial_spec_grid", "editorial_highlight_card", "editorial_speed_meter", "geo_vector_map",
+        "node_network", "full_bleed_broll",
         "kinetic_callout", "headline_cutout",
     ],
     "PERSONALITY_SPOTLIGHT": [
-        "full_bleed_broll", "web_evidence_card", "editorial_benchmark_chart", "editorial_spec_grid", "editorial_highlight_card", "editorial_speed_meter", "geo_vector_map", "media_cutaway",
+        "full_bleed_broll", "media_cutaway",
         "stat_bar_chart", "timeline_reveal",
         "comparison_split", "rapid_stat_burst",
         "media_cutaway", "full_bleed_broll",
@@ -370,6 +370,13 @@ PROP_NAMES["code_explainer"] = set(
     "leftTitle leftSubtitle rightTitle rightSubtitle centerLabel primaryColor secondaryColor skinBg".split()
 )
 PROP_NAMES["photo"] = PROP_NAMES["full_bleed_broll"]
+PROP_NAMES["web_evidence_card"] = set(
+    "mediaUrl bgMediaUrl publisherName sourceUrl headline evidenceQuote "
+    "highlightPhrase yearBadge captureMode accentColor badgeText sourceCitation".split()
+)
+_EDITORIAL_PRO_PROPS = set("WebkitBoxDecorationBreak accent accentColor alignItems background backgroundColor backgroundImage backgroundRepeat backgroundSize badge badgeText bars bgMediaUrl bodyLines bodyText border borderBottom borderRadius bottom boxDecorationBreak boxShadow boxSizing cardTheme children color comparisonLabel config creditText display displayValue extrapolateLeft extrapolateRight eyebrow fillPercent flex flexDirection fontFamily fontSize fontVariantNumeric fontWeight footerNote footerStat fps frame gap gridTemplateColumns headline height highlightPhrase highlightWord highlighted highlights inset isLight items justifyContent label left leftLabel leftValue letterSpacing line lineHeight lineIndex marginBottom marginLeft marginTop maxSpeed mediaUrl metricLabel metricUnit metricValue opacity overflow padding paddingBottom paddingLeft paddingRight paddingTop pointerEvents position primaryColor quoteText rankBadge right rightLabel rightValue rows secondaryColor sourceCitation sourceTag speedUnit speedValue steps subHeadline subText subtitle tag takeawayText textAlign textShadow textTransform tiles title top transform value width yearBadge zIndex".split())
+for _ed_arch in ("editorial_benchmark_chart", "editorial_spec_grid", "editorial_highlight_card", "editorial_speed_meter"):
+    PROP_NAMES[_ed_arch] = set(_EDITORIAL_PRO_PROPS)
 
 # Standard timeline, layout, Remotion and overlay props that may exist inside shot props dict
 STANDARD_TIMELINE_PROPS = {

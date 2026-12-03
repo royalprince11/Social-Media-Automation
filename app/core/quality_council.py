@@ -124,6 +124,8 @@ class QualityCouncil:
         Executes the full end-to-end quality audit for one judge.
         Tries the judge's assigned model chain with automatic fallback.
         """
+        if os.getenv('CLOUD_MODE', '0').strip() == '1' and os.getenv('FAST_CLOUD_QC', '1').strip() != '0':
+            return cls._rule_based_fallback_audit(judge_name, audit_payload)
         if cls._CLOUD_EXHAUSTED:
             log.info("[%s] Cloud LLMs marked exhausted. Returning immediate deterministic rule audit (<1s).", judge_name)
             return cls._rule_based_fallback_audit(judge_name, audit_payload)

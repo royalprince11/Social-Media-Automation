@@ -1961,7 +1961,12 @@ class RealMediaSourcer:
                         continue
                 # Parallel Vision Verification Gate for real web photos before committing slot
                 is_ai = any(k in str(asset.get("attribution") or asset.get("credit_domain") or "").lower() for k in ("flux", "imagen", "2d editorial", "ai illustration"))
-                if not relaxed_vision and not is_ai and (deadline - time.monotonic()) >= 3.5:
+                _bad_ad_domains = ("meshy.ai", "canva.com", "behance.net", "dribbble.com", "fiverr.com", "shutterstock", "istockphoto", "alamy", "gettyimages", "dreamstime", "123rf")
+                _cand_meta = (str(asset.get("url") or "") + " " + str(asset.get("credit_domain") or "") + " " + str(asset.get("attribution") or "")).lower()
+                if any(bd in _cand_meta for bd in _bad_ad_domains):
+                    continue
+                _skip_cloud_vis = os.getenv("CLOUD_MODE", "0").strip() == "1" and os.getenv("CLOUD_FAST_MEDIA", "1").strip() != "0"
+                if (not _skip_cloud_vis) and (not relaxed_vision) and (not is_ai) and (deadline - time.monotonic()) >= 3.5:
                     ok_vis, vis_reason = verify_image_matches_shot(
                         asset["local_path"],
                         topic=topic,
@@ -1992,6 +1997,11 @@ class RealMediaSourcer:
             log.warning("No qualifying visual for shot %s: %s", i + 1, shot.get("search_query"))
 
         remaining_entries = [(i, p) for i, p in enumerate(plans) if i not in used_indices]
+        for _idx_s, _sh_s in remaining_entries:
+            if isinstance(_sh_s, dict):
+                _sh_s["search_query"] = _sanitize_cloud_visual_query(_sh_s.get("search_query") or "", topic)
+                if _sh_s.get("visual_query"):
+                    _sh_s["visual_query"] = _sanitize_cloud_visual_query(_sh_s.get("visual_query") or "", topic)
         if remaining_entries:
             pool = ThreadPoolExecutor(max_workers=min(len(remaining_entries), 10))
             futures = [pool.submit(source, entry) for entry in remaining_entries]
