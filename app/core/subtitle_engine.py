@@ -356,6 +356,7 @@ class SubtitleEngine:
     def generate_ass_file(cls,timed_sentences,output_path,font_name=None,font_size=60,
                           primary_color="&H00FFFFFF",highlight_color="&H003CB9F5",
                           outline_color="&H00000000",margin_v=390,caption_style=None):
+        _style_line = ('Style: Pop,Arial,58,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,40,40,260,1')
         if caption_style and caption_style in _CAPTION_STYLE_HIGHLIGHT:
             highlight_color = _CAPTION_STYLE_HIGHLIGHT[caption_style]
         font = font_name or _font()

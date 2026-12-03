@@ -619,12 +619,13 @@ class AgenticBrain:
         subtitles_path = workspace / "subtitles.ass"
         beats = narrator_data.get("shot_timings", narrator_data["beats"])
         spec = json.loads((workspace/"05_scene_spec.json").read_text(encoding="utf-8"))
-        AudioEngine.generate_precision_ass_subtitles(
-            beats=beats,
-            output_ass_path=subtitles_path,
-            highlight_color=spec.get("highlight_color") or palette.get("highlight_color", "&H00FFFF00"),
-            caption_style=spec.get("caption_style"),
-        )
+        if not (spec.get("use_native_captions") and spec.get("native_captions")):
+            AudioEngine.generate_precision_ass_subtitles(
+                beats=beats,
+                output_ass_path=subtitles_path,
+                highlight_color=spec.get("highlight_color") or palette.get("highlight_color", "&H00FFFF00"),
+                caption_style=spec.get("caption_style"),
+            )
 
         # Procedural NumPy micro-SFX bed (thump headline drops, whoosh whip-pans/maps/cuts, pop red callout plaques)
         sfx_path = workspace / "master_sfx.wav"

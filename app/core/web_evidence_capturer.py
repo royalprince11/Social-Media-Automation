@@ -55,8 +55,18 @@ def _launch_browser(pw):
             return pw.chromium.launch(headless=True, channel=ch, args=launch_args)
         except Exception:
             continue
-    # 3. Try explicit system binaries
-    for bin_name in ("google-chrome", "chromium", "chromium-browser"):
+    # 3. Try Remotion's pre-downloaded headless Chromium (guaranteed present on GitHub Actions!)
+    remotion_root = Path(__file__).resolve().parent.parent.parent / "engines" / "remotion_studio" / "node_modules" / ".remotion"
+    if remotion_root.is_dir():
+        for cand_name in ("chrome-headless-shell", "chrome", "headless_shell"):
+            for found in remotion_root.rglob(cand_name):
+                if found.is_file() and os.access(found, os.X_OK):
+                    try:
+                        return pw.chromium.launch(headless=True, executable_path=str(found), args=launch_args)
+                    except Exception:
+                        continue
+    # 4. Try explicit system binaries
+    for bin_name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
         exe = shutil.which(bin_name)
         if exe:
             try:
