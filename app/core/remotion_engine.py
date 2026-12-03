@@ -246,11 +246,11 @@ BLUEPRINT_ARCHETYPE_SEQUENCES: Dict[str, List[str]] = {
         "headline_cutout", "geo_map",
         "stat_bar_chart", "media_cutaway",
         "comparison_split", "rapid_stat_burst",
-        "node_network", "full_bleed_broll",
+        "node_network", "full_bleed_broll", "web_evidence_card", "editorial_benchmark_chart", "editorial_spec_grid", "editorial_highlight_card", "editorial_speed_meter", "geo_vector_map",
         "kinetic_callout", "headline_cutout",
     ],
     "PERSONALITY_SPOTLIGHT": [
-        "full_bleed_broll", "media_cutaway",
+        "full_bleed_broll", "web_evidence_card", "editorial_benchmark_chart", "editorial_spec_grid", "editorial_highlight_card", "editorial_speed_meter", "geo_vector_map", "media_cutaway",
         "stat_bar_chart", "timeline_reveal",
         "comparison_split", "rapid_stat_burst",
         "media_cutaway", "full_bleed_broll",

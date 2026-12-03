@@ -1,4 +1,4 @@
-﻿import json
+import json
 import logging
 import os
 import re
@@ -364,6 +364,18 @@ def apply_hybrid_visual_director(
                 scene_spec["caption_style"] = os.getenv("NATIVE_CAPTION_STYLE", "royal_blue_pill").strip()
         except Exception as exc_cap:
             log.warning("[HybridDirector] Native caption build skipped: %s", exc_cap)
+
+    # Sanitize any leaked "Shot 13" / "- Shot 17" debug strings from titles/headlines
+    import re as _re_shot
+    _strip_shot_tag = lambda v: _re_shot.sub(r"(?:\s*[-\u2013\u2014:]\s*)?\bshot\s*\d+\b", "", str(v or ""), flags=_re_shot.I).strip()
+    for _s in shots:
+        if _s.get("headline"):
+            _s["headline"] = _strip_shot_tag(_s["headline"])
+        _pr = _s.get("props")
+        if isinstance(_pr, dict):
+            for _k in ("headline", "title", "subheadline", "eyebrow", "leftLabel", "rightLabel"):
+                if isinstance(_pr.get(_k), str) and "shot" in _pr[_k].lower():
+                    _pr[_k] = _strip_shot_tag(_pr[_k])
 
     real_photo_count = sum(1 for s in shots if s.get("archetype") in ("full_bleed_broll", "photo", "three_d_explainer"))
     print(

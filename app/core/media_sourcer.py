@@ -29,6 +29,27 @@ from app.core.research_engine import load_studio_env
 from app.core.trend_radar import _fetch_public
 
 load_studio_env()
+
+_HINGLISH_STOP = {
+    "aaj", "aajkal", "aap", "aapki", "aapka", "aapko", "kya", "hai", "hain", "tha", "thi", "the",
+    "ki", "ka", "ke", "ko", "se", "mein", "me", "par", "pe", "beech", "dekhte", "hue", "toh", "to",
+    "phir", "purane", "tarah", "poori", "kar", "karne", "sakta", "sakti", "chuki", "chuka", "rahi",
+    "raha", "rahe", "isi", "is", "yeh", "ye", "woh", "wo", "bhi", "ab", "bahut", "lekin", "magar",
+    "kyunki", "jaise", "jisse", "taaki", "ya", "aur", "nahi", "karenge", "lenge", "liye", "apne",
+    "hota", "hoti", "hote", "diya", "diye", "kiye", "kiya", "mil", "sake", "khaas", "taur",
+}
+
+def _sanitize_cloud_visual_query(query: str, fallback_topic: str = "") -> str:
+    q = re.sub(r"(?:\s*[-\u2013\u2014:]\s*)?\bshot\s*\d+\b", "", str(query or ""), flags=re.I).strip()
+    words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-]*", q) if w.lower() not in _HINGLISH_STOP]
+    # If query was mostly Hinglish or generic filler, pivot to crisp English topic keywords
+    if len(words) < 2 or (q and len(words) < max(2, len(q.split()) * 0.45)):
+        topic_words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-]*", str(fallback_topic or "")) if len(w) > 2 and w.lower() not in _HINGLISH_STOP]
+        merged = list(dict.fromkeys(words + topic_words[:5]))
+        if merged:
+            return " ".join(merged[:6])
+    return " ".join(words[:7]) if words else (fallback_topic or q)
+
 log = logging.getLogger(__name__)
 CACHE_DIR = Path(tempfile.gettempdir()) / "empire_studio_ephemeral_media"
 _REMBG_LOCK = Lock()

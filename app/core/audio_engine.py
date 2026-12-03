@@ -26,6 +26,50 @@ from app.core.research_engine import load_studio_env
 
 load_studio_env()
 
+
+def _hinglish_to_hindi_tts(text: str) -> str:
+    """Convert Roman Hinglish to natural Devanagari Hindi (keeping English tech words) for hi-IN TTS."""
+    raw = str(text or "").strip()
+    if not raw:
+        return raw
+    # Already Devanagari? Return as-is
+    if any("\u0900" <= ch <= "\u097f" for ch in raw):
+        return raw
+    api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
+    if not api_key:
+        return raw
+    try:
+        import httpx as _httpx
+        resp = _httpx.post(
+            "https://api.sarvam.ai/v1/chat/completions",
+            headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+            json={
+                "model": "sarvam-m",
+                "temperature": 0.1,
+                "max_tokens": 220,
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": (
+                            "Convert the given Romanized Hinglish sentence into natural Devanagari Hindi script for Indian TTS narration. "
+                            "Keep English technical nouns, acronyms, brands, and numbers in English (e.g., AI, VPN, NASA, ISRO, WireGuard, ML-DSA, 2026). "
+                            "Do NOT translate meaning, do NOT add commentary, return ONLY the converted sentence."
+                        ),
+                    },
+                    {"role": "user", "content": raw},
+                ],
+            },
+            timeout=8.0,
+        )
+        if resp.status_code == 200:
+            out = ((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            out = out.strip().strip('"').strip("'")
+            if out and any("\u0900" <= ch <= "\u097f" for ch in out) and len(out) <= len(raw) * 3:
+                return out
+    except Exception:
+        pass
+    return raw
+
 log = logging.getLogger(__name__)
 _WHISPER_LOCK = Lock()
 _LOCAL_WHISPER_MODEL: Any = None
@@ -163,7 +207,8 @@ async def _take(text, path, voice, role, rate, pitch, provider):
             kw = {"rate": rate, "pitch": p_eff}
             if has_boundary:
                 kw["boundary"] = "WordBoundary"
-            comm = edge_tts.Communicate(text, voice, **kw)
+            _tts_spoken = _hinglish_to_hindi_tts(text) if str(voice).lower().startswith("hi-") else text
+            comm = edge_tts.Communicate(_tts_spoken, voice, **kw)
             with path.open("wb") as f:
                 async for chunk in comm.stream():
                     if chunk["type"] == "audio":
@@ -183,7 +228,8 @@ async def _take(text, path, voice, role, rate, pitch, provider):
                     kw["boundary"] = "WordBoundary"
                 seg_mp3 = path.with_suffix(f".seg{s_idx}.mp3")
                 seg_bounds = []
-                comm = edge_tts.Communicate(sent, voice, **kw)
+                _tts_sent = _hinglish_to_hindi_tts(sent) if str(voice).lower().startswith("hi-") else sent
+                comm = edge_tts.Communicate(_tts_sent, voice, **kw)
                 with seg_mp3.open("wb") as f:
                     async for chunk in comm.stream():
                         if chunk["type"] == "audio":
@@ -1316,9 +1362,12 @@ class AudioEngine:
         ]
 
         # Priority #1: Sarvam AI Human Indian Voice (if SARVAM_API_KEY set) -> #2: Gemini Single-Take
-        unified = cls._synthesize_single_take_nvidia_nim(shots, all_norm_spoken, voice, workspace) or cls._synthesize_single_take_hf_indicf5(shots, all_norm_spoken, voice, workspace) or cls._synthesize_single_take_modal(shots, all_norm_spoken, voice, workspace) or cls._synthesize_single_take_sarvam(shots, all_norm_spoken, voice, workspace)
-        if unified is None:
-            unified = cls._synthesize_single_take_gemini(shots, all_norm_spoken, voice, workspace)
+        _tts_pref = (os.getenv('TTS_PROVIDER') or 'edge').strip().lower()
+        unified = None
+        if _tts_pref not in ('edge', 'edge_tts'):
+            unified = cls._synthesize_single_take_nvidia_nim(shots, all_norm_spoken, voice, workspace) or cls._synthesize_single_take_hf_indicf5(shots, all_norm_spoken, voice, workspace) or cls._synthesize_single_take_modal(shots, all_norm_spoken, voice, workspace) or cls._synthesize_single_take_sarvam(shots, all_norm_spoken, voice, workspace)
+            if unified is None:
+                unified = cls._synthesize_single_take_gemini(shots, all_norm_spoken, voice, workspace)
         if unified is not None:
             return unified
 

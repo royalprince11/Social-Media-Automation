@@ -1,4 +1,4 @@
-﻿name: Science Warp 24x7 Shorts Autopilot
+name: Science Warp 24x7 Shorts Autopilot
 
 on:
   schedule:
@@ -74,6 +74,12 @@ jobs:
           cache: 'npm'
           cache-dependency-path: engines/remotion_studio/package-lock.json
 
+      - name: Cache rembg u2net model (176MB)
+        uses: actions/cache@v4
+        with:
+          path: ~/.rembg
+          key: rembg-u2net-v1
+
       - name: Cache Remotion Chromium browser
         uses: actions/cache@v4
         with:
@@ -95,7 +101,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           CLOUD_MODE: "1"
-          TTS_PROVIDER: nvidia_nim
+          TTS_PROVIDER: edge
           NVIDIA_TTS_VOICE: Magpie-Multilingual.HI-IN.Pascal
           EDGE_TTS_VOICE: hi-IN-MadhurNeural
           CHANNEL_ID: ${{ github.event.inputs.channel_id || 'channel_04' }}

@@ -1,4 +1,4 @@
-﻿import React from "react";
+import React from "react";
 import { spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { FONT_BODY } from "../styles/typography";
 
@@ -59,7 +59,7 @@ export const EditorialCaptionsOverlay: React.FC<EditorialCaptionsOverlayProps> =
           flexWrap: "wrap",
           justifyContent: "center",
           alignItems: "center",
-          gap: "8px 14px",
+          gap: "10px 22px",
           maxWidth: 920,
           padding: "16px 30px",
           borderRadius: 22,
@@ -94,7 +94,9 @@ export const EditorialCaptionsOverlay: React.FC<EditorialCaptionsOverlayProps> =
                 textShadow: isActive
                   ? "0 3px 14px rgba(0, 0, 0, 0.72)"
                   : "0 2px 6px rgba(0, 0, 0, 0.50)",
-                transform: isActive ? `scale(${1 + 0.075 * wordPop})` : "scale(1)",
+                transform: isActive ? `scale(${1 + 0.05 * wordPop})` : "scale(1)",
+                padding: "0 4px",
+                whiteSpace: "nowrap",
                 display: "inline-block",
               }}
             >
