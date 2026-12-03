@@ -32,6 +32,41 @@ def _hinglish_to_hindi_tts(text: str) -> str:
     raw = str(text or "").strip()
     if not raw:
         return raw
+    if any("\u0900" <= ch <= "\u097f" for ch in raw):
+        return raw
+    api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
+    if not api_key:
+        return raw
+    import httpx as _httpx
+    sys_prompt = (
+        "Convert the given Romanized Hinglish narration into natural Devanagari Hindi script for an Indian voiceover. "
+        "Keep English technical terms, acronyms, brand names, and numbers in English (e.g., AI, VPN, NASA, ISRO, RBI, UPI, WireGuard, 2026). "
+        "Preserve every single sentence and meaning completely. Do NOT shorten, do NOT add commentary, return ONLY the converted text."
+    )
+    for model_name in ("sarvam-m", "sarvam-105b-conversations"):
+        try:
+            resp = _httpx.post(
+                "https://api.sarvam.ai/v1/chat/completions",
+                headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "model": model_name,
+                    "temperature": 0.1,
+                    "max_tokens": 600,
+                    "messages": [
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": raw},
+                    ],
+                },
+                timeout=15.0,
+            )
+            if resp.status_code == 200:
+                out = ((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                out = out.strip().strip('"').strip("'")
+                if out and any("\u0900" <= ch <= "\u097f" for ch in out) and len(out) >= len(raw) * 0.45:
+                    return out
+        except Exception:
+            continue
+    return raw
     # Already Devanagari? Return as-is
     if any("\u0900" <= ch <= "\u097f" for ch in raw):
         return raw
@@ -612,8 +647,11 @@ class AudioEngine:
             raw_pcm_parts = []
             with _httpx.Client(timeout=45.0) as client:
                 for c_idx, ch_text in enumerate(chunks):
+                    _spoken_ch = _hinglish_to_hindi_tts(ch_text)
+                    if c_idx == 0:
+                        print(f"[NVIDIA-NIM-TTS] Spoken chunk 0: {_spoken_ch[:110]}")
                     form_files = {
-                        "text": (None, ch_text),
+                        "text": (None, _spoken_ch),
                         "language": (None, "hi-IN"),
                         "voice": (None, nim_voice),
                         "encoding": (None, "LINEAR_PCM"),
@@ -651,8 +689,20 @@ class AudioEngine:
             ff = ff or _shutil.which("ffmpeg") or "ffmpeg"
 
             master_path = Path(workspace) / "master_voice.wav"
+            _af_chain = "loudnorm=I=-16:TP=-1.5:LRA=11"
+            try:
+                with _wave.open(str(raw_wav), "rb") as _rwf:
+                    _raw_dur = _rwf.getnframes() / float(_rwf.getframerate())
+                if _raw_dur > 55.0:
+                    _sp_fac = min(1.25, _raw_dur / 53.0)
+                    _af_chain = f"atempo={_sp_fac:.4f}," + _af_chain
+                    print(f"[NVIDIA-NIM-TTS] Pacing clamp: {_raw_dur:.1f}s -> atempo={_sp_fac:.3f} (target <=55s)")
+                elif _raw_dur > 48.0:
+                    _af_chain = "atempo=1.05," + _af_chain
+            except Exception:
+                pass
             r_ff = _sp.run(
-                [ff, "-y", "-i", str(raw_wav), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(master_path)],
+                [ff, "-y", "-i", str(raw_wav), "-af", _af_chain, "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(master_path)],
                 capture_output=True, text=True,
             )
             if r_ff.returncode != 0 or not master_path.is_file():
@@ -987,7 +1037,7 @@ class AudioEngine:
         """
         # V_STEP1_FREE_VOICE_ROUTER
         _tts_mode = (os.getenv("TTS_PROVIDER") or "free").strip().lower()
-        if _tts_mode != "sarvam":
+        if _tts_mode not in ("sarvam", "auto"):
             log.info("[SarvamTTS] Skipped (TTS_PROVIDER=%s — Sarvam credits protected)", _tts_mode)
             return None
         api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
@@ -1024,8 +1074,9 @@ class AudioEngine:
         try:
             with httpx.Client(timeout=httpx.Timeout(45.0, connect=10.0)) as client:
                 for c_idx, chunk_txt in enumerate(chunks):
+                    _sarv_txt = _hinglish_to_hindi_tts(chunk_txt)
                     payload = {
-                        "inputs": [chunk_txt],
+                        "inputs": [_sarv_txt],
                         "target_language_code": "hi-IN",
                         "speaker": speaker,
                         "model": "bulbul:v3",
