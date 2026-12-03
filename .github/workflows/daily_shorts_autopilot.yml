@@ -42,14 +42,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install system dependencies (FFmpeg, Fonts, Chromium libs)
-        env:
-          DEBIAN_FRONTEND: noninteractive
+      - name: Verify pre-installed FFmpeg & Chrome (zero apt-get hang)
         run: |
-          APT_OPTS="-o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3"
-          sudo apt-get $APT_OPTS update -qq
-          sudo apt-get $APT_OPTS install -y --no-install-recommends -qq ffmpeg fonts-dejavu-core fonts-liberation libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 libgl1 libglib2.0-0
-          sudo apt-get $APT_OPTS install -y --no-install-recommends -qq libasound2t64 || sudo apt-get $APT_OPTS install -y --no-install-recommends -qq libasound2 || true
+          echo "FFmpeg: $(which ffmpeg || echo MISSING)"
+          echo "Chrome: $(which google-chrome || which chromium || echo MISSING)"
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            timeout 90 sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=10 update -qq
+            timeout 120 sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends -qq ffmpeg
+          fi
 
       - name: Setup Python 3.11
         uses: actions/setup-python@v5
@@ -69,6 +69,12 @@ jobs:
           node-version: '20'
           cache: 'npm'
           cache-dependency-path: engines/remotion_studio/package-lock.json
+
+      - name: Cache Remotion Chromium browser
+        uses: actions/cache@v4
+        with:
+          path: engines/remotion_studio/node_modules/.remotion
+          key: remotion-browser-${{ runner.os }}-${{ hashFiles('engines/remotion_studio/package-lock.json') }}
 
       - name: Install Remotion Studio & Chromium browser
         working-directory: engines/remotion_studio
