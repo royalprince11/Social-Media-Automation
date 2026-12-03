@@ -32,6 +32,10 @@ on:
           - unlisted
           - private
           - public
+      job_id:
+        description: 'Supabase Job ID (auto-passed by Studio UI)'
+        required: false
+        default: ''
 
 jobs:
   render-and-publish:
@@ -97,6 +101,7 @@ jobs:
           CHANNEL_ID: ${{ github.event.inputs.channel_id || 'channel_04' }}
           CONTENT_MODE: ${{ github.event.inputs.content_mode || 'facttechz' }}
           CUSTOM_TOPIC: ${{ github.event.inputs.topic || '' }}
+          JOB_ID: ${{ github.event.inputs.job_id || '' }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}

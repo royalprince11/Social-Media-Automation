@@ -110,7 +110,9 @@ def sync_render_to_supabase(
             except Exception as exc:
                 print(f"[SupabaseVault] Thumbnail upload warning: {exc}")
 
+        _jid = (os.getenv("JOB_ID") or "").strip() or None
         row_payload = {
+            **({"job_id": _jid} if _jid else {}),
             "channel_id": str(meta.get("channel_id") or "channel_04"),
             "content_mode": str(meta.get("content_mode") or "facttechz"),
             "topic": str(meta.get("topic") or "Untitled Short"),
@@ -149,3 +151,38 @@ def sync_render_to_supabase(
         pruned = _prune_old_videos(client, sb_url, sb_key, keep_days=14)
         print(f"[SupabaseVault] Synced -> {video_url} (pruned_old={pruned})")
         return {"ok": True, "video_url": video_url, "thumbnail_url": thumb_url, "pruned": pruned}
+
+
+def update_studio_job(
+    job_id: str,
+    status: str,
+    error_message: Optional[str] = None,
+    github_run_id: Optional[str] = None,
+) -> None:
+    """Update studio_jobs lifecycle (running / completed / failed) in Supabase."""
+    jid = str(job_id or "").strip()
+    sb_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+    sb_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+    if not (jid and sb_url and sb_key):
+        return
+    payload: Dict[str, Any] = {
+        "status": status,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if error_message is not None:
+        payload["error_message"] = str(error_message)[:500]
+    if github_run_id:
+        payload["github_run_id"] = str(github_run_id)
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            client.patch(
+                f"{sb_url}/rest/v1/studio_jobs?id=eq.{jid}",
+                headers={
+                    "apikey": sb_key,
+                    "Authorization": f"Bearer {sb_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+    except Exception as exc:
+        log.debug("[SupabaseVault] update_studio_job skipped: %s", exc)

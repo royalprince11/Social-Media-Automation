@@ -37,7 +37,7 @@ NS = {
 CONTENT_MODES: Dict[str, Dict[str, str]] = {
     "facttechz": {
         "label": "FactTechz Curiosity & Mind-Blowing Facts",
-        "hook_style": "Shocking curiosity-gap question in first 2 seconds ('Kya aapko pata hai...' / 'Duniya ka sabse ajeeb...')",
+        "hook_style": "High-contrast shocking fact or stakes in first 2 seconds (NEVER 'Kya aapko pata hai' or 'Did you know')",
         "prompt_directive": (
             "CONTENT MODE: FACTTECHZ CURIOSITY & HIDDEN TRUTHS.\n"
             "- Open with a jaw-dropping curiosity gap or counter-intuitive mystery.\n"

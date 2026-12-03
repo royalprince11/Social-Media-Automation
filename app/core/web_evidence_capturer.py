@@ -44,12 +44,20 @@ def _launch_browser(pw):
         "--disable-dev-shm-usage",
         "--disable-blink-features=AutomationControlled",
     ]
-    # 1. Try Playwright's bundled Chromium first
+    # 1. Try pre-installed system google-chrome / chromium first (fastest & guaranteed on ubuntu-latest CI)
+    for bin_name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+        exe = shutil.which(bin_name)
+        if exe:
+            try:
+                return pw.chromium.launch(headless=True, executable_path=exe, args=launch_args)
+            except Exception:
+                continue
+    # 2. Try Playwright's bundled Chromium
     try:
         return pw.chromium.launch(headless=True, args=launch_args)
     except Exception:
         pass
-    # 2. Try installed Google Chrome / Edge channel (pre-installed on GitHub Actions ubuntu-latest & Windows)
+    # 3. Try Chrome / Edge channel (Windows)
     for ch in ("chrome", "msedge"):
         try:
             return pw.chromium.launch(headless=True, channel=ch, args=launch_args)
@@ -171,5 +179,5 @@ def capture_web_evidence_screenshot(
             finally:
                 browser.close()
     except Exception as exc:
-        log.debug("[WebEvidence] Playwright capture skipped for %s: %s", clean_url[:60], exc)
+        print(f"[WebEvidence] Capture fallback ({clean_url[:50]}): {str(exc)[:100]}")
         return {"ok": False, "reason": str(exc)[:140]}

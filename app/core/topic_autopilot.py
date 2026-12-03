@@ -80,13 +80,35 @@ def sanitize_topic_title(raw: str) -> str:
 
 
 def load_topic_history() -> List[Dict[str, str]]:
-    if not HISTORY_PATH.is_file():
-        return []
-    try:
-        data = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+    rows: List[Dict[str, str]] = []
+    if HISTORY_PATH.is_file():
+        try:
+            data = json.loads(HISTORY_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                rows.extend(data)
+        except Exception:
+            pass
+    sb_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+    sb_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+    if sb_url and sb_key:
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                r = client.get(
+                    f"{sb_url}/rest/v1/topic_history",
+                    headers={"apikey": sb_key, "Authorization": f"Bearer {sb_key}"},
+                    params={"select": "topic,content_mode,source,created_at", "order": "created_at.desc", "limit": "80"},
+                )
+                if r.status_code == 200:
+                    for item in (r.json() or []):
+                        if isinstance(item, dict) and item.get("topic"):
+                            rows.append({
+                                "topic": str(item["topic"]),
+                                "mode": str(item.get("content_mode") or "facttechz"),
+                                "source": str(item.get("source") or "supabase"),
+                            })
+        except Exception as exc:
+            log.debug("[TopicAutopilot] Supabase topic_history read skipped: %s", exc)
+    return rows
 
 
 def record_topic_used(topic: str, mode: str, source: str = "autopilot") -> None:

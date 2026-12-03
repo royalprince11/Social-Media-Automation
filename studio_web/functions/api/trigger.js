@@ -77,6 +77,7 @@ export async function onRequestPost({ request, env }) {
             channel_id,
             content_mode,
             yt_privacy,
+            job_id: jobId || "",
           },
         }),
       }

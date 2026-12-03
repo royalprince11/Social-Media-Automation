@@ -125,6 +125,13 @@ def main() -> int:
 
     print(f"[CloudRunner] Channel={channel_id} | Mode={os.environ['CONTENT_MODE']} | TTS={os.environ['TTS_PROVIDER']}")
     print(f"[CloudRunner] Topic={auto_topic}")
+    job_id = (os.getenv("JOB_ID") or "").strip()
+    run_num = (os.getenv("GITHUB_RUN_NUMBER") or "").strip()
+    try:
+        from app.core.supabase_vault import update_studio_job
+        update_studio_job(job_id, "running", github_run_id=run_num)
+    except Exception:
+        pass
 
     try:
         from app.database import init_db
@@ -215,9 +222,22 @@ def main() -> int:
         meta["supabase_error"] = str(exc)
 
         (OUT_DIR / "metadata.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        from app.core.supabase_vault import update_studio_job
+        update_studio_job(job_id, "completed", github_run_id=run_num)
+    except Exception:
+        pass
     print(f"[CloudRunner] DONE in {elapsed}s -> {final_mp4} ({meta['file_size_mb']} MB)")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as _fatal:
+        try:
+            from app.core.supabase_vault import update_studio_job
+            update_studio_job(os.getenv("JOB_ID") or "", "failed", error_message=str(_fatal), github_run_id=os.getenv("GITHUB_RUN_NUMBER") or "")
+        except Exception:
+            pass
+        raise
