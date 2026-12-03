@@ -1,0 +1,59 @@
+﻿-- SHORTS EMPIRE STUDIO — SUPABASE FREE TIER SCHEMA
+-- Run this once in Supabase Dashboard -> SQL Editor -> New Query
+
+create table if not exists public.studio_jobs (
+  id uuid primary key default gen_random_uuid(),
+  topic text not null default '',
+  content_mode text not null default 'facttechz',
+  channel_id text not null default 'channel_04',
+  yt_privacy text not null default 'unlisted',
+  status text not null default 'queued', -- queued | running | completed | failed
+  github_run_id text,
+  error_message text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.studio_videos (
+  id uuid primary key default gen_random_uuid(),
+  job_id uuid references public.studio_jobs(id) on delete set null,
+  channel_id text not null default 'channel_04',
+  content_mode text not null default 'facttechz',
+  topic text not null,
+  title text not null,
+  hook text,
+  script_text text,
+  llm_source text,
+  duration_sec double precision default 0,
+  file_size_mb double precision default 0,
+  qa_score double precision default 0,
+  virality_score double precision default 0,
+  video_url text not null,
+  thumbnail_url text,
+  storage_path text,
+  youtube_url text,
+  github_run_number text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.topic_history (
+  id bigserial primary key,
+  topic text not null,
+  content_mode text not null default 'facttechz',
+  source text default 'autopilot',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_studio_videos_created on public.studio_videos (created_at desc);
+create index if not exists idx_studio_jobs_created on public.studio_jobs (created_at desc);
+
+-- Create public Storage bucket `shorts-vault` (for direct browser playback & IG Reels HTTPS URL)
+insert into storage.buckets (id, name, public)
+values ('shorts-vault', 'shorts-vault', true)
+on conflict (id) do update set public = true;
+
+-- Allow public read on shorts-vault objects (uploads use Service Role Key from GitHub Actions)
+drop policy if exists "Public read shorts-vault" on storage.objects;
+create policy "Public read shorts-vault"
+on storage.objects for select
+using (bucket_id = 'shorts-vault');
