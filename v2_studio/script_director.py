@@ -365,8 +365,8 @@ ABSOLUTE FRESHNESS & FACT RULES:
 3. ZERO MATH OR LOGIC ERRORS: Verify every comparison logically.
 4. SINGLE FOCUSED STORY THREAD & ZERO HALLUCINATIONS: Stick strictly to ONE connected story about the main TOPIC! Ignore unrelated side-articles or random PDF stats from the research. Every number, person, and quote MUST come from the VERIFIED RESEARCH.
 5. ZERO VISUAL STAGE DIRECTIONS IN AUDIO: NEVER write "Screen par...", "Is photo mein...", or "Glowing algorithms..." in caption_text/tts_devanagari — write natural spoken Hinglish storytelling ONLY!
-6. UNIVERSAL ENTITY & OFFICEHOLDER FRESHNESS: For ANY person name (CEO, Governor, Minister, President, Captain, Coach, Chairman) in "entity_name", "real_photo_query", or script, use ONLY names explicitly present in the VERIFIED RESEARCH below — NEVER guess former/outdated officeholders from memory! If no person is named in the research, leave "entity_name" empty.
-7. ZERO TEXT-INDUCING PROPS IN IMAGE_PROMPT: NEVER write "currency notes", "banknotes", "official insignia", "emblem", "building sign", "newspaper", or "chart/graph" in "image_prompt" — describe clean, text-free physical scenes and lighting only.
+6. UNIVERSAL ENTITY & OFFICEHOLDER FRESHNESS: For ANY person name (CEO, Governor, Minister, President, Captain, Coach, Chairman, Cricketer, Athlete) in "entity_name", "real_photo_query", or script, use ONLY names explicitly present in the VERIFIED RESEARCH below — NEVER guess former/outdated officeholders from memory! If no person is named in the research, leave "entity_name" empty.
+7. ZERO TEXT-INDUCING PROPS OR FAKE BRANDS IN IMAGE_PROMPT: NEVER write "currency notes", "banknotes", "official insignia", "emblem", "building sign", "newspaper", "chart/graph", "scoreboard", brand names/logos on shoes/jerseys/products (e.g. "Puma sneaker logo", "branded shirt"), OR "close-up face/portrait of [Real Person]" in "image_prompt" — describe clean, text-free physical scenes, stadiums, equipment, or environments without faces/logos.
 
 CINEMATIC STORYTELLING FLOW:
 - BEAT 1 (HOOK, 8-11 words): Drop directly into the highest-stakes tension of TODAY'S news. NEVER start with "Kya aapko pata hai", "Did you know", or a flat boring headline.
@@ -392,7 +392,7 @@ Keep "hook_top" <= 18 chars (2-3 COMPLETE English words, e.g. "FLIPKART AI SHIFT
 - "split_compare" (1 beat ONLY if real Side A vs Side B contrast): concrete short facts in "split_left_val" & "split_right_val".
 - "brand_collage" (OPTIONAL — ONLY if 2 major companies with famous logos are central).
 - "map_zoom" (OPTIONAL — ONLY if countries/borders/trade routes are literally discussed).
-- "cinematic_scene" (2-3 beats): Concrete literal physical environment/action scene, ZERO text/signboards/logos. For ALL beats, NEVER write "portrait of [person]" or "with signage/logo" in "image_prompt" — describe the real environment/action instead!
+- "cinematic_scene" (2-3 beats): Concrete literal physical environment/action scene, ZERO text/signboards/logos/brand names. For ALL beats, NEVER write "portrait of [person]", "close-up of [person]", or branded apparel/shoe logos in "image_prompt" — describe clean unbranded objects, stadiums, studios, or silhouettes instead!
 
 RETURN ONLY VALID JSON:
 {
@@ -439,7 +439,7 @@ FIX EVERY SINGLE ONE OF THESE FLAWS IF PRESENT:
 1. STALE DATE LIES: Fix any "aaj"/"today" claim about older events. Anchor on LATEST verified news!
 2. MATH & LOGIC BUGS: Fix any wrong number comparison or identical compare_bars (never 50 bps vs 50 bps!).
 3. HALLUCINATIONS & FAKE QUOTES: Remove any unsupported claim; ensure proof_card "publisher" matches voiceover.
-4. DISCONNECTED FLOW: Rewrite any robotic or filler beat so every beat flows naturally into the next.
+4. DISCONNECTED FLOW & CLEAN VISUAL PROMPTS: Rewrite any robotic or filler beat so every beat flows naturally into the next. Scrub any "portrait of", "close-up face", "branded shoe/jersey text", or "scoreboard/signboard" props out of every "image_prompt".
 5. STRICT INDIAN HINGLISH PRESERVATION (CRITICAL — DO NOT REWRITE INTO PURE ENGLISH!):
    - EVERY SINGLE beat's "caption_text" MUST be spoken conversational Indian Hinglish using Hindi grammar & verbs (e.g. "RBI ne achanak repo rate 50 bps badha diya hai", "Par asli jhatka aapki EMI par padega..."). NEVER write pure English sentences!
    - "tts_devanagari" MUST be 100% PURE Devanagari Hindi script matching "caption_text" word-for-word (ZERO Roman A-Z letters).

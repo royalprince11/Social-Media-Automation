@@ -8,6 +8,7 @@ import {
   loadPublishQueue,
   loadStudioSettings,
   persistPublishQueueRow,
+  pickNicheEnv,
   requirePin,
   resolveEffectiveSettings,
 } from "../../_lib/backend.js";
@@ -20,16 +21,21 @@ function parseJsonSafe(raw, fb) {
   return fb;
 }
 
-async function publishDirectInstagram(env, videoUrl, caption, shareToFeed = true) {
-  const igUser = String(env.IG_USER_ID || "").trim();
-  const igToken = String(env.IG_ACCESS_TOKEN || "").trim();
+async function publishDirectInstagram(env, videoUrl, caption, shareToFeed = true, niche = "") {
+  const igUserRes = pickNicheEnv(env, "IG_USER_ID", niche);
+  const igTokRes = pickNicheEnv(env, "IG_ACCESS_TOKEN", niche);
+  const igUser = igUserRes.value;
+  const igToken = igTokRes.value;
   if (!igUser || !igToken) {
+    const missing = [];
+    if (!igUser) missing.push(igUserRes.env_key);
+    if (!igToken) missing.push(igTokRes.env_key);
     return {
       ok: false,
       platform: "instagram",
       status: "Token/Setup Needed",
-      missing: ["IG_USER_ID", "IG_ACCESS_TOKEN"].filter((k) => !String(env[k] || "").trim()),
-      error: "Instagram Graph API credentials missing (IG_USER_ID, IG_ACCESS_TOKEN).",
+      missing,
+      error: `Instagram Graph API credentials missing (${missing.join(", ")}).`,
     };
   }
   if (!videoUrl || !videoUrl.startsWith("http")) {
@@ -124,17 +130,22 @@ async function publishDirectInstagram(env, videoUrl, caption, shareToFeed = true
   }
 }
 
-async function publishDirectYoutubeFromUrl(env, { videoUrl, title, description, tags, privacy = "unlisted", categoryId = "25", publishAt = "" }) {
+async function publishDirectYoutubeFromUrl(env, { videoUrl, title, description, tags, privacy = "unlisted", categoryId = "25", publishAt = "", niche = "" }) {
   const clientId = String(env.YT_CLIENT_ID || "").trim();
   const clientSecret = String(env.YT_CLIENT_SECRET || "").trim();
-  const refreshToken = String(env.YT_REFRESH_TOKEN || "").trim();
+  const tokRes = pickNicheEnv(env, "YT_REFRESH_TOKEN", niche);
+  const refreshToken = tokRes.value;
   if (!clientId || !clientSecret || !refreshToken) {
+    const missing = [];
+    if (!clientId) missing.push("YT_CLIENT_ID");
+    if (!clientSecret) missing.push("YT_CLIENT_SECRET");
+    if (!refreshToken) missing.push(tokRes.env_key);
     return {
       ok: false,
       platform: "youtube",
       status: "Token/Setup Needed",
-      missing: ["YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN"].filter((k) => !String(env[k] || "").trim()),
-      error: "YouTube OAuth credentials missing (YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN).",
+      missing,
+      error: `YouTube OAuth credentials missing (${missing.join(", ")}).`,
     };
   }
   if (!videoUrl || !videoUrl.startsWith("http")) {
@@ -258,7 +269,8 @@ export async function onRequestPost({ request, env }) {
       loadStudioSettings(env),
       loadLiveTelemetry(env),
     ]);
-    const readiness = evalPlatformReadiness(env, telLoaded.telemetry);
+    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings);
+    const catReadiness = readiness.by_category?.[draft?.niche] || readiness;
 
     if (useCi) {
       const ghCfg = getGhConfig(env);
@@ -325,7 +337,7 @@ export async function onRequestPost({ request, env }) {
 
     const results = {};
     if (plats.includes("youtube")) {
-      if (!readiness.youtube.cf_direct_configured && readiness.youtube.ci_runner_configured) {
+      if (!catReadiness.youtube.cf_direct_configured && catReadiness.youtube.ci_runner_configured) {
         results.youtube = {
           ok: false,
           platform: "youtube",
@@ -340,6 +352,7 @@ export async function onRequestPost({ request, env }) {
           tags: ytTags,
           privacy: pm.yt_privacy || eff.yt_privacy,
           categoryId: eff.yt_category_id,
+          niche: draft.niche,
         });
       }
       pm.yt_status = results.youtube.status;
@@ -348,7 +361,7 @@ export async function onRequestPost({ request, env }) {
     }
 
     if (plats.includes("instagram")) {
-      if (!readiness.instagram.cf_direct_configured && readiness.instagram.ci_runner_configured) {
+      if (!catReadiness.instagram.cf_direct_configured && catReadiness.instagram.ci_runner_configured) {
         results.instagram = {
           ok: false,
           platform: "instagram",
@@ -359,8 +372,9 @@ export async function onRequestPost({ request, env }) {
         results.instagram = await publishDirectInstagram(
           env,
           videoUrl,
-          `${title}\n\n${hook}\n\n${igTags.join(" ")}`.trim(),
-          settingsLoaded.settings.platforms.instagram.share_to_feed !== false
+          `${title}\n\n${hook}\n\n${eff.ig_caption_preset || igTags.join(" ")}`.trim(),
+          settingsLoaded.settings.platforms.instagram.share_to_feed !== false,
+          draft.niche
         );
       }
       pm.ig_status = results.instagram.status;

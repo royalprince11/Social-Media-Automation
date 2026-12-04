@@ -210,6 +210,7 @@ def main() -> None:
             pushed = mem.sync_local_to_cloud()
             rep = mem.get_real_sync_report()
             cred_map = {k: check_platform_credentials(k) for k in settings.get("categories", {}).keys()}
+            proof = mem.get_training_proof()
             mem._sb_storage_put_json(
                 "_state/brain_snapshot.json",
                 {
@@ -218,7 +219,8 @@ def main() -> None:
                     "pulled": pulled,
                     "pushed": pushed,
                     "credentials": cred_map,
-                    "stats": mem.stats_summary(),
+                    "stats": proof["summary"],
+                    "training_proof": proof,
                 },
             )
             tel.finish(ok=rep.get("ok", True), summary=f"Cloud Sync {rep.get('status')}", outputs={"sync_report": rep, "pushed": pushed})
@@ -289,6 +291,7 @@ def main() -> None:
             job_id=job_id,
         )
         try:
+            before_proof = mem.stats_summary()
             print(f"\n=== [AUTONOMOUS BRAIN] Starting YouTuber Spy + Playbook Self-Training ({len(target_niches)} niches) ===")
             for n in target_niches:
                 tel.set_phase("radar_scan", f"Scanning creators & live news for '{n}'...")
@@ -309,11 +312,21 @@ def main() -> None:
             pushed = mem.sync_local_to_cloud()
             rep = mem.get_real_sync_report()
             cred_map = {k: check_platform_credentials(k) for k in settings.get("categories", {}).keys()}
+            proof = mem.get_training_proof()
+            after_proof = proof["summary"]
             mem._sb_storage_put_json(
                 "_state/brain_snapshot.json",
-                {"updated_at": utc_now(), "sync_report": rep, "pushed": pushed, "credentials": cred_map, "stats": mem.stats_summary()},
+                {
+                    "updated_at": utc_now(),
+                    "sync_report": rep,
+                    "pushed": pushed,
+                    "credentials": cred_map,
+                    "stats": after_proof,
+                    "training_proof": proof,
+                    "before_after": {"before": before_proof, "after": after_proof},
+                },
             )
-            st = mem.stats_summary()
+            st = after_proof
             print(
                 f"\n=== [BRAIN MEMORY SAVED] Channels={st['channels']} | Videos Tracked={st['tracked_videos']} | "
                 f"Playbooks={st['playbooks']} | Cloud={rep['status']} | Telegram={tg.enabled} ==="

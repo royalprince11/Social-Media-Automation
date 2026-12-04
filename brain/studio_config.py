@@ -59,10 +59,14 @@ DEFAULT_CATEGORIES: Dict[str, Dict[str, Any]] = {
         "max_posts_per_day": 2,
         "auto_breaking": False,
         "yt_channel_label": "Finance & Business Shorts",
+        "yt_channel_handle": "",
+        "yt_channel_id": "",
         "yt_category_id": "25",
         "yt_privacy": "unlisted",
         "yt_hashtags": ["#Shorts", "#FinanceIndia", "#BusinessCaseStudy"],
         "ig_account_handle": "",
+        "ig_account_id": "",
+        "ig_caption_preset": "#FinanceIndia #BusinessShorts #ReelsIndia",
         "ig_enabled": True,
         "yt_enabled": True,
         "keywords": "India economy, RBI, startups, corporate strategy, valuation",
@@ -78,10 +82,14 @@ DEFAULT_CATEGORIES: Dict[str, Dict[str, Any]] = {
         "max_posts_per_day": 2,
         "auto_breaking": False,
         "yt_channel_label": "Tech & AI Studio",
+        "yt_channel_handle": "",
+        "yt_channel_id": "",
         "yt_category_id": "28",
         "yt_privacy": "unlisted",
         "yt_hashtags": ["#Shorts", "#AI", "#TechIndia"],
         "ig_account_handle": "",
+        "ig_account_id": "",
+        "ig_caption_preset": "#AI #TechReels #ShortsIndia",
         "ig_enabled": True,
         "yt_enabled": True,
         "keywords": "OpenAI, Gemini, semiconductors, robotics, AI breakthroughs",
@@ -97,10 +105,14 @@ DEFAULT_CATEGORIES: Dict[str, Dict[str, Any]] = {
         "max_posts_per_day": 1,
         "auto_breaking": False,
         "yt_channel_label": "India Geopolitics Desk",
+        "yt_channel_handle": "",
+        "yt_channel_id": "",
         "yt_category_id": "25",
         "yt_privacy": "unlisted",
         "yt_hashtags": ["#Shorts", "#Geopolitics", "#India"],
         "ig_account_handle": "",
+        "ig_account_id": "",
+        "ig_caption_preset": "#Geopolitics #India #CurrentAffairs",
         "ig_enabled": True,
         "yt_enabled": True,
         "keywords": "India diplomacy, defense deals, corridors, trade routes",
@@ -116,10 +128,14 @@ DEFAULT_CATEGORIES: Dict[str, Dict[str, Any]] = {
         "max_posts_per_day": 2,
         "auto_breaking": True,
         "yt_channel_label": "Breaking News Desk",
+        "yt_channel_handle": "",
+        "yt_channel_id": "",
         "yt_category_id": "25",
         "yt_privacy": "unlisted",
         "yt_hashtags": ["#Shorts", "#BreakingNews", "#IndiaNews"],
         "ig_account_handle": "",
+        "ig_account_id": "",
+        "ig_caption_preset": "#BreakingNews #IndiaNews #Reels",
         "ig_enabled": True,
         "yt_enabled": True,
         "keywords": "Major policy shifts, breaking India updates, big announcements",
@@ -135,10 +151,14 @@ DEFAULT_CATEGORIES: Dict[str, Dict[str, Any]] = {
         "max_posts_per_day": 2,
         "auto_breaking": False,
         "yt_channel_label": "Cricket Tactical Studio",
+        "yt_channel_handle": "",
+        "yt_channel_id": "",
         "yt_category_id": "17",
         "yt_privacy": "unlisted",
         "yt_hashtags": ["#Shorts", "#Cricket", "#IPL"],
         "ig_account_handle": "",
+        "ig_account_id": "",
+        "ig_caption_preset": "#Cricket #IPL #CricketReels",
         "ig_enabled": True,
         "yt_enabled": True,
         "keywords": "BCCI, IPL, Indian Cricket Team, records, tactical moments",
@@ -154,10 +174,14 @@ DEFAULT_CATEGORIES: Dict[str, Dict[str, Any]] = {
         "max_posts_per_day": 1,
         "auto_breaking": False,
         "yt_channel_label": "Science & Space Studio",
+        "yt_channel_handle": "",
+        "yt_channel_id": "",
         "yt_category_id": "28",
         "yt_privacy": "unlisted",
         "yt_hashtags": ["#Shorts", "#ScienceFacts", "#Space"],
         "ig_account_handle": "",
+        "ig_account_id": "",
+        "ig_caption_preset": "#Space #ScienceFacts #ISRO",
         "ig_enabled": True,
         "yt_enabled": True,
         "keywords": "ISRO, NASA, space anomalies, physics mysteries, deep sea",
@@ -173,10 +197,14 @@ DEFAULT_CATEGORIES: Dict[str, Dict[str, Any]] = {
         "max_posts_per_day": 1,
         "auto_breaking": False,
         "yt_channel_label": "Untold History India",
+        "yt_channel_handle": "",
+        "yt_channel_id": "",
         "yt_category_id": "27",
         "yt_privacy": "unlisted",
         "yt_hashtags": ["#Shorts", "#IndianHistory", "#UntoldHistory"],
         "ig_account_handle": "",
+        "ig_account_id": "",
+        "ig_caption_preset": "#IndianHistory #UntoldHistory #Reels",
         "ig_enabled": True,
         "yt_enabled": True,
         "keywords": "Archaeology, ancient Indian kingdoms, forgotten inventions",
@@ -205,6 +233,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "platforms": {
         "youtube": {
             "enabled": True,
+            "default_channel_label": "Universal YouTube Fallback",
+            "default_channel_handle": "",
             "default_privacy": "unlisted",
             "default_language": "hi",
             "self_declared_made_for_kids": False,
@@ -212,6 +242,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
         },
         "instagram": {
             "enabled": True,
+            "default_account_handle": "",
             "share_to_feed": True,
             "auto_upload_on_approved": True,
         },
@@ -300,8 +331,14 @@ def resolve_effective_settings(
         "pace": float(ov.get("pace") or uni.get("default_pace") or 1.06),
         "approval_mode": approval_mode,
         "yt_privacy": yt_privacy,
+        "yt_channel_label": str(cat.get("yt_channel_label") or plat["youtube"].get("default_channel_label") or cat_key),
+        "yt_channel_handle": str(cat.get("yt_channel_handle") or plat["youtube"].get("default_channel_handle") or ""),
+        "yt_channel_id": str(cat.get("yt_channel_id") or ""),
         "yt_category_id": str(cat.get("yt_category_id") or "25"),
         "yt_hashtags": list(cat.get("yt_hashtags") or ["#Shorts"]),
+        "ig_account_handle": str(cat.get("ig_account_handle") or plat["instagram"].get("default_account_handle") or ""),
+        "ig_account_id": str(cat.get("ig_account_id") or ""),
+        "ig_caption_preset": str(cat.get("ig_caption_preset") or "#Reels #Shorts"),
         "schedule_slots_ist": list(cat.get("schedule_slots_ist") or ["18:30"]),
         "max_posts_per_day": int(cat.get("max_posts_per_day") or 2),
         "duplicate_guard_days": int(uni.get("duplicate_guard_days") or 30),
@@ -311,44 +348,59 @@ def resolve_effective_settings(
 
 
 def check_platform_credentials(niche: str = "") -> Dict[str, Any]:
-    """Honestly evaluate real env/OAuth token presence (NEVER pretends Connected)."""
+    """Honestly evaluate real env/OAuth token presence (per-category override + universal fallback, NEVER fakes Connected)."""
     sfx = re.sub(r"[^A-Z0-9_]+", "_", str(niche or "").upper()).strip("_")
 
     yt_cid = (os.getenv("YT_CLIENT_ID") or "").strip()
     yt_sec = (os.getenv("YT_CLIENT_SECRET") or "").strip()
-    yt_tok = (os.getenv(f"YT_REFRESH_TOKEN_{sfx}") or "").strip() if sfx else ""
-    if not yt_tok:
-        yt_tok = (os.getenv("YT_REFRESH_TOKEN") or "").strip()
+    yt_cat_tok = (os.getenv(f"YT_REFRESH_TOKEN_{sfx}") or "").strip() if sfx else ""
+    yt_uni_tok = (os.getenv("YT_REFRESH_TOKEN") or "").strip()
+    yt_tok = yt_cat_tok or yt_uni_tok
+    yt_scope = "category" if yt_cat_tok else ("universal" if yt_uni_tok else "none")
     yt_missing = []
     if not yt_cid:
         yt_missing.append("YT_CLIENT_ID")
     if not yt_sec:
         yt_missing.append("YT_CLIENT_SECRET")
     if not yt_tok:
-        yt_missing.append(f"YT_REFRESH_TOKEN (or YT_REFRESH_TOKEN_{sfx})" if sfx else "YT_REFRESH_TOKEN")
+        yt_missing.append(f"YT_REFRESH_TOKEN_{sfx} (or universal YT_REFRESH_TOKEN)" if sfx else "YT_REFRESH_TOKEN")
 
-    ig_uid = (os.getenv(f"IG_USER_ID_{sfx}") or "").strip() if sfx else ""
-    if not ig_uid:
-        ig_uid = (os.getenv("IG_USER_ID") or "").strip()
-    ig_tok = (os.getenv(f"IG_ACCESS_TOKEN_{sfx}") or "").strip() if sfx else ""
-    if not ig_tok:
-        ig_tok = (os.getenv("IG_ACCESS_TOKEN") or "").strip()
+    ig_cat_uid = (os.getenv(f"IG_USER_ID_{sfx}") or "").strip() if sfx else ""
+    ig_uni_uid = (os.getenv("IG_USER_ID") or "").strip()
+    ig_uid = ig_cat_uid or ig_uni_uid
+    ig_cat_tok = (os.getenv(f"IG_ACCESS_TOKEN_{sfx}") or "").strip() if sfx else ""
+    ig_uni_tok = (os.getenv("IG_ACCESS_TOKEN") or "").strip()
+    ig_tok = ig_cat_tok or ig_uni_tok
+    ig_scope = "category" if (ig_cat_uid and ig_cat_tok) else ("universal" if (ig_uid and ig_tok) else "none")
     ig_missing = []
     if not ig_uid:
-        ig_missing.append(f"IG_USER_ID (or IG_USER_ID_{sfx})" if sfx else "IG_USER_ID")
+        ig_missing.append(f"IG_USER_ID_{sfx} (or universal IG_USER_ID)" if sfx else "IG_USER_ID")
     if not ig_tok:
-        ig_missing.append(f"IG_ACCESS_TOKEN (or IG_ACCESS_TOKEN_{sfx})" if sfx else "IG_ACCESS_TOKEN")
+        ig_missing.append(f"IG_ACCESS_TOKEN_{sfx} (or universal IG_ACCESS_TOKEN)" if sfx else "IG_ACCESS_TOKEN")
+
+    yt_status = (
+        "Connected (Category Token)" if not yt_missing and yt_scope == "category"
+        else ("Connected (Universal Fallback)" if not yt_missing else "Token/Setup Needed")
+    )
+    ig_status = (
+        "Connected (Category Account)" if not ig_missing and ig_scope == "category"
+        else ("Connected (Universal Fallback)" if not ig_missing else "Token/Setup Needed")
+    )
 
     return {
         "youtube": {
             "configured": not yt_missing,
-            "status": "Configured" if not yt_missing else "Token/Setup Needed",
+            "scope": yt_scope,
+            "status": yt_status,
             "missing": yt_missing,
+            "env_hint": f"YT_REFRESH_TOKEN_{sfx}" if sfx else "YT_REFRESH_TOKEN",
         },
         "instagram": {
             "configured": not ig_missing,
-            "status": "Configured" if not ig_missing else "Token/Setup Needed",
+            "scope": ig_scope,
+            "status": ig_status,
             "missing": ig_missing,
+            "env_hint": f"IG_USER_ID_{sfx} + IG_ACCESS_TOKEN_{sfx}" if sfx else "IG_USER_ID + IG_ACCESS_TOKEN",
         },
     }
 

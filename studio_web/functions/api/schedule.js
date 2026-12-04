@@ -85,7 +85,7 @@ export async function onRequestGet({ request, env }) {
       items,
       counts,
       categories: settingsLoaded.settings.categories,
-      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry),
+      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings),
     });
   } catch (err) {
     return jsonResp({ ok: false, error: String(err) }, 500);
@@ -109,11 +109,12 @@ export async function onRequestPost({ request, env }) {
       loadStudioSettings(env),
       loadLiveTelemetry(env),
     ]);
-    const readiness = evalPlatformReadiness(env, telLoaded.telemetry);
+    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings);
 
     if (action === "create_draft") {
       const niche = slugifyCategory(body.niche || body.category || "tech_ai");
       const eff = resolveEffectiveSettings(settingsLoaded.settings, niche, body);
+      const catRd = readiness.by_category?.[niche] || readiness;
       const videoUrl = String(body.video_url || body.video_path || "").trim();
       const topic = String(body.topic || body.title || "Untitled Short").trim();
       const plats = Array.isArray(body.platforms) && body.platforms.length ? body.platforms : eff.platforms;
@@ -144,7 +145,7 @@ export async function onRequestPost({ request, env }) {
               ? "Pending Approval"
               : appMode === "draft_only"
                 ? "Draft Only"
-                : readiness.youtube.configured
+                : catRd.youtube.configured
                   ? "Scheduled"
                   : "Token/Setup Needed",
           ig_status: !plats.includes("instagram")
@@ -153,7 +154,7 @@ export async function onRequestPost({ request, env }) {
               ? "Pending Approval"
               : appMode === "draft_only"
                 ? "Draft Only"
-                : readiness.instagram.configured
+                : catRd.instagram.configured
                   ? "Queued"
                   : "Token/Setup Needed",
           trigger_source: "web_schedule",
@@ -203,16 +204,17 @@ export async function onRequestPost({ request, env }) {
           : ["youtube"];
       const sched = String(body.scheduled_for_ist || existing.scheduled_for_ist || "").trim() ||
         computeNextSlotIst(["09:00", "20:00"]);
+      const catRd = readiness.by_category?.[existing.niche] || readiness;
       pm.platforms = plats;
       if (body.yt_privacy) pm.yt_privacy = body.yt_privacy;
       pm.yt_status = !plats.includes("youtube")
         ? "Disabled"
-        : readiness.youtube.configured
+        : catRd.youtube.configured
           ? "Scheduled"
           : "Token/Setup Needed";
       pm.ig_status = !plats.includes("instagram")
         ? "Disabled"
-        : readiness.instagram.configured
+        : catRd.instagram.configured
           ? "Queued"
           : "Token/Setup Needed";
       pm.approved_at_ist = istNow().display;

@@ -2,6 +2,7 @@
   DEFAULT_CATEGORIES,
   getSbConfig,
   jsonResp,
+  loadBrainSnapshot,
   loadStudioSettings,
   requirePin,
   sbRest,
@@ -43,15 +44,20 @@ export async function onRequestGet({ request, env }) {
     const sbCfg = getSbConfig(env);
     let playbook = null;
     let outliers = [];
+    let watchlist = [];
     let producedTopics = [];
     let playbookError = "";
+    let brainSnapshot = null;
 
     if (sbCfg.configured) {
-      const [pbRes, outRes, prodRes] = await Promise.all([
+      const [pbRes, outRes, wlRes, prodRes, snap] = await Promise.all([
         sbRest(env, `niche_playbooks?select=*&niche=eq.${encodeURIComponent(niche)}&limit=1`),
-        sbRest(env, `viral_outliers?select=*&niche=eq.${encodeURIComponent(niche)}&order=outlier_score.desc&limit=15`),
+        sbRest(env, `viral_outliers?select=*&niche=eq.${encodeURIComponent(niche)}&order=outlier_score.desc&limit=20`),
+        sbRest(env, `watchlist_channels?select=*&niche=eq.${encodeURIComponent(niche)}&order=median_views.desc,handle`),
         sbRest(env, `produced_videos?select=topic,niche,created_at&order=id.desc&limit=60`),
+        loadBrainSnapshot(env),
       ]);
+      brainSnapshot = snap;
       if (pbRes.ok && Array.isArray(pbRes.data) && pbRes.data[0]) {
         const row = pbRes.data[0];
         const parseJson = (v, fb) => {
@@ -71,6 +77,7 @@ export async function onRequestGet({ request, env }) {
         playbookError = pbRes.error;
       }
       if (outRes.ok && Array.isArray(outRes.data)) outliers = outRes.data;
+      if (wlRes.ok && Array.isArray(wlRes.data)) watchlist = wlRes.data;
       if (prodRes.ok && Array.isArray(prodRes.data)) producedTopics = prodRes.data.map((r) => String(r.topic || "").trim()).filter(Boolean);
     }
 
@@ -137,7 +144,17 @@ export async function onRequestGet({ request, env }) {
       playbook,
       playbook_error: playbookError,
       outliers,
+      watchlist_channels: watchlist,
       produced_count: producedTopics.length,
+      storage_proof: {
+        sqlite_db: "brain_data/brain_memory.db",
+        supabase_tables: ["watchlist_channels", "viral_outliers", "niche_playbooks", "produced_videos", "scheduled_posts"],
+        channels_watched: watchlist.length,
+        outliers_tracked: outliers.length,
+        playbook_updated_at: playbook?.updated_at || "",
+        last_snapshot_at: brainSnapshot?.updated_at || "",
+        before_after: brainSnapshot?.before_after || null,
+      },
     });
   } catch (err) {
     return jsonResp({ ok: false, error: String(err), items: [] }, 500);

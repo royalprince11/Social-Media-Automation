@@ -5,6 +5,7 @@ import {
   ghFetch,
   istNow,
   jsonResp,
+  loadBrainSnapshot,
   loadLiveTelemetry,
   loadPublishQueue,
   loadStudioSettings,
@@ -37,22 +38,26 @@ export async function onRequestGet({ request, env }) {
     let jobsRes = { ok: false, error: "Not configured", rows: [] };
     let pbRes = { ok: false, error: "Not configured", rows: [] };
     let outRes = { ok: false, error: "Not configured", rows: [] };
+    let wlRes = { ok: false, error: "Not configured", rows: [] };
     let histRes = { ok: false, error: "Not configured", rows: [] };
     let queueLoaded = { items: [], tableStatus: { ok: false, error: "" }, storageStatus: { ok: false, error: "" } };
     let telLoaded = { telemetry: null, source: "none", storage_error: "", table_missing: false };
     let settingsLoaded = { settings: null, source: "default", sync_error: "", table_missing: false };
+    let brainSnapshot = null;
 
     if (sbCfg.configured) {
-      [videosRes, prodRes, jobsRes, pbRes, outRes, histRes, queueLoaded, telLoaded, settingsLoaded] = await Promise.all([
+      [videosRes, prodRes, jobsRes, pbRes, outRes, wlRes, histRes, queueLoaded, telLoaded, settingsLoaded, brainSnapshot] = await Promise.all([
         checkTable(env, "studio_videos", "*&order=created_at.desc&limit=25"),
         checkTable(env, "produced_videos", "*&order=id.desc&limit=25"),
         checkTable(env, "studio_jobs", "*&order=created_at.desc&limit=15"),
         checkTable(env, "niche_playbooks", "*&order=updated_at.desc&limit=20"),
-        checkTable(env, "viral_outliers", "*&order=outlier_score.desc&limit=40"),
+        checkTable(env, "viral_outliers", "*&order=outlier_score.desc&limit=60"),
+        checkTable(env, "watchlist_channels", "*&order=niche,handle&limit=150"),
         checkTable(env, "topic_history", "*&order=created_at.desc&limit=30"),
         loadPublishQueue(env),
         loadLiveTelemetry(env),
         loadStudioSettings(env),
+        loadBrainSnapshot(env),
       ]);
     } else {
       settingsLoaded = await loadStudioSettings(env);
@@ -122,7 +127,23 @@ export async function onRequestGet({ request, env }) {
       }
     }
 
-    const readiness = evalPlatformReadiness(env, telLoaded.telemetry);
+    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings);
+
+    const trainingProof = {
+      storage_locations: {
+        local_sqlite: "brain_data/brain_memory.db (watchlist_channels, viral_outliers, niche_playbooks, produced_videos, scheduled_posts)",
+        supabase_tables: {
+          watchlist_channels: wlRes.ok ? wlRes.rows.length : wlRes.error,
+          viral_outliers: outRes.ok ? outRes.rows.length : outRes.error,
+          niche_playbooks: pbRes.ok ? pbRes.rows.length : pbRes.error,
+          produced_videos: prodRes.ok ? prodRes.rows.length : prodRes.error,
+          scheduled_posts: queueLoaded.tableStatus.ok ? queueLoaded.items.length : queueLoaded.tableStatus.error,
+        },
+        supabase_storage_bucket: "shorts-vault/_state/brain_snapshot.json & live_telemetry.json & studio_settings.json",
+      },
+      last_snapshot_at: brainSnapshot?.updated_at || "",
+      before_after: brainSnapshot?.before_after || null,
+    };
 
     return jsonResp({
       ok: true,
@@ -137,6 +158,7 @@ export async function onRequestGet({ request, env }) {
             studio_videos: videosRes.ok ? "ok" : videosRes.error,
             produced_videos: prodRes.ok ? "ok" : prodRes.error,
             studio_jobs: jobsRes.ok ? "ok" : jobsRes.error,
+            watchlist_channels: wlRes.ok ? "ok" : wlRes.error,
             niche_playbooks: pbRes.ok ? "ok" : pbRes.error,
             viral_outliers: outRes.ok ? "ok" : outRes.error,
             scheduled_posts: queueLoaded.tableStatus.ok ? "ok" : queueLoaded.tableStatus.error,
@@ -146,6 +168,7 @@ export async function onRequestGet({ request, env }) {
           counts: {
             videos: videos.length,
             jobs: jobsRes.rows.length,
+            channels: wlRes.rows.length,
             playbooks: pbRes.rows.length,
             outliers: outRes.rows.length,
             queue: queueLoaded.items.length,
@@ -161,8 +184,10 @@ export async function onRequestGet({ request, env }) {
         },
       },
       platform_readiness: readiness,
+      training_proof: trainingProof,
       videos,
       jobs: jobsRes.rows,
+      watchlist_channels: wlRes.rows,
       playbooks: pbRes.rows,
       outliers: outRes.rows,
       topic_history: histRes.rows,

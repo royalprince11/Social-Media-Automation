@@ -54,7 +54,36 @@ SIMPLE_ICON_OVERRIDES = {
     "tata": ("tata", "486AAE"), "zomato": ("zomato", "E23744"),
     "swiggy": ("swiggy", "FC8019"), "flipkart": ("flipkart", "2874F0"),
     "walmart": ("walmart", "0071CE"), "bcci": ("cricket", "1D4ED8"),
+    "puma": ("puma", "000000"), "nike": ("nike", "000000"),
+    "adidas": ("adidas", "000000"), "reebok": ("reebok", "000000"),
+    "jio": ("reliance", "0A2885"), "reliance": ("reliance", "0A2885"),
+    "infosys": ("infosys", "007CC3"), "wipro": ("wipro", "441F66"),
+    "airtel": ("airtel", "E40000"), "paytm": ("paytm", "00BAF2"),
 }
+
+_KNOWN_CONSUMER_BRANDS = {
+    "puma", "nike", "adidas", "reebok", "jordan", "asics", "skechers", "fila",
+    "mrf", "ceat", "sg", "ss", "kookaburra", "apple", "samsung", "google",
+    "meta", "openai", "nvidia", "tesla", "spacex", "microsoft", "amazon",
+    "flipkart", "zomato", "swiggy", "paytm", "jio", "reliance", "tata", "bcci", "icc",
+    "isro", "nasa", "rbi", "hdfc", "icici", "sbi", "airtel", "dream11", "mpl",
+}
+
+_ORG_ENTITY_HINTS = {
+    "ltd", "limited", "inc", "corp", "company", "group", "bank", "ministry",
+    "government", "parliament", "supreme", "court", "isro", "nasa", "rbi",
+    "sebi", "bcci", "icc", "ipl", "nvidia", "openai", "google", "apple",
+    "microsoft", "amazon", "tesla", "spacex", "meta", "puma", "nike", "adidas",
+    "stadium", "airport", "bridge", "railway", "university", "institute",
+}
+
+_PERSON_ROLE_RE = re.compile(
+    r"\b(cricketer|batsman|batter|bowler|wicketkeeper|all-rounder|captain|player|athlete|"
+    r"coach|selector|politician|minister|president|governor|chairman|founder|cofounder|"
+    r"co-founder|ceo|executive|officer|actor|actress|director|scientist|portrait|"
+    r"headshot|close[- ]?up\s+face|face\s+of|smiling|celebrating|holding\s+bat|jersey)\b",
+    re.I,
+)
 
 STYLE_BIBLES = {
     "finance_pro": "Photorealistic editorial documentary photography, obsidian shadows and warm gold rim lighting, 35mm cinema lens, rich depth, blank clean surfaces, strictly NO text, NO words, NO letters, NO signboards, NO logos.",
@@ -163,7 +192,24 @@ def _call_gemini_vision(g_key: str, parts: List[Dict[str, Any]]) -> Tuple[bool, 
     return False, last_err, ""
 
 
-def _gemini_vision_accepts(image_path: Path, beat_caption: str, visual_query: str) -> Tuple[bool, str]:
+def _is_person_subject(entity_name: str, query: str = "", raw_prompt: str = "", caption: str = "") -> bool:
+    """Detect whether a beat centers on a named real person or depicts a human portrait/player."""
+    ent = str(entity_name or "").strip()
+    if ent:
+        ent_toks = [t for t in re.findall(r"[a-z0-9]+", ent.lower()) if t]
+        if ent_toks and not any(t in _ORG_ENTITY_HINTS or t in _KNOWN_CONSUMER_BRANDS for t in ent_toks):
+            cap_words = re.findall(r"\b[A-Z][a-z]{1,}\b", ent)
+            if len(cap_words) >= 2:
+                return True
+    combined = f"{query} {raw_prompt} {caption}"
+    if ent and _PERSON_ROLE_RE.search(combined):
+        return True
+    if _PERSON_ROLE_RE.search(raw_prompt):
+        return True
+    return False
+
+
+def _gemini_vision_accepts(image_path: Path, beat_caption: str, visual_query: str, is_person: bool = False) -> Tuple[bool, str]:
     g_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     if not g_key or not image_path.is_file():
         return True, "no_key"
@@ -175,12 +221,18 @@ def _gemini_vision_accepts(image_path: Path, beat_caption: str, visual_query: st
             im.save(buf, format="JPEG", quality=76)
             b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
+        person_guard = (
+            f" STRICT PERSON LOCK: Expected person/subject is '{visual_query}'. Reply NO if the person shown is clearly someone else, a generic stock model, or an unrecognizable crowd blur."
+            if is_person
+            else ""
+        )
         prompt = (
             "You are a strict documentary video editor. "
             f"Narration: {beat_caption}. Expected visual: {visual_query}. "
             "Reply ONLY 'YES' or 'NO' followed by 3 words. "
             "Reply NO if: unrelated person/selfie/stock model, historical engraving/sketch/cartoon, wrong country building/flag, "
-            "PowerPoint/earnings slide, chart screenshot, giant white-box logo pasted over a background, abstract dark wallpaper, YouTube/TV thumbnail with big text banners, or off-topic. "
+            "PowerPoint/earnings slide, chart screenshot, giant white-box logo pasted over a background, abstract dark wallpaper, YouTube/TV thumbnail with big text banners, or off-topic."
+            f"{person_guard} "
             "Reply YES ONLY if it is a clean, authentic, relevant real-world photograph matching the subject."
         )
         parts = [
@@ -466,11 +518,19 @@ def _extract_article_og_images(urls: List[str], limit: int = 5) -> List[Dict[str
     return found
 
 
-def _score_news_match(desc: str, query: str) -> int:
+def _score_news_match(desc: str, query: str, entity_name: str = "") -> int:
     stop = {"the", "and", "for", "with", "from", "that", "this", "india", "indian", "news", "photo", "portrait", "official", "exterior"}
     d_toks = {t for t in re.findall(r"[a-z0-9]{3,}", str(desc or "").lower()) if t not in stop}
     q_toks = {t for t in re.findall(r"[a-z0-9]{3,}", str(query or "").lower()) if t not in stop}
-    return len(d_toks & q_toks)
+    score = len(d_toks & q_toks)
+    ent_toks = [t for t in re.findall(r"[a-z0-9]{3,}", str(entity_name or "").lower()) if t not in stop]
+    if ent_toks:
+        ent_hits = sum(1 for t in ent_toks if t in d_toks)
+        if ent_hits >= len(ent_toks):
+            score += 3
+        elif ent_hits >= 1:
+            score += 1
+    return score
 
 
 def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrait: bool = True) -> Optional[Tuple[int, int]]:
@@ -576,18 +636,62 @@ def _save_cropped_916(raw_bytes: bytes, out_path: Path) -> None:
 # =========================================================================
 # LAYER 2: PRIMARY BESPOKE 9:16 VISUAL ENGINE (Cloudflare FLUX.1-schnell)
 # =========================================================================
-def _sanitize_flux_prompt(raw_prompt: str, caption: str, style: str, is_hook: bool = False) -> str:
+def _pick_faceless_environment(context_text: str) -> str:
+    """Return clean environment/object documentary framing without invented human faces."""
+    low = str(context_text or "").lower()
+    if any(w in low for w in ("cricket", "ipl", "wicket", "bat", "pitch", "stadium", "bcci", "icc", "match", "runs")):
+        return "Wide cinematic floodlit cricket stadium at twilight looking across an empty green pitch and wooden stumps, dramatic volumetric stadium lights, shallow depth of field, zero people, zero faces, zero jerseys, zero scoreboards"
+    if any(w in low for w in ("shoe", "sneaker", "footwear", "jersey", "apparel", "sponsor", "contract", "endorsement", "sportswear", "brand")):
+        return "Dark moody studio tabletop photograph of unbranded minimalist matte athletic running gear and architectural slate pedestal with dramatic rim lighting, completely blank smooth unbranded surfaces, zero logos, zero stripes, zero text"
+    if any(w in low for w in ("rbi", "market", "stock", "bank", "economy", "rupee", "crore", "billion", "finance", "startup", "deal")):
+        return "Atmospheric modern glass financial skyscraper district at dusk reflected in still dark water, warm tungsten architectural glow, clean blank facade, zero human faces, zero text"
+    if any(w in low for w in ("parliament", "minister", "government", "policy", "defense", "army", "border", "diplomacy")):
+        return "Atmospheric stone governmental colonnade and dramatic dusk sky over New Delhi avenue, architectural shadows, zero human faces, zero plaques, zero flags with text"
+    return "Clean atmospheric editorial documentary environment bathed in golden and slate cinema lighting, dramatic shallow depth of field, zero human faces, zero readable text, zero brand logos"
+
+
+def _sanitize_flux_prompt(
+    raw_prompt: str,
+    caption: str,
+    style: str,
+    is_hook: bool = False,
+    entity_name: str = "",
+    brand_names: Optional[List[str]] = None,
+    allow_human_face: bool = True,
+) -> str:
     p = re.sub(r"\s+", " ", str(raw_prompt or "")).strip()
+    combined_ctx = f"{p} {caption} {entity_name} {' '.join(brand_names or [])}"
 
-    # 1. Never ask FLUX to invent fake portraits of real named executives/officials
-    if re.search(r"\b(headshot|official\s+portrait|corporate\s+portrait|male\s+executive\s+in\s+business\s+suit|female\s+executive\s+in\s+business\s+suit)\b", p, re.I):
-        p = f"Cinematic atmospheric corporate boardroom and modern skyline representing {caption[:75]}, dramatic glass architecture, moody documentary lighting"
+    # 0. STRICT PERSON FACE SHIELD: NEVER let FLUX invent a fake/wrong AI face for a real named person
+    if not allow_human_face or (entity_name and _is_person_subject(entity_name, "", p, caption)) or re.search(
+        r"\b(headshot|official\s+portrait|corporate\s+portrait|portrait\s+of|close[- ]?up\s+(?:shot\s+)?of\s+(?:[A-Z][a-z]+\s+){1,2}(?:face|smiling|player|person)|male\s+executive|female\s+executive)\b",
+        p,
+        re.I,
+    ):
+        p = _pick_faceless_environment(combined_ctx)
 
-    # 2. Never ask FLUX to render dashboards/charts/newspapers/UI screens (always produces gibberish text)
-    if re.search(r"\b(dashboard|trend\s*line|bar\s*chart|line\s*graph|balance\s*graph|spreadsheet|infographic|analytics\s*screen|newspaper|front\s*page|breaking\s*headline|stock\s*ticker)\b", p, re.I):
-        p = f"Cinematic atmospheric documentary macro shot of glowing fiber optic light streams and clean modern glass architecture representing {caption[:65]}, soft bokeh depth of field"
+    # 1. STRICT BRAND & APPAREL ANTI-GIBBERISH SHIELD: Never generate fake brand/shoe text like 'Sertam'
+    brands_to_scrub = {b.lower() for b in _KNOWN_CONSUMER_BRANDS}
+    for bn in (brand_names or []):
+        if str(bn or "").strip():
+            brands_to_scrub.add(str(bn).strip().lower())
+    for b_tok in sorted(brands_to_scrub, key=len, reverse=True):
+        if len(b_tok) >= 2:
+            p = re.sub(rf"\b{re.escape(b_tok)}(?:'s|s)?\b", "unbranded", p, flags=re.I)
 
-    # 3. Never ask FLUX to draw currency notes/banknotes (hallucinates fake denominations like '1000' or gibberish scripts)
+    if re.search(r"\b(sneakers?|shoes?|footwear|cleats|spikes|jerseys?|t-?shirts?|apparel|kits?|caps?|bottles?|packaging|labels?)\b", p, re.I):
+        p = re.sub(
+            r"\b(?:branded\s+|unbranded\s+|sports\s+)?(?:sneakers?|shoes?|footwear|cleats|spikes|jerseys?|t-?shirts?|apparel|kits?|caps?|bottles?|packaging|labels?)\b",
+            "plain smooth unbranded matte dark carbon studio silhouette object",
+            p,
+            flags=re.I,
+        )
+
+    # 2. Never ask FLUX to render dashboards/charts/newspapers/UI screens/scoreboards (always produces gibberish text)
+    if re.search(r"\b(dashboard|trend\s*line|bar\s*chart|line\s*graph|balance\s*graph|spreadsheet|infographic|analytics\s*screen|newspaper|front\s*page|breaking\s*headline|stock\s*ticker|scoreboard|whiteboard|chalkboard|laptop\s*screen|phone\s*screen|document|certificate|magazine|book\s*cover|poster|placard)\b", p, re.I):
+        p = f"Cinematic atmospheric documentary macro shot of glowing fiber optic light streams and clean modern dark glass architecture with zero screens or text, soft bokeh depth of field"
+
+    # 3. Never ask FLUX to draw currency notes/banknotes
     if re.search(r"\b(currency\s*notes?|bank\s*notes?|rupee\s*notes?|dollar\s*bills?|cash\s*notes?|paper\s*money|money\s*bills?)\b", p, re.I):
         p = re.sub(
             r"\b(?:indian|us|american|stack(?:ed|s)?\s+of\s+)?(?:currency\s*notes?|bank\s*notes?|rupee\s*notes?|dollar\s*bills?|cash\s*notes?|paper\s*money|money\s*bills?)\b",
@@ -596,36 +700,52 @@ def _sanitize_flux_prompt(raw_prompt: str, caption: str, style: str, is_hook: bo
             flags=re.I,
         )
 
-    # 4. Strip building signage, emblems, seals, insignias, plaques, and logos universally
+    # 4. Strip building signage, emblems, seals, insignias, plaques, billboards, and logos universally
     p = re.sub(
-        r"\b(?:with\s+)?(?:official\s+|large\s+|bright\s+|glowing\s+|neon\s+|brand\s+)?(?:signage|signboards?|logos?|insignias?|emblems?|seals?|plaques?|nameplates?|billboards?|banners?|marquees?|lettering|displayed\s+clearly)\b",
-        "clean blank unmarked architectural facade",
+        r"\b(?:with\s+)?(?:official\s+|large\s+|bright\s+|glowing\s+|neon\s+|brand\s+)?(?:signage|signboards?|logos?|wordmarks?|swoosh|insignias?|emblems?|seals?|plaques?|nameplates?|billboards?|banners?|marquees?|lettering|typography|displayed\s+clearly)\b",
+        "clean blank unmarked surface",
         p,
         flags=re.I,
     )
-    p = re.sub(r"\b(?:clean\s+blank\s+unmarked\s+architectural\s+facade(?:\s+and|\s*,)?\s*){2,}", "clean blank unmarked architectural facade ", p, flags=re.I)
+    p = re.sub(r"\b(?:clean\s+blank\s+unmarked\s+surface(?:\s+and|\s*,)?\s*){2,}", "clean blank unmarked surface ", p, flags=re.I)
 
     # 5. Any institutional/corporate building shot -> enforce blank unmarked walls
-    if re.search(r"\b(building|headquarters|exterior|facade|storefront|office|bank|parliament|ministry|court|campus|tower)\b", p, re.I):
-        p = f"{p.rstrip('.')}, clean smooth unmarked stone and glass facade with zero lettering or wall plaques"
+    if re.search(r"\b(building|headquarters|exterior|facade|storefront|office|bank|parliament|ministry|court|campus|tower|stadium)\b", p, re.I):
+        p = f"{p.rstrip('.')}, clean smooth unmarked stone and glass architecture with zero lettering, zero scoreboards, and zero wall plaques"
 
     bible = STYLE_BIBLES.get(style, STYLE_BIBLES["aevy_doc"])
     headroom = "Clean dark uncluttered sky/negative space in the top 28% of the vertical frame, main subject centered in the lower two-thirds. " if is_hook else ""
+    no_face_clause = "strictly NO human faces, NO close-up people, " if not allow_human_face else ""
     return (
         f"Vertical 9:16 composition. {headroom}{p.rstrip('.')}. {bible} "
-        "Completely blank unmarked walls and surfaces, zero readable text, zero letters, zero numbers, zero banknotes, zero emblems."
+        f"{no_face_clause}Completely blank unmarked walls, objects and surfaces, strictly zero readable text, zero letters, zero brand wordmarks, zero numbers, zero banknotes, zero emblems."
     )
 
 
-
-def _generate_one_cloudflare_flux(prompt: str, out_path: Path, style: str, is_hook: bool = False, caption: str = "") -> Tuple[bool, str]:
+def _generate_one_cloudflare_flux(
+    prompt: str,
+    out_path: Path,
+    style: str,
+    is_hook: bool = False,
+    caption: str = "",
+    entity_name: str = "",
+    brand_names: Optional[List[str]] = None,
+    allow_human_face: bool = True,
+) -> Tuple[bool, str]:
     acc_id = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
     token = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
     if not acc_id or not token:
         return False, "no_cf_creds"
 
-    clean_p = _sanitize_flux_prompt(prompt, caption, style, is_hook=is_hook)
-    fallback_p = _sanitize_flux_prompt(f"Dramatic modern editorial documentary scene in India illustrating {caption[:70]}", caption, style, is_hook=is_hook)
+    clean_p = _sanitize_flux_prompt(
+        prompt, caption, style,
+        is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=allow_human_face,
+    )
+    fallback_p = _sanitize_flux_prompt(
+        _pick_faceless_environment(f"{caption} {entity_name}"),
+        caption, style,
+        is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=False,
+    )
     url = CF_FLUX_URL_TMPL.format(acc_id=acc_id)
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
@@ -660,12 +780,25 @@ def _generate_one_cloudflare_flux(prompt: str, out_path: Path, style: str, is_ho
     return False, "cf_flux_failed"
 
 
-def _generate_one_flux(prompt: str, out_path: Path, style: str, api_key: str) -> Tuple[bool, str]:
-    bible = STYLE_BIBLES.get(style, STYLE_BIBLES["aevy_doc"])
+def _generate_one_flux(
+    prompt: str,
+    out_path: Path,
+    style: str,
+    api_key: str,
+    is_hook: bool = False,
+    caption: str = "",
+    entity_name: str = "",
+    brand_names: Optional[List[str]] = None,
+    allow_human_face: bool = True,
+) -> Tuple[bool, str]:
+    clean_p = _sanitize_flux_prompt(
+        prompt, caption, style,
+        is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=allow_human_face,
+    )
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json", "Content-Type": "application/json"}
     try:
         with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
-            r = client.post(NV_FLUX_SCHNELL_URL, headers=headers, json={"prompt": f"{prompt.strip().rstrip('.')}. {bible}", "width": 768, "height": 1344, "steps": 4})
+            r = client.post(NV_FLUX_SCHNELL_URL, headers=headers, json={"prompt": clean_p, "width": 768, "height": 1344, "steps": 4})
         if r.status_code == 200:
             j = r.json()
             arts = j.get("artifacts") or []
@@ -736,10 +869,17 @@ def generate_v2_visuals(
             news_pool.append(item)
 
     results: Dict[int, Dict[str, Any]] = {}
+    verified_entity_cache: Dict[str, Dict[str, Any]] = {}
+    entity_reuse_counts: Dict[str, int] = {}
     clip_count = 0
     entity_count = 0
     news_count = 0
     flux_count = 0
+    known_script_entities = [
+        str(bx.get("entity_name") or "").strip()
+        for bx in beats
+        if str(bx.get("entity_name") or "").strip()
+    ]
 
     for idx_b, b in enumerate(beats):
         bid = int(b["beat_id"])
@@ -751,7 +891,17 @@ def generate_v2_visuals(
         arch = b.get("archetype") or "real_photo"
         q = str(b.get("real_photo_query") or "").strip()
         entity = str(b.get("entity_name") or "").strip()
+        if not entity and known_script_entities:
+            cap_low = f" {str(b.get('caption_text') or '').lower()} {q.lower()} "
+            for ke in known_script_entities:
+                ke_toks = [t for t in re.findall(r"[a-z0-9]{4,}", ke.lower()) if t not in _ORG_ENTITY_HINTS]
+                if any(f" {t} " in cap_low for t in ke_toks):
+                    entity = ke
+                    break
         clip_q = str(b.get("video_clip_query") or "").strip()
+        raw_img_prompt = str(b.get("image_prompt") or f"{q} {b.get('caption_text', '')}")
+        person_beat = _is_person_subject(entity, q, raw_img_prompt, b.get("caption_text", ""))
+        allow_photo_lookup = arch == "real_photo" or (bool(entity) and arch in ("stat_card", "proof_card", "split_compare"))
 
         # Brand logos ONLY on brand_collage beats (NEVER randomly stamped on photos!)
         resolved_logos = (
@@ -768,6 +918,7 @@ def generate_v2_visuals(
         video_rel = ""
         is_landscape = False
         src_badge = ""
+        f_src = "backdrop"
 
         # --- LAYER 0: REAL MOVING VIDEO FOOTAGE (Official Clips + VisionGate Talking-Head Killer) ---
         if arch == "real_video" and clip_q and clip_count < 2 and bid > 1:
@@ -780,8 +931,8 @@ def generate_v2_visuals(
                 clip_count += 1
                 print(f"  [RealClip OK beat {bid}] {v_badge} | query='{clip_q}'")
 
-        # --- LAYER 1A: EXACT WIKIPEDIA / WIKIMEDIA ENTITY PHOTO (Max 1 per entity, VisionGate verified) ---
-        if not got_visual and entity and entity.lower() not in used_urls and arch == "real_photo":
+        # --- LAYER 1A: EXACT WIKIPEDIA / WIKIMEDIA ENTITY PHOTO (Anchored immediately for real people/entities!) ---
+        if not got_visual and entity and entity.lower() not in used_urls and allow_photo_lookup:
             for cand in _search_wikipedia_entity_photo(entity):
                 u = cand["url"]
                 if u in used_urls:
@@ -793,7 +944,7 @@ def generate_v2_visuals(
                         used_urls.add(u)
                         out_p.unlink(missing_ok=True)
                         continue
-                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity)
+                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity, is_person=person_beat)
                     used_urls.add(u)
                     if not ok_vis:
                         print(f"  [VisionGate REJECT Wiki beat {bid}] {reason}")
@@ -805,17 +956,22 @@ def generate_v2_visuals(
                     src_badge = cand["source"]
                     got_visual = True
                     entity_count += 1
+                    verified_entity_cache.setdefault(
+                        entity.lower(),
+                        {"path": out_p, "is_landscape": is_landscape, "badge": src_badge},
+                    )
                     print(f"  [EntityPhoto OK beat {bid}] {entity} -> {cand['description']}")
                     break
 
-        # --- LAYER 1B: LIVE BREAKING NEWS ARCHIVE PHOTO (Strict score>=2, Max 3/video, VisionGate verified) ---
-        if not got_visual and not is_hook and news_pool and news_count < 3 and arch == "real_photo":
+        # --- LAYER 1B: LIVE BREAKING NEWS ARCHIVE PHOTO (Allowed on Hook if real person/entity, strictly VisionGate verified) ---
+        if not got_visual and news_pool and news_count < 4 and allow_photo_lookup and (not is_hook or person_beat or bool(entity)):
             scored_news = [
-                (_score_news_match(c.get("description", "") + " " + c["url"], f"{entity} {q}"), c)
+                (_score_news_match(c.get("description", "") + " " + c["url"], f"{entity} {q}", entity_name=entity), c)
                 for c in news_pool
                 if c["url"] not in used_urls and not any(bt in (c.get("description", "") + " " + c["url"]).lower() for bt in BAD_NEWS_IMG_TERMS)
             ]
-            scored_news = [(sc, c) for sc, c in scored_news if sc >= 2]
+            min_score = 2
+            scored_news = [(sc, c) for sc, c in scored_news if sc >= min_score]
             scored_news.sort(key=lambda x: x[0], reverse=True)
             for sc, cand in scored_news[:4]:
                 dims = _validate_and_save_real_photo(cand["url"], out_p)
@@ -825,7 +981,7 @@ def generate_v2_visuals(
                         used_urls.add(cand["url"])
                         out_p.unlink(missing_ok=True)
                         continue
-                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity or q)
+                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity or q, is_person=person_beat)
                     used_urls.add(cand["url"])
                     if not ok_vis:
                         print(f"  [VisionGate REJECT News beat {bid}] {reason}")
@@ -836,29 +992,61 @@ def generate_v2_visuals(
                     src_badge = "LIVE NEWS ARCHIVE"
                     got_visual = True
                     news_count += 1
+                    if entity and entity.lower() not in verified_entity_cache:
+                        verified_entity_cache[entity.lower()] = {
+                            "path": out_p,
+                            "is_landscape": is_landscape,
+                            "badge": f"ARCHIVE • {entity.upper()[:18]}",
+                        }
                     print(f"  [NewsPhoto OK beat {bid}] score={sc} | {cand['description'][:52]}")
                     break
 
-        # --- LAYER 2: PRIMARY BESPOKE 9:16 VISUAL ENGINE (Cloudflare FLUX.1-schnell — ZERO UNSPLASH!) ---
+        # --- LAYER 1C: VERIFIED REAL-PERSON PHOTO REUSE (Prevent random AI faces when another fresh photo of the SAME person isn't available) ---
+        if not got_visual and person_beat and entity and entity.lower() in verified_entity_cache and arch == "real_photo":
+            if entity_reuse_counts.get(entity.lower(), 0) < 2:
+                cached = verified_entity_cache[entity.lower()]
+                if Path(cached["path"]).is_file():
+                    shutil.copy2(cached["path"], out_p)
+                    is_landscape = bool(cached["is_landscape"])
+                    src_badge = str(cached["badge"])
+                    got_visual = True
+                    entity_reuse_counts[entity.lower()] = entity_reuse_counts.get(entity.lower(), 0) + 1
+                    print(f"  [EntityReuse OK beat {bid}] Reused verified real photo for '{entity}' (prevented fake AI face)")
+
+        # --- LAYER 2: PRIMARY BESPOKE 9:16 VISUAL ENGINE (Cloudflare FLUX.1-schnell — Faceless & Brand-Clean on Person/Brand Beats!) ---
         if not got_visual:
             if arch == "map_zoom":
                 _make_editorial_fallback(out_p, bid)
             else:
+                allow_face = not person_beat
                 ok_f, f_src = _generate_one_cloudflare_flux(
-                    b.get("image_prompt") or f"{q} {b.get('caption_text', '')}",
+                    raw_img_prompt,
                     out_p,
                     style,
                     is_hook=is_hook,
                     caption=b.get("caption_text", ""),
+                    entity_name=entity,
+                    brand_names=b.get("brand_names") or [],
+                    allow_human_face=allow_face,
                 )
                 if not ok_f and nv_key:
-                    ok_f, f_src = _generate_one_flux(b.get("image_prompt") or q, out_p, style, nv_key)
+                    ok_f, f_src = _generate_one_flux(
+                        raw_img_prompt,
+                        out_p,
+                        style,
+                        nv_key,
+                        is_hook=is_hook,
+                        caption=b.get("caption_text", ""),
+                        entity_name=entity,
+                        brand_names=b.get("brand_names") or [],
+                        allow_human_face=allow_face,
+                    )
                 if ok_f:
                     flux_count += 1
                     is_landscape = False
                     src_badge = ""  # Clean full-bleed cinema look (no ugly 'AI VISUAL' stamp!)
                     got_visual = True
-                    print(f"  [Cloudflare FLUX OK beat {bid}] clean 9:16 bespoke scene ({f_src})")
+                    print(f"  [Cloudflare FLUX OK beat {bid}] clean 9:16 bespoke scene ({f_src} | face_shield={not allow_face})")
                 else:
                     _make_editorial_fallback(out_p, bid)
 

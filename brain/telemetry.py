@@ -180,15 +180,24 @@ class LiveTelemetryTracker:
                 existing_runs = []
 
         creds = None
+        creds_by_cat: Dict[str, Any] = {}
         try:
-            from brain.studio_config import check_platform_credentials
+            from brain.studio_config import check_platform_credentials, load_studio_settings
 
             c = check_platform_credentials(self.state.get("niche") or "")
             creds = {
-                "youtube": {"configured": bool((c.get("youtube") or {}).get("configured"))},
-                "instagram": {"configured": bool((c.get("instagram") or {}).get("configured"))},
+                "youtube": {"configured": bool((c.get("youtube") or {}).get("configured")), "scope": (c.get("youtube") or {}).get("scope", "none")},
+                "instagram": {"configured": bool((c.get("instagram") or {}).get("configured")), "scope": (c.get("instagram") or {}).get("scope", "none")},
             }
+            cats = load_studio_settings().get("categories") or {}
+            for slug in cats.keys():
+                cc = check_platform_credentials(slug)
+                creds_by_cat[slug] = {
+                    "youtube": {"configured": bool((cc.get("youtube") or {}).get("configured")), "scope": (cc.get("youtube") or {}).get("scope", "none")},
+                    "instagram": {"configured": bool((cc.get("instagram") or {}).get("configured")), "scope": (cc.get("instagram") or {}).get("scope", "none")},
+                }
             self.state["credentials"] = creds
+            self.state["credentials_by_category"] = creds_by_cat
         except Exception:
             creds = None
 
@@ -197,6 +206,7 @@ class LiveTelemetryTracker:
             "active_run": self.state if self.state["status"] == "running" else None,
             "latest_run": self.state,
             "credentials": creds,
+            "credentials_by_category": creds_by_cat,
             "runs": ([self.state] + existing_runs)[:25],
         }
         LOCAL_TELEMETRY_PATH.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")

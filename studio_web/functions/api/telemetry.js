@@ -7,6 +7,7 @@ import {
   istNow,
   jsonResp,
   loadLiveTelemetry,
+  loadStudioSettings,
   requirePin,
   sbRest,
 } from "../../_lib/backend.js";
@@ -19,8 +20,9 @@ export async function onRequestGet({ request, env }) {
     const sbCfg = getSbConfig(env);
     const ghCfg = getGhConfig(env);
 
-    const [telLoaded, jobsRes, runsRes] = await Promise.all([
+    const [telLoaded, settingsLoaded, jobsRes, runsRes] = await Promise.all([
       loadLiveTelemetry(env),
+      loadStudioSettings(env),
       sbCfg.configured
         ? sbRest(env, "studio_jobs?select=*&order=created_at.desc&limit=8")
         : Promise.resolve({ ok: false, data: [] }),
@@ -87,7 +89,8 @@ export async function onRequestGet({ request, env }) {
         event: r.event,
       })),
       github_steps: latestRunSteps,
-      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry),
+      runs_history: telLoaded.runs_history || [],
+      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings),
     });
   } catch (err) {
     return jsonResp({ ok: false, error: String(err) }, 500);

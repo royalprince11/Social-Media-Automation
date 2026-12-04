@@ -45,10 +45,14 @@ export const DEFAULT_CATEGORIES = {
     max_posts_per_day: 2,
     auto_breaking: false,
     yt_channel_label: "Finance & Business Shorts",
+    yt_channel_handle: "",
+    yt_channel_id: "",
     yt_category_id: "25",
     yt_privacy: "unlisted",
     yt_hashtags: ["#Shorts", "#FinanceIndia", "#BusinessCaseStudy"],
     ig_account_handle: "",
+    ig_account_id: "",
+    ig_caption_preset: "#FinanceIndia #BusinessShorts #ReelsIndia",
     ig_enabled: true,
     yt_enabled: true,
     keywords: "India economy, RBI, startups, corporate strategy, valuation",
@@ -65,10 +69,14 @@ export const DEFAULT_CATEGORIES = {
     max_posts_per_day: 2,
     auto_breaking: false,
     yt_channel_label: "Tech & AI Studio",
+    yt_channel_handle: "",
+    yt_channel_id: "",
     yt_category_id: "28",
     yt_privacy: "unlisted",
     yt_hashtags: ["#Shorts", "#AI", "#TechIndia"],
     ig_account_handle: "",
+    ig_account_id: "",
+    ig_caption_preset: "#AI #TechReels #ShortsIndia",
     ig_enabled: true,
     yt_enabled: true,
     keywords: "OpenAI, Gemini, semiconductors, robotics, AI breakthroughs",
@@ -85,10 +93,14 @@ export const DEFAULT_CATEGORIES = {
     max_posts_per_day: 1,
     auto_breaking: false,
     yt_channel_label: "India Geopolitics Desk",
+    yt_channel_handle: "",
+    yt_channel_id: "",
     yt_category_id: "25",
     yt_privacy: "unlisted",
     yt_hashtags: ["#Shorts", "#Geopolitics", "#India"],
     ig_account_handle: "",
+    ig_account_id: "",
+    ig_caption_preset: "#Geopolitics #India #CurrentAffairs",
     ig_enabled: true,
     yt_enabled: true,
     keywords: "India diplomacy, defense deals, corridors, trade routes",
@@ -105,10 +117,14 @@ export const DEFAULT_CATEGORIES = {
     max_posts_per_day: 2,
     auto_breaking: true,
     yt_channel_label: "Breaking News Desk",
+    yt_channel_handle: "",
+    yt_channel_id: "",
     yt_category_id: "25",
     yt_privacy: "unlisted",
     yt_hashtags: ["#Shorts", "#BreakingNews", "#IndiaNews"],
     ig_account_handle: "",
+    ig_account_id: "",
+    ig_caption_preset: "#BreakingNews #IndiaNews #Reels",
     ig_enabled: true,
     yt_enabled: true,
     keywords: "Major policy shifts, breaking India updates, big announcements",
@@ -125,10 +141,14 @@ export const DEFAULT_CATEGORIES = {
     max_posts_per_day: 2,
     auto_breaking: false,
     yt_channel_label: "Cricket Tactical Studio",
+    yt_channel_handle: "",
+    yt_channel_id: "",
     yt_category_id: "17",
     yt_privacy: "unlisted",
     yt_hashtags: ["#Shorts", "#Cricket", "#IPL"],
     ig_account_handle: "",
+    ig_account_id: "",
+    ig_caption_preset: "#Cricket #IPL #CricketReels",
     ig_enabled: true,
     yt_enabled: true,
     keywords: "BCCI, IPL, Indian Cricket Team, records, tactical moments",
@@ -145,10 +165,14 @@ export const DEFAULT_CATEGORIES = {
     max_posts_per_day: 1,
     auto_breaking: false,
     yt_channel_label: "Science & Space Studio",
+    yt_channel_handle: "",
+    yt_channel_id: "",
     yt_category_id: "28",
     yt_privacy: "unlisted",
     yt_hashtags: ["#Shorts", "#ScienceFacts", "#Space"],
     ig_account_handle: "",
+    ig_account_id: "",
+    ig_caption_preset: "#Space #ScienceFacts #ISRO",
     ig_enabled: true,
     yt_enabled: true,
     keywords: "ISRO, NASA, space anomalies, physics mysteries, deep sea",
@@ -165,10 +189,14 @@ export const DEFAULT_CATEGORIES = {
     max_posts_per_day: 1,
     auto_breaking: false,
     yt_channel_label: "Untold History India",
+    yt_channel_handle: "",
+    yt_channel_id: "",
     yt_category_id: "27",
     yt_privacy: "unlisted",
     yt_hashtags: ["#Shorts", "#IndianHistory", "#UntoldHistory"],
     ig_account_handle: "",
+    ig_account_id: "",
+    ig_caption_preset: "#IndianHistory #UntoldHistory #Reels",
     ig_enabled: true,
     yt_enabled: true,
     keywords: "Archaeology, ancient Indian kingdoms, forgotten inventions",
@@ -196,6 +224,8 @@ export const DEFAULT_SETTINGS = {
   platforms: {
     youtube: {
       enabled: true,
+      default_channel_label: "Universal YouTube Fallback",
+      default_channel_handle: "",
       default_privacy: "unlisted",
       default_language: "hi",
       self_declared_made_for_kids: false,
@@ -203,6 +233,7 @@ export const DEFAULT_SETTINGS = {
     },
     instagram: {
       enabled: true,
+      default_account_handle: "",
       share_to_feed: true,
       auto_upload_on_approved: true,
     },
@@ -568,9 +599,15 @@ export function resolveEffectiveSettings(settings, niche, runOverrides = null) {
     approval_mode,
     platforms: plats,
     yt_privacy,
+    yt_channel_label: String(cat.yt_channel_label || plat.youtube.default_channel_label || cat.label || slug),
+    yt_channel_handle: String(cat.yt_channel_handle || plat.youtube.default_channel_handle || ""),
+    yt_channel_id: String(cat.yt_channel_id || ""),
     yt_category_id: String(cat.yt_category_id || "25"),
     yt_hashtags: Array.isArray(cat.yt_hashtags) ? cat.yt_hashtags : ["#Shorts"],
-    ig_hashtags: ["#reels", "#shorts", "#india"],
+    ig_account_handle: String(cat.ig_account_handle || plat.instagram.default_account_handle || ""),
+    ig_account_id: String(cat.ig_account_id || ""),
+    ig_caption_preset: String(cat.ig_caption_preset || "#Reels #Shorts #India"),
+    ig_hashtags: Array.isArray(cat.yt_hashtags) && cat.yt_hashtags.length ? cat.yt_hashtags : ["#reels", "#shorts", "#india"],
     schedule_slots_ist: Array.isArray(cat.schedule_slots_ist) && cat.schedule_slots_ist.length ? cat.schedule_slots_ist : ["18:30"],
     duplicate_guard_days: Number(uni.duplicate_guard_days || 30),
     keywords: String(cat.keywords || ""),
@@ -629,42 +666,89 @@ export async function saveStudioSettings(env, rawSettings) {
   };
 }
 
-export function evalPlatformReadiness(env, telemetryData = null) {
-  const cfYtMissing = ["YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN"].filter((k) => !String(env[k] || "").trim());
-  const cfIgMissing = ["IG_USER_ID", "IG_ACCESS_TOKEN"].filter((k) => !String(env[k] || "").trim());
-  const ciCreds = telemetryData?.credentials || null;
-  const ciYtOk = Boolean(ciCreds?.youtube?.configured);
-  const ciIgOk = Boolean(ciCreds?.instagram?.configured);
+export function pickNicheEnv(env, baseName, niche = "") {
+  const sfx = String(niche || "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (sfx) {
+    const specific = String(env[`${baseName}_${sfx}`] || "").trim();
+    if (specific) return { value: specific, scope: "category", env_key: `${baseName}_${sfx}` };
+  }
+  const uni = String(env[baseName] || "").trim();
+  if (uni) return { value: uni, scope: "universal", env_key: baseName };
+  return { value: "", scope: "none", env_key: sfx ? `${baseName}_${sfx} (or ${baseName})` : baseName };
+}
 
-  const ytConfigured = cfYtMissing.length === 0 || ciYtOk;
-  const igConfigured = cfIgMissing.length === 0 || ciIgOk;
+export async function loadBrainSnapshot(env) {
+  const res = await sbStorageGetJson(env, "_state/brain_snapshot.json");
+  return res.ok && res.data && typeof res.data === "object" ? res.data : null;
+}
 
-  return {
-    youtube: {
-      configured: ytConfigured,
-      cf_direct_configured: cfYtMissing.length === 0,
-      ci_runner_configured: ciYtOk,
-      status: cfYtMissing.length === 0
-        ? "Connected (CF + CI)"
-        : ciYtOk
-          ? "Ready in CI Runner"
-          : "Token/Setup Needed",
-      missing_cf_vars: cfYtMissing,
-      reason: ytConfigured ? "" : `Add ${cfYtMissing.join(", ")} in GitHub/Cloudflare Secrets for direct YouTube Shorts publishing.`,
-    },
-    instagram: {
-      configured: igConfigured,
-      cf_direct_configured: cfIgMissing.length === 0,
-      ci_runner_configured: ciIgOk,
-      status: cfIgMissing.length === 0
-        ? "Connected (Direct + CI)"
-        : ciIgOk
-          ? "Ready in CI Runner"
-          : "Token/Setup Needed",
-      missing_cf_vars: cfIgMissing,
-      reason: igConfigured ? "" : `Add ${cfIgMissing.join(", ")} in Cloudflare/GitHub Secrets for Instagram Reels Graph API publishing.`,
-    },
+export function evalPlatformReadiness(env, telemetryData = null, settings = null) {
+  const evalOneCategory = (nicheSlug = "") => {
+    const sfx = String(nicheSlug || "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+    const cid = String(env.YT_CLIENT_ID || "").trim();
+    const csec = String(env.YT_CLIENT_SECRET || "").trim();
+    const yTok = pickNicheEnv(env, "YT_REFRESH_TOKEN", nicheSlug);
+    const cfYtMissing = [];
+    if (!cid) cfYtMissing.push("YT_CLIENT_ID");
+    if (!csec) cfYtMissing.push("YT_CLIENT_SECRET");
+    if (!yTok.value) cfYtMissing.push(yTok.env_key);
+
+    const igUid = pickNicheEnv(env, "IG_USER_ID", nicheSlug);
+    const igTok = pickNicheEnv(env, "IG_ACCESS_TOKEN", nicheSlug);
+    const cfIgMissing = [];
+    if (!igUid.value) cfIgMissing.push(igUid.env_key);
+    if (!igTok.value) cfIgMissing.push(igTok.env_key);
+
+    const ciCatCreds = nicheSlug ? (telemetryData?.credentials_by_category?.[nicheSlug] || null) : null;
+    const ciCreds = ciCatCreds || telemetryData?.credentials || null;
+    const ciYtOk = Boolean(ciCreds?.youtube?.configured);
+    const ciIgOk = Boolean(ciCreds?.instagram?.configured);
+
+    const ytConfigured = cfYtMissing.length === 0 || ciYtOk;
+    const igConfigured = cfIgMissing.length === 0 || ciIgOk;
+
+    const ytScope = cfYtMissing.length === 0 ? yTok.scope : (ciCreds?.youtube?.scope || "none");
+    const igScope = cfIgMissing.length === 0 ? (igUid.scope === "category" && igTok.scope === "category" ? "category" : "universal") : (ciCreds?.instagram?.scope || "none");
+
+    return {
+      youtube: {
+        configured: ytConfigured,
+        cf_direct_configured: cfYtMissing.length === 0,
+        ci_runner_configured: ciYtOk,
+        scope: ytScope,
+        status: cfYtMissing.length === 0
+          ? (ytScope === "category" ? "Connected (Category CF+CI)" : "Connected (Universal Fallback)")
+          : ciYtOk
+            ? (ytScope === "category" ? "Connected (Category CI)" : "Ready in CI Runner")
+            : "Token/Setup Needed",
+        missing_cf_vars: cfYtMissing,
+        token_hint: sfx ? `YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN_${sfx} (or YT_REFRESH_TOKEN)` : "YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN",
+        reason: ytConfigured ? "" : `Add ${cfYtMissing.join(", ")} in GitHub/Cloudflare Secrets for YouTube publishing.`,
+      },
+      instagram: {
+        configured: igConfigured,
+        cf_direct_configured: cfIgMissing.length === 0,
+        ci_runner_configured: ciIgOk,
+        scope: igScope,
+        status: cfIgMissing.length === 0
+          ? (igScope === "category" ? "Connected (Category CF+CI)" : "Connected (Universal Fallback)")
+          : ciIgOk
+            ? (igScope === "category" ? "Connected (Category CI)" : "Ready in CI Runner")
+            : "Token/Setup Needed",
+        missing_cf_vars: cfIgMissing,
+        token_hint: sfx ? `IG_USER_ID_${sfx} + IG_ACCESS_TOKEN_${sfx} (or IG_USER_ID + IG_ACCESS_TOKEN)` : "IG_USER_ID + IG_ACCESS_TOKEN",
+        reason: igConfigured ? "" : `Add ${cfIgMissing.join(", ")} in Cloudflare/GitHub Secrets for Instagram Reels publishing.`,
+      },
+    };
   };
+
+  const base = evalOneCategory("");
+  const cats = ensureSettingsShape(settings).categories || DEFAULT_CATEGORIES;
+  const by_category = {};
+  for (const slug of Object.keys(cats)) {
+    by_category[slug] = evalOneCategory(slug);
+  }
+  return { ...base, by_category };
 }
 
 export async function loadPublishQueue(env) {
@@ -683,9 +767,10 @@ export async function loadPublishQueue(env) {
   }
 
   const stg = await sbStorageGetJson(env, "_state/publish_queue.json");
-  if (stg.ok && Array.isArray(stg.data)) {
+  const stgRows = stg.ok ? (Array.isArray(stg.data) ? stg.data : (Array.isArray(stg.data?.posts) ? stg.data.posts : null)) : null;
+  if (stg.ok && Array.isArray(stgRows)) {
     storageStatus = { ok: true, error: "" };
-    for (const row of stg.data) {
+    for (const row of stgRows) {
       const id = Number(row.id);
       if (!merged.has(id) || Number(row.version || 1) > Number(merged.get(id)?.version || 1)) {
         merged.set(id, row);

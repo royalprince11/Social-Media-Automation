@@ -721,6 +721,51 @@ class BrainMemory:
             "tables": tables,
         }
 
+    def get_training_proof(self) -> Dict[str, Any]:
+        """Return concrete storage & self-training proof across SQLite + Supabase."""
+        per_niche: Dict[str, Any] = {}
+        with self._conn() as con:
+            ch_rows = con.execute("SELECT handle, channel_id, niche, display_name, median_views, last_scanned_at FROM watchlist_channels ORDER BY niche, handle").fetchall()
+            out_rows = con.execute("SELECT niche, title, channel_handle, views, outlier_score, views_per_hour, created_at FROM viral_outliers ORDER BY outlier_score DESC, views DESC").fetchall()
+            pb_rows = con.execute("SELECT niche, recommended_style, winning_hooks_json, viral_angles_json, top_ideas_json, updated_at FROM niche_playbooks ORDER BY niche").fetchall()
+
+        for c in ch_rows:
+            d = dict(c)
+            slot = per_niche.setdefault(d["niche"], {"channels": [], "outliers_count": 0, "top_outliers": [], "playbook": None})
+            slot["channels"].append(d)
+        for o in out_rows:
+            d = dict(o)
+            slot = per_niche.setdefault(d["niche"], {"channels": [], "outliers_count": 0, "top_outliers": [], "playbook": None})
+            slot["outliers_count"] += 1
+            if len(slot["top_outliers"]) < 5:
+                slot["top_outliers"].append(d)
+        for p in pb_rows:
+            d = dict(p)
+            slot = per_niche.setdefault(d["niche"], {"channels": [], "outliers_count": 0, "top_outliers": [], "playbook": None})
+            slot["playbook"] = {
+                "recommended_style": d.get("recommended_style") or "aevy_doc",
+                "hooks_count": len(json.loads(d.get("winning_hooks_json") or "[]")),
+                "angles_count": len(json.loads(d.get("viral_angles_json") or "[]")),
+                "ideas_count": len(json.loads(d.get("top_ideas_json") or "[]")),
+                "updated_at": d.get("updated_at") or "",
+            }
+
+        return {
+            "storage_locations": {
+                "local_sqlite": str(self.db_path),
+                "supabase_tables": [
+                    "watchlist_channels",
+                    "viral_outliers",
+                    "niche_playbooks",
+                    "produced_videos",
+                    "scheduled_posts",
+                ],
+                "supabase_storage_bucket": "shorts-vault/_state/*",
+            },
+            "summary": self.stats_summary(),
+            "by_niche": per_niche,
+        }
+
     def stats_summary(self) -> Dict[str, Any]:
         with self._conn() as con:
             ch_n = con.execute("SELECT COUNT(*) FROM watchlist_channels").fetchone()[0]
