@@ -1,11 +1,15 @@
-﻿const QUERIES = {
-  facttechz: "NASA OR ISRO OR James Webb OR space discovery OR deep ocean science",
-  ai_hacks: "OpenAI OR Anthropic OR Google Gemini OR NVIDIA AI OR open source LLM",
-  news: "India economy OR RBI OR UPI OR ISRO OR semiconductor policy",
-};
+﻿import {
+  DEFAULT_CATEGORIES,
+  getSbConfig,
+  jsonResp,
+  loadStudioSettings,
+  requirePin,
+  sbRest,
+  slugifyCategory,
+} from "../../_lib/backend.js";
 
 function decodeXml(str) {
-  return str
+  return String(str || "")
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
@@ -16,65 +20,126 @@ function decodeXml(str) {
     .trim();
 }
 
-export async function onRequestGet({ request }) {
+export async function onRequestGet({ request, env }) {
+  const pinErr = requirePin(request, env);
+  if (pinErr) return pinErr;
+
   try {
     const url = new URL(request.url);
-    const mode = QUERIES[url.searchParams.get("mode")] ? url.searchParams.get("mode") : "facttechz";
-    const items = [];
+    const rawMode = (url.searchParams.get("niche") || url.searchParams.get("mode") || "tech_ai").trim();
+    const niche = slugifyCategory(rawMode);
 
-    // 1. HackerNews top AI stories for ai_hacks
-    if (mode === "ai_hacks") {
+    const { settings } = await loadStudioSettings(env);
+    const catCfg = settings.categories[niche] || DEFAULT_CATEGORIES[niche] || DEFAULT_CATEGORIES.tech_ai;
+    const rawKw = catCfg.keywords;
+    const kwList = Array.isArray(rawKw)
+      ? rawKw.map((x) => String(x).trim()).filter(Boolean)
+      : String(rawKw || catCfg.label || niche.replace(/_/g, " "))
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean);
+    const searchQuery = kwList.slice(0, 5).join(" OR ");
+
+    const sbCfg = getSbConfig(env);
+    let playbook = null;
+    let outliers = [];
+    let producedTopics = [];
+    let playbookError = "";
+
+    if (sbCfg.configured) {
+      const [pbRes, outRes, prodRes] = await Promise.all([
+        sbRest(env, `niche_playbooks?select=*&niche=eq.${encodeURIComponent(niche)}&limit=1`),
+        sbRest(env, `viral_outliers?select=*&niche=eq.${encodeURIComponent(niche)}&order=outlier_score.desc&limit=15`),
+        sbRest(env, `produced_videos?select=topic,niche,created_at&order=id.desc&limit=60`),
+      ]);
+      if (pbRes.ok && Array.isArray(pbRes.data) && pbRes.data[0]) {
+        const row = pbRes.data[0];
+        const parseJson = (v, fb) => {
+          if (typeof v !== "string") return v ?? fb;
+          try { return JSON.parse(v); } catch { return fb; }
+        };
+        playbook = {
+          niche: row.niche,
+          recommended_style: row.recommended_style,
+          winning_hooks: parseJson(row.winning_hooks_json, []),
+          viral_angles: parseJson(row.viral_angles_json, []),
+          avoid_patterns: parseJson(row.avoid_patterns_json, []),
+          top_ideas: parseJson(row.top_ideas_json, []),
+          updated_at: row.updated_at,
+        };
+      } else if (!pbRes.ok) {
+        playbookError = pbRes.error;
+      }
+      if (outRes.ok && Array.isArray(outRes.data)) outliers = outRes.data;
+      if (prodRes.ok && Array.isArray(prodRes.data)) producedTopics = prodRes.data.map((r) => String(r.topic || "").trim()).filter(Boolean);
+    }
+
+    const items = [];
+    if (niche === "tech_ai") {
       try {
         const idsRes = await fetch("https://hacker-news.firebaseio.com/v0/topstories.json");
-        const ids = (await idsRes.json()).slice(0, 18);
-        const stories = await Promise.all(
-          ids.map((id) =>
-            fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`)
-              .then((r) => r.json())
-              .catch(() => null)
-          )
-        );
-        const aiRe = /\b(ai|llm|gpt|claude|gemini|nvidia|agent|model|open[- ]source|robot|chip|gpu|openai|anthropic)\b/i;
-        for (const s of stories) {
-          if (s && s.title && (s.score || 0) >= 60 && aiRe.test(s.title)) {
-            items.push({
-              title: s.title.trim(),
-              source: `HackerNews (${s.score} pts)`,
-              url: s.url || `https://news.ycombinator.com/item?id=${s.id}`,
-            });
+        if (idsRes.ok) {
+          const ids = (await idsRes.json()).slice(0, 18);
+          const stories = await Promise.all(
+            ids.map((id) =>
+              fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`)
+                .then((r) => r.json())
+                .catch(() => null)
+            )
+          );
+          const aiRe = /\b(ai|llm|gpt|claude|gemini|nvidia|agent|model|open[- ]source|robot|chip|gpu|openai|anthropic)\b/i;
+          for (const s of stories) {
+            if (s && s.title && (s.score || 0) >= 60 && aiRe.test(s.title)) {
+              items.push({
+                title: s.title.trim(),
+                source: `HackerNews (${s.score} pts)`,
+                url: s.url || `https://news.ycombinator.com/item?id=${s.id}`,
+                already_made: producedTopics.some((t) => t.toLowerCase() === s.title.trim().toLowerCase()),
+              });
+            }
+            if (items.length >= 6) break;
           }
-          if (items.length >= 6) break;
         }
       } catch {}
     }
 
-    // 2. Google News India RSS
-    const q = encodeURIComponent(QUERIES[mode]);
-    const rssRes = await fetch(`https://news.google.com/rss/search?q=${q}&hl=en-IN&gl=IN&ceid=IN:en`, {
-      headers: { "User-Agent": "Mozilla/5.0" },
-    });
-    if (rssRes.ok) {
-      const xml = await rssRes.text();
-      const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 10);
-      for (const m of matches) {
-        const block = m[1];
-        const t = decodeXml((block.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "");
-        const src = decodeXml((block.match(/<source[^>]*>([\s\S]*?)<\/source>/) || [])[1] || "Google News");
-        const link = decodeXml((block.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || "");
-        const cleanTitle = t.replace(/\s+-\s+[^-]+$/, "").trim();
-        if (cleanTitle.length >= 20) {
-          items.push({ title: cleanTitle, source: src, url: link });
+    try {
+      const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(searchQuery)}&hl=en-IN&gl=IN&ceid=IN:en`;
+      const rssRes = await fetch(rssUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
+      if (rssRes.ok) {
+        const xml = await rssRes.text();
+        const matches = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].slice(0, 12);
+        for (const m of matches) {
+          const block = m[1];
+          const t = decodeXml((block.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || "");
+          const src = decodeXml((block.match(/<source[^>]*>([\s\S]*?)<\/source>/) || [])[1] || "Google News");
+          const link = decodeXml((block.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || "");
+          const cleanTitle = t.replace(/\s+-\s+[^-]+$/, "").trim();
+          if (cleanTitle.length >= 20) {
+            items.push({
+              title: cleanTitle,
+              source: src,
+              url: link,
+              already_made: producedTopics.some((pt) => pt.toLowerCase() === cleanTitle.toLowerCase()),
+            });
+          }
         }
       }
-    }
+    } catch {}
 
-    return new Response(JSON.stringify({ ok: true, mode, items: items.slice(0, 12) }), {
-      headers: { "Content-Type": "application/json", "Cache-Control": "max-age=180" },
+    return jsonResp({
+      ok: true,
+      mode: niche,
+      niche,
+      category_label: catCfg.label || niche,
+      search_query: searchQuery,
+      items: items.slice(0, 14),
+      playbook,
+      playbook_error: playbookError,
+      outliers,
+      produced_count: producedTopics.length,
     });
   } catch (err) {
-    return new Response(JSON.stringify({ ok: false, error: String(err), items: [] }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResp({ ok: false, error: String(err), items: [] }, 500);
   }
 }

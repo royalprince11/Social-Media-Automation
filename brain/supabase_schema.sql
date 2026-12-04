@@ -52,10 +52,35 @@ create table if not exists public.scheduled_posts (
 
 create table if not exists public.produced_videos (
   id bigserial primary key,
+  topic_key text,
   niche text not null,
   topic text not null,
   style text,
   video_path text,
   status text default 'rendered',
   created_at timestamptz default now()
+);
+
+create unique index if not exists idx_produced_videos_topic_key on public.produced_videos (topic_key) where topic_key is not null;
+
+create table if not exists public.studio_settings (
+  id text primary key default 'default',
+  settings_json jsonb not null default '{}'::jsonb,
+  updated_at timestamptz default now()
+);
+
+create table if not exists public.pipeline_runs (
+  run_id text primary key,
+  job_id uuid,
+  github_run_id text,
+  trigger_source text default 'cli',
+  action text default 'auto_render',
+  niche text default '',
+  topic text default '',
+  style text default 'auto',
+  status text default 'running',
+  current_phase text default 'radar_scan',
+  current_step text default '',
+  payload_json jsonb not null default '{}'::jsonb,
+  updated_at timestamptz default now()
 );

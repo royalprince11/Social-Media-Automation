@@ -16,7 +16,7 @@ import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
-from typing import Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import httpx
 
@@ -110,9 +110,26 @@ def pick_live_trending_topic(exclude_keywords: Tuple[str, ...] = ("semiconductor
     return headlines[0].split(" - ")[0], "aevy_doc"
 
 
-def render_v2_short(topic: str, style: str = "aevy_doc", speaker: str = "shubh", niche: str = "", user_feedback: str = "", prev_script: dict = None) -> Path:
+def render_v2_short(
+    topic: str,
+    style: str = "aevy_doc",
+    speaker: str = "shubh",
+    niche: str = "",
+    user_feedback: str = "",
+    prev_script: dict = None,
+    pace: float = 1.06,
+    telemetry_cb: Optional[Callable[..., None]] = None,
+) -> Path:
+    def _emit(phase: str, msg: str, status: str = "running", **kw: Any) -> None:
+        if telemetry_cb:
+            try:
+                telemetry_cb(phase, msg, status, **kw)
+            except Exception:
+                pass
+
     _load_dotenv()
     if str(topic or "").strip().upper() == "AUTO":
+        _emit("research", "Scanning live news trends to pick viral topic...")
         topic, auto_style = pick_live_trending_topic()
         if style == "auto":
             style = auto_style
@@ -129,15 +146,40 @@ def render_v2_short(topic: str, style: str = "aevy_doc", speaker: str = "shubh",
     print(f"\n=== [V2 STUDIO] Starting clean production: {topic} (style={style}) ===")
 
     # 1. Script (Live Tavily Research + Dual Roman Hinglish + Phonetic Devanagari)
+    _emit("research", f"Researching verified facts for: {topic}", topic=topic, style=style)
+    _emit("script_critic", "Writing Hinglish documentary script & running Stage-2 Critic audit...", topic=topic, style=style)
     script_plan = generate_v2_script(topic=topic, style=style, niche=niche, user_feedback=user_feedback, prev_script=prev_script)
+    llm_mod = str(script_plan.get("model") or "")
+    llm_fb = f"Script LLM fallback -> {llm_mod}" if (llm_mod and "sarvam" not in llm_mod.lower()) else ""
+    _emit(
+        "script_critic",
+        f"Audited script ready ({len(script_plan.get('beats') or [])} beats, {script_plan.get('total_words', 0)} words via {llm_mod or 'LLM'})",
+        status="completed",
+        fallback=llm_fb,
+        extra={"llm_model": llm_mod, "total_words": script_plan.get("total_words", 0)},
+    )
     (work_dir / "01_script.json").write_text(json.dumps(script_plan, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # 2. Voiceover + Exact Beat Timings + Exact Script-Locked Captions + 110 BPM BGM & Micro-SFX
-    audio_info = synthesize_v2_audio(script_plan, work_dir, fps=30, speaker=speaker, pace=1.06)
+    _emit("voice_tts", f"Synthesizing voiceover ({speaker}) & mixing BGM/SFX...")
+    audio_info = synthesize_v2_audio(script_plan, work_dir, fps=30, speaker=speaker, pace=pace)
+    tts_prov = str(audio_info.get("tts_provider") or "Sarvam Bulbul v3")
+    tts_fb = f"Sarvam TTS 402 -> {tts_prov}" if audio_info.get("sarvam_fallback_triggered") else ""
+    _emit(
+        "voice_tts",
+        f"Voiceover locked ({audio_info.get('duration_sec')}s via {tts_prov})",
+        status="completed",
+        fallback=tts_fb,
+        extra={"tts_provider": tts_prov, "duration_sec": audio_info.get("duration_sec")},
+    )
 
-    # 3. 4-Layer Visuals (Live News + Unsplash HD + Official Logos + FLUX) with dHash Dedup + Gemini VisionGate
+    # 3. 4-Layer Visuals (Real Video Clips + Wiki + Live News + FLUX) with dHash Dedup + Gemini VisionGate
+    _emit("visuals_gate", "Sourcing video clips, entity/news photos, FLUX 9:16 scenes & VisionGate...")
     rel_prefix = f"v2_assets/{job_id}"
     img_map = generate_v2_visuals(script_plan, pub_assets, rel_prefix, style=style)
+    tiers = [str(v.get("provider_tier") or "") for v in img_map.values() if isinstance(v, dict)]
+    vis_fb = "Cloudflare FLUX -> NVIDIA NIM" if any("nv_flux" in t for t in tiers) else ""
+    _emit("visuals_gate", f"Visuals verified ({len(img_map)} beats ready)", status="completed", fallback=vis_fb)
 
     # 4. Assemble Clean V2 SceneSpec
     merged_beats = []
@@ -190,11 +232,13 @@ def render_v2_short(topic: str, style: str = "aevy_doc", speaker: str = "shubh",
         "--overwrite",
     ]
     print(f"[V2-Remotion] Rendering {audio_info['total_frames']} frames ({audio_info['duration_sec']}s)...")
+    _emit("remotion_render", f"Rendering 1080x1920 Remotion V2ShortStudio ({audio_info['total_frames']} frames)...")
     res = subprocess.run(cmd, cwd=str(REM_DIR), shell=(os.name == "nt"))
     if res.returncode != 0 or not raw_mp4.is_file():
         raise RuntimeError(f"Remotion V2 render failed (exit {res.returncode})")
 
     # 6. Mux Video + Master Voice/BGM/SFX Mix
+    _emit("remotion_render", "Muxing 192k AAC master mix & verifying audio streams...")
     ff = find_ffmpeg()
     mux_res = subprocess.run(
         [
@@ -235,9 +279,39 @@ def render_v2_short(topic: str, style: str = "aevy_doc", speaker: str = "shubh",
     except OSError:
         pass
     shutil.rmtree(pub_assets, ignore_errors=True)
-    (final_mp4.with_suffix(".script.json")).write_text(json.dumps(script_plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    thumb_jpg = final_mp4.with_suffix(".jpg")
+    try:
+        subprocess.run(
+            [ff, "-y", "-ss", "2.0", "-i", str(final_mp4), "-frames:v", "1", "-q:v", "2", str(thumb_jpg)],
+            capture_output=True,
+            timeout=15,
+        )
+    except Exception:
+        pass
+    (final_mp4.with_suffix(".script.json")).write_text(
+        json.dumps(
+            {
+                **script_plan,
+                "_render_meta": {
+                    "duration_sec": audio_info.get("duration_sec"),
+                    "tts_provider": tts_prov,
+                    "llm_model": llm_mod,
+                    "thumbnail_path": str(thumb_jpg) if thumb_jpg.is_file() else "",
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     elapsed = round(time.monotonic() - t0, 1)
     size_mb = round(final_mp4.stat().st_size / (1024 * 1024), 2)
+    _emit(
+        "remotion_render",
+        f"Rendered MP4 ready ({size_mb} MB, {audio_info['duration_sec']}s) in {elapsed}s",
+        status="completed",
+        extra={"file_size_mb": size_mb, "duration_sec": audio_info["duration_sec"], "mp4_path": str(final_mp4)},
+    )
     print(f"\n=== [V2 DONE] {final_mp4} ({size_mb} MB, {audio_info['duration_sec']}s) in {elapsed}s ===")
     if os.name == "nt" and os.getenv("CLOUD_MODE", "0") != "1":
         try:

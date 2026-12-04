@@ -44,5 +44,7 @@ archive/
 v2_output/
 brain_data/
 engines/remotion_studio/public/v2_assets/
-engines/remotion_studio/src/data/
+# Keep tracked Remotion src/data/*.ts (such as worldMapPaths.ts) in git so CI bundles cleanly; ignore only temp/cache artifacts
+engines/remotion_studio/src/data/*.tmp
+engines/remotion_studio/src/data/*.cache.json
 data/fact_vaults/

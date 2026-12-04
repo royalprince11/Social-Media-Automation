@@ -47,6 +47,32 @@ create table if not exists public.topic_history (
 create index if not exists idx_studio_videos_created on public.studio_videos (created_at desc);
 create index if not exists idx_studio_jobs_created on public.studio_jobs (created_at desc);
 
+-- Unified V2 Settings Cascade + Live Pipeline Telemetry + Category Publishing Extensions
+create table if not exists public.studio_settings (
+  id text primary key default 'default',
+  settings_json jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.pipeline_runs (
+  run_id text primary key,
+  job_id uuid,
+  github_run_id text,
+  trigger_source text default 'cli',
+  action text default 'auto_render',
+  niche text default '',
+  topic text default '',
+  style text default 'auto',
+  status text default 'running',
+  current_phase text default 'radar_scan',
+  current_step text default '',
+  payload_json jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table if exists public.produced_videos add column if not exists topic_key text;
+create unique index if not exists idx_produced_videos_topic_key on public.produced_videos (topic_key) where topic_key is not null;
+
 -- Create public Storage bucket `shorts-vault` (for direct browser playback & IG Reels HTTPS URL)
 insert into storage.buckets (id, name, public)
 values ('shorts-vault', 'shorts-vault', true)

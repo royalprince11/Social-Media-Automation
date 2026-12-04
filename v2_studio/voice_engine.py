@@ -548,4 +548,6 @@ def synthesize_v2_audio(
         "total_frames": total_frames,
         "beat_timings": beat_timings,
         "captions": all_captions,
+        "tts_provider": tts_provider_label,
+        "sarvam_fallback_triggered": bool(_SARVAM_TTS_OUT_OF_CREDITS),
     }

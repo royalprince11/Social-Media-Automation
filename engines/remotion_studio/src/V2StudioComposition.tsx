@@ -724,11 +724,11 @@ const MapZoomOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat,
               <line key={gx} x1={gx} y1={0} x2={gx} y2={480} stroke="rgba(148,163,184,0.10)" strokeWidth={0.7} />
             ))}
 
-            {/* Real World Vector Coastlines */}
-            {WORLD_COUNTRY_PATHS.map((c, idx) => (
+            {/* Real World Vector Coastlines (null/empty-safe for resilient CI bundling) */}
+            {(Array.isArray(WORLD_COUNTRY_PATHS) ? WORLD_COUNTRY_PATHS : []).map((c, idx) => (
               <path
-                key={c.id || idx}
-                d={c.d}
+                key={c?.id || idx}
+                d={c?.d || ""}
                 fill="#152742"
                 stroke="#2A4A73"
                 strokeWidth={0.8 / curScale}
@@ -737,13 +737,15 @@ const MapZoomOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat,
             ))}
 
             {/* Official Survey of India Accurate Composite Boundary (Full J&K + Ladakh) */}
-            <path
-              d={INDIA_OFFICIAL_PATH}
-              fill={indiaActive ? "rgba(250, 204, 21, 0.32)" : "#1A3254"}
-              stroke={indiaActive ? theme.accent : "#38BDF8"}
-              strokeWidth={(indiaActive ? 1.9 : 1.1) / curScale}
-              strokeLinejoin="round"
-            />
+            {INDIA_OFFICIAL_PATH ? (
+              <path
+                d={INDIA_OFFICIAL_PATH}
+                fill={indiaActive ? "rgba(250, 204, 21, 0.32)" : "#1A3254"}
+                stroke={indiaActive ? theme.accent : "#38BDF8"}
+                strokeWidth={(indiaActive ? 1.9 : 1.1) / curScale}
+                strokeLinejoin="round"
+              />
+            ) : null}
 
             {/* Animated Glowing Geodesic Flight Arc */}
             <path

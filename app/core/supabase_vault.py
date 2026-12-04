@@ -28,6 +28,22 @@ def _slug(text: str, max_len: int = 42) -> str:
     return (s[:max_len].strip("-")) or "short"
 
 
+def _rest_headers(sb_key: str, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    h = {"apikey": sb_key, "Content-Type": "application/json"}
+    if sb_key.startswith("eyJ"):
+        h["Authorization"] = f"Bearer {sb_key}"
+    if extra:
+        h.update(extra)
+    return h
+
+
+def _storage_headers(sb_key: str, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    h = {"apikey": sb_key, "Authorization": f"Bearer {sb_key}"}
+    if extra:
+        h.update(extra)
+    return h
+
+
 def _upload_file(
     client: httpx.Client,
     sb_url: str,
@@ -39,12 +55,7 @@ def _upload_file(
     if not file_path or not file_path.is_file():
         return None
     url = f"{sb_url}/storage/v1/object/{BUCKET_NAME}/{storage_path}"
-    headers = {
-        "apikey": sb_key,
-        "Authorization": f"Bearer {sb_key}",
-        "Content-Type": content_type,
-        "x-upsert": "true",
-    }
+    headers = _storage_headers(sb_key, {"Content-Type": content_type, "x-upsert": "true"})
     resp = client.post(url, headers=headers, content=file_path.read_bytes())
     if resp.status_code not in (200, 201):
         raise RuntimeError(f"Storage upload failed ({resp.status_code}): {resp.text[:220]}")
@@ -54,7 +65,8 @@ def _upload_file(
 def _prune_old_videos(client: httpx.Client, sb_url: str, sb_key: str, keep_days: int = 14) -> int:
     """Keep Supabase Free Tier (<1 GB) clean by pruning videos older than keep_days."""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat()
-    headers = {"apikey": sb_key, "Authorization": f"Bearer {sb_key}"}
+    headers = _rest_headers(sb_key)
+    st_headers = _storage_headers(sb_key)
     try:
         r = client.get(
             f"{sb_url}/rest/v1/studio_videos",
@@ -72,7 +84,7 @@ def _prune_old_videos(client: httpx.Client, sb_url: str, sb_key: str, keep_days:
             if sp:
                 # Delete MP4 and matching thumbnail if present
                 for target in (sp, sp.replace(".mp4", ".jpg")):
-                    client.delete(f"{sb_url}/storage/v1/object/{BUCKET_NAME}/{target}", headers=headers)
+                    client.delete(f"{sb_url}/storage/v1/object/{BUCKET_NAME}/{target}", headers=st_headers)
             vid_id = row.get("id")
             if vid_id:
                 client.delete(f"{sb_url}/rest/v1/studio_videos?id=eq.{vid_id}", headers=headers)
@@ -105,12 +117,7 @@ def sync_render_to_supabase(
     mp4_storage_path = f"videos/{base_name}.mp4"
     jpg_storage_path = f"videos/{base_name}.jpg"
 
-    rest_headers = {
-        "apikey": sb_key,
-        "Authorization": f"Bearer {sb_key}",
-        "Content-Type": "application/json",
-        "Prefer": "return=representation",
-    }
+    rest_headers = _rest_headers(sb_key, {"Prefer": "return=representation"})
 
     with httpx.Client(timeout=httpx.Timeout(180.0, connect=15.0)) as client:
         video_url = _upload_file(client, sb_url, sb_key, mp4_storage_path, video_path, "video/mp4")
@@ -188,11 +195,7 @@ def update_studio_job(
         with httpx.Client(timeout=10.0) as client:
             client.patch(
                 f"{sb_url}/rest/v1/studio_jobs?id=eq.{jid}",
-                headers={
-                    "apikey": sb_key,
-                    "Authorization": f"Bearer {sb_key}",
-                    "Content-Type": "application/json",
-                },
+                headers=_rest_headers(sb_key),
                 json=payload,
             )
     except Exception as exc:

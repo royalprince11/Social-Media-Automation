@@ -883,6 +883,13 @@ def generate_v2_visuals(
             "is_landscape": is_landscape,
             "source_badge": src_badge,
             "brand_logos": resolved_logos,
+            "provider_tier": "real_video" if video_rel else (
+                "wiki_entity" if src_badge.startswith("ARCHIVE") else (
+                    "news_photo" if src_badge == "LIVE NEWS ARCHIVE" else (
+                        f"flux:{f_src}" if (got_visual and 'f_src' in locals()) else "backdrop"
+                    )
+                )
+            ),
         }
 
     print(

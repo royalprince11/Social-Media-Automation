@@ -38,6 +38,8 @@ class BrainMemory:
             (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
             or (os.getenv("SUPABASE_KEY") or "").strip()
         )
+        self.last_sync_error: str = ""
+        self.last_synced_at: str = ""
         self._init_db()
         if self.cloud_enabled:
             self.sync_from_cloud()
@@ -134,11 +136,34 @@ class BrainMemory:
             with httpx.Client(timeout=15.0) as client:
                 r = client.post(url, headers=headers, json=rows)
             if r.status_code not in (200, 201, 204):
-                print(f"[Brain-Cloud WARN] Supabase {table} HTTP {r.status_code}: {r.text[:140]}")
+                self.last_sync_error = f"{table} HTTP {r.status_code}: {r.text[:140]}"
+                print(f"[Brain-Cloud WARN] Supabase {self.last_sync_error}")
                 return False
+            self.last_synced_at = utc_now()
             return True
         except Exception as exc:
+            self.last_sync_error = f"{table}: {exc}"
             print(f"[Brain-Cloud WARN] Supabase {table} sync skipped: {exc}")
+            return False
+
+    def _sb_storage_put_json(self, path_in_bucket: str, data: Any) -> bool:
+        if not self.cloud_enabled:
+            return False
+        try:
+            headers = {
+                "apikey": self.sb_key,
+                "Authorization": f"Bearer {self.sb_key}",
+                "Content-Type": "application/json",
+                "x-upsert": "true",
+            }
+            with httpx.Client(timeout=12.0) as client:
+                r = client.post(
+                    f"{self.sb_url}/storage/v1/object/shorts-vault/{path_in_bucket}",
+                    headers=headers,
+                    content=json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                )
+            return r.status_code in (200, 201)
+        except Exception:
             return False
 
     def _sb_select(self, table: str, limit: int = 200) -> List[Dict[str, Any]]:
@@ -157,7 +182,7 @@ class BrainMemory:
 
     def sync_from_cloud(self) -> Dict[str, int]:
         """Hydrate local SQLite from Supabase (essential for fresh GitHub Actions runners)."""
-        counts = {"watchlist": 0, "playbooks": 0, "produced": 0}
+        counts = {"watchlist": 0, "playbooks": 0, "produced": 0, "scheduled": 0}
         if not self.cloud_enabled:
             return counts
         with self._conn() as con:
@@ -200,11 +225,11 @@ class BrainMemory:
                         """,
                         (
                             str(r["niche"]),
-                            str(r.get("winning_hooks_json") or "[]"),
-                            str(r.get("viral_angles_json") or "[]"),
+                            json.dumps(r["winning_hooks_json"], ensure_ascii=False) if isinstance(r.get("winning_hooks_json"), list) else str(r.get("winning_hooks_json") or "[]"),
+                            json.dumps(r["viral_angles_json"], ensure_ascii=False) if isinstance(r.get("viral_angles_json"), list) else str(r.get("viral_angles_json") or "[]"),
                             str(r.get("recommended_style") or "aevy_doc"),
-                            str(r.get("avoid_patterns_json") or "[]"),
-                            str(r.get("top_ideas_json") or "[]"),
+                            json.dumps(r["avoid_patterns_json"], ensure_ascii=False) if isinstance(r.get("avoid_patterns_json"), list) else str(r.get("avoid_patterns_json") or "[]"),
+                            json.dumps(r["top_ideas_json"], ensure_ascii=False) if isinstance(r.get("top_ideas_json"), list) else str(r.get("top_ideas_json") or "[]"),
                             str(r.get("updated_at") or ""),
                         ),
                     )
@@ -230,11 +255,78 @@ class BrainMemory:
                     )
                     existing_topics.add(t.lower())
                     counts["produced"] += 1
+
+            for r in self._sb_select("scheduled_posts", limit=150):
+                if r.get("topic") and r.get("scheduled_for_ist"):
+                    sj = r.get("script_json")
+                    sj_str = json.dumps(sj, ensure_ascii=False) if isinstance(sj, dict) else str(sj or "{}")
+                    fb = r.get("feedback_log")
+                    fb_str = json.dumps(fb, ensure_ascii=False) if isinstance(fb, list) else str(fb or "[]")
+                    rid = int(r["id"]) if r.get("id") else None
+                    if rid:
+                        con.execute(
+                            """
+                            INSERT INTO scheduled_posts (id, niche, topic, style, mode, scheduled_for_ist, video_path, script_json, feedback_log_json, version, status, tg_message_id, reminder_sent, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(id) DO UPDATE SET
+                                status=excluded.status,
+                                scheduled_for_ist=excluded.scheduled_for_ist,
+                                video_path=CASE WHEN excluded.video_path != '' THEN excluded.video_path ELSE scheduled_posts.video_path END,
+                                script_json=excluded.script_json,
+                                feedback_log_json=excluded.feedback_log_json,
+                                version=excluded.version,
+                                updated_at=excluded.updated_at
+                            WHERE COALESCE(excluded.updated_at, '') >= COALESCE(scheduled_posts.updated_at, '')
+                            """,
+                            (
+                                rid,
+                                str(r.get("niche") or "breaking_news"),
+                                str(r["topic"]),
+                                str(r.get("style") or "aevy_doc"),
+                                str(r.get("mode") or "scheduled"),
+                                str(r["scheduled_for_ist"]),
+                                str(r.get("video_path") or ""),
+                                sj_str,
+                                fb_str,
+                                int(r.get("version") or 1),
+                                str(r.get("status") or "pending_approval"),
+                                int(r.get("tg_message_id") or 0),
+                                1 if r.get("reminder_sent") else 0,
+                                str(r.get("created_at") or utc_now()),
+                                str(r.get("updated_at") or utc_now()),
+                            ),
+                        )
+                        counts["scheduled"] += 1
+        self.last_synced_at = utc_now()
         return counts
 
-    def sync_local_to_cloud(self) -> Dict[str, int]:
-        """Push existing local SQLite brain state up to Supabase."""
-        pushed = {"watchlist": 0, "playbooks": 0, "outliers": 0, "produced": 0}
+    def _push_scheduled_post_cloud(self, post: Optional[Dict[str, Any]]) -> None:
+        if not self.cloud_enabled or not post:
+            return
+        row = {
+            "id": int(post["id"]),
+            "niche": str(post["niche"]),
+            "topic": str(post["topic"]),
+            "style": str(post.get("style") or "aevy_doc"),
+            "mode": str(post.get("mode") or "scheduled"),
+            "scheduled_for_ist": str(post["scheduled_for_ist"]),
+            "video_path": str(post.get("video_path") or ""),
+            "script_json": post.get("script_plan") or {},
+            "feedback_log": post.get("feedback_log") or [],
+            "version": int(post.get("version") or 1),
+            "status": str(post.get("status") or "pending_approval"),
+            "tg_message_id": int(post.get("tg_message_id") or 0),
+            "reminder_sent": bool(post.get("reminder_sent", False)),
+            "created_at": str(post.get("created_at") or utc_now()),
+            "updated_at": str(post.get("updated_at") or utc_now()),
+        }
+        self._sb_upsert("scheduled_posts", [row], "id")
+        all_posts = self.list_scheduled_posts(statuses=None, limit=60)
+        self._sb_storage_put_json("_state/publish_queue.json", {"updated_at": utc_now(), "posts": all_posts})
+
+    def sync_local_to_cloud(self) -> Dict[str, Any]:
+        """Push existing local SQLite brain state up to Supabase (including scheduled_posts & publish_queue)."""
+        pushed = {"watchlist": 0, "playbooks": 0, "outliers": 0, "produced": 0, "scheduled": 0}
         if not self.cloud_enabled:
             return pushed
         with self._conn() as con:
@@ -258,6 +350,30 @@ class BrainMemory:
                     prods.append(pr)
             if prods and self._sb_upsert("produced_videos", prods, "topic_key"):
                 pushed["produced"] = len(prods)
+            scheds = [self._hydrate_post(r) for r in con.execute("SELECT * FROM scheduled_posts ORDER BY id DESC LIMIT 60").fetchall()]
+            sched_rows = []
+            for sp in scheds:
+                if sp:
+                    sched_rows.append({
+                        "id": int(sp["id"]),
+                        "niche": sp["niche"],
+                        "topic": sp["topic"],
+                        "style": sp.get("style") or "aevy_doc",
+                        "mode": sp.get("mode") or "scheduled",
+                        "scheduled_for_ist": sp["scheduled_for_ist"],
+                        "video_path": sp.get("video_path") or "",
+                        "script_json": sp.get("script_plan") or {},
+                        "feedback_log": sp.get("feedback_log") or [],
+                        "version": int(sp.get("version") or 1),
+                        "status": sp.get("status") or "pending_approval",
+                        "tg_message_id": int(sp.get("tg_message_id") or 0),
+                        "reminder_sent": bool(sp.get("reminder_sent", False)),
+                        "created_at": sp.get("created_at") or utc_now(),
+                        "updated_at": sp.get("updated_at") or utc_now(),
+                    })
+            if sched_rows and self._sb_upsert("scheduled_posts", sched_rows, "id"):
+                pushed["scheduled"] = len(sched_rows)
+            self._sb_storage_put_json("_state/publish_queue.json", {"updated_at": utc_now(), "posts": [s for s in scheds if s]})
         return pushed
 
 
@@ -447,18 +563,22 @@ class BrainMemory:
         video_path: str,
         script_plan: Optional[Dict[str, Any]] = None,
         mode: str = "scheduled",
+        status: str = "pending_approval",
     ) -> int:
         now = utc_now()
+        sp_json = json.dumps(script_plan or {}, ensure_ascii=False)
         with self._conn() as con:
             cur = con.execute(
                 """
                 INSERT INTO scheduled_posts
                   (niche, topic, style, mode, scheduled_for_ist, video_path, script_json, feedback_log_json, version, status, tg_message_id, reminder_sent, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, '[]', 1, 'pending_approval', 0, 0, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, '[]', 1, ?, 0, 0, ?, ?)
                 """,
-                (niche, topic, style, mode, scheduled_for_ist, video_path, json.dumps(script_plan or {}, ensure_ascii=False), now, now),
+                (niche, topic, style, mode, scheduled_for_ist, video_path, sp_json, status or "pending_approval", now, now),
             )
-            return int(cur.lastrowid)
+            did = int(cur.lastrowid)
+        self._push_scheduled_post_cloud(self.get_scheduled_post(did))
+        return did
 
     def get_scheduled_post(self, draft_id: int) -> Optional[Dict[str, Any]]:
         with self._conn() as con:
@@ -519,6 +639,7 @@ class BrainMemory:
         vals.append(int(draft_id))
         with self._conn() as con:
             con.execute(f"UPDATE scheduled_posts SET {', '.join(cols)} WHERE id=?", vals)
+        self._push_scheduled_post_cloud(self.get_scheduled_post(draft_id))
 
     # --- Produced Videos Log ---
     def log_produced_video(self, niche: str, topic: str, style: str, video_path: str, status: str = "rendered") -> None:
@@ -547,6 +668,59 @@ class BrainMemory:
                 seen.append(t)
         return seen[:limit]
 
+    def has_recent_duplicate(self, niche: str, topic: str, days: int = 30) -> Optional[str]:
+        """Category-aware duplicate topic guard across SQLite + Supabase history."""
+        toks = set(re.findall(r"[a-z0-9]{3,}", str(topic or "").lower()))
+        if not toks:
+            return None
+        cutoff_utc = (datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))).isoformat()
+        with self._conn() as con:
+            rows = con.execute(
+                "SELECT topic, created_at FROM produced_videos WHERE niche=? ORDER BY id DESC LIMIT 60",
+                (niche,),
+            ).fetchall()
+            rows += con.execute(
+                "SELECT topic, created_at FROM scheduled_posts WHERE niche=? AND status != 'cancelled' ORDER BY id DESC LIMIT 40",
+                (niche,),
+            ).fetchall()
+        for r in rows:
+            t_old = str(r["topic"] or "").strip()
+            ts_old = str(r["created_at"] or "")
+            if ts_old and ts_old < cutoff_utc:
+                continue
+            otoks = set(re.findall(r"[a-z0-9]{3,}", t_old.lower()))
+            if otoks:
+                jac = len(toks & otoks) / float(max(1, min(len(toks), len(otoks))))
+                if jac >= 0.72 or t_old.lower() == str(topic or "").strip().lower():
+                    return t_old
+        return None
+
+    def get_real_sync_report(self) -> Dict[str, Any]:
+        """Probe live Supabase tables rather than returning fake True booleans."""
+        if not self.cloud_enabled:
+            return {"status": "Not Configured", "ok": False, "error": "SUPABASE_URL or key missing", "tables": {}}
+        tables = {}
+        errors = []
+        with httpx.Client(timeout=10.0) as client:
+            for tbl in ("watchlist_channels", "niche_playbooks", "produced_videos", "scheduled_posts", "studio_videos", "studio_jobs"):
+                try:
+                    r = client.get(f"{self.sb_url}/rest/v1/{tbl}?select=*&limit=1", headers=self._sb_headers())
+                    tables[tbl] = {"ok": r.status_code == 200, "http_status": r.status_code}
+                    if r.status_code != 200:
+                        errors.append(f"{tbl}:HTTP_{r.status_code}")
+                except Exception as exc:
+                    tables[tbl] = {"ok": False, "error": str(exc)[:80]}
+                    errors.append(f"{tbl}:{exc}")
+        ok_n = sum(1 for v in tables.values() if v.get("ok"))
+        st = "Synced" if ok_n == len(tables) else ("Partial" if ok_n > 0 else "Error")
+        return {
+            "status": st,
+            "ok": ok_n == len(tables),
+            "synced_at": self.last_synced_at or utc_now(),
+            "error": " | ".join(errors[:3]),
+            "tables": tables,
+        }
+
     def stats_summary(self) -> Dict[str, Any]:
         with self._conn() as con:
             ch_n = con.execute("SELECT COUNT(*) FROM watchlist_channels").fetchone()[0]
@@ -562,5 +736,6 @@ class BrainMemory:
             "pending_approval": pend_n,
             "approved_scheduled": appr_n,
             "produced_videos": vid_n,
-            "cloud_supabase": self.cloud_enabled,
+            "cloud_supabase": self.cloud_enabled and not bool(self.last_sync_error),
+            "last_sync_error": self.last_sync_error,
         }

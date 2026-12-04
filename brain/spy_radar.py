@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote_plus
 
 import httpx
 
@@ -126,8 +127,35 @@ def fetch_channel_rss_videos(channel_id: str, handle: str, niche: str) -> Tuple[
     return median_v, raw_vids
 
 
+def _resolve_feeds_for_niche(niche: str) -> List[str]:
+    """Return built-in RSS feeds or synthesize Google News RSS query from custom category keywords."""
+    if niche in NICHE_NEWS_FEEDS:
+        return list(NICHE_NEWS_FEEDS[niche])
+    q = ""
+    try:
+        from brain.studio_config import load_studio_settings
+
+        cats = load_studio_settings().get("categories") or {}
+        cat_cfg = cats.get(niche) or {}
+        kws = cat_cfg.get("keywords") or ""
+        if isinstance(kws, str) and kws.strip():
+            parts = [k.strip() for k in kws.split(",") if k.strip()]
+            q = " OR ".join(parts[:5])
+        elif isinstance(kws, list) and kws:
+            q = " OR ".join(str(k).strip() for k in kws[:5] if str(k).strip())
+        if not q and cat_cfg.get("label"):
+            q = str(cat_cfg["label"]).strip()
+    except Exception:
+        q = ""
+    if not q:
+        q = niche.replace("_", " ").strip()
+    if q:
+        return [f"https://news.google.com/rss/search?q={quote_plus(q)}&hl=en-IN&gl=IN&ceid=IN:en"]
+    return list(NICHE_NEWS_FEEDS["finance_business"])
+
+
 def fetch_niche_live_news(niche: str, limit: int = 12) -> List[str]:
-    feeds = NICHE_NEWS_FEEDS.get(niche) or NICHE_NEWS_FEEDS["finance_business"]
+    feeds = _resolve_feeds_for_niche(niche)
     headlines: List[str] = []
     with httpx.Client(timeout=12.0, headers=UA, follow_redirects=True) as client:
         for u in feeds:

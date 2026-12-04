@@ -240,6 +240,75 @@ class TelegramHQ:
         return {"action": "REVISE" if active_draft else "MAKE_CUSTOM", "detail": text, "niche": "breaking_news", "hhmm": ""}
 
     # --- Render + Queue Producer Helper ---
+    def _sync_telegram_draft_cloud(
+        self,
+        mp4: Path,
+        script_plan: Dict[str, Any],
+        niche: str,
+        topic: str,
+        mode: str,
+    ) -> str:
+        """Upload Telegram-produced MP4/thumbnail to Supabase Storage and attach honest _publish_meta."""
+        video_url = ""
+        thumb_url = ""
+        try:
+            from app.core.supabase_vault import sync_render_to_supabase
+
+            thumb_p = mp4.with_suffix(".jpg")
+            size_mb = round(mp4.stat().st_size / (1024 * 1024), 2) if mp4.exists() else 0.0
+            dur_sec = float(((script_plan.get("_render_meta") or {}).get("duration_sec")) or 0.0)
+            spoken_txt = " ".join(str(b.get("caption_text") or "") for b in (script_plan.get("beats") or []))
+            sb_res = sync_render_to_supabase(
+                mp4,
+                thumb_p if thumb_p.is_file() else None,
+                {
+                    "channel_id": niche,
+                    "content_mode": niche,
+                    "topic": topic,
+                    "title": str(script_plan.get("title") or topic),
+                    "hook": str(script_plan.get("hook_top") or ""),
+                    "script_text": spoken_txt,
+                    "llm_source": str(script_plan.get("model") or ""),
+                    "duration_sec": dur_sec,
+                    "file_size_mb": size_mb,
+                },
+            )
+            video_url = str(sb_res.get("video_url") or "")
+            thumb_url = str(sb_res.get("thumbnail_url") or "")
+        except Exception as exc:
+            print(f"[TelegramHQ WARN] Supabase upload skipped/failed: {exc}")
+
+        try:
+            from brain.studio_config import (
+                check_platform_credentials,
+                load_studio_settings,
+                resolve_effective_settings,
+            )
+
+            eff = resolve_effective_settings(load_studio_settings(), niche)
+            creds_now = check_platform_credentials(niche)
+            plats = eff["platforms"]
+            pm = dict(script_plan.get("_publish_meta") or {})
+            pm.update(
+                {
+                    "video_url": video_url or pm.get("video_url", ""),
+                    "thumbnail_url": thumb_url or pm.get("thumbnail_url", ""),
+                    "approval_mode": eff.get("approval_mode", "approval_required"),
+                    "platforms": plats,
+                    "yt_privacy": eff.get("yt_privacy", "unlisted"),
+                    "yt_status": ("Pending Approval" if "youtube" in plats else "Disabled"),
+                    "ig_status": ("Pending Approval" if "instagram" in plats else "Disabled"),
+                    "yt_configured": creds_now["youtube"]["configured"],
+                    "ig_configured": creds_now["instagram"]["configured"],
+                    "trigger_source": f"telegram_{mode}",
+                    "category_label": eff.get("category_label", niche),
+                }
+            )
+            script_plan["_publish_meta"] = pm
+        except Exception:
+            pass
+        return video_url or str(mp4)
+
     def produce_draft_for_approval(
         self,
         mem: BrainMemory,
@@ -252,9 +321,12 @@ class TelegramHQ:
     ) -> Optional[int]:
         from brain.playbook_trainer import train_niche_playbook
         from brain.spy_radar import scan_niche_radar
+        from brain.studio_config import load_studio_settings, slugify_category
         from v2_studio.render_v2 import render_v2_short
 
-        niche = niche if niche in DEFAULT_WATCHLIST else "breaking_news"
+        norm_niche = slugify_category(niche) if niche else "breaking_news"
+        known_cats = (load_studio_settings().get("categories") or {})
+        niche = norm_niche if (norm_niche in DEFAULT_WATCHLIST or norm_niche in known_cats) else "breaking_news"
         if not topic:
             pb = mem.get_playbook(niche)
             if not pb or not pb.get("top_ideas"):
@@ -299,16 +371,21 @@ class TelegramHQ:
             except Exception:
                 pass
 
+        media_ref = self._sync_telegram_draft_cloud(mp4, script_plan, niche, topic, mode)
         draft_id = mem.create_scheduled_post(
             niche=niche,
             topic=topic,
             style=style,
             scheduled_for_ist=sched_dt.isoformat(),
-            video_path=str(mp4),
+            video_path=media_ref,
             script_plan=script_plan,
             mode=mode,
         )
-        mem.log_produced_video(niche, topic, style, str(mp4))
+        mem.log_produced_video(niche, topic, style, media_ref, status="synced" if media_ref.startswith("http") else "rendered")
+        try:
+            mem.sync_local_to_cloud()
+        except Exception:
+            pass
         self.send_approval_video(mem, draft_id, cid)
         return draft_id
 
@@ -353,13 +430,18 @@ class TelegramHQ:
             except Exception:
                 pass
 
+        media_ref = self._sync_telegram_draft_cloud(mp4, new_script, draft["niche"], draft["topic"], draft.get("mode") or "revised")
         mem.update_scheduled_post(
             draft_id,
-            video_path=str(mp4),
+            video_path=media_ref,
             script_plan=new_script,
             version=new_ver,
             status="pending_approval",
         )
+        try:
+            mem.sync_local_to_cloud()
+        except Exception:
+            pass
         self.send_approval_video(mem, draft_id, cid)
 
     def replace_draft_with_fresh_idea(self, mem: BrainMemory, draft_id: int, cid: Optional[str] = None) -> None:
@@ -383,16 +465,58 @@ class TelegramHQ:
             try:
                 now = ist_now()
 
-                # 1. Dispatch APPROVED posts when their scheduled IST time arrives
+                # 1. Dispatch APPROVED posts when their scheduled IST time arrives (REAL publisher check — zero fake posts!)
                 for post in mem.list_scheduled_posts(statuses=["approved"], limit=10):
                     sched_dt = datetime.fromisoformat(post["scheduled_for_ist"]).astimezone(IST)
                     if now >= sched_dt:
-                        mem.update_scheduled_post(post["id"], status="published_ready")
+                        from brain.publisher import publish_to_instagram, publish_to_youtube
+                        from brain.studio_config import load_studio_settings, resolve_effective_settings
+
+                        sp = dict(post.get("script_plan") or {})
+                        pm = dict(sp.get("_publish_meta") or {})
+                        eff = resolve_effective_settings(load_studio_settings(), post["niche"])
+                        plats = pm.get("platforms") or eff["platforms"]
+                        vid_url = str(pm.get("video_url") or (post["video_path"] if str(post.get("video_path") or "").startswith("https://") else ""))
+                        local_vp = Path(post["video_path"]) if post.get("video_path") and not str(post["video_path"]).startswith("http") else None
+                        pub_lines = []
+                        any_ok = False
+                        any_setup = False
+                        if "youtube" in plats:
+                            yr = publish_to_youtube(
+                                video_path=local_vp,
+                                video_url=vid_url,
+                                title=str(sp.get("title") or post["topic"]),
+                                description=str(sp.get("hook_yellow") or post["topic"]),
+                                tags=eff["yt_hashtags"],
+                                niche=post["niche"],
+                                privacy=str(pm.get("yt_privacy") or eff["yt_privacy"]),
+                                category_id=eff["yt_category_id"],
+                            )
+                            pm["yt_status"] = yr.get("status", "")
+                            pm["yt_url"] = yr.get("url", pm.get("yt_url", ""))
+                            pm["yt_error"] = yr.get("error", "")
+                            any_ok = any_ok or bool(yr.get("ok"))
+                            any_setup = any_setup or (yr.get("status") == "Token/Setup Needed")
+                            pub_lines.append(f"YouTube: {yr.get('status')} {yr.get('url') or yr.get('error') or ''}".strip())
+                        if "instagram" in plats:
+                            ir = publish_to_instagram(
+                                video_url=vid_url,
+                                caption=f"{sp.get('title') or post['topic']}",
+                                niche=post["niche"],
+                            )
+                            pm["ig_status"] = ir.get("status", "")
+                            pm["ig_url"] = ir.get("url", pm.get("ig_url", ""))
+                            pm["ig_error"] = ir.get("error", "")
+                            any_ok = any_ok or bool(ir.get("ok"))
+                            any_setup = any_setup or (ir.get("status") == "Token/Setup Needed")
+                            pub_lines.append(f"Instagram: {ir.get('status')} {ir.get('url') or ir.get('error') or ''}".strip())
+
+                        sp["_publish_meta"] = pm
+                        new_status = "published" if any_ok else ("setup_needed" if any_setup else "failed")
+                        mem.update_scheduled_post(post["id"], status=new_status, script_plan=sp)
                         self.send_text(
                             f"POST TIME REACHED! Draft #{post['id']} ({post['niche'].upper()})\n"
-                            f"Topic: {post['topic']}\n"
-                            f"Status: APPROVED & READY FOR UPLOAD!\n"
-                            f"File: {Path(post['video_path']).name}"
+                            f"Topic: {post['topic']}\n" + ("\n".join(pub_lines) or f"Status: {new_status}")
                         )
 
                 # 2. Send 30-minute advance reminder for UNAPPROVED pending drafts (NEVER posts without approval!)
