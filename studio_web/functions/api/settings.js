@@ -5,6 +5,7 @@ import {
   STYLE_LIST,
   VOICE_LIST,
   evalPlatformReadiness,
+  loadChannelCredentials,
   jsonResp,
   loadLiveTelemetry,
   loadStudioSettings,
@@ -34,7 +35,7 @@ export async function onRequestGet({ request, env }) {
         paces: PACE_LIST,
         approval_modes: APPROVAL_MODES,
       },
-      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, loaded.settings),
+      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, loaded.settings, (await loadChannelCredentials(env)).map),
     });
   } catch (err) {
     return jsonResp({ ok: false, error: String(err) }, 500);
@@ -109,7 +110,7 @@ export async function onRequestPost({ request, env }) {
       storage_error: res.storage_error,
       table_ok: res.table_ok,
       table_error: res.table_error,
-      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, res.settings),
+      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, res.settings, (await loadChannelCredentials(env)).map),
     }, res.ok ? 200 : 502);
   } catch (err) {
     return jsonResp({ ok: false, error: String(err) }, 500);

@@ -1,4 +1,4 @@
-﻿-- SHORTS EMPIRE STUDIO — SUPABASE FREE TIER SCHEMA
+-- SHORTS EMPIRE STUDIO — SUPABASE FREE TIER SCHEMA
 -- Run this once in Supabase Dashboard -> SQL Editor -> New Query
 
 create table if not exists public.studio_jobs (
@@ -83,3 +83,16 @@ drop policy if exists "Public read shorts-vault" on storage.objects;
 create policy "Public read shorts-vault"
 on storage.objects for select
 using (bucket_id = 'shorts-vault');
+
+CREATE TABLE IF NOT EXISTS channel_credentials (
+    key TEXT PRIMARY KEY,
+    platform TEXT NOT NULL,
+    niche TEXT NOT NULL,
+    account_name TEXT DEFAULT '',
+    account_handle TEXT DEFAULT '',
+    account_id TEXT DEFAULT '',
+    access_token TEXT DEFAULT '',
+    refresh_token TEXT DEFAULT '',
+    updated_at TIMESTAMPTZ DEFAULT now()
+);
+ALTER TABLE channel_credentials ENABLE ROW LEVEL SECURITY;

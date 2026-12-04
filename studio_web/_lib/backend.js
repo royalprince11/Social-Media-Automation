@@ -682,62 +682,80 @@ export async function loadBrainSnapshot(env) {
   return res.ok && res.data && typeof res.data === "object" ? res.data : null;
 }
 
-export function evalPlatformReadiness(env, telemetryData = null, settings = null) {
+export function evalPlatformReadiness(env, telemetryData = null, settings = null, dbCredsMap = null) {
+  const cMap = dbCredsMap && typeof dbCredsMap === "object" ? dbCredsMap : {};
   const evalOneCategory = (nicheSlug = "") => {
     const sfx = String(nicheSlug || "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
     const cid = String(env.YT_CLIENT_ID || "").trim();
     const csec = String(env.YT_CLIENT_SECRET || "").trim();
     const yTok = pickNicheEnv(env, "YT_REFRESH_TOKEN", nicheSlug);
+    const dbYtCat = nicheSlug ? cMap[`youtube:${nicheSlug}`] : null;
+    const dbYtUni = cMap["youtube:universal"] || null;
+    const dbYt = dbYtCat || dbYtUni;
+
     const cfYtMissing = [];
     if (!cid) cfYtMissing.push("YT_CLIENT_ID");
     if (!csec) cfYtMissing.push("YT_CLIENT_SECRET");
-    if (!yTok.value) cfYtMissing.push(yTok.env_key);
+    if (!yTok.value && !dbYt) cfYtMissing.push(yTok.env_key);
 
     const igUid = pickNicheEnv(env, "IG_USER_ID", nicheSlug);
     const igTok = pickNicheEnv(env, "IG_ACCESS_TOKEN", nicheSlug);
+    const dbIgCat = nicheSlug ? cMap[`instagram:${nicheSlug}`] : null;
+    const dbIgUni = cMap["instagram:universal"] || null;
+    const dbIg = dbIgCat || dbIgUni;
+
     const cfIgMissing = [];
-    if (!igUid.value) cfIgMissing.push(igUid.env_key);
-    if (!igTok.value) cfIgMissing.push(igTok.env_key);
+    if (!dbIg) {
+      if (!igUid.value) cfIgMissing.push(igUid.env_key);
+      if (!igTok.value) cfIgMissing.push(igTok.env_key);
+    }
 
     const ciCatCreds = nicheSlug ? (telemetryData?.credentials_by_category?.[nicheSlug] || null) : null;
     const ciCreds = ciCatCreds || telemetryData?.credentials || null;
     const ciYtOk = Boolean(ciCreds?.youtube?.configured);
     const ciIgOk = Boolean(ciCreds?.instagram?.configured);
 
-    const ytConfigured = cfYtMissing.length === 0 || ciYtOk;
-    const igConfigured = cfIgMissing.length === 0 || ciIgOk;
+    const ytDirectOk = cfYtMissing.length === 0;
+    const igDirectOk = cfIgMissing.length === 0;
+    const ytConfigured = ytDirectOk || ciYtOk;
+    const igConfigured = igDirectOk || ciIgOk;
 
-    const ytScope = cfYtMissing.length === 0 ? yTok.scope : (ciCreds?.youtube?.scope || "none");
-    const igScope = cfIgMissing.length === 0 ? (igUid.scope === "category" && igTok.scope === "category" ? "category" : "universal") : (ciCreds?.instagram?.scope || "none");
+    const ytScope = dbYtCat ? "category" : dbYtUni ? "universal" : (ytDirectOk ? yTok.scope : (ciCreds?.youtube?.scope || "none"));
+    const igScope = dbIgCat ? "category" : dbIgUni ? "universal" : (igDirectOk ? (igUid.scope === "category" && igTok.scope === "category" ? "category" : "universal") : (ciCreds?.instagram?.scope || "none"));
+    const ytAccount = dbYt ? (dbYt.account_handle || dbYt.account_name || "") : "";
+    const igAccount = dbIg ? (dbIg.account_handle || dbIg.account_name || "") : "";
 
     return {
       youtube: {
         configured: ytConfigured,
-        cf_direct_configured: cfYtMissing.length === 0,
+        oauth_app_ready: Boolean(cid && csec),
+        cf_direct_configured: ytDirectOk,
         ci_runner_configured: ciYtOk,
         scope: ytScope,
-        status: cfYtMissing.length === 0
-          ? (ytScope === "category" ? "Connected (Category CF+CI)" : "Connected (Universal Fallback)")
+        connected_account: ytAccount,
+        status: ytDirectOk
+          ? (ytAccount ? `Connected (${ytAccount})` : (ytScope === "category" ? "Connected (Category)" : "Connected (Universal)"))
           : ciYtOk
-            ? (ytScope === "category" ? "Connected (Category CI)" : "Ready in CI Runner")
+            ? "Ready in CI Runner"
             : "Token/Setup Needed",
         missing_cf_vars: cfYtMissing,
-        token_hint: sfx ? `YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN_${sfx} (or YT_REFRESH_TOKEN)` : "YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN",
-        reason: ytConfigured ? "" : `Add ${cfYtMissing.join(", ")} in GitHub/Cloudflare Secrets for YouTube publishing.`,
+        token_hint: sfx ? `YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN_${sfx}` : "YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN",
+        reason: ytConfigured ? "" : (!cid || !csec ? "Add YT_CLIENT_ID & YT_CLIENT_SECRET in Cloudflare Pages + GitHub Secrets, then click Connect YouTube." : "Click Connect YouTube Channel in Channels tab."),
       },
       instagram: {
         configured: igConfigured,
-        cf_direct_configured: cfIgMissing.length === 0,
+        cf_direct_configured: igDirectOk,
         ci_runner_configured: ciIgOk,
         scope: igScope,
-        status: cfIgMissing.length === 0
-          ? (igScope === "category" ? "Connected (Category CF+CI)" : "Connected (Universal Fallback)")
+        connected_account: igAccount,
+        status: igDirectOk
+          ? (igAccount ? `Connected (${igAccount})` : (igScope === "category" ? "Connected (Category)" : "Connected (Universal)"))
           : ciIgOk
-            ? (igScope === "category" ? "Connected (Category CI)" : "Ready in CI Runner")
+            ? "Ready in CI Runner"
             : "Token/Setup Needed",
         missing_cf_vars: cfIgMissing,
-        token_hint: sfx ? `IG_USER_ID_${sfx} + IG_ACCESS_TOKEN_${sfx} (or IG_USER_ID + IG_ACCESS_TOKEN)` : "IG_USER_ID + IG_ACCESS_TOKEN",
-        reason: igConfigured ? "" : `Add ${cfIgMissing.join(", ")} in Cloudflare/GitHub Secrets for Instagram Reels publishing.`,
+        token_hint: sfx ? `IG_USER_ID_${sfx} + IG_ACCESS_TOKEN_${sfx}` : "IG_USER_ID + IG_ACCESS_TOKEN",
+        reason: igConfigured ? "" : "Click Connect Instagram in Channels tab (or add IG_USER_ID & IG_ACCESS_TOKEN).",
       },
     };
   };
@@ -750,6 +768,7 @@ export function evalPlatformReadiness(env, telemetryData = null, settings = null
   }
   return { ...base, by_category };
 }
+
 
 export async function loadPublishQueue(env) {
   const merged = new Map();
@@ -863,3 +882,50 @@ export async function loadLiveTelemetry(env) {
     table_missing: Boolean(tbl.missingTable),
   };
 }
+
+export async function loadChannelCredentials(env) {
+  const res = await sbRest(env, "channel_credentials?select=key,platform,niche,account_name,account_handle,account_id,updated_at&limit=100");
+  if (!res.ok) {
+    return { map: {}, table_missing: Boolean(res.missingTable), error: res.error };
+  }
+  const map = {};
+  for (const row of (Array.isArray(res.data) ? res.data : [])) {
+    if (row?.key) map[String(row.key).toLowerCase()] = row;
+  }
+  return { map, table_missing: false, error: "" };
+}
+
+export async function getChannelSecret(env, platform, niche = "") {
+  const plat = String(platform || "").toLowerCase();
+  const slug = niche ? slugifyCategory(niche) : "";
+  const keys = slug ? [`${plat}:${slug}`, `${plat}:universal`] : [`${plat}:universal`];
+  for (const k of keys) {
+    const res = await sbRest(env, `channel_credentials?select=*&key=eq.${encodeURIComponent(k)}&limit=1`);
+    if (res.ok && Array.isArray(res.data) && res.data[0]) {
+      const row = res.data[0];
+      if (row.refresh_token || row.access_token) {
+        return { ...row, scope: k.endsWith(":universal") ? "universal" : "category" };
+      }
+    }
+  }
+  return null;
+}
+
+export async function upsertChannelCredential(env, row) {
+  return sbRest(env, "channel_credentials?on_conflict=key", {
+    method: "POST",
+    prefer: "resolution=merge-duplicates,return=minimal",
+    body: {
+      ...row,
+      updated_at: new Date().toISOString(),
+    },
+  });
+}
+
+export async function deleteChannelCredential(env, key) {
+  return sbRest(env, `channel_credentials?key=eq.${encodeURIComponent(key)}`, {
+    method: "DELETE",
+    prefer: "return=minimal",
+  });
+}
+

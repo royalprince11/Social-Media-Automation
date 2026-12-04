@@ -1,5 +1,7 @@
 import {
   evalPlatformReadiness,
+  getChannelSecret,
+  loadChannelCredentials,
   getGhConfig,
   ghFetch,
   istNow,
@@ -22,10 +24,11 @@ function parseJsonSafe(raw, fb) {
 }
 
 async function publishDirectInstagram(env, videoUrl, caption, shareToFeed = true, niche = "") {
+  const dbIg = await getChannelSecret(env, "instagram", niche);
   const igUserRes = pickNicheEnv(env, "IG_USER_ID", niche);
   const igTokRes = pickNicheEnv(env, "IG_ACCESS_TOKEN", niche);
-  const igUser = igUserRes.value;
-  const igToken = igTokRes.value;
+  const igUser = (dbIg?.account_id || "").trim() || igUserRes.value;
+  const igToken = (dbIg?.access_token || "").trim() || igTokRes.value;
   if (!igUser || !igToken) {
     const missing = [];
     if (!igUser) missing.push(igUserRes.env_key);
@@ -133,8 +136,9 @@ async function publishDirectInstagram(env, videoUrl, caption, shareToFeed = true
 async function publishDirectYoutubeFromUrl(env, { videoUrl, title, description, tags, privacy = "unlisted", categoryId = "25", publishAt = "", niche = "" }) {
   const clientId = String(env.YT_CLIENT_ID || "").trim();
   const clientSecret = String(env.YT_CLIENT_SECRET || "").trim();
+  const dbYt = await getChannelSecret(env, "youtube", niche);
   const tokRes = pickNicheEnv(env, "YT_REFRESH_TOKEN", niche);
-  const refreshToken = tokRes.value;
+  const refreshToken = (dbYt?.refresh_token || "").trim() || tokRes.value;
   if (!clientId || !clientSecret || !refreshToken) {
     const missing = [];
     if (!clientId) missing.push("YT_CLIENT_ID");
@@ -264,13 +268,13 @@ export async function onRequestPost({ request, env }) {
     const draftId = Number(body.draft_id || body.id || 0);
     const useCi = Boolean(body.use_ci);
 
-    const [qLoaded, settingsLoaded, telLoaded] = await Promise.all([
+    const [qLoaded, settingsLoaded, telLoaded, credsLoaded] = await Promise.all([
       loadPublishQueue(env),
       loadStudioSettings(env),
       loadLiveTelemetry(env),
+      loadChannelCredentials(env),
     ]);
-    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings);
-    const catReadiness = readiness.by_category?.[draft?.niche] || readiness;
+    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings, credsLoaded.map);
 
     if (useCi) {
       const ghCfg = getGhConfig(env);
@@ -313,6 +317,7 @@ export async function onRequestPost({ request, env }) {
     if (!draft) {
       return jsonResp({ ok: false, error: `Draft #${draftId} not found in queue` }, 404);
     }
+    const catReadiness = readiness.by_category?.[draft.niche] || readiness;
     if (draft.status === "pending_approval") {
       return jsonResp({
         ok: false,

@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 import httpx
 
-from v2_studio.script_director import SARVAM_URL, _extract_json, generate_v2_script
+from v2_studio.script_director import _call_sarvam_json, generate_v2_script
 from v2_studio.visual_engine import generate_v2_visuals
 from v2_studio.voice_engine import find_ffmpeg, synthesize_v2_audio
 
@@ -71,9 +71,26 @@ def pick_live_trending_topic(exclude_keywords: Tuple[str, ...] = ("semiconductor
     if not headlines:
         return "Why Global Gold Prices Are Breaking Every Record in 2026", "finance_pro"
 
-    api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
-    if not api_key:
-        return headlines[0].split(" - ")[0], "aevy_doc"
+    prompt = (
+        "Pick the SINGLE highest-virality YouTube Shorts / Instagram Reels documentary topic from today's LIVE Indian & Global headlines.\n"
+        "Prefer big money, AI/tech shakeups, space/science breakthroughs, Indian economy, or major business drama (AVOID boring stock ticker alerts, routine earnings, or political mudslinging).\n"
+        "Rewrite it as a crisp, engaging 8-12 word English documentary topic title AND choose the best visual theme from: finance_pro, tech_glass, aevy_doc, mystery_dark, viral_fast.\n"
+        "Return ONLY JSON: {\"topic\": \"...\", \"style\": \"finance_pro\", \"why_viral\": \"...\"}\n\n"
+        "TODAY'S LIVE HEADLINES:\n" + "\n".join(f"- {h}" for h in headlines[:20])
+    )
+    try:
+        j, _ = _call_sarvam_json("Return ONLY valid JSON.", prompt, temperature=0.4, max_tokens=450)
+        picked = str(j.get("topic") or "").strip()
+        style = str(j.get("style") or "aevy_doc").strip().lower()
+        if style not in ("finance_pro", "tech_glass", "aevy_doc", "mystery_dark", "viral_fast"):
+            style = "aevy_doc"
+        if len(picked) >= 12:
+            print(f"[V2-Radar] LIVE TRENDING TOPIC PICKED: {picked} | style={style} | why={j.get('why_viral', '')}")
+            return picked, style
+    except Exception as exc:
+        print(f"[V2-Radar WARN] Topic picker fallback: {exc}")
+
+    return headlines[0].split(" - ")[0], "aevy_doc"
 
     prompt = (
         "Pick the SINGLE highest-virality YouTube Shorts / Instagram Reels documentary topic from today's LIVE Indian & Global headlines.\n"

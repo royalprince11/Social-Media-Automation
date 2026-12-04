@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
-from brain.studio_config import check_platform_credentials
+from brain.studio_config import check_platform_credentials, get_db_channel_credential
 
 
 def _pick_niche_env(base_name: str, niche: str) -> str:
@@ -69,7 +69,8 @@ def publish_to_youtube(
 
     cid = (os.getenv("YT_CLIENT_ID") or "").strip()
     csec = (os.getenv("YT_CLIENT_SECRET") or "").strip()
-    rtok = _pick_niche_env("YT_REFRESH_TOKEN", niche)
+    yt_db = get_db_channel_credential("youtube", niche)
+    rtok = (yt_db.get("refresh_token") if yt_db else "") or _pick_niche_env("YT_REFRESH_TOKEN", niche)
 
     video_bytes: Optional[bytes] = None
     if video_path and Path(video_path).is_file():
@@ -180,8 +181,9 @@ def publish_to_instagram(
             "error": "Instagram Graph API requires a public HTTPS video_url (sync MP4 to Supabase shorts-vault first).",
         }
 
-    ig_uid = _pick_niche_env("IG_USER_ID", niche)
-    ig_tok = _pick_niche_env("IG_ACCESS_TOKEN", niche)
+    ig_db = get_db_channel_credential("instagram", niche)
+    ig_uid = (ig_db.get("account_id") if ig_db else "") or _pick_niche_env("IG_USER_ID", niche)
+    ig_tok = (ig_db.get("access_token") if ig_db else "") or _pick_niche_env("IG_ACCESS_TOKEN", niche)
 
     try:
         with httpx.Client(timeout=30.0) as client:

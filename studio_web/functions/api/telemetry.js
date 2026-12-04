@@ -1,6 +1,7 @@
 import {
   PIPELINE_PHASES,
   evalPlatformReadiness,
+  loadChannelCredentials,
   getGhConfig,
   getSbConfig,
   ghFetch,
@@ -90,7 +91,7 @@ export async function onRequestGet({ request, env }) {
       })),
       github_steps: latestRunSteps,
       runs_history: telLoaded.runs_history || [],
-      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings),
+      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings, (await loadChannelCredentials(env)).map),
     });
   } catch (err) {
     return jsonResp({ ok: false, error: String(err) }, 500);

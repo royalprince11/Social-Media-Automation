@@ -7,6 +7,7 @@ import {
   istNow,
   jsonResp,
   loadBrainSnapshot,
+  loadChannelCredentials,
   loadLiveTelemetry,
   loadPublishQueue,
   loadStudioSettings,
@@ -88,7 +89,7 @@ function classifyIntent(msg, settings, activeDraft) {
   }
 
   // Channel connection status queries
-  if (/\b(kis niche|which channel|channel status|token|oauth|connected|connect kaise|youtube.*instagram|instagram.*youtube|account status)\b/i.test(low) && !/\b(approve|publish karo)\b/i.test(low)) {
+  if (/\b(kis niche|which channel|channel status|channel.*connect|connect.*channel|kaise connect|connect kaise|youtube.*connect|instagram.*connect|token|oauth|connected|account status)\b/i.test(low) && !/\b(approve|publish karo)\b/i.test(low)) {
     return { intent: "CHANNEL_STATUS", niche: nicheHint };
   }
 
@@ -129,24 +130,27 @@ function classifyIntent(msg, settings, activeDraft) {
 async function callOptionalLlm(env, systemPrompt, userPrompt) {
   const gemKey = String(env.GEMINI_API_KEY || "").trim();
   if (gemKey) {
-    try {
-      const r = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(gemKey)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: `${systemPrompt}\n\nUSER QUESTION: ${userPrompt}` }] }],
-            generationConfig: { temperature: 0.3, maxOutputTokens: 850 },
-          }),
+    for (const model of ["gemini-3.6-flash", "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.5-flash"]) {
+      try {
+        const r = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(gemKey)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: `${systemPrompt}\n\nUSER QUESTION: ${userPrompt}` }] }],
+              generationConfig: { temperature: 0.3, maxOutputTokens: 850 },
+            }),
+          }
+        );
+        if (r.ok) {
+          const d = await r.json();
+          const parts = d?.candidates?.[0]?.content?.parts || [];
+          const txt = parts.filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
+          if (txt) return { provider: `gemini:${model}`, text: txt };
         }
-      );
-      if (r.ok) {
-        const d = await r.json();
-        const txt = d?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-        if (txt) return { provider: "gemini", text: txt.trim() };
-      }
-    } catch {}
+      } catch {}
+    }
   }
 
   const sarvamKey = String(env.SARVAM_API_KEY || "").trim();
@@ -232,6 +236,7 @@ export async function onRequestPost({ request, env }) {
       pvRes,
       jobsRes,
       runsRes,
+      credsLoaded,
     ] = await Promise.all([
       loadPublishQueue(env),
       loadStudioSettings(env),
@@ -244,10 +249,11 @@ export async function onRequestPost({ request, env }) {
       sbCfg.configured ? sbRest(env, "produced_videos?select=niche,topic,style,created_at,video_path&order=id.desc&limit=10") : { ok: false, data: [] },
       sbCfg.configured ? sbRest(env, "studio_jobs?select=id,content_mode,topic,status,error_message,created_at&order=created_at.desc&limit=8") : { ok: false, data: [] },
       ghCfg.configured ? ghFetch(env, `/repos/${ghCfg.repo}/actions/workflows/${ghCfg.workflow}/runs?per_page=5`) : { ok: false, data: null },
+      loadChannelCredentials(env),
     ]);
 
     const settings = settingsLoaded.settings;
-    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settings);
+    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settings, credsLoaded?.map);
     const queue = qLoaded.items || [];
     const pendingDrafts = queue.filter((i) => i.status === "pending_approval" || i.status === "draft" || i.status === "revising");
     const approvedUpcoming = queue.filter((i) => i.status === "approved");
@@ -415,7 +421,7 @@ export async function onRequestPost({ request, env }) {
           `  YT: \`${ytHandle}\` -> **${rd.youtube.status}** | IG: \`${igHandle}\` -> **${rd.instagram.status}**`
         );
       }
-      cLines.push(`\n**Universal Fallback Secrets:** YouTube = \`YT_CLIENT_ID\`, \`YT_CLIENT_SECRET\`, \`YT_REFRESH_TOKEN\` | Instagram = \`IG_USER_ID\`, \`IG_ACCESS_TOKEN\`. Per-niche override ke liye \`_TECH_AI\`, \`_CRICKET_SPORTS\` suffix add karo.`);
+      cLines.push(`\n**Kaise Connect Karein (Easy Way):**\n1. **Channels** tab kholo.\n2. **YouTube:** Ek baar Google Cloud se \`YT_CLIENT_ID\` & \`YT_CLIENT_SECRET\` Cloudflare Pages env mein daalo, phir har niche ke card par **"Connect YouTube"** dabao (1-click Google login!).\n3. **Instagram:** Har niche par **"Connect Instagram"** dabao, IG Business Account ID + Access Token paste karke **Live Verify & Connect** dabao.`);
       return jsonResp({ ok: true, intent: "CHANNEL_STATUS", reply: cLines.join("\n") });
     }
 

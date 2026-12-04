@@ -347,50 +347,89 @@ def resolve_effective_settings(
     }
 
 
+
+_CRED_CACHE: Dict[str, Any] = {"loaded": False, "rows": {}}
+
+
+def get_db_channel_credential(platform: str, niche: str = "", force_refresh: bool = False) -> Optional[Dict[str, Any]]:
+    """Fetch private OAuth/Graph token from RLS-locked Supabase channel_credentials table."""
+    if force_refresh or not _CRED_CACHE["loaded"]:
+        _CRED_CACHE["rows"] = {}
+        _CRED_CACHE["loaded"] = True
+        sb_u, sb_k = _sb_url(), _sb_key()
+        if sb_u and sb_k:
+            try:
+                with httpx.Client(timeout=8.0) as client:
+                    r = client.get(
+                        f"{sb_u}/rest/v1/channel_credentials?select=*",
+                        headers=_sb_rest_headers(sb_k),
+                    )
+                if r.status_code == 200 and isinstance(r.json(), list):
+                    for row in r.json():
+                        if isinstance(row, dict) and row.get("key"):
+                            _CRED_CACHE["rows"][str(row["key"]).lower()] = row
+            except Exception:
+                pass
+    plat = str(platform or "").strip().lower()
+    slug = slugify_category(niche) if niche else ""
+    if slug:
+        hit = _CRED_CACHE["rows"].get(f"{plat}:{slug}")
+        if hit and (hit.get("refresh_token") or hit.get("access_token")):
+            return {**hit, "_scope": "category"}
+    uni = _CRED_CACHE["rows"].get(f"{plat}:universal")
+    if uni and (uni.get("refresh_token") or uni.get("access_token")):
+        return {**uni, "_scope": "universal"}
+    return None
+
+
 def check_platform_credentials(niche: str = "") -> Dict[str, Any]:
-    """Honestly evaluate real env/OAuth token presence (per-category override + universal fallback, NEVER fakes Connected)."""
+    """Honestly evaluate real DB channel_credentials + env tokens (NEVER fakes Connected)."""
     sfx = re.sub(r"[^A-Z0-9_]+", "_", str(niche or "").upper()).strip("_")
 
     yt_cid = (os.getenv("YT_CLIENT_ID") or "").strip()
     yt_sec = (os.getenv("YT_CLIENT_SECRET") or "").strip()
+    yt_db = get_db_channel_credential("youtube", niche)
     yt_cat_tok = (os.getenv(f"YT_REFRESH_TOKEN_{sfx}") or "").strip() if sfx else ""
     yt_uni_tok = (os.getenv("YT_REFRESH_TOKEN") or "").strip()
-    yt_tok = yt_cat_tok or yt_uni_tok
-    yt_scope = "category" if yt_cat_tok else ("universal" if yt_uni_tok else "none")
+    yt_tok = (yt_db.get("refresh_token") if yt_db else "") or yt_cat_tok or yt_uni_tok
+    yt_scope = (yt_db.get("_scope") if yt_db else ("category" if yt_cat_tok else ("universal" if yt_uni_tok else "none")))
     yt_missing = []
     if not yt_cid:
         yt_missing.append("YT_CLIENT_ID")
     if not yt_sec:
         yt_missing.append("YT_CLIENT_SECRET")
     if not yt_tok:
-        yt_missing.append(f"YT_REFRESH_TOKEN_{sfx} (or universal YT_REFRESH_TOKEN)" if sfx else "YT_REFRESH_TOKEN")
+        yt_missing.append(f"Connect YouTube in Studio UI or set YT_REFRESH_TOKEN_{sfx}" if sfx else "YT_REFRESH_TOKEN")
 
+    ig_db = get_db_channel_credential("instagram", niche)
     ig_cat_uid = (os.getenv(f"IG_USER_ID_{sfx}") or "").strip() if sfx else ""
     ig_uni_uid = (os.getenv("IG_USER_ID") or "").strip()
-    ig_uid = ig_cat_uid or ig_uni_uid
+    ig_uid = (ig_db.get("account_id") if ig_db else "") or ig_cat_uid or ig_uni_uid
     ig_cat_tok = (os.getenv(f"IG_ACCESS_TOKEN_{sfx}") or "").strip() if sfx else ""
     ig_uni_tok = (os.getenv("IG_ACCESS_TOKEN") or "").strip()
-    ig_tok = ig_cat_tok or ig_uni_tok
-    ig_scope = "category" if (ig_cat_uid and ig_cat_tok) else ("universal" if (ig_uid and ig_tok) else "none")
+    ig_tok = (ig_db.get("access_token") if ig_db else "") or ig_cat_tok or ig_uni_tok
+    ig_scope = (ig_db.get("_scope") if ig_db else ("category" if (ig_cat_uid and ig_cat_tok) else ("universal" if (ig_uid and ig_tok) else "none")))
     ig_missing = []
     if not ig_uid:
-        ig_missing.append(f"IG_USER_ID_{sfx} (or universal IG_USER_ID)" if sfx else "IG_USER_ID")
+        ig_missing.append(f"Connect Instagram in Studio UI or set IG_USER_ID_{sfx}" if sfx else "IG_USER_ID")
     if not ig_tok:
-        ig_missing.append(f"IG_ACCESS_TOKEN_{sfx} (or universal IG_ACCESS_TOKEN)" if sfx else "IG_ACCESS_TOKEN")
+        ig_missing.append(f"IG_ACCESS_TOKEN_{sfx} (or IG_ACCESS_TOKEN)" if sfx else "IG_ACCESS_TOKEN")
+
+    yt_lbl = (yt_db.get("account_handle") or yt_db.get("account_name") or "") if yt_db else ""
+    ig_lbl = (ig_db.get("account_handle") or ig_db.get("account_name") or "") if ig_db else ""
 
     yt_status = (
-        "Connected (Category Token)" if not yt_missing and yt_scope == "category"
-        else ("Connected (Universal Fallback)" if not yt_missing else "Token/Setup Needed")
+        f"Connected ({yt_lbl or yt_scope})" if not yt_missing else "Token/Setup Needed"
     )
     ig_status = (
-        "Connected (Category Account)" if not ig_missing and ig_scope == "category"
-        else ("Connected (Universal Fallback)" if not ig_missing else "Token/Setup Needed")
+        f"Connected ({ig_lbl or ig_scope})" if not ig_missing else "Token/Setup Needed"
     )
 
     return {
         "youtube": {
             "configured": not yt_missing,
             "scope": yt_scope,
+            "account_label": yt_lbl,
             "status": yt_status,
             "missing": yt_missing,
             "env_hint": f"YT_REFRESH_TOKEN_{sfx}" if sfx else "YT_REFRESH_TOKEN",
@@ -398,6 +437,7 @@ def check_platform_credentials(niche: str = "") -> Dict[str, Any]:
         "instagram": {
             "configured": not ig_missing,
             "scope": ig_scope,
+            "account_label": ig_lbl,
             "status": ig_status,
             "missing": ig_missing,
             "env_hint": f"IG_USER_ID_{sfx} + IG_ACCESS_TOKEN_{sfx}" if sfx else "IG_USER_ID + IG_ACCESS_TOKEN",

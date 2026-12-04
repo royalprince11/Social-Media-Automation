@@ -2,6 +2,7 @@ import {
   APPROVAL_MODES,
   computeNextSlotIst,
   evalPlatformReadiness,
+  loadChannelCredentials,
   getGhConfig,
   getSbConfig,
   ghFetch,
@@ -85,7 +86,7 @@ export async function onRequestGet({ request, env }) {
       items,
       counts,
       categories: settingsLoaded.settings.categories,
-      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings),
+      platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings, (await loadChannelCredentials(env)).map),
     });
   } catch (err) {
     return jsonResp({ ok: false, error: String(err) }, 500);
@@ -109,7 +110,7 @@ export async function onRequestPost({ request, env }) {
       loadStudioSettings(env),
       loadLiveTelemetry(env),
     ]);
-    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings);
+    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings, (await loadChannelCredentials(env)).map);
 
     if (action === "create_draft") {
       const niche = slugifyCategory(body.niche || body.category || "tech_ai");

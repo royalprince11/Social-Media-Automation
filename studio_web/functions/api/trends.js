@@ -1,4 +1,4 @@
-﻿import {
+import {
   DEFAULT_CATEGORIES,
   getSbConfig,
   jsonResp,
@@ -77,6 +77,10 @@ export async function onRequestGet({ request, env }) {
         playbookError = pbRes.error;
       }
       if (outRes.ok && Array.isArray(outRes.data)) outliers = outRes.data;
+      if (!outliers.length) {
+        const allOut = await sbRest(env, "viral_outliers?select=*&order=outlier_score.desc&limit=15");
+        if (allOut.ok && Array.isArray(allOut.data)) outliers = allOut.data;
+      }
       if (wlRes.ok && Array.isArray(wlRes.data)) watchlist = wlRes.data;
       if (prodRes.ok && Array.isArray(prodRes.data)) producedTopics = prodRes.data.map((r) => String(r.topic || "").trim()).filter(Boolean);
     }

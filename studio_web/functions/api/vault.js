@@ -1,5 +1,6 @@
 import {
   evalPlatformReadiness,
+  loadChannelCredentials,
   getGhConfig,
   getSbConfig,
   ghFetch,
@@ -127,7 +128,7 @@ export async function onRequestGet({ request, env }) {
       }
     }
 
-    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings);
+    const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings, (await loadChannelCredentials(env)).map);
 
     const trainingProof = {
       storage_locations: {
