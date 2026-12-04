@@ -1,4 +1,5 @@
 import React from "react";
+import { V2StudioComposition } from "./V2StudioComposition";
 import { Composition, Sequence, Freeze, useCurrentFrame } from "remotion";
 import "@fontsource/anton/400.css";
 import "@fontsource/poppins/600.css";
@@ -544,6 +545,25 @@ export const RemotionRoot: React.FC = () => {
           badgeText: "3D GLOBE",
           destCoords: [35.0, 105.0],
         }}
+      />
+    
+      <Composition
+        id="V2ShortStudio"
+        component={V2StudioComposition as any}
+        durationInFrames={1350}
+        fps={30}
+        width={1080}
+        height={1920}
+        calculateMetadata={({ props }: any) => {
+          const total = Number(props?.spec?.total_frames || 1350);
+          return {
+            durationInFrames: Math.max(90, Math.min(2400, total)),
+            fps: Number(props?.spec?.fps || 30),
+            width: 1080,
+            height: 1920,
+          };
+        }}
+        defaultProps={{ spec: undefined as any }}
       />
     </>
   );

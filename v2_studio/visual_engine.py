@@ -1,0 +1,894 @@
+"""
+V2 Universal Reference-Grade Visual Engine (Phase 3.0):
+- ZERO Unsplash stock soup (eliminates random strangers, 1825 sketches, power pylons, unrelated floors).
+- Layer 0 (REAL MOVING FOOTAGE): Official broadcast/sports/agency 7s slices via yt-dlp + Gemini Vision Talking-Head Killer.
+- Layer 1A (EXACT ENTITY PHOTO): Strict full-name Wikipedia/Wikimedia photo (max 1 per entity, VisionGate checked).
+- Layer 1B (LIVE BREAKING NEWS PHOTO): Tavily/og:image strict match (score>=2, max 3 per video, zero thumbnails/sketches, VisionGate checked).
+- Layer 2 (PRIMARY BESPOKE 9:16 ENGINE): Cloudflare Workers AI FLUX.1-schnell (fast ~3s/img, clean full-bleed documentary scenes,
+  top headroom on Hook beat, zero text/logos/fake faces) -> NVIDIA NIM fallback -> editorial backdrop last resort.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+import urllib.parse
+from io import BytesIO
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+import httpx
+from PIL import Image, ImageDraw, ImageFilter
+
+from v2_studio.voice_engine import find_ffmpeg
+
+CF_FLUX_URL_TMPL = "https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+NV_FLUX_SCHNELL_URL = "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell"
+UA = {"User-Agent": "ShortsEmpireStudio/3.0 (https://github.com/royalprince11/Social-Media-Automation)"}
+
+BAD_NEWS_IMG_TERMS = (
+    "logo", "icon", "favicon", "avatar", "sprite", "placeholder", "default-share",
+    "og-default", "social-default", "banner-ad", "svg", "gif", "1x1", "pixel",
+    "watermark", "shutterstock", "gettyimages", "istockphoto", "alamy", "dreamstime",
+    "ytimg.com", "i.ytimg", "hqdefault", "maxresdefault", "mqdefault", "sddefault",
+    "youtube.com", "thumbnail", "thumb_", "livestream", "live-stream", "sketch",
+    "caricature", "cartoon", "watercolor", "drawing", "clipart", "infographic",
+    "default-ie", "vip-powered", "button", "screenshot", "slide", "presentation", "chart", "graph", "marketbeat", "constellationr", "revenue",
+)
+
+SIMPLE_ICON_OVERRIDES = {
+    "nvidia": ("nvidia", "76B900"), "openai": ("openai", "000000"),
+    "apple": ("apple", "000000"), "google": ("google", "4285F4"),
+    "meta": ("meta", "0668E1"), "tesla": ("tesla", "CC0000"),
+    "spacex": ("spacex", "005288"), "nasa": ("nasa", "FC3D21"),
+    "microsoft": ("microsoft", "00A4EF"), "amazon": ("amazon", "FF9900"),
+    "amd": ("amd", "ED1C24"), "intel": ("intel", "0071C5"),
+    "samsung": ("samsung", "1428A0"), "netflix": ("netflix", "E50914"),
+    "youtube": ("youtube", "FF0000"), "instagram": ("instagram", "E4405F"),
+    "whatsapp": ("whatsapp", "25D366"), "x": ("x", "000000"),
+    "visa": ("visa", "1A1F71"), "mastercard": ("mastercard", "EB001B"),
+    "tata": ("tata", "486AAE"), "zomato": ("zomato", "E23744"),
+    "swiggy": ("swiggy", "FC8019"), "flipkart": ("flipkart", "2874F0"),
+    "walmart": ("walmart", "0071CE"), "bcci": ("cricket", "1D4ED8"),
+}
+
+STYLE_BIBLES = {
+    "finance_pro": "Photorealistic editorial documentary photography, obsidian shadows and warm gold rim lighting, 35mm cinema lens, rich depth, blank clean surfaces, strictly NO text, NO words, NO letters, NO signboards, NO logos.",
+    "aevy_doc": "Authentic editorial documentary photograph, warm tungsten and deep slate shadows, 35mm film grain, sharp subject, blank clean surfaces, strictly NO text, NO words, NO letters, NO signboards, NO logos.",
+    "tech_glass": "Ultra-crisp dark editorial technology documentary photography, subtle cyan and amber lighting, shallow depth of field, clean architectural lines, strictly NO text, NO UI words, NO letters, NO logos.",
+    "mystery_dark": "Dramatic dark investigative documentary photography, volumetric light shafts, moody atmospheric shadows, 35mm lens, strictly NO text, NO words, NO signboards, NO logos.",
+    "viral_fast": "High-contrast modern editorial sports and news documentary photography, crisp stadium or studio lighting, dynamic framing, strictly NO text, NO words, NO signboards, NO logos.",
+}
+
+_CACHED_VISION_MODELS: Optional[List[str]] = None
+
+
+def _compute_dhash(image_path: Path) -> Optional[int]:
+    try:
+        with Image.open(image_path) as im:
+            gray = im.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+            px = list(gray.getdata())
+        bits = 0
+        for row in range(8):
+            off = row * 9
+            for col in range(8):
+                bits = (bits << 1) | (1 if px[off + col] > px[off + col + 1] else 0)
+        return bits
+    except Exception:
+        return None
+
+
+def _is_visual_duplicate(new_hash: Optional[int], existing_hashes: List[int], max_dist: int = 10) -> bool:
+    if new_hash is None:
+        return False
+    return any((new_hash ^ eh).bit_count() <= max_dist for eh in existing_hashes)
+
+
+# =========================================================================
+# GEMINI VISION GATE (Auto-discovers active Flash model on user's key)
+# =========================================================================
+def _get_active_gemini_vision_models(g_key: str) -> List[str]:
+    global _CACHED_VISION_MODELS
+    if _CACHED_VISION_MODELS is not None:
+        return _CACHED_VISION_MODELS
+    found: List[str] = []
+    try:
+        r = httpx.get(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={g_key}",
+            timeout=12.0,
+        )
+        if r.status_code == 200:
+            cands = []
+            for m in (r.json().get("models") or []):
+                methods = m.get("supportedGenerationMethods") or []
+                name = str(m.get("name") or "").replace("models/", "")
+                low = name.lower()
+                if "generateContent" not in methods or "gemini" not in low:
+                    continue
+                if any(bad in low for bad in ("tts", "audio", "image", "live", "robotics", "computer-use", "embedding", "aqa", "veo", "imagen")):
+                    continue
+                if "2.0-flash" in low or low == "gemini-2.5-flash":
+                    continue
+                score = 0
+                if "flash" in low:
+                    score += 30
+                if "latest" in low:
+                    score += 15
+                if "3." in low or "gemini-3" in low:
+                    score += 25
+                if "lite" in low:
+                    score -= 3
+                cands.append((score, name))
+            cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            found = [n for _, n in cands[:5]]
+    except Exception as exc:
+        print(f"  [VisionList WARN] {exc}")
+    if not found:
+        found = ["gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-pro-latest"]
+    _CACHED_VISION_MODELS = found
+    return found
+
+
+def _call_gemini_vision(g_key: str, parts: List[Dict[str, Any]]) -> Tuple[bool, str, str]:
+    models = _get_active_gemini_vision_models(g_key)
+    last_err = "no_model"
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={g_key}"
+        payload = {
+            "contents": [{"parts": parts}],
+            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
+        }
+        try:
+            with httpx.Client(timeout=16.0) as client:
+                r = client.post(url, json=payload)
+            if r.status_code == 200:
+                cands = r.json().get("candidates") or []
+                txt = ""
+                if cands:
+                    p_list = (cands[0].get("content") or {}).get("parts") or []
+                    txt = " ".join(str(p.get("text") or "") for p in p_list if not p.get("thought")).strip()
+                if txt:
+                    return True, txt, model
+                last_err = f"{model}:empty"
+            elif r.status_code == 429:
+                return False, "quota_skip", model
+            else:
+                last_err = f"{model}:HTTP_{r.status_code}"
+        except Exception as exc:
+            last_err = f"{model}:{str(exc)[:28]}"
+    return False, last_err, ""
+
+
+def _gemini_vision_accepts(image_path: Path, beat_caption: str, visual_query: str) -> Tuple[bool, str]:
+    g_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not g_key or not image_path.is_file():
+        return True, "no_key"
+    try:
+        with Image.open(image_path) as im:
+            im = im.convert("RGB")
+            im.thumbnail((384, 384))
+            buf = BytesIO()
+            im.save(buf, format="JPEG", quality=76)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        prompt = (
+            "You are a strict documentary video editor. "
+            f"Narration: {beat_caption}. Expected visual: {visual_query}. "
+            "Reply ONLY 'YES' or 'NO' followed by 3 words. "
+            "Reply NO if: unrelated person/selfie/stock model, historical engraving/sketch/cartoon, wrong country building/flag, "
+            "PowerPoint/earnings slide, chart screenshot, giant white-box logo pasted over a background, abstract dark wallpaper, YouTube/TV thumbnail with big text banners, or off-topic. "
+            "Reply YES ONLY if it is a clean, authentic, relevant real-world photograph matching the subject."
+        )
+        parts = [
+            {"text": prompt},
+            {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
+        ]
+        ok, txt, _ = _call_gemini_vision(g_key, parts)
+        if not ok:
+            return True, txt
+        up = txt.upper()
+        if up.startswith("NO") or " NO " in f" {up[:16]} ":
+            return False, txt[:56]
+        return True, txt[:56]
+    except Exception:
+        return True, "err_skip"
+
+
+# =========================================================================
+# LAYER 0: REAL MOVING VIDEO FOOTAGE (Official Channels + Talking-Head Killer)
+# =========================================================================
+def _vision_rejects_talking_head_clip(clip_mp4: Path, subject_query: str) -> Tuple[bool, str]:
+    g_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not g_key or not clip_mp4.is_file():
+        return False, "no_key_skip"
+    ff = find_ffmpeg()
+    frames_b64: List[str] = []
+    tmp_imgs = []
+    try:
+        for idx, ts in enumerate(("1.5", "4.5")):
+            fp = clip_mp4.with_suffix(f".chk{idx}.jpg")
+            tmp_imgs.append(fp)
+            r = subprocess.run(
+                [ff, "-y", "-ss", ts, "-i", str(clip_mp4), "-frames:v", "1", "-vf", "scale=384:-2", "-q:v", "4", str(fp)],
+                capture_output=True,
+                timeout=12,
+            )
+            if r.returncode == 0 and fp.is_file() and fp.stat().st_size > 2000:
+                frames_b64.append(base64.b64encode(fp.read_bytes()).decode("ascii"))
+        if not frames_b64:
+            return True, "no_frames_extracted"
+
+        prompt = (
+            "You are a ruthless documentary video footage gatekeeper. "
+            f"Intended subject: {subject_query}. "
+            "Reply ONLY with 'KEEP' or 'REJECT' followed by 3 words. "
+            "Reply REJECT if it is a random YouTuber/commentator sitting indoors talking to a webcam, a static slideshow, podcast desk, or unrelated amateur clip. "
+            "Reply KEEP ONLY if it is real broadcast, stadium, official, news, or documentary action footage."
+        )
+        parts: List[Dict[str, Any]] = [{"text": prompt}]
+        for b64 in frames_b64:
+            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
+
+        ok, txt, _ = _call_gemini_vision(g_key, parts)
+        if not ok:
+            if txt == "quota_skip":
+                return False, "quota_skip"
+            return True, f"unverified_clip_reject:{txt}"
+        up = txt.upper()
+        if up.startswith("KEEP") or " KEEP" in up[:16]:
+            return False, txt[:56]
+        return True, txt[:56]
+    except Exception as exc:
+        return True, f"err:{str(exc)[:30]}"
+    finally:
+        for fp in tmp_imgs:
+            fp.unlink(missing_ok=True)
+
+
+def fetch_real_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
+    yt_dlp_bin = shutil.which("yt-dlp")
+    if not yt_dlp_bin:
+        return False, True, "no_yt_dlp"
+    ff = find_ffmpeg()
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    if len(q) < 4:
+        return False, True, "short_query"
+
+    banned_title_words = (
+        "reaction", "podcast", "full episode", "status video", "whatsapp status", "lyrical", "song",
+        "review", "explained", "analysis", "opinion", "my thoughts", "commentary", "debate",
+        "prediction", "vlog", "interview", "q&a", "roast", "meme", "editing", "tutorial", "how to",
+        "shocking truth", "exposed", "dream11", "fantasy",
+    )
+    trusted_channels = (
+        "reuters", "associated press", "afp", "bbc", "wion", "firstpost", "ani", "sansad tv",
+        "dd news", "ndtv", "cnbc", "bloomberg", "al jazeera", "isro", "nasa", "spacex",
+        "bcci", "icc", "ipl", "star sports", "espn", "sky sports", "cricket.com.au", "ecb",
+        "nvidia", "apple", "tesla", "google", "openai", "formula 1", "pib india", "narendra modi",
+    )
+
+    try:
+        meta_cmd = [
+            yt_dlp_bin, f"ytsearch7:{q} official footage",
+            "--dump-json", "--no-playlist", "--skip-download", "--no-warnings", "--socket-timeout", "10",
+        ]
+        m_res = subprocess.run(meta_cmd, capture_output=True, text=True, timeout=24)
+        if m_res.returncode != 0 or not m_res.stdout.strip():
+            return False, True, "search_empty"
+
+        candidates = []
+        for line in m_res.stdout.strip().splitlines():
+            try:
+                info = json.loads(line)
+            except Exception:
+                continue
+            dur = float(info.get("duration") or 0)
+            if info.get("is_live") or dur < 18 or dur > 900:
+                continue
+            title_l = str(info.get("title") or "").lower()
+            uploader_l = str(info.get("uploader") or info.get("channel") or "").lower()
+            if any(bad in title_l for bad in banned_title_words):
+                continue
+            is_trusted = any(tc in uploader_l for tc in trusted_channels)
+            views = int(info.get("view_count") or 0)
+            if not is_trusted and views < 15000:
+                continue
+            candidates.append((1 if is_trusted else 0, views, info))
+
+        candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        if not candidates:
+            return False, True, "no_official_clip"
+
+        for _, _, chosen in candidates[:2]:
+            tmp_raw = out_mp4.with_suffix(".raw.mp4")
+            try:
+                vid_url = chosen.get("webpage_url") or f"https://www.youtube.com/watch?v={chosen.get('id')}"
+                dur = float(chosen.get("duration") or 30)
+                start_s = int(min(max(10, dur * 0.22), max(10, dur - 10)))
+                end_s = int(min(dur - 1, start_s + duration_sec + 1.5))
+
+                dl_cmd = [
+                    yt_dlp_bin, vid_url,
+                    "-f", "bestvideo[height<=720][ext=mp4]/best[height<=720][ext=mp4]/best[height<=720]",
+                    "--download-sections", f"*{start_s}-{end_s}",
+                    "--force-keyframes-at-cuts",
+                    "--ffmpeg-location", str(Path(ff).parent),
+                    "--no-playlist", "--no-warnings", "--socket-timeout", "12",
+                    "-o", str(tmp_raw),
+                ]
+                d_res = subprocess.run(dl_cmd, capture_output=True, text=True, timeout=35)
+                actual_raw = tmp_raw
+                if not actual_raw.is_file():
+                    matches = list(out_mp4.parent.glob(f"{out_mp4.stem}.raw*"))
+                    if matches:
+                        actual_raw = matches[0]
+                if d_res.returncode != 0 or not actual_raw.is_file() or actual_raw.stat().st_size < 40000:
+                    continue
+
+                ff_cmd = [
+                    ff, "-y", "-stream_loop", "-1", "-i", str(actual_raw),
+                    "-t", f"{duration_sec:.1f}", "-an", "-r", "30",
+                    "-vf", "scale='min(1280,iw)':-2",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                    "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
+                ]
+                f_res = subprocess.run(ff_cmd, capture_output=True, text=True, timeout=30)
+                if f_res.returncode != 0 or not out_mp4.is_file() or out_mp4.stat().st_size < 40000:
+                    continue
+
+                rejected, why = _vision_rejects_talking_head_clip(out_mp4, q)
+                is_official_agency = any(tc in str(chosen.get("uploader") or "").lower() for tc in trusted_channels)
+                if rejected and why.startswith("unverified_clip_reject") and is_official_agency:
+                    rejected = False
+                if rejected:
+                    print(f"  [VideoGate REJECT] '{chosen.get('uploader')}' ({why})")
+                    out_mp4.unlink(missing_ok=True)
+                    continue
+
+                w = int(chosen.get("width") or 1280)
+                h = int(chosen.get("height") or 720)
+                is_land = (w / float(max(1, h))) > 1.05
+                uploader = re.sub(r"[^A-Za-z0-9\s]", "", str(chosen.get("uploader") or "OFFICIAL")).strip().upper()[:18]
+                return True, is_land, f"FOOTAGE \u2022 {uploader or 'ARCHIVE'}"
+            finally:
+                for p in out_mp4.parent.glob(f"{out_mp4.stem}.raw*"):
+                    p.unlink(missing_ok=True)
+
+        return False, True, "all_clips_rejected"
+    except Exception as exc:
+        return False, True, f"err:{str(exc)[:30]}"
+
+
+# =========================================================================
+# LAYER 1A: EXACT WIKIPEDIA / WIKIMEDIA ENTITY PHOTO (Full-Name Locked)
+# =========================================================================
+def _search_wikipedia_entity_photo(entity_name: str) -> List[Dict[str, str]]:
+    name = str(entity_name or "").strip()
+    if len(name) < 3:
+        return []
+    out: List[Dict[str, str]] = []
+    stop_w = {"the", "of", "and", "for", "in", "at", "to", "mr", "dr", "pm"}
+    req_tokens = [t for t in re.findall(r"[a-z0-9]{2,}", name.lower()) if t not in stop_w]
+    bad_wiki_terms = ("logo", "flag_of", "seal_of", "seal", "emblem", "coat_of_arms", "map", "signature", "stamp", "coin", "banknote", "sketch", "caricature")
+    try:
+        with httpx.Client(timeout=10.0, headers=UA, follow_redirects=True) as client:
+            sr = client.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={"action": "query", "list": "search", "srsearch": name, "srlimit": 4, "format": "json"},
+            )
+            if sr.status_code == 200:
+                for h in ((sr.json().get("query") or {}).get("search") or []):
+                    title = str(h.get("title") or "").strip()
+                    title_toks = set(re.findall(r"[a-z0-9]{2,}", title.lower()))
+                    if req_tokens and not all(rt in title_toks for rt in req_tokens):
+                        continue
+                    slug = urllib.parse.quote(title.replace(" ", "_"), safe="")
+                    sum_r = client.get(f"https://en.wikipedia.org/api/rest_v1/page/summary/{slug}")
+                    if sum_r.status_code != 200:
+                        continue
+                    sj = sum_r.json()
+                    img_obj = sj.get("originalimage") or sj.get("thumbnail") or {}
+                    u = str(img_obj.get("source") or "")
+                    w = int(img_obj.get("width") or 0)
+                    h_px = int(img_obj.get("height") or 0)
+                    if not u or w < 320 or h_px < 320:
+                        continue
+                    low_u = u.lower()
+                    if low_u.endswith(".svg") or any(b in low_u for b in bad_wiki_terms):
+                        continue
+                    out.append({"url": u, "description": title, "source": f"ARCHIVE \u2022 {title.upper()[:18]}"})
+                    if len(out) >= 2:
+                        break
+
+            if not out:
+                cm = client.get(
+                    "https://commons.wikimedia.org/w/api.php",
+                    params={
+                        "action": "query", "generator": "search", "gsrsearch": f'"{name}" filetype:bitmap',
+                        "gsrnamespace": 6, "gsrlimit": 8, "prop": "imageinfo", "iiprop": "url|size",
+                        "iiurlwidth": 1200, "format": "json",
+                    },
+                )
+                if cm.status_code == 200:
+                    pages = (cm.json().get("query") or {}).get("pages") or {}
+                    for pg in sorted(pages.values(), key=lambda x: int(x.get("index") or 99)):
+                        ftitle = str(pg.get("title") or "")
+                        ftoks = set(re.findall(r"[a-z0-9]{2,}", ftitle.lower()))
+                        if req_tokens and not all(rt in ftoks for rt in req_tokens):
+                            continue
+                        if any(b in ftitle.lower() for b in bad_wiki_terms):
+                            continue
+                        infos = pg.get("imageinfo") or []
+                        if not infos:
+                            continue
+                        info0 = infos[0]
+                        u = str(info0.get("thumburl") or info0.get("url") or "")
+                        w = int(info0.get("thumbwidth") or info0.get("width") or 0)
+                        h_px = int(info0.get("thumbheight") or info0.get("height") or 0)
+                        if u and w >= 400 and h_px >= 320 and not u.lower().endswith((".svg", ".tif", ".tiff")):
+                            out.append({"url": u, "description": name, "source": f"ARCHIVE \u2022 {name.upper()[:18]}"})
+                            if len(out) >= 2:
+                                break
+    except Exception:
+        pass
+    return out
+
+
+# =========================================================================
+# LAYER 1B: LIVE NEWS ARCHIVE PHOTOS (Tavily + Article og:image)
+# =========================================================================
+def _extract_article_og_images(urls: List[str], limit: int = 5) -> List[Dict[str, str]]:
+    found: List[Dict[str, str]] = []
+    for u in urls[:limit]:
+        if u.lower().endswith(".pdf"):
+            continue
+        try:
+            with httpx.Client(timeout=7.0, headers=UA, follow_redirects=True) as client:
+                r = client.get(u)
+            if r.status_code != 200 or "text/html" not in (r.headers.get("content-type") or "").lower():
+                continue
+            head = r.text[:28000]
+            m = re.search(r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\'](https?://[^"\']+)["\']', head, re.I)
+            if not m:
+                m = re.search(r'<meta[^>]+content=["\'](https?://[^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']', head, re.I)
+            if m:
+                img_u = m.group(1).replace("&amp;", "&")
+                tm = re.search(r"<title[^>]*>(.*?)</title>", head, re.I | re.S)
+                desc = re.sub(r"\s+", " ", tm.group(1)).strip()[:120] if tm else u
+                if not any(bad in img_u.lower() for bad in BAD_NEWS_IMG_TERMS):
+                    found.append({"url": img_u, "description": desc, "source": "LIVE NEWS"})
+        except Exception:
+            continue
+    return found
+
+
+def _score_news_match(desc: str, query: str) -> int:
+    stop = {"the", "and", "for", "with", "from", "that", "this", "india", "indian", "news", "photo", "portrait", "official", "exterior"}
+    d_toks = {t for t in re.findall(r"[a-z0-9]{3,}", str(desc or "").lower()) if t not in stop}
+    q_toks = {t for t in re.findall(r"[a-z0-9]{3,}", str(query or "").lower()) if t not in stop}
+    return len(d_toks & q_toks)
+
+
+def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrait: bool = True) -> Optional[Tuple[int, int]]:
+    if not url or any(bad in url.lower() for bad in BAD_NEWS_IMG_TERMS):
+        return None
+    try:
+        with httpx.Client(timeout=12.0, headers=UA, follow_redirects=True) as client:
+            r = client.get(url)
+        if r.status_code != 200 or len(r.content) < 18000:
+            return None
+        tmp_p = out_path.with_suffix(".tmp.dl")
+        tmp_p.write_bytes(r.content)
+        try:
+            with Image.open(tmp_p) as im:
+                im = im.convert("RGB")
+                w, h = im.size
+                if w < 380 or h < 320:
+                    return None
+                ratio = w / float(max(1, h))
+                if ratio > 2.4 or ratio < 0.40:
+                    return None
+                small = im.resize((40, 40))
+                px = list(small.getdata())
+                white_frac = sum(1 for (rr, gg, bb) in px if rr > 236 and gg > 236 and bb > 236) / float(len(px))
+                dark_frac = sum(1 for (rr, gg, bb) in px if rr < 20 and gg < 20 and bb < 20) / float(len(px))
+                if white_frac > 0.60 or dark_frac > 0.80:
+                    return None
+                if force_916_if_portrait and h >= w:
+                    target = 9.0 / 16.0
+                    if (w / h) > target:
+                        nw = int(h * target)
+                        x0 = (w - nw) // 2
+                        im = im.crop((x0, 0, x0 + nw, h))
+                    else:
+                        nh = int(w / target)
+                        y0 = (h - nh) // 2
+                        im = im.crop((0, y0, w, y0 + nh))
+                    im = im.resize((1080, 1920), Image.Resampling.LANCZOS)
+                    w, h = im.size
+                else:
+                    max_side = max(w, h)
+                    if max_side > 1440:
+                        sc = 1440.0 / max_side
+                        im = im.resize((int(w * sc), int(h * sc)), Image.Resampling.LANCZOS)
+                        w, h = im.size
+                im.save(out_path, "JPEG", quality=92)
+                return w, h
+        finally:
+            tmp_p.unlink(missing_ok=True)
+    except Exception:
+        return None
+
+
+def fetch_brand_logo(brand_name: str, out_dir: Path, rel_prefix: str) -> Optional[str]:
+    raw_name = re.sub(r"\s+", " ", str(brand_name or "").strip())
+    key = raw_name.lower()
+    if not key:
+        return None
+    slug = re.sub(r"[^a-z0-9]+", "_", key).strip("_")
+    for ext in (".png", ".svg"):
+        existing = out_dir / f"logo_{slug}{ext}"
+        if existing.is_file() and existing.stat().st_size > 400:
+            return f"{rel_prefix}/{existing.name}"
+
+    si = SIMPLE_ICON_OVERRIDES.get(key)
+    for icon_slug, hex_col in ([si] if si else [(re.sub(r"[^a-z0-9]", "", key), "0F172A")]):
+        if not icon_slug:
+            continue
+        try:
+            with httpx.Client(timeout=7.0, headers=UA, follow_redirects=True) as client:
+                r = client.get(f"https://cdn.simpleicons.org/{icon_slug}/{hex_col}")
+                if r.status_code == 200 and "<svg" in r.text[:250].lower():
+                    svg_p = out_dir / f"logo_{slug}.svg"
+                    svg_p.write_text(r.text, encoding="utf-8")
+                    return f"{rel_prefix}/{svg_p.name}"
+        except Exception:
+            pass
+    return None
+
+
+def _save_cropped_916(raw_bytes: bytes, out_path: Path) -> None:
+    tmp_p = out_path.with_suffix(".tmp.img")
+    tmp_p.write_bytes(raw_bytes)
+    try:
+        with Image.open(tmp_p) as im:
+            im = im.convert("RGB")
+            w, h = im.size
+            target_ratio = 9.0 / 16.0
+            if (w / h) > target_ratio:
+                nw = int(h * target_ratio)
+                x0 = (w - nw) // 2
+                im = im.crop((x0, 0, x0 + nw, h))
+            else:
+                nh = int(w / target_ratio)
+                y0 = (h - nh) // 2
+                im = im.crop((0, y0, w, y0 + nh))
+            im = im.resize((1080, 1920), Image.Resampling.LANCZOS)
+            im.save(out_path, "JPEG", quality=92)
+    finally:
+        tmp_p.unlink(missing_ok=True)
+
+
+# =========================================================================
+# LAYER 2: PRIMARY BESPOKE 9:16 VISUAL ENGINE (Cloudflare FLUX.1-schnell)
+# =========================================================================
+def _sanitize_flux_prompt(raw_prompt: str, caption: str, style: str, is_hook: bool = False) -> str:
+    p = re.sub(r"\s+", " ", str(raw_prompt or "")).strip()
+
+    # 1. Never ask FLUX to invent fake portraits of real named executives/officials
+    if re.search(r"\b(headshot|official\s+portrait|corporate\s+portrait|male\s+executive\s+in\s+business\s+suit|female\s+executive\s+in\s+business\s+suit)\b", p, re.I):
+        p = f"Cinematic atmospheric corporate boardroom and modern skyline representing {caption[:75]}, dramatic glass architecture, moody documentary lighting"
+
+    # 2. Never ask FLUX to render dashboards/charts/newspapers/UI screens (always produces gibberish text)
+    if re.search(r"\b(dashboard|trend\s*line|bar\s*chart|line\s*graph|balance\s*graph|spreadsheet|infographic|analytics\s*screen|newspaper|front\s*page|breaking\s*headline|stock\s*ticker)\b", p, re.I):
+        p = f"Cinematic atmospheric documentary macro shot of glowing fiber optic light streams and clean modern glass architecture representing {caption[:65]}, soft bokeh depth of field"
+
+    # 3. Never ask FLUX to draw currency notes/banknotes (hallucinates fake denominations like '1000' or gibberish scripts)
+    if re.search(r"\b(currency\s*notes?|bank\s*notes?|rupee\s*notes?|dollar\s*bills?|cash\s*notes?|paper\s*money|money\s*bills?)\b", p, re.I):
+        p = re.sub(
+            r"\b(?:indian|us|american|stack(?:ed|s)?\s+of\s+)?(?:currency\s*notes?|bank\s*notes?|rupee\s*notes?|dollar\s*bills?|cash\s*notes?|paper\s*money|money\s*bills?)\b",
+            "out-of-focus metallic brass and silver balance weights with warm golden light reflections",
+            p,
+            flags=re.I,
+        )
+
+    # 4. Strip building signage, emblems, seals, insignias, plaques, and logos universally
+    p = re.sub(
+        r"\b(?:with\s+)?(?:official\s+|large\s+|bright\s+|glowing\s+|neon\s+|brand\s+)?(?:signage|signboards?|logos?|insignias?|emblems?|seals?|plaques?|nameplates?|billboards?|banners?|marquees?|lettering|displayed\s+clearly)\b",
+        "clean blank unmarked architectural facade",
+        p,
+        flags=re.I,
+    )
+    p = re.sub(r"\b(?:clean\s+blank\s+unmarked\s+architectural\s+facade(?:\s+and|\s*,)?\s*){2,}", "clean blank unmarked architectural facade ", p, flags=re.I)
+
+    # 5. Any institutional/corporate building shot -> enforce blank unmarked walls
+    if re.search(r"\b(building|headquarters|exterior|facade|storefront|office|bank|parliament|ministry|court|campus|tower)\b", p, re.I):
+        p = f"{p.rstrip('.')}, clean smooth unmarked stone and glass facade with zero lettering or wall plaques"
+
+    bible = STYLE_BIBLES.get(style, STYLE_BIBLES["aevy_doc"])
+    headroom = "Clean dark uncluttered sky/negative space in the top 28% of the vertical frame, main subject centered in the lower two-thirds. " if is_hook else ""
+    return (
+        f"Vertical 9:16 composition. {headroom}{p.rstrip('.')}. {bible} "
+        "Completely blank unmarked walls and surfaces, zero readable text, zero letters, zero numbers, zero banknotes, zero emblems."
+    )
+
+
+
+def _generate_one_cloudflare_flux(prompt: str, out_path: Path, style: str, is_hook: bool = False, caption: str = "") -> Tuple[bool, str]:
+    acc_id = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    token = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
+    if not acc_id or not token:
+        return False, "no_cf_creds"
+
+    clean_p = _sanitize_flux_prompt(prompt, caption, style, is_hook=is_hook)
+    fallback_p = _sanitize_flux_prompt(f"Dramatic modern editorial documentary scene in India illustrating {caption[:70]}", caption, style, is_hook=is_hook)
+    url = CF_FLUX_URL_TMPL.format(acc_id=acc_id)
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+    for p_try in (clean_p, fallback_p):
+        for attempt in range(2):
+            try:
+                with httpx.Client(timeout=httpx.Timeout(45.0, connect=12.0)) as client:
+                    r = client.post(url, headers=headers, json={"prompt": p_try, "steps": 4})
+                if r.status_code == 200:
+                    ctype = (r.headers.get("content-type") or "").lower()
+                    raw = b""
+                    if "image" in ctype:
+                        raw = r.content
+                    else:
+                        data = r.json()
+                        b64 = (
+                            (data.get("result") or {}).get("image")
+                            if isinstance(data.get("result"), dict)
+                            else ""
+                        ) or data.get("image") or ""
+                        if b64:
+                            raw = base64.b64decode(b64)
+                    if len(raw) >= 12000:
+                        _save_cropped_916(raw, out_path)
+                        return True, "cf_flux_ok"
+                elif r.status_code in (429, 500, 502, 503, 504):
+                    time.sleep(2.0 * (attempt + 1))
+                else:
+                    break
+            except Exception:
+                time.sleep(1.5)
+    return False, "cf_flux_failed"
+
+
+def _generate_one_flux(prompt: str, out_path: Path, style: str, api_key: str) -> Tuple[bool, str]:
+    bible = STYLE_BIBLES.get(style, STYLE_BIBLES["aevy_doc"])
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json", "Content-Type": "application/json"}
+    try:
+        with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
+            r = client.post(NV_FLUX_SCHNELL_URL, headers=headers, json={"prompt": f"{prompt.strip().rstrip('.')}. {bible}", "width": 768, "height": 1344, "steps": 4})
+        if r.status_code == 200:
+            j = r.json()
+            arts = j.get("artifacts") or []
+            b64 = (arts[0].get("base64") if arts and isinstance(arts[0], dict) else None) or j.get("image")
+            if b64:
+                raw = base64.b64decode(b64)
+                if len(raw) >= 12000:
+                    _save_cropped_916(raw, out_path)
+                    return True, "nv_flux_ok"
+    except Exception:
+        pass
+    return False, "nv_flux_failed"
+
+
+def _make_editorial_fallback(out_path: Path, seed: int) -> None:
+    img = Image.new("RGB", (1080, 1920), (8, 12, 24))
+    draw = ImageDraw.Draw(img)
+    accents = [(56, 189, 248), (16, 185, 129), (245, 158, 11), (129, 140, 248)]
+    r, g, b = accents[seed % len(accents)]
+    for radius in range(680, 60, -45):
+        alpha = int(20 + (680 - radius) / 34)
+        col = (min(255, 8 + r * alpha // 255), min(255, 12 + g * alpha // 255), min(255, 24 + b * alpha // 255))
+        draw.ellipse((540 - radius, 700 - radius, 540 + radius, 700 + radius), fill=col)
+    img = img.filter(ImageFilter.GaussianBlur(radius=48))
+    img.save(out_path, "JPEG", quality=92)
+
+
+def generate_v2_visuals(
+    script_plan: Dict[str, Any],
+    public_asset_dir: Path,
+    rel_prefix: str,
+    style: str = "aevy_doc",
+) -> Dict[int, Dict[str, Any]]:
+    nv_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
+    public_asset_dir.mkdir(parents=True, exist_ok=True)
+
+    beats = script_plan["beats"]
+    used_urls: Set[str] = set()
+    used_hashes: List[int] = []
+
+    # Pre-fetch official brand logos ONLY for explicit brand_collage beats
+    logo_cache: Dict[str, str] = {}
+    collage_brands = {
+        str(bn).strip()
+        for b in beats
+        if b.get("archetype") == "brand_collage"
+        for bn in (b.get("brand_names") or [])
+        if str(bn).strip()
+    }
+    for bn in sorted(collage_brands):
+        rel_logo = fetch_brand_logo(bn, public_asset_dir, rel_prefix)
+        if rel_logo:
+            logo_cache[bn.lower()] = rel_logo
+    print(f"[V2-Visuals] Official Brand Logos ({len(logo_cache)}): {list(logo_cache.keys())}")
+
+    # Build verified live news photo pool (Tavily + article og:image)
+    news_pool: List[Dict[str, str]] = []
+    seen_news: Set[str] = set()
+    for item in (script_plan.get("tavily_images") or []):
+        u = str(item.get("url") or "").strip()
+        if u and u not in seen_news and not any(bad in u.lower() for bad in BAD_NEWS_IMG_TERMS):
+            seen_news.add(u)
+            news_pool.append({"url": u, "description": str(item.get("description") or ""), "source": "LIVE NEWS"})
+    for item in _extract_article_og_images(script_plan.get("article_urls") or [], limit=5):
+        u = item["url"]
+        if u not in seen_news:
+            seen_news.add(u)
+            news_pool.append(item)
+
+    results: Dict[int, Dict[str, Any]] = {}
+    clip_count = 0
+    entity_count = 0
+    news_count = 0
+    flux_count = 0
+
+    for idx_b, b in enumerate(beats):
+        bid = int(b["beat_id"])
+        is_hook = idx_b == 0
+        fname = f"beat_{bid:02d}.jpg"
+        out_p = public_asset_dir / fname
+        vid_fname = f"beat_{bid:02d}.mp4"
+        out_vid = public_asset_dir / vid_fname
+        arch = b.get("archetype") or "real_photo"
+        q = str(b.get("real_photo_query") or "").strip()
+        entity = str(b.get("entity_name") or "").strip()
+        clip_q = str(b.get("video_clip_query") or "").strip()
+
+        # Brand logos ONLY on brand_collage beats (NEVER randomly stamped on photos!)
+        resolved_logos = (
+            [
+                {"name": str(bn).strip(), "url": logo_cache.get(str(bn).strip().lower(), "")}
+                for bn in (b.get("brand_names") or [])[:2]
+                if str(bn).strip() and logo_cache.get(str(bn).strip().lower(), "")
+            ]
+            if arch == "brand_collage"
+            else []
+        )
+
+        got_visual = False
+        video_rel = ""
+        is_landscape = False
+        src_badge = ""
+
+        # --- LAYER 0: REAL MOVING VIDEO FOOTAGE (Official Clips + VisionGate Talking-Head Killer) ---
+        if arch == "real_video" and clip_q and clip_count < 2 and bid > 1:
+            ok_v, v_land, v_badge = fetch_real_video_clip(clip_q, out_vid, duration_sec=7.5)
+            if ok_v:
+                video_rel = f"{rel_prefix}/{vid_fname}"
+                is_landscape = v_land
+                src_badge = v_badge
+                got_visual = True
+                clip_count += 1
+                print(f"  [RealClip OK beat {bid}] {v_badge} | query='{clip_q}'")
+
+        # --- LAYER 1A: EXACT WIKIPEDIA / WIKIMEDIA ENTITY PHOTO (Max 1 per entity, VisionGate verified) ---
+        if not got_visual and entity and entity.lower() not in used_urls and arch == "real_photo":
+            for cand in _search_wikipedia_entity_photo(entity):
+                u = cand["url"]
+                if u in used_urls:
+                    continue
+                dims = _validate_and_save_real_photo(u, out_p)
+                if dims:
+                    dh = _compute_dhash(out_p)
+                    if _is_visual_duplicate(dh, used_hashes):
+                        used_urls.add(u)
+                        out_p.unlink(missing_ok=True)
+                        continue
+                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity)
+                    used_urls.add(u)
+                    if not ok_vis:
+                        print(f"  [VisionGate REJECT Wiki beat {bid}] {reason}")
+                        out_p.unlink(missing_ok=True)
+                        continue
+                    used_urls.add(entity.lower())
+                    w, h = dims
+                    is_landscape = (w / float(max(1, h))) > 1.08
+                    src_badge = cand["source"]
+                    got_visual = True
+                    entity_count += 1
+                    print(f"  [EntityPhoto OK beat {bid}] {entity} -> {cand['description']}")
+                    break
+
+        # --- LAYER 1B: LIVE BREAKING NEWS ARCHIVE PHOTO (Strict score>=2, Max 3/video, VisionGate verified) ---
+        if not got_visual and not is_hook and news_pool and news_count < 3 and arch == "real_photo":
+            scored_news = [
+                (_score_news_match(c.get("description", "") + " " + c["url"], f"{entity} {q}"), c)
+                for c in news_pool
+                if c["url"] not in used_urls and not any(bt in (c.get("description", "") + " " + c["url"]).lower() for bt in BAD_NEWS_IMG_TERMS)
+            ]
+            scored_news = [(sc, c) for sc, c in scored_news if sc >= 2]
+            scored_news.sort(key=lambda x: x[0], reverse=True)
+            for sc, cand in scored_news[:4]:
+                dims = _validate_and_save_real_photo(cand["url"], out_p)
+                if dims:
+                    dh = _compute_dhash(out_p)
+                    if _is_visual_duplicate(dh, used_hashes):
+                        used_urls.add(cand["url"])
+                        out_p.unlink(missing_ok=True)
+                        continue
+                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity or q)
+                    used_urls.add(cand["url"])
+                    if not ok_vis:
+                        print(f"  [VisionGate REJECT News beat {bid}] {reason}")
+                        out_p.unlink(missing_ok=True)
+                        continue
+                    w, h = dims
+                    is_landscape = (w / float(max(1, h))) > 1.08
+                    src_badge = "LIVE NEWS ARCHIVE"
+                    got_visual = True
+                    news_count += 1
+                    print(f"  [NewsPhoto OK beat {bid}] score={sc} | {cand['description'][:52]}")
+                    break
+
+        # --- LAYER 2: PRIMARY BESPOKE 9:16 VISUAL ENGINE (Cloudflare FLUX.1-schnell — ZERO UNSPLASH!) ---
+        if not got_visual:
+            if arch == "map_zoom":
+                _make_editorial_fallback(out_p, bid)
+            else:
+                ok_f, f_src = _generate_one_cloudflare_flux(
+                    b.get("image_prompt") or f"{q} {b.get('caption_text', '')}",
+                    out_p,
+                    style,
+                    is_hook=is_hook,
+                    caption=b.get("caption_text", ""),
+                )
+                if not ok_f and nv_key:
+                    ok_f, f_src = _generate_one_flux(b.get("image_prompt") or q, out_p, style, nv_key)
+                if ok_f:
+                    flux_count += 1
+                    is_landscape = False
+                    src_badge = ""  # Clean full-bleed cinema look (no ugly 'AI VISUAL' stamp!)
+                    got_visual = True
+                    print(f"  [Cloudflare FLUX OK beat {bid}] clean 9:16 bespoke scene ({f_src})")
+                else:
+                    _make_editorial_fallback(out_p, bid)
+
+        if out_p.is_file() and arch != "map_zoom" and not video_rel:
+            ah = _compute_dhash(out_p)
+            if ah is not None:
+                used_hashes.append(ah)
+
+        if video_rel and not out_p.is_file():
+            _make_editorial_fallback(out_p, bid)
+
+        # Prevent mismatched caption pills under photos/FLUX scenes!
+        if src_badge == "LIVE NEWS ARCHIVE" or src_badge == "":
+            b["photo_caption"] = ""
+        elif src_badge.startswith("ARCHIVE \u2022 "):
+            b["photo_caption"] = entity.upper() if entity else ""
+
+        results[bid] = {
+            "image_url": f"{rel_prefix}/{fname}",
+            "video_url": video_rel,
+            "is_real_photo": bool(got_visual and not video_rel and src_badge != ""),
+            "is_landscape": is_landscape,
+            "source_badge": src_badge,
+            "brand_logos": resolved_logos,
+        }
+
+    print(
+        f"[V2-Visuals] ZERO-UNSPLASH REAL MEDIA MIX -> {clip_count} Real Video Clips | "
+        f"{entity_count} Exact Entity Photos | {news_count} Live News Photos | {flux_count} Cloudflare FLUX Bespoke 9:16"
+    )
+    if (clip_count + entity_count + news_count + flux_count) < max(1, int(len(beats) * 0.65)):
+        raise RuntimeError("Visual Gate FAILED: too few valid visuals resolved")
+    return results

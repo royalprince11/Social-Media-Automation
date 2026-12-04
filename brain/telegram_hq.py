@@ -1,0 +1,646 @@
+"""
+Telegram AI Producer, Advance Approval Queue & 24/7 Breaking Trend Radar:
+- Advance Scheduled Videos: Pre-renders videos hours before posting slot (e.g. night before 09:00 AM IST, or 2-3h early)
+  and sends them with Inline Approve / New Idea / Cancel buttons.
+- Urgent Breaking Mode: Scans breaking news every 20 mins; if a 92+ fresh story hits, renders immediately and sends an
+  URGENT 30-MIN APPROVAL alert!
+- Conversational Revisions: Reply to ANY video (or type natural Hinglish/English like "hook aur tez karo", "map hatao",
+  "ye achha nahi hai naya topic laao", "approve kar do") and the AI Producer understands, revises, re-renders, and sends v2!
+- Safety Lock: NEVER auto-posts an unapproved video. Sends a 30-min reminder if still pending.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+
+from brain.memory import BrainMemory, IST, ist_now
+from brain.watchlist import DEFAULT_POST_SLOTS_IST, DEFAULT_WATCHLIST, NICHE_DEFAULT_STYLE
+from v2_studio.script_director import SARVAM_URL, _call_sarvam_json, _extract_json
+
+
+def compute_next_schedule_slot(custom_hhmm: str = "", urgent_minutes: int = 0) -> datetime:
+    """
+    Calculate the target IST posting timestamp:
+    - If urgent_minutes > 0 (e.g. 30 for Breaking Trend): now + 30 minutes.
+    - If custom_hhmm given (e.g. '09:00'): next occurrence of HH:MM IST (at least 60 min from now, else tomorrow).
+    - Default: picks next standard slot (09:00 or 18:30 IST) that is at least 2 hours away so owner has ample review time!
+    """
+    now = ist_now()
+    if urgent_minutes > 0:
+        return (now + timedelta(minutes=urgent_minutes)).replace(second=0, microsecond=0)
+
+    if custom_hhmm and re.fullmatch(r"\d{1,2}:\d{2}", custom_hhmm.strip()):
+        hh, mm = map(int, custom_hhmm.strip().split(":"))
+        cand = now.replace(hour=hh % 24, minute=mm % 60, second=0, microsecond=0)
+        if (cand - now).total_seconds() < 3600:
+            cand += timedelta(days=1)
+        return cand
+
+    # Pick next standard slot at least 2 hours ahead
+    candidates: List[datetime] = []
+    for day_off in (0, 1):
+        base = now + timedelta(days=day_off)
+        for slot in DEFAULT_POST_SLOTS_IST:
+            hh, mm = map(int, slot.split(":"))
+            dt = base.replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if (dt - now).total_seconds() >= 7200:
+                candidates.append(dt)
+    return sorted(candidates)[0]
+
+
+def fmt_ist(iso_or_dt: Any) -> str:
+    if isinstance(iso_or_dt, str):
+        dt = datetime.fromisoformat(iso_or_dt)
+    else:
+        dt = iso_or_dt
+    return dt.astimezone(IST).strftime("%d %b, %I:%M %p IST")
+
+
+class TelegramHQ:
+    def __init__(self):
+        self.token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+        self.chat_id = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+        self._render_lock = threading.Lock()
+        self._stop_evt = threading.Event()
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.token and self.chat_id)
+
+    @property
+    def base_url(self) -> str:
+        return f"https://api.telegram.org/bot{self.token}"
+
+    def send_text(self, text: str, chat_id: Optional[str] = None, reply_markup: Optional[Dict[str, Any]] = None) -> int:
+        cid = chat_id or self.chat_id
+        if not self.token or not cid:
+            return 0
+        payload: Dict[str, Any] = {
+            "chat_id": cid,
+            "text": text[:4000],
+            "disable_web_page_preview": True,
+        }
+        if reply_markup:
+            payload["reply_markup"] = reply_markup
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                r = client.post(f"{self.base_url}/sendMessage", json=payload)
+            if r.status_code == 200:
+                return int((r.json().get("result") or {}).get("message_id") or 0)
+        except Exception as exc:
+            print(f"[Telegram WARN] sendMessage failed: {exc}")
+        return 0
+
+    def answer_callback(self, callback_query_id: str, text: str = "") -> None:
+        if not self.token or not callback_query_id:
+            return
+        try:
+            with httpx.Client(timeout=10.0) as client:
+                client.post(
+                    f"{self.base_url}/answerCallbackQuery",
+                    json={"callback_query_id": callback_query_id, "text": text[:180]},
+                )
+        except Exception:
+            pass
+
+    def send_video(
+        self,
+        video_path: Path,
+        caption: str = "",
+        chat_id: Optional[str] = None,
+        reply_markup: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        cid = chat_id or self.chat_id
+        if not self.token or not cid or not video_path.is_file():
+            return 0
+        size_mb = video_path.stat().st_size / (1024 * 1024)
+        if size_mb > 49.0:
+            self.send_text(f"Video rendered ({size_mb:.1f} MB > 50MB Telegram limit): {video_path.name}", cid)
+            return 0
+        data: Dict[str, Any] = {"chat_id": cid, "caption": caption[:980], "supports_streaming": "true"}
+        if reply_markup:
+            data["reply_markup"] = json.dumps(reply_markup)
+        try:
+            with video_path.open("rb") as f, httpx.Client(timeout=180.0) as client:
+                r = client.post(
+                    f"{self.base_url}/sendVideo",
+                    data=data,
+                    files={"video": (video_path.name, f, "video/mp4")},
+                )
+            if r.status_code == 200:
+                return int((r.json().get("result") or {}).get("message_id") or 0)
+            print(f"[Telegram WARN] sendVideo HTTP {r.status_code}: {r.text[:160]}")
+        except Exception as exc:
+            print(f"[Telegram WARN] sendVideo failed: {exc}")
+        return 0
+
+    def _approval_keyboard(self, draft_id: int) -> Dict[str, Any]:
+        return {
+            "inline_keyboard": [
+                [
+                    {"text": f"Approve & Lock (#{draft_id})", "callback_data": f"approve:{draft_id}"},
+                    {"text": f"Fresh New Idea (#{draft_id})", "callback_data": f"newidea:{draft_id}"},
+                ],
+                [
+                    {"text": f"Cancel Post (#{draft_id})", "callback_data": f"cancel:{draft_id}"},
+                ],
+            ]
+        }
+
+    def send_approval_video(self, mem: BrainMemory, draft_id: int, cid: Optional[str] = None) -> None:
+        draft = mem.get_scheduled_post(draft_id)
+        if not draft:
+            return
+        vp = Path(draft["video_path"])
+        badge = "URGENT BREAKING TREND (30-MIN POST)" if draft["mode"] == "breaking" else "ADVANCE SCHEDULED REVIEW"
+        cap = (
+            f"[{badge}] Draft #{draft_id} (v{draft['version']})\n"
+            f"Niche: {draft['niche'].upper()} | Style: {draft['style']}\n"
+            f"Topic: {draft['topic']}\n"
+            f"Scheduled Post Time: {fmt_ist(draft['scheduled_for_ist'])}\n\n"
+            "Koi bhi change chahiye? Bas is video par REPLY karo ya seedha Hinglish mein likho "
+            "(jaise: 'hook aur tez karo', 'map hatao', 'ye achha nahi naya topic laao') — main turant fix karke v"
+            f"{draft['version'] + 1} bhej dunga!"
+        )
+        mid = self.send_video(vp, caption=cap, chat_id=cid, reply_markup=self._approval_keyboard(draft_id))
+        if mid:
+            mem.update_scheduled_post(draft_id, tg_message_id=mid)
+
+    def format_brief(self, mem: BrainMemory) -> str:
+        pbs = mem.get_all_playbooks()
+        if not pbs:
+            return "Abhi koi playbook train nahi hua. /scan bhejo."
+        lines = ["DAILY VIRAL BRAIN REPORT (7 NICHES)", "==================================="]
+        for pb in pbs:
+            lines.append(f"\n[{pb['niche'].upper()}] (Style: {pb['recommended_style']})")
+            for idx, idea in enumerate((pb.get("top_ideas") or [])[:2], 1):
+                lines.append(f"  {idx}. [{idea.get('viral_score', 85)}/100] {idea['topic']}")
+        lines.append(
+            "\nCommands:\n"
+            "/schedule cricket_sports 09:00  -> Advance schedule + review\n"
+            "/breaking                       -> Instant breaking trend (30m slot)\n"
+            "/queue                          -> Pending & approved posts\n"
+            "/niches                         -> All 7 niches\n"
+            "/make <topic>                   -> Custom topic draft\n"
+            "Ya seedha Hinglish mein likho (e.g. 'Cricket pe video banao' ya draft par reply karo)!"
+        )
+        return "\n".join(lines)
+
+    # --- Natural Language Intent Classifier (Turns Telegram into Conversational AI Producer!) ---
+    def _classify_owner_message(self, text: str, active_draft: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        low = text.strip().lower()
+        # Fast deterministic shortcuts for obvious single-intent replies
+        if active_draft and re.fullmatch(r"(ok|okay|approve|approved|approve kar do|haan|yes|done|lock|post kar do|schedule kar do|sahi hai|badhiya hai)[.! ]*", low):
+            return {"action": "APPROVE", "detail": ""}
+        if active_draft and re.fullmatch(r"(cancel|cancel kar do|mat daalo|delete|drop|rehnedo|skip)[.! ]*", low):
+            return {"action": "CANCEL", "detail": ""}
+
+        if not any((os.getenv(k) or "").strip() for k in ("SARVAM_API_KEY", "GEMINI_API_KEY", "CLOUDFLARE_API_TOKEN")):
+            return {"action": "REVISE" if active_draft else "MAKE_CUSTOM", "detail": text}
+
+        draft_ctx = (
+            f"ACTIVE PENDING DRAFT #{active_draft['id']}: niche={active_draft['niche']}, topic='{active_draft['topic']}', scheduled={fmt_ist(active_draft['scheduled_for_ist'])}"
+            if active_draft
+            else "ACTIVE PENDING DRAFT: None"
+        )
+        prompt = (
+            "You are the Intent Router for an Indian YouTube Shorts / Reels AI Producer Bot.\n"
+            f"{draft_ctx}\n"
+            f"AVAILABLE NICHES: {', '.join(DEFAULT_WATCHLIST.keys())}\n"
+            f"OWNER MESSAGE: {text}\n\n"
+            "Classify what the owner wants into ONE action:\n"
+            "- APPROVE: Owner approves the active draft for posting.\n"
+            "- CANCEL: Owner wants to cancel/discard the active draft.\n"
+            "- NEW_IDEA: Owner dislikes the active draft's topic/video and wants AI to think of a completely NEW fresh topic.\n"
+            "- REVISE: Owner wants specific edits/fixes to the active draft (e.g., fix hook, remove map, fix voice/facts, better visuals, better ending).\n"
+            "- MAKE_CUSTOM: Owner is asking to create a brand new video on a specific topic or niche (extract 'topic' and best 'niche').\n"
+            "- RESCHEDULE: Owner wants to change posting time (extract 'hhmm' like '09:00' or '20:30').\n"
+            "- CHAT: Owner is asking a general question or status check.\n\n"
+            'Return ONLY JSON: {"action": "...", "detail": "concise instruction or topic", "niche": "cricket_sports|tech_ai|finance_business|india_geopolitics|science_mystery|history_untold|breaking_news", "hhmm": ""}'
+        )
+        try:
+            j, _ = _call_sarvam_json("Return ONLY valid JSON.", prompt, temperature=0.1, max_tokens=250)
+            if isinstance(j, dict):
+                return {
+                    "action": str(j.get("action") or "CHAT").upper(),
+                    "detail": str(j.get("detail") or text).strip(),
+                    "niche": str(j.get("niche") or "breaking_news").strip().lower(),
+                    "hhmm": str(j.get("hhmm") or "").strip(),
+                }
+        except Exception as exc:
+            print(f"[TelegramHQ WARN] Intent router fallback: {exc}")
+        return {"action": "REVISE" if active_draft else "MAKE_CUSTOM", "detail": text, "niche": "breaking_news", "hhmm": ""}
+
+    # --- Render + Queue Producer Helper ---
+    def produce_draft_for_approval(
+        self,
+        mem: BrainMemory,
+        niche: str,
+        topic: str = "",
+        style: str = "",
+        mode: str = "scheduled",
+        custom_hhmm: str = "",
+        cid: Optional[str] = None,
+    ) -> Optional[int]:
+        from brain.playbook_trainer import train_niche_playbook
+        from brain.spy_radar import scan_niche_radar
+        from v2_studio.render_v2 import render_v2_short
+
+        niche = niche if niche in DEFAULT_WATCHLIST else "breaking_news"
+        if not topic:
+            pb = mem.get_playbook(niche)
+            if not pb or not pb.get("top_ideas"):
+                res = scan_niche_radar(mem, niche)
+                pb = train_niche_playbook(mem, niche, res)
+            used_low = {t.lower() for t in mem.get_recent_produced_topics(limit=35)}
+            chosen = None
+            for cand in (pb.get("top_ideas") or []):
+                if cand["topic"].lower() not in used_low:
+                    chosen = cand
+                    break
+            if not chosen:
+                res = scan_niche_radar(mem, niche)
+                pb = train_niche_playbook(mem, niche, res)
+                chosen = (pb.get("top_ideas") or [{"topic": f"Latest {niche} breakthrough in India", "style": NICHE_DEFAULT_STYLE.get(niche, "aevy_doc")}])[0]
+            topic = chosen["topic"]
+            style = style or chosen.get("style") or NICHE_DEFAULT_STYLE.get(niche, "aevy_doc")
+        else:
+            style = style or NICHE_DEFAULT_STYLE.get(niche, "aevy_doc")
+
+        sched_dt = compute_next_schedule_slot(custom_hhmm=custom_hhmm, urgent_minutes=30 if mode == "breaking" else 0)
+        self.send_text(
+            f"Producing Draft ({niche.upper()} | {mode.upper()}):\n"
+            f"Topic: {topic}\nTarget Slot: {fmt_ist(sched_dt)}\n(~2-3 mins lag rahe hain, video ready hote hi approval ke liye bhejunga...)",
+            cid,
+        )
+
+        # [SAFETY-WRAP-26]
+        try:
+            with self._render_lock:
+                mp4 = render_v2_short(topic, style=style, niche=niche)
+        except Exception as exc:
+            print(f"[TelegramHQ ERROR] Render failed for '{topic}': {exc}")
+            self.send_text(f"Render error aaya ({topic}):\n{str(exc)[:300]}\nDobara try karne ke liye /schedule ya /make bhejo.", cid)
+            return None
+
+        script_plan = {}
+        sidecar = mp4.with_suffix(".script.json")
+        if sidecar.is_file():
+            try:
+                script_plan = json.loads(sidecar.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+
+        draft_id = mem.create_scheduled_post(
+            niche=niche,
+            topic=topic,
+            style=style,
+            scheduled_for_ist=sched_dt.isoformat(),
+            video_path=str(mp4),
+            script_plan=script_plan,
+            mode=mode,
+        )
+        mem.log_produced_video(niche, topic, style, str(mp4))
+        self.send_approval_video(mem, draft_id, cid)
+        return draft_id
+
+    def revise_existing_draft(self, mem: BrainMemory, draft_id: int, feedback: str, cid: Optional[str] = None) -> None:
+        from v2_studio.render_v2 import render_v2_short
+
+        draft = mem.get_scheduled_post(draft_id)
+        if not draft:
+            self.send_text("Koi active draft nahi mila revise karne ke liye.", cid)
+            return
+
+        new_ver = int(draft["version"]) + 1
+        hist = list(draft.get("feedback_log") or [])
+        hist.append({"version": new_ver, "feedback": feedback, "at": ist_now().isoformat(timespec="seconds")})
+        mem.update_scheduled_post(draft_id, status="revising", feedback_log=hist)
+        self.send_text(
+            f"Samajh gaya! Draft #{draft_id} (v{new_ver}) ko tumhare feedback ke hisaab se fix kar raha hun:\n"
+            f"\"{feedback}\"\n(~2-3 mins mein updated video bhejunga...)",
+            cid,
+        )
+
+        try:
+            with self._render_lock:
+                mp4 = render_v2_short(
+                    draft["topic"],
+                    style=draft["style"],
+                    niche=draft["niche"],
+                    user_feedback=feedback,
+                    prev_script=draft.get("script_plan"),
+                )
+        except Exception as exc:
+            print(f"[TelegramHQ ERROR] Revision failed for Draft #{draft_id}: {exc}")
+            mem.update_scheduled_post(draft_id, status="pending_approval")
+            self.send_text(f"Revision v{new_ver} fail hui:\n{str(exc)[:300]}\nDraft #{draft_id} wapas pending mein hai.", cid)
+            return
+
+        new_script = {}
+        sidecar = mp4.with_suffix(".script.json")
+        if sidecar.is_file():
+            try:
+                new_script = json.loads(sidecar.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+
+        mem.update_scheduled_post(
+            draft_id,
+            video_path=str(mp4),
+            script_plan=new_script,
+            version=new_ver,
+            status="pending_approval",
+        )
+        self.send_approval_video(mem, draft_id, cid)
+
+    def replace_draft_with_fresh_idea(self, mem: BrainMemory, draft_id: int, cid: Optional[str] = None) -> None:
+        draft = mem.get_scheduled_post(draft_id)
+        if not draft:
+            return
+        mem.update_scheduled_post(draft_id, status="cancelled")
+        self.send_text(f"Draft #{draft_id} drop kar diya! '{draft['niche']}' ke liye naya fresh viral topic soch kar video bana raha hun...", cid)
+        self.produce_draft_for_approval(mem, niche=draft["niche"], mode=draft["mode"], cid=cid)
+
+    # --- Background 24/7 Scheduler + Instant Breaking Trend Radar Thread ---
+    def _scheduler_and_breaking_loop(self) -> None:
+        from brain.playbook_trainer import train_niche_playbook
+        from brain.spy_radar import scan_niche_radar
+
+        mem = BrainMemory()
+        last_breaking_scan = time.monotonic() - (17 * 60)  # First auto breaking scan runs 3 mins after boot
+        breaking_interval_sec = 20 * 60  # Check breaking radar every 20 minutes
+
+        while not self._stop_evt.is_set():
+            try:
+                now = ist_now()
+
+                # 1. Dispatch APPROVED posts when their scheduled IST time arrives
+                for post in mem.list_scheduled_posts(statuses=["approved"], limit=10):
+                    sched_dt = datetime.fromisoformat(post["scheduled_for_ist"]).astimezone(IST)
+                    if now >= sched_dt:
+                        mem.update_scheduled_post(post["id"], status="published_ready")
+                        self.send_text(
+                            f"POST TIME REACHED! Draft #{post['id']} ({post['niche'].upper()})\n"
+                            f"Topic: {post['topic']}\n"
+                            f"Status: APPROVED & READY FOR UPLOAD!\n"
+                            f"File: {Path(post['video_path']).name}"
+                        )
+
+                # 2. Send 30-minute advance reminder for UNAPPROVED pending drafts (NEVER posts without approval!)
+                for post in mem.list_scheduled_posts(statuses=["pending_approval"], limit=10):
+                    if post.get("reminder_sent"):
+                        continue
+                    sched_dt = datetime.fromisoformat(post["scheduled_for_ist"]).astimezone(IST)
+                    mins_left = (sched_dt - now).total_seconds() / 60.0
+                    if 0 < mins_left <= 30:
+                        mem.update_scheduled_post(post["id"], reminder_sent=True)
+                        self.send_text(
+                            f"REMINDER: Draft #{post['id']} ka post time ({fmt_ist(sched_dt)}) sirf {int(mins_left)} min door hai aur abhi APPROVE nahi hua hai!\n"
+                            f"Topic: {post['topic']}\nApprove karne ke liye 'approve' likho ya button dabao.",
+                            reply_markup=self._approval_keyboard(post["id"]),
+                        )
+
+                # 3. Auto Breaking Trend Radar (every 20 mins, only if no breaking draft is already pending)
+                if time.monotonic() - last_breaking_scan >= breaking_interval_sec:
+                    last_breaking_scan = time.monotonic()
+                    pending_br = [p for p in mem.list_scheduled_posts(statuses=["pending_approval", "revising"]) if p["mode"] == "breaking"]
+                    if not pending_br and not self._render_lock.locked():
+                        res = scan_niche_radar(mem, "breaking_news")
+                        pb = train_niche_playbook(mem, "breaking_news", res)
+                        used_low = {t.lower() for t in mem.get_recent_produced_topics(limit=35)}
+                        for idea in (pb.get("top_ideas") or [])[:2]:
+                            if int(idea.get("viral_score", 0)) >= 93 and idea["topic"].lower() not in used_low:
+                                self.send_text(
+                                    f"BREAKING TREND DETECTED (Score {idea['viral_score']}/100)!\n"
+                                    f"Topic: {idea['topic']}\n"
+                                    "Abhi turant render karke 30-min post slot par approval ke liye bhej raha hun..."
+                                )
+                                self.produce_draft_for_approval(
+                                    mem,
+                                    niche="breaking_news",
+                                    topic=idea["topic"],
+                                    style=idea.get("style", "aevy_doc"),
+                                    mode="breaking",
+                                )
+                                break
+            except Exception as exc:
+                print(f"[Scheduler WARN] {exc}")
+            self._stop_evt.wait(30.0)
+
+    def run_polling_bot(self) -> None:
+        if not self.token:
+            raise RuntimeError("TELEGRAM_BOT_TOKEN is missing in .env")
+        from brain.playbook_trainer import train_niche_playbook
+        from brain.spy_radar import scan_niche_radar
+
+        mem = BrainMemory()
+        mem.seed_watchlist(DEFAULT_WATCHLIST)
+
+        # Start 24/7 background Scheduler & Breaking Radar thread
+        bg_thread = threading.Thread(target=self._scheduler_and_breaking_loop, daemon=True)
+        bg_thread.start()
+
+        offset = 0
+        print("[TelegramHQ] AI Producer + Advance Scheduler + Breaking Radar LIVE!")
+        if self.chat_id:
+            self.send_text(
+                "AI Producer v2.5 ONLINE (7 Niches + Advance Approval Queue + Breaking 30-Min Radar + Conversational Edits)!\n\n"
+                "Try karo:\n"
+                "- /schedule cricket_sports 09:00  (Advance review)\n"
+                "- /breaking                       (Instant 30-min breaking video)\n"
+                "- /niches  |  /queue  |  /trends  |  /status\n"
+                "Ya kisi bhi video par seedha Hinglish mein reply karo changes ke liye!"
+            )
+
+        while True:
+            try:
+                with httpx.Client(timeout=40.0) as client:
+                    r = client.get(
+                        f"{self.base_url}/getUpdates",
+                        params={"offset": offset, "timeout": 25, "allowed_updates": json.dumps(["message", "callback_query"])},
+                    )
+                if r.status_code != 200:
+                    time.sleep(3)
+                    continue
+
+                for upd in (r.json().get("result") or []):
+                    offset = max(offset, int(upd["update_id"]) + 1)
+
+                    # --- A. Inline Keyboard Button Clicks ---
+                    cb = upd.get("callback_query")
+                    if cb:
+                        cb_id = str(cb.get("id") or "")
+                        data = str(cb.get("data") or "")
+                        cid = str(((cb.get("message") or {}).get("chat") or {}).get("id") or "")
+                        if self.chat_id and cid != self.chat_id:
+                            continue
+                        if ":" in data:
+                            act, did_s = data.split(":", 1)
+                            did = int(did_s) if did_s.isdigit() else 0
+                            draft = mem.get_scheduled_post(did)
+                            if act == "approve" and draft:
+                                mem.update_scheduled_post(did, status="approved")
+                                self.answer_callback(cb_id, f"Draft #{did} Approved!")
+                                self.send_text(
+                                    f"APPROVED & LOCKED! Draft #{did}\nTopic: {draft['topic']}\n"
+                                    f"Post Time: {fmt_ist(draft['scheduled_for_ist'])}",
+                                    cid,
+                                )
+                            elif act == "cancel" and draft:
+                                mem.update_scheduled_post(did, status="cancelled")
+                                self.answer_callback(cb_id, f"Draft #{did} Cancelled")
+                                self.send_text(f"Draft #{did} cancel kar diya gaya.", cid)
+                            elif act == "newidea" and draft:
+                                self.answer_callback(cb_id, "Naya fresh topic bana raha hun...")
+                                threading.Thread(
+                                    target=self.replace_draft_with_fresh_idea,
+                                    args=(mem, did, cid),
+                                    daemon=True,
+                                ).start()
+                        continue
+
+                    # --- B. Incoming Text Commands & Natural Conversational Replies ---
+                    msg = upd.get("message") or {}
+                    text = str(msg.get("text") or "").strip()
+                    cid = str((msg.get("chat") or {}).get("id") or "")
+                    if not text or not cid:
+                        continue
+                    if self.chat_id and cid != self.chat_id:
+                        continue
+
+                    low = text.lower()
+                    if low.startswith("/status"):
+                        st = mem.stats_summary()
+                        self.send_text(
+                            f"BRAIN & SCHEDULER STATUS\n"
+                            f"Niches Active: {len(DEFAULT_WATCHLIST)}\n"
+                            f"Channels Watched: {st['channels']}\n"
+                            f"Tracked Videos: {st['tracked_videos']}\n"
+                            f"Trained Playbooks: {st['playbooks']}\n"
+                            f"Pending Approval: {st['pending_approval']}\n"
+                            f"Approved & Scheduled: {st['approved_scheduled']}\n"
+                            f"Supabase Cloud: {st['cloud_supabase']}",
+                            cid,
+                        )
+                    elif low.startswith("/niches"):
+                        n_lines = ["ACTIVE 7 NICHES:"] + [
+                            f"- {k} (default style: {NICHE_DEFAULT_STYLE.get(k, 'aevy_doc')})"
+                            for k in DEFAULT_WATCHLIST.keys()
+                        ]
+                        self.send_text("\n".join(n_lines), cid)
+                    elif low.startswith("/trends"):
+                        self.send_text(self.format_brief(mem), cid)
+                    elif low.startswith("/queue"):
+                        posts = mem.list_scheduled_posts(statuses=["pending_approval", "revising", "approved"], limit=10)
+                        if not posts:
+                            self.send_text("Queue abhi khaali hai. /schedule cricket_sports 09:00 ya /breaking bhejo!", cid)
+                        else:
+                            ql = ["SCHEDULED & APPROVAL QUEUE:"]
+                            for p in posts:
+                                ql.append(
+                                    f"#{p['id']} [{p['status'].upper()}] ({p['mode']})\n"
+                                    f"  {p['niche']} | {p['topic']}\n"
+                                    f"  Post Time: {fmt_ist(p['scheduled_for_ist'])} (v{p['version']})"
+                                )
+                            self.send_text("\n".join(ql), cid)
+                    elif low.startswith("/scan"):
+                        parts = text.split()
+                        targets = [parts[1].strip().lower()] if len(parts) >= 2 and parts[1].strip().lower() in DEFAULT_WATCHLIST else list(DEFAULT_WATCHLIST.keys())
+                        self.send_text(f"Scanning {len(targets)} niche(s) & training playbooks...", cid)
+                        def _do_scan(tn):
+                            for n in tn:
+                                res = scan_niche_radar(mem, n)
+                                train_niche_playbook(mem, n, res)
+                            self.send_text(self.format_brief(mem), cid)
+                        threading.Thread(target=_do_scan, args=(targets,), daemon=True).start()
+                    elif low.startswith("/addchannel"):
+                        parts = text.split()
+                        if len(parts) >= 3:
+                            mem.add_channel(parts[1], parts[2])
+                            self.send_text(f"Added {parts[1]} to niche '{parts[2]}'.", cid)
+                        else:
+                            self.send_text("Usage: /addchannel @handle cricket_sports", cid)
+                    elif low.startswith("/breaking"):
+                        threading.Thread(
+                            target=self.produce_draft_for_approval,
+                            args=(mem, "breaking_news", "", "", "breaking", "", cid),
+                            daemon=True,
+                        ).start()
+                    elif low.startswith("/schedule") or low.startswith("/auto"):
+                        parts = text.split()
+                        niche = parts[1].strip().lower() if len(parts) >= 2 else "cricket_sports"
+                        hhmm = parts[2].strip() if len(parts) >= 3 else ""
+                        threading.Thread(
+                            target=self.produce_draft_for_approval,
+                            args=(mem, niche, "", "", "scheduled", hhmm, cid),
+                            daemon=True,
+                        ).start()
+                    elif low.startswith("/make "):
+                        topic = text[6:].strip()
+                        threading.Thread(
+                            target=self.produce_draft_for_approval,
+                            args=(mem, "breaking_news", topic, "", "scheduled", "", cid),
+                            daemon=True,
+                        ).start()
+                    else:
+                        # --- CONVERSATIONAL AI PRODUCER MODE (Natural Hinglish/English feedback!) ---
+                        reply_mid = int(((msg.get("reply_to_message") or {}).get("message_id")) or 0)
+                        target_draft = mem.get_post_by_tg_message(reply_mid) if reply_mid else mem.get_latest_active_draft()
+                        intent = self._classify_owner_message(text, target_draft)
+                        act = intent["action"]
+
+                        if act == "APPROVE" and target_draft:
+                            mem.update_scheduled_post(target_draft["id"], status="approved")
+                            self.send_text(
+                                f"Done! Draft #{target_draft['id']} APPROVED & LOCKED for {fmt_ist(target_draft['scheduled_for_ist'])}.",
+                                cid,
+                            )
+                        elif act == "CANCEL" and target_draft:
+                            mem.update_scheduled_post(target_draft["id"], status="cancelled")
+                            self.send_text(f"Draft #{target_draft['id']} cancel kar diya.", cid)
+                        elif act == "RESCHEDULE" and target_draft and intent.get("hhmm"):
+                            new_dt = compute_next_schedule_slot(custom_hhmm=intent["hhmm"])
+                            mem.update_scheduled_post(target_draft["id"], scheduled_for_ist=new_dt.isoformat(), reminder_sent=False)
+                            self.send_text(f"Draft #{target_draft['id']} ka post time update kar diya: {fmt_ist(new_dt)}", cid)
+                        elif act == "NEW_IDEA" and target_draft:
+                            threading.Thread(
+                                target=self.replace_draft_with_fresh_idea,
+                                args=(mem, target_draft["id"], cid),
+                                daemon=True,
+                            ).start()
+                        elif act == "REVISE" and target_draft:
+                            threading.Thread(
+                                target=self.revise_existing_draft,
+                                args=(mem, target_draft["id"], text, cid),
+                                daemon=True,
+                            ).start()
+                        elif act == "MAKE_CUSTOM":
+                            n_pick = intent.get("niche") if intent.get("niche") in DEFAULT_WATCHLIST else "breaking_news"
+                            threading.Thread(
+                                target=self.produce_draft_for_approval,
+                                args=(mem, n_pick, intent.get("detail") or text, "", "scheduled", "", cid),
+                                daemon=True,
+                            ).start()
+                        else:
+                            self.send_text(
+                                "Samajh gaya! Aap direct ye kar sakte ho:\n"
+                                "- '/schedule cricket_sports 09:00' -> Advance draft + approval\n"
+                                "- '/breaking' -> Instant 30-min breaking video\n"
+                                "- Kisi bhi video par reply karke changes likh do!",
+                                cid,
+                            )
+            except KeyboardInterrupt:
+                self._stop_evt.set()
+                break
+            except Exception as exc:
+                print(f"[TelegramHQ WARN] poll error: {exc}")
+                time.sleep(4)

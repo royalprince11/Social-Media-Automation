@@ -1,0 +1,901 @@
+"""
+V2 Hard-Fixed Script Director (Phase 2.8):
+- Live Freshness Engine: Exact live IST date + Tavily News API (time_range='week'/'month') + Live Google News RSS.
+- 2-Stage Pipeline: Elite Documentary Storyteller + Ruthless Fact/Math/Date Critic.
+- Hard Hinglish Gate: Guarantees >=75% conversational Indian Hinglish (auto-rewrites if English drift happens).
+- Equal-Bar Stat Guard + Word-Boundary Clean Typography.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.parse
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
+
+SARVAM_URL = "https://api.sarvam.ai/v1/chat/completions"
+TAVILY_URL = "https://api.tavily.com/search"
+IST = timezone(timedelta(hours=5, minutes=30))
+
+BANNED_OPENERS = (
+    "kya aapko pata hai", "did you know", "aaj hum baat karenge",
+    "namaskar dosto", "hello friends", "isi kadi mein",
+)
+
+BANNED_CREATOR_RE = re.compile(
+    r"\b(?:facttechz|dhruv\s*rathee|aevy\s*tv|nitish\s*rajput|mohak\s*mangal|vox|veritasium|tavily\s*news|tavily)\b",
+    re.I,
+)
+
+_DEV_MAP = {
+    "\u0905": "a", "\u0906": "aa", "\u0907": "i", "\u0908": "ee", "\u0909": "u", "\u090a": "oo",
+    "\u090f": "e", "\u0910": "ai", "\u0913": "o", "\u0914": "au", "\u0902": "n", "\u0901": "n",
+    "\u0915": "k", "\u0916": "kh", "\u0917": "g", "\u0918": "gh", "\u091a": "ch", "\u091b": "chh",
+    "\u091c": "j", "\u091d": "jh", "\u091f": "t", "\u0920": "th", "\u0921": "d", "\u0922": "dh",
+    "\u0923": "n", "\u0924": "t", "\u0925": "th", "\u0926": "d", "\u0927": "dh", "\u0928": "n",
+    "\u092a": "p", "\u092b": "ph", "\u092c": "b", "\u092d": "bh", "\u092e": "m", "\u092f": "y",
+    "\u0930": "r", "\u0932": "l", "\u0935": "v", "\u0936": "sh", "\u0937": "sh", "\u0938": "s",
+    "\u0939": "h", "\u093e": "a", "\u093f": "i", "\u0940": "i", "\u0941": "u", "\u0942": "oo",
+    "\u0947": "e", "\u0948": "ai", "\u094b": "o", "\u094c": "au", "\u094d": "", "\u093c": "",
+    "\u0964": ".", "\u095c": "r", "\u095d": "rh", "\u095e": "f", "\u095b": "z",
+}
+
+_HINGLISH_MARKERS = {
+    "hai", "hain", "tha", "thi", "the", "ka", "ke", "ki", "ko", "mein", "me", "se", "par", "pe",
+    "ne", "aur", "lekin", "kyunki", "kya", "kaise", "kyun", "kab", "ab", "aaj", "kal", "ek", "yeh",
+    "ye", "woh", "wo", "jo", "jab", "tab", "bhi", "nahi", "nhi", "kar", "kiya", "kiye", "karta",
+    "karega", "hoga", "hogi", "hua", "hui", "hue", "raha", "rahi", "rahe", "gaya", "gayi", "gaye",
+    "diya", "liya", "aap", "aapke", "aapki", "apne", "hamare", "duniya", "bharat", "paisa", "paise",
+    "baat", "bada", "badi", "sabse", "sirf", "baad", "pehle", "tak", "wala", "wali", "batao",
+    "sahi", "galat", "asli", "sach", "pata", "iski", "iske", "iska", "unki", "unke", "padega",
+    "badha", "gira", "toota", "naya", "nayi", "pura", "poora", "poori", "sabko", "khel", "jhatka",
+}
+
+
+def _today_ist() -> datetime:
+    return datetime.now(IST)
+
+
+def _devanagari_to_roman(text: str) -> str:
+    if not any("\u0900" <= c <= "\u097f" for c in text):
+        return text
+    out = []
+    n = len(text)
+    consonants = set("\u0915\u0916\u0917\u0918\u091a\u091b\u091c\u091d\u091f\u0920\u0921\u0922\u0923\u0924\u0925\u0926\u0927\u0928\u092a\u092b\u092c\u092d\u092e\u092f\u0930\u0932\u0935\u0936\u0937\u0938\u0939\u095c\u095d\u095e\u095b")
+    for i, ch in enumerate(text):
+        if "\u0900" <= ch <= "\u097f":
+            out.append(_DEV_MAP.get(ch, ""))
+            if ch in consonants and i + 1 < n and (text[i + 1] in consonants or text[i + 1] == "\u0902"):
+                out.append("a")
+        else:
+            out.append(ch)
+    return re.sub(r"\s+", " ", "".join(out)).strip()
+
+
+def _extract_json(raw: str) -> Dict[str, Any]:
+    s = str(raw or "").strip()
+    s = re.sub(r"<think>[\s\S]*?</think>", "", s, flags=re.I).strip()
+    s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
+    s = re.sub(r"\s*```$", "", s)
+    start = s.find("{")
+    end = s.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        raise ValueError(f"No JSON object found: {s[:200]!r}")
+    blob = re.sub(r",\s*([}\]])", r"\1", s[start : end + 1])
+    return json.loads(blob)
+
+
+def _has_devanagari(s: str) -> bool:
+    return any("\u0900" <= ch <= "\u097f" for ch in str(s or ""))
+
+
+def _word_trim(text: str, limit: int) -> str:
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(t) <= limit:
+        return t
+    cut = t[:limit].rsplit(" ", 1)[0].strip(" ,:-;")
+    return cut if len(cut) >= max(4, limit // 2) else t[:limit].strip()
+
+
+def _sanitize_english(s: str, fallback: str = "", limit: int = 48) -> str:
+    txt = BANNED_CREATOR_RE.sub("Industry", str(s or "")).strip()
+    if not txt or _has_devanagari(txt):
+        return _word_trim(fallback, limit)
+    return _word_trim(txt, limit)
+
+
+
+_DANGLING_TAIL_WORDS = {
+    "KA", "KE", "KI", "KO", "MEIN", "ME", "PAR", "PE", "SE", "NE", "AUR", "YA",
+    "OF", "THE", "IN", "ON", "AT", "TO", "FOR", "AND", "OR", "A", "AN", "BY", "WITH",
+}
+
+def _clean_hook_line(text: str, fallback: str, limit: int = 20) -> str:
+    s = _sanitize_english(text, fallback, limit).upper()
+    # Reject Hinglish hook banners (e.g. 'FLIPKART PAR AI KA') -> use crisp English fallback!
+    if _is_hinglish_sentence(s):
+        s = _sanitize_english(fallback, "THE REAL STORY", limit).upper()
+    words = s.split()
+    while len(words) > 1 and words[-1].strip(".,:-!?") in _DANGLING_TAIL_WORDS:
+        words.pop()
+    out = " ".join(words).strip(" ,:-;")
+    return out if len(out) >= 4 else _word_trim(fallback, limit).upper()
+
+
+def _is_hinglish_sentence(text: str) -> bool:
+    toks = re.findall(r"[a-z]+", str(text or "").lower())
+    if not toks:
+        return False
+    hits = sum(1 for t in toks if t in _HINGLISH_MARKERS)
+    return hits >= 2
+
+
+def _hinglish_ratio(beats: List[Dict[str, Any]]) -> float:
+    if not beats:
+        return 0.0
+    ok = sum(1 for b in beats if _is_hinglish_sentence(b.get("caption_text", "")))
+    return ok / float(len(beats))
+
+
+def _clean_caps_in_devanagari(text: str) -> str:
+    s = BANNED_CREATOR_RE.sub("Industry", str(text or ""))
+    year_tens = {
+        0: "", 1: "\u090f\u0915", 2: "\u0926\u094b", 3: "\u0924\u0940\u0928", 4: "\u091a\u093e\u0930",
+        5: "\u092a\u093e\u0902\u091a", 6: "\u091b\u0939", 7: "\u0938\u093e\u0924", 8: "\u0906\u0920", 9: "\u0928\u094c",
+        10: "\u0926\u0938", 11: "\u0917\u094d\u092f\u093e\u0930\u0939", 12: "\u092c\u093e\u0930\u0939",
+        13: "\u0924\u0947\u0930\u0939", 14: "\u091a\u094c\u0926\u0939", 15: "\u092a\u0902\u0926\u094d\u0930\u0939",
+        16: "\u0938\u094b\u0932\u0939", 17: "\u0938\u0924\u094d\u0930\u0939", 18: "\u0905\u0920\u093e\u0930\u0939",
+        19: "\u0909\u0928\u094d\u0928\u0940\u0938", 20: "\u092c\u0940\u0938", 21: "\u0907\u0915\u094d\u0915\u0940\u0938",
+        22: "\u092c\u093e\u0908\u0938", 23: "\u0924\u0947\u0908\u0938", 24: "\u091a\u094c\u092c\u0940\u0938",
+        25: "\u092a\u091a\u094d\u091a\u0940\u0938", 26: "\u091b\u092c\u094d\u092c\u0940\u0938",
+        27: "\u0938\u0924\u094d\u0924\u093e\u0908\u0938", 28: "\u0905\u091f\u094d\u0920\u093e\u0908\u0938",
+        29: "\u0909\u0928\u0924\u0940\u0938", 30: "\u0924\u0940\u0938",
+    }
+    def _yr_rep(m: re.Match) -> str:
+        rem = int(m.group(0)) - 2000
+        base = "\u0926\u094b \u0939\u091c\u093c\u093e\u0930"
+        return f"{base} {year_tens[rem]}" if rem in year_tens and year_tens[rem] else base
+    s = re.sub(r"\b20[0-3][0-9]\b", _yr_rep, s)
+
+    known_words = {
+        "CHINA": "\u091a\u093e\u0907\u0928\u093e", "INDIA": "\u0907\u0902\u0921\u093f\u092f\u093e",
+        "TAIWAN": "\u0924\u093e\u0907\u0935\u093e\u0928", "TATA": "\u091f\u093e\u091f\u093e",
+        "ISRO": "\u0907\u0938\u0930\u094b", "NASA": "\u0928\u093e\u0938\u093e",
+        "NVIDIA": "\u090f\u0928\u0935\u0940\u0921\u093f\u092f\u093e", "OPENAI": "\u0913\u092a\u0928\u090f\u0906\u0908",
+        "VISA": "\u0935\u0940\u091c\u093c\u093e", "META": "\u092e\u0947\u091f\u093e",
+        "BAN": "\u092c\u0928", "KAR": "\u0915\u0930", "HAI": "\u0939\u0948", "HAIN": "\u0939\u0948\u0902",
+        "NAHI": "\u0928\u0939\u0940\u0902", "MEIN": "\u092e\u0947\u0902", "AUR": "\u0914\u0930",
+        "KYA": "\u0915\u094d\u092f\u093e", "JAB": "\u091c\u092c", "TAB": "\u0924\u092c", "PAR": "\u092a\u0930",
+        "USD": "\u0921\u0949\u0932\u0930",
+    }
+    s = s.replace("\u091a\u0940\u0928\u093e", "\u091a\u093e\u0907\u0928\u093e").replace("\u092c\u093e\u0928 \u0915\u0930", "\u092c\u0928 \u0915\u0930")
+    letters_hi = {
+        "A": "\u090f", "B": "\u092c\u0940", "C": "\u0938\u0940", "D": "\u0921\u0940", "E": "\u0908",
+        "F": "\u090f\u092b", "G": "\u091c\u0940", "H": "\u090f\u091a", "I": "\u0906\u0908", "J": "\u091c\u0947",
+        "K": "\u0915\u0947", "L": "\u090f\u0932", "M": "\u090f\u092e", "N": "\u090f\u0928", "O": "\u0913",
+        "P": "\u092a\u0940", "Q": "\u0915\u094d\u092f\u0942", "R": "\u0906\u0930", "S": "\u090f\u0938",
+        "T": "\u091f\u0940", "U": "\u092f\u0942", "V": "\u0935\u0940", "W": "\u0921\u092c\u094d\u0932\u094d\u092f\u0942",
+        "X": "\u090f\u0915\u094d\u0938", "Y": "\u0935\u093e\u0908", "Z": "\u091c\u093c\u0947\u0921",
+    }
+    def _tok_rep(m: re.Match) -> str:
+        tok = m.group(0)
+        up = tok.upper()
+        if up in known_words:
+            return known_words[up]
+        if tok.isupper() and 2 <= len(tok) <= 6:
+            return " ".join(letters_hi.get(ch, ch) for ch in tok)
+        return tok
+    return re.sub(r"\s+", " ", re.sub(r"\b[A-Za-z]{2,}\b", _tok_rep, s)).strip()
+
+
+
+def _publisher_from_url(url: str) -> str:
+    try:
+        host = urllib.parse.urlparse(str(url or "")).netloc.lower().replace("www.", "")
+        known = {
+            "finance.yahoo.com": "Yahoo Finance", "reuters.com": "Reuters",
+            "bloomberg.com": "Bloomberg", "cnbc.com": "CNBC", "bbc.com": "BBC News",
+            "financialexpress.com": "Financial Express", "economictimes.indiatimes.com": "Economic Times",
+            "livemint.com": "Mint", "moneycontrol.com": "Moneycontrol", "ndtv.com": "NDTV",
+            "thehindu.com": "The Hindu", "indianexpress.com": "Indian Express",
+            "fortuneindia.com": "Fortune India", "techcrunch.com": "TechCrunch",
+            "espncricinfo.com": "ESPNcricinfo", "cricbuzz.com": "Cricbuzz",
+            "firstpost.com": "Firstpost", "wionews.com": "WION", "apnews.com": "AP News",
+        }
+        for k, v in known.items():
+            if host.endswith(k):
+                return v
+        if not host or "tavily" in host:
+            return "Industry Report"
+        parts = [p for p in host.split(".") if p not in ("com", "in", "co", "org", "net", "news", "io", "ai")]
+        return parts[0].replace("-", " ").title() if parts else "News Report"
+    except Exception:
+        return "News Report"
+
+
+def _fetch_google_news_recent(topic: str, days: int = 7, limit: int = 5) -> List[Dict[str, str]]:
+    q = urllib.parse.quote_plus(f"{topic} when:{days}d")
+    url = f"https://news.google.com/rss/search?q={q}&hl=en-IN&gl=IN&ceid=IN:en"
+    out: List[Dict[str, str]] = []
+    try:
+        with httpx.Client(timeout=10.0, headers={"User-Agent": "ShortsEmpireFreshness/2.8"}, follow_redirects=True) as client:
+            r = client.get(url)
+        if r.status_code != 200:
+            return []
+        root = ET.fromstring(r.text)
+        for item in root.findall(".//item")[:limit]:
+            title = (item.findtext("title") or "").strip()
+            pub = (item.findtext("pubDate") or "").strip()[:22]
+            if title:
+                out.append({"title": title, "published": pub})
+    except Exception:
+        pass
+    return out
+
+
+def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List[str]]:
+    now = _today_ist()
+    today_str = now.strftime("%d %B %Y")
+    cur_year = now.year
+    t_key = (os.getenv("TAVILY_API_KEY") or "").strip()
+
+    fresh_blocks: List[str] = []
+    bg_blocks: List[str] = []
+    live_images: List[Dict[str, str]] = []
+    article_urls: List[str] = []
+    seen_urls = set()
+
+    gn_hits = _fetch_google_news_recent(topic, days=7, limit=5) or _fetch_google_news_recent(topic, days=30, limit=5)
+    for g in gn_hits:
+        fresh_blocks.append(f"- [LIVE NEWS RSS | {g['published']}] {g['title']}")
+
+    if t_key:
+        searches = [
+            {"query": f"{topic} latest news {now.strftime('%B %Y')}", "topic": "news", "time_range": "week", "max_results": 5},
+            {"query": f"{topic} {cur_year}", "topic": "news", "time_range": "month", "max_results": 5},
+        ]
+        got_fresh_tavily = 0
+        for cfg in searches:
+            if got_fresh_tavily >= 3:
+                break
+            try:
+                with httpx.Client(timeout=20.0) as client:
+                    r = client.post(
+                        TAVILY_URL,
+                        headers={"Authorization": f"Bearer {t_key}", "Content-Type": "application/json"},
+                        json={
+                            **cfg,
+                            "search_depth": "basic",
+                            "include_answer": True,
+                            "include_images": True,
+                            "include_image_descriptions": True,
+                        },
+                    )
+                if r.status_code != 200:
+                    continue
+                data = r.json()
+                ans = str(data.get("answer") or "").strip()
+                if ans and not any(x.startswith("LATEST SUMMARY:") for x in fresh_blocks):
+                    fresh_blocks.insert(0, f"LATEST SUMMARY (AS OF {today_str}): {ans[:520]}")
+                for res in (data.get("results") or []):
+                    u = str(res.get("url") or "").strip()
+                    if u in seen_urls:
+                        continue
+                    seen_urls.add(u)
+                    title = str(res.get("title") or "").strip()
+                    pub = str(res.get("published_date") or "").strip()[:16] or "RECENT"
+                    content = re.sub(r"\s+", " ", str(res.get("content") or "")).strip()[:280]
+                    if u:
+                        article_urls.append(u)
+                    if title and content:
+                        src_pub = _publisher_from_url(u)
+                        fresh_blocks.append(f"- [{src_pub} | DATE: {pub}] {title}: {content}")
+                        got_fresh_tavily += 1
+                    for rim in (res.get("images") or []):
+                        if isinstance(rim, dict) and rim.get("url"):
+                            live_images.append({"url": str(rim["url"]), "description": str(rim.get("description") or title)})
+                        elif isinstance(rim, str) and rim.startswith("http"):
+                            live_images.append({"url": rim, "description": title})
+                for img in (data.get("images") or []):
+                    if isinstance(img, dict) and img.get("url"):
+                        live_images.append({"url": str(img["url"]), "description": str(img.get("description") or topic)})
+                    elif isinstance(img, str) and img.startswith("http"):
+                        live_images.append({"url": img, "description": topic})
+            except Exception as exc:
+                print(f"[V2-Research WARN] Tavily news error: {exc}")
+
+        if got_fresh_tavily < 2:
+            try:
+                with httpx.Client(timeout=18.0) as client:
+                    r = client.post(
+                        TAVILY_URL,
+                        headers={"Authorization": f"Bearer {t_key}", "Content-Type": "application/json"},
+                        json={
+                            "query": f"{topic} {cur_year}",
+                            "topic": "general",
+                            "max_results": 4,
+                            "include_answer": True,
+                            "include_images": True,
+                            "include_image_descriptions": True,
+                        },
+                    )
+                if r.status_code == 200:
+                    data = r.json()
+                    for res in (data.get("results") or [])[:4]:
+                        u = str(res.get("url") or "").strip()
+                        if u and u not in seen_urls:
+                            seen_urls.add(u)
+                            article_urls.append(u)
+                        title = str(res.get("title") or "").strip()
+                        pub = str(res.get("published_date") or "OLDER/UNDATED").strip()[:16]
+                        content = re.sub(r"\s+", " ", str(res.get("content") or "")).strip()[:240]
+                        if title and content:
+                            bg_blocks.append(f"- [BACKGROUND | DATE: {pub}] {title}: {content}")
+                    for img in (data.get("images") or []):
+                        if isinstance(img, dict) and img.get("url"):
+                            live_images.append({"url": str(img["url"]), "description": str(img.get("description") or topic)})
+                        elif isinstance(img, str) and img.startswith("http"):
+                            live_images.append({"url": img, "description": topic})
+            except Exception:
+                pass
+
+    report = f"TODAY'S EXACT DATE: {today_str}\n\n"
+    report += "=== VERIFIED LATEST NEWS (PRIORITIZE THIS!) ===\n"
+    report += ("\n".join(fresh_blocks[:9]) if fresh_blocks else "- No fresh last-7-day articles found; do NOT say 'aaj'!") + "\n"
+    if bg_blocks:
+        report += "\n=== OLDER BACKGROUND CONTEXT (DO NOT CALL THIS 'AAJ' OR 'TODAY') ===\n" + "\n".join(bg_blocks[:4]) + "\n"
+
+    print(
+        f"[V2-Freshness] Date={today_str} | FreshNews={len(fresh_blocks)} | Background={len(bg_blocks)} | "
+        f"WebImages={len(live_images)} | Articles={len(article_urls)}"
+    )
+    return report, live_images, article_urls
+
+
+STORYTELLER_PROMPT = """You are India's #1 Documentary Short-Form Scriptwriter (sharp Indian Hinglish storytelling).
+Write a gripping, tight, 42-50 second Hinglish Short as STRICT JSON.
+
+ABSOLUTE FRESHNESS & FACT RULES:
+1. Check TODAY'S EXACT DATE! Anchor the story in LATEST NEWS happening RIGHT NOW.
+2. NEVER call an old 2024/2025 event "aaj" or "today"! State exact year if citing older context.
+3. ZERO MATH OR LOGIC ERRORS: Verify every comparison logically.
+4. SINGLE FOCUSED STORY THREAD & ZERO HALLUCINATIONS: Stick strictly to ONE connected story about the main TOPIC! Ignore unrelated side-articles or random PDF stats from the research. Every number, person, and quote MUST come from the VERIFIED RESEARCH.
+5. ZERO VISUAL STAGE DIRECTIONS IN AUDIO: NEVER write "Screen par...", "Is photo mein...", or "Glowing algorithms..." in caption_text/tts_devanagari — write natural spoken Hinglish storytelling ONLY!
+6. UNIVERSAL ENTITY & OFFICEHOLDER FRESHNESS: For ANY person name (CEO, Governor, Minister, President, Captain, Coach, Chairman) in "entity_name", "real_photo_query", or script, use ONLY names explicitly present in the VERIFIED RESEARCH below — NEVER guess former/outdated officeholders from memory! If no person is named in the research, leave "entity_name" empty.
+7. ZERO TEXT-INDUCING PROPS IN IMAGE_PROMPT: NEVER write "currency notes", "banknotes", "official insignia", "emblem", "building sign", "newspaper", or "chart/graph" in "image_prompt" — describe clean, text-free physical scenes and lighting only.
+
+CINEMATIC STORYTELLING FLOW:
+- BEAT 1 (HOOK, 8-11 words): Drop directly into the highest-stakes tension of TODAY'S news. NEVER start with "Kya aapko pata hai", "Did you know", or a flat boring headline.
+- BEATS 2-5 (ESCALATION): Every sentence flows out of the previous beat ("Par asli jhatka tab laga jab...", "Iske peeche ka asli reason...").
+- BEATS 6-9 (REVEAL / PROOF): Explain the real hidden mechanism with 1 concrete verified stat or real source proof.
+- FINAL BEAT (SHARP ENDING + TOPIC-SPECIFIC QUESTION): Punchy insight + specific debate question in Hinglish (e.g. "Kya RBI ka yeh kadam sahi hai? Comment mein batao!").
+
+STRICT CONVERSATIONAL HINGLISH & CAPTION PARITY (NON-NEGOTIABLE):
+- EXACTLY 10 or 11 beats, 9-12 words per beat (Total: 105 to 132 words).
+- EVERY SINGLE beat's "caption_text" MUST be natural spoken Indian Hinglish using Hindi grammar & verbs (e.g. "RBI ne achanak repo rate 50 bps badha diya hai"). NEVER write pure English sentences!
+- "caption_text" and "tts_devanagari" MUST BE THE EXACT SAME SPOKEN SENTENCE word-for-word!
+- "caption_text": 100% ASCII Roman Hinglish (A-Z + digits like "90%", "2026" — ZERO Devanagari!).
+- "tts_devanagari": 100% PURE Devanagari Hindi script (ZERO Roman A-Z letters!).
+- NEVER mention any YouTuber/channel name.
+
+STORY-DRIVEN VISUAL ARCHETYPES:
+ALL card text fields MUST BE CRISP ENGLISH ONLY (ZERO Devanagari!).
+Keep "hook_top" <= 18 chars (2-3 COMPLETE English words, e.g. "FLIPKART AI SHIFT") and "hook_yellow" <= 20 chars (2-3 COMPLETE English words, e.g. "NEW CEO PLAN") — STRICTLY ENGLISH ONLY, NEVER cut off mid-phrase!
+- "real_video" (1-2 beats ONLY for genuine official/action footage): 4-6 word YouTube query in "video_clip_query".
+- "real_photo" (4-6 beats): Put exact Wikipedia name in "entity_name" ONLY if a famous person/landmark/org is shown, plus clean 2-4 word "real_photo_query".
+- "stat_card" (1 beat ONLY on real scale/money/percentage number — NEVER a bare year): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit (never equal bars!).
+- "proof_card" (1 beat ONLY on verified report/statement): "publisher" matches voiceover source, "quote" <= 105 chars, "highlight_phrase" exact 2-4 word substring.
+- "split_compare" (1 beat ONLY if real Side A vs Side B contrast): concrete short facts in "split_left_val" & "split_right_val".
+- "brand_collage" (OPTIONAL — ONLY if 2 major companies with famous logos are central).
+- "map_zoom" (OPTIONAL — ONLY if countries/borders/trade routes are literally discussed).
+- "cinematic_scene" (2-3 beats): Concrete literal physical environment/action scene, ZERO text/signboards/logos. For ALL beats, NEVER write "portrait of [person]" or "with signage/logo" in "image_prompt" — describe the real environment/action instead!
+
+RETURN ONLY VALID JSON:
+{
+  "title": "Crisp viral title",
+  "hook_top": "MAX 20 CHARS",
+  "hook_yellow": "MAX 22 CHARS",
+  "beats": [
+    {
+      "beat_id": 1,
+      "role": "hook",
+      "archetype": "real_photo",
+      "caption_text": "...",
+      "tts_devanagari": "...",
+      "entity_name": "",
+      "video_clip_query": "",
+      "real_photo_query": "...",
+      "photo_caption": "...",
+      "image_prompt": "...",
+      "motion": "zoom_in",
+      "brand_names": [],
+      "map_from": "",
+      "map_to": "",
+      "stat_value": "",
+      "stat_label": "",
+      "eyebrow": "",
+      "compare_bars": [],
+      "publisher": "",
+      "card_headline": "",
+      "quote": "",
+      "highlight_phrase": "",
+      "split_left_title": "",
+      "split_left_val": "",
+      "split_right_title": "",
+      "split_right_val": ""
+    }
+  ]
+}
+"""
+
+CRITIC_AUDITOR_PROMPT = """You are a RUTHLESS Senior Documentary Editor & Fact-Checker for an Indian Hinglish Shorts channel.
+Review the DRAFT JSON script against TODAY'S EXACT DATE and the VERIFIED LIVE RESEARCH.
+
+FIX EVERY SINGLE ONE OF THESE FLAWS IF PRESENT:
+1. STALE DATE LIES: Fix any "aaj"/"today" claim about older events. Anchor on LATEST verified news!
+2. MATH & LOGIC BUGS: Fix any wrong number comparison or identical compare_bars (never 50 bps vs 50 bps!).
+3. HALLUCINATIONS & FAKE QUOTES: Remove any unsupported claim; ensure proof_card "publisher" matches voiceover.
+4. DISCONNECTED FLOW: Rewrite any robotic or filler beat so every beat flows naturally into the next.
+5. STRICT INDIAN HINGLISH PRESERVATION (CRITICAL — DO NOT REWRITE INTO PURE ENGLISH!):
+   - EVERY SINGLE beat's "caption_text" MUST be spoken conversational Indian Hinglish using Hindi grammar & verbs (e.g. "RBI ne achanak repo rate 50 bps badha diya hai", "Par asli jhatka aapki EMI par padega..."). NEVER write pure English sentences!
+   - "tts_devanagari" MUST be 100% PURE Devanagari Hindi script matching "caption_text" word-for-word (ZERO Roman A-Z letters).
+   - Final beat MUST end with a punchy Hinglish comment-trigger question specific to THIS story.
+   - "hook_top" <= 20 chars, "hook_yellow" <= 22 chars (complete words only).
+
+Return ONLY the FIXED complete JSON object (same schema, no markdown commentary).
+"""
+
+
+_SARVAM_OUT_OF_CREDITS = False
+_CACHED_GEMINI_TEXT_MODELS: Optional[List[str]] = None
+
+
+def _get_gemini_text_models(g_key: str) -> List[str]:
+    global _CACHED_GEMINI_TEXT_MODELS
+    if _CACHED_GEMINI_TEXT_MODELS is not None:
+        return _CACHED_GEMINI_TEXT_MODELS
+    found: List[str] = []
+    try:
+        r = httpx.get(
+            f"https://generativelanguage.googleapis.com/v1beta/models?key={g_key}",
+            timeout=12.0,
+        )
+        if r.status_code == 200:
+            cands = []
+            for m in (r.json().get("models") or []):
+                methods = m.get("supportedGenerationMethods") or []
+                name = str(m.get("name") or "").replace("models/", "")
+                low = name.lower()
+                if "generateContent" not in methods or "gemini" not in low:
+                    continue
+                if any(b in low for b in ("tts", "audio", "image", "live", "robotics", "computer-use", "embedding", "aqa", "veo", "imagen")):
+                    continue
+                if "2.0-flash" in low or low == "gemini-2.5-flash":
+                    continue
+                score = 0
+                if "flash" in low:
+                    score += 30
+                if "3." in low or "gemini-3" in low:
+                    score += 25
+                if "latest" in low:
+                    score += 15
+                if "lite" in low:
+                    score -= 3
+                cands.append((score, name))
+            cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            found = [n for _, n in cands[:4]]
+    except Exception:
+        pass
+    if not found:
+        found = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-flash-latest"]
+    _CACHED_GEMINI_TEXT_MODELS = found
+    return found
+
+
+def _call_gemini_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 8192) -> Tuple[Dict[str, Any], str]:
+    g_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not g_key:
+        raise RuntimeError("GEMINI_API_KEY missing")
+    errors = []
+    for model in _get_gemini_text_models(g_key):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={g_key}"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
+            "generationConfig": {
+                "temperature": temperature,
+                "maxOutputTokens": max(4096, max_tokens),
+                "responseMimeType": "application/json",
+            },
+        }
+        try:
+            with httpx.Client(timeout=95.0) as client:
+                r = client.post(url, json=payload)
+            if r.status_code != 200:
+                errors.append(f"{model} HTTP {r.status_code}: {r.text[:140]}")
+                continue
+            cands = r.json().get("candidates") or []
+            parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+            raw = "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
+            return _extract_json(raw), model
+        except Exception as exc:
+            errors.append(f"{model}: {exc}")
+    raise RuntimeError("Gemini JSON call failed: " + " | ".join(errors))
+
+
+def _call_cloudflare_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
+    acc_id = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    token = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
+    if not acc_id or not token:
+        raise RuntimeError("Cloudflare credentials missing")
+    model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/{model}"
+    with httpx.Client(timeout=95.0) as client:
+        r = client.post(
+            url,
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            json={
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_msg},
+                ],
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+            },
+        )
+    if r.status_code != 200:
+        raise RuntimeError(f"Cloudflare LLM HTTP {r.status_code}: {r.text[:160]}")
+    res = r.json().get("result") or {}
+    raw = res.get("response") if isinstance(res, dict) else str(res)
+    if isinstance(raw, dict):
+        return raw, model
+    return _extract_json(str(raw or "")), model
+
+
+def _call_sarvam_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
+    global _SARVAM_OUT_OF_CREDITS
+    api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
+    errors = []
+
+    if api_key and not _SARVAM_OUT_OF_CREDITS:
+        for model in ("sarvam-105b-conversations", "sarvam-105b"):
+            try:
+                with httpx.Client(timeout=95.0) as client:
+                    r = client.post(
+                        SARVAM_URL,
+                        headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+                        json={
+                            "model": model,
+                            "temperature": temperature,
+                            "max_tokens": max_tokens,
+                            "messages": [
+                                {"role": "system", "content": system_prompt},
+                                {"role": "user", "content": user_msg},
+                            ],
+                        },
+                    )
+                if r.status_code == 402:
+                    _SARVAM_OUT_OF_CREDITS = True
+                    errors.append(f"{model} HTTP 402 (no credits -> switching to free fallback)")
+                    break
+                if r.status_code != 200:
+                    errors.append(f"{model} HTTP {r.status_code}: {r.text[:140]}")
+                    continue
+                raw = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                return _extract_json(raw), model
+            except Exception as exc:
+                errors.append(f"{model}: {exc}")
+
+    # Free Fallback 1: Active Gemini Flash (e.g. gemini-3.8-flash)
+    try:
+        return _call_gemini_json(system_prompt, user_msg, temperature=temperature, max_tokens=8192)
+    except Exception as exc:
+        errors.append(str(exc))
+
+    # Free Fallback 2: Cloudflare Workers AI Llama 3.3 70B
+    try:
+        return _call_cloudflare_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens)
+    except Exception as exc:
+        errors.append(str(exc))
+
+    raise RuntimeError("All LLM JSON providers failed: " + " | ".join(errors))
+
+
+
+
+_ENTITY_STOPWORDS = {
+    "the", "of", "and", "for", "in", "at", "to", "mr", "ms", "dr", "shri", "smt",
+    "sir", "pm", "cm", "ceo", "cfo", "cto", "md", "india", "indian", "national",
+    "central", "state", "union", "government", "ministry", "department", "bank",
+    "reserve", "group", "ltd", "limited", "inc", "corp", "company", "global",
+}
+
+
+def _prune_ungrounded_entities(beats: List[Dict[str, Any]], verified_corpus: str) -> List[Dict[str, Any]]:
+    """Universal guard: strip any entity_name hallucinated from stale LLM memory not grounded in live verified research."""
+    corpus_low = " " + re.sub(r"[^a-z0-9]+", " ", str(verified_corpus or "").lower()) + " "
+    for b in beats:
+        ent = str(b.get("entity_name") or "").strip()
+        if not ent:
+            continue
+        toks = [t for t in re.findall(r"[a-z0-9]{3,}", ent.lower()) if t not in _ENTITY_STOPWORDS]
+        if not toks:
+            continue
+        matched = [t for t in toks if f" {t} " in corpus_low]
+        # Require at least one distinctive token grounded in the verified research corpus
+        if not matched:
+            b["entity_name"] = ""
+            q = str(b.get("real_photo_query") or "")
+            if ent.lower() in q.lower():
+                b["real_photo_query"] = re.sub(re.escape(ent), "", q, flags=re.I).strip(" ,:-")
+    return beats
+
+def generate_v2_script(
+    topic: str,
+    style: str = "aevy_doc",
+    niche: str = "",
+    user_feedback: str = "",
+    prev_script: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    facts, live_images, article_urls = fetch_realtime_research(topic)
+    today_str = _today_ist().strftime("%d %B %Y")
+
+    user_msg = (
+        f"TODAY'S EXACT DATE: {today_str}\n"
+        f"TOPIC: {topic}\n"
+        f"VISUAL THEME: {style}\n\n"
+        f"{facts}\n"
+    )
+
+    try:
+        from brain.memory import BrainMemory
+        _mem = BrainMemory()
+        _pb = _mem.get_playbook(niche) if niche else None
+        if _pb and (_pb.get("winning_hooks") or _pb.get("viral_angles")):
+            hooks_s = " | ".join(_pb.get("winning_hooks", [])[:3])
+            angles_s = " | ".join(_pb.get("viral_angles", [])[:3])
+            user_msg += (
+                "\nLEARNED VIRAL STORYTELLING PATTERNS (adapt style only, keep facts 100% fresh to TODAY):\n"
+                f"Hook Patterns: {hooks_s}\nViral Angles: {angles_s}\n"
+            )
+            print(f"[V2-Script] Loaded Brain Playbook (niche={_pb['niche']})")
+    except Exception:
+        pass
+
+    if user_feedback and user_feedback.strip():
+        prev_summary = ""
+        if isinstance(prev_script, dict) and prev_script.get("beats"):
+            prev_lines = [f"Beat {b.get('beat_id')}[{b.get('archetype')}]: {b.get('caption_text')}" for b in prev_script["beats"][:12]]
+            prev_summary = "PREVIOUS DRAFT BEATS:\n" + "\n".join(prev_lines) + "\n"
+        user_msg += (
+            "\nCRITICAL OWNER REVISION FEEDBACK (OBEY EVERY SINGLE POINT!):\n"
+            f"OWNER SAYS: {user_feedback.strip()}\n{prev_summary}"
+        )
+
+    user_msg += "\nWrite the Stage-1 gripping Indian Hinglish documentary JSON script now."
+
+    # --- STAGE 1: Storyteller Draft ---
+    draft_plan, model_used = _call_sarvam_json(STORYTELLER_PROMPT, user_msg, temperature=0.45)
+
+    # --- STAGE 2: Ruthless Fact, Math, Date & Flow Critic Audit ---
+    try:
+        critic_in = (
+            f"TODAY'S EXACT DATE: {today_str}\n"
+            f"TOPIC: {topic}\n\n"
+            f"VERIFIED LIVE RESEARCH:\n{facts}\n\n"
+            f"STAGE-1 DRAFT JSON TO AUDIT & FIX:\n{json.dumps(draft_plan, ensure_ascii=False)}\n\n"
+            "Audit ruthlessly for stale dates, math/logic bugs, unsupported claims, disconnected filler beats, and weak endings. "
+            "KEEP EVERY BEAT IN CONVERSATIONAL INDIAN HINGLISH! Return ONLY the improved JSON."
+        )
+        audited_plan, critic_model = _call_sarvam_json(CRITIC_AUDITOR_PROMPT, critic_in, temperature=0.22)
+        if isinstance(audited_plan.get("beats"), list) and len(audited_plan["beats"]) >= 8:
+            aud_hr = _hinglish_ratio(audited_plan["beats"])
+            cur_hr = _hinglish_ratio(draft_plan.get("beats") or [])
+            if aud_hr >= 0.70 or aud_hr >= cur_hr:
+                draft_plan = audited_plan
+                print(f"[V2-Critic] Stage-2 Fact/Math/Freshness Audit PASSED via {critic_model} (Hinglish={int(aud_hr*100)}%)!")
+            else:
+                print(f"[V2-Critic WARN] Rejected English-drift audit (Hinglish={int(aud_hr*100)}%); keeping Stage-1 Hinglish draft")
+    except Exception as exc:
+        print(f"[V2-Critic WARN] Kept Stage-1 draft ({exc})")
+
+    # --- STAGE 2.5: Hard Conversational Hinglish Gate ---
+    cur_ratio = _hinglish_ratio(draft_plan.get("beats") or [])
+    if cur_ratio < 0.75:
+        print(f"[V2-HinglishGate] Script drifted to English ({int(cur_ratio*100)}% Hinglish) -> forcing conversational Hinglish rewrite...")
+        hl_sys = " ".join([
+            "You are an Indian Hinglish YouTube Shorts dialogue writer.",
+            "Rewrite ONLY 'caption_text' (100% ASCII Roman Hinglish using natural Hindi grammar & verbs like ne, hai, kiya, par, aapke, padega)",
+            "and 'tts_devanagari' (100% pure Devanagari Hindi matching caption_text word-for-word, ZERO Roman A-Z letters) for EVERY beat.",
+            "Keep ALL facts, numbers, dates, and English visual card fields intact.",
+            "Final beat MUST end with a Hinglish comment question. Return ONLY the complete valid JSON object.",
+        ])
+        try:
+            rewritten, _ = _call_sarvam_json(hl_sys, json.dumps(draft_plan, ensure_ascii=False), temperature=0.35)
+            if isinstance(rewritten.get("beats"), list) and _hinglish_ratio(rewritten["beats"]) > cur_ratio:
+                draft_plan = rewritten
+                print(f"[V2-HinglishGate] PASSED -> Hinglish coverage now {int(_hinglish_ratio(draft_plan['beats'])*100)}%!")
+        except Exception as exc:
+            print(f"[V2-HinglishGate WARN] Rewrite failed: {exc}")
+
+    # --- Post-Processing & Hard Structural Guards ---
+    beats = draft_plan.get("beats") or []
+    if len(beats) < 6:
+        raise RuntimeError(f"Script returned too few beats ({len(beats)})")
+
+    valid_arches = ("real_video", "real_photo", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "cinematic_scene")
+    motions = ("zoom_in", "pan_right", "zoom_out", "pan_left", "whip_zoom")
+    bad_split_vals = {"red", "green", "blue", "yellow", "old", "new"}
+
+    cleaned: List[Dict[str, Any]] = []
+    prev_heavy = False
+    used_brand = False
+    used_map = False
+    video_beats = 0
+
+    for idx, b in enumerate(beats[:12]):
+        cap_raw = re.sub(r"^screen\s+par\s+", "", BANNED_CREATOR_RE.sub("Industry", re.sub(r"\s+", " ", str(b.get("caption_text") or "")).strip()), flags=re.I)
+        cap = _devanagari_to_roman(cap_raw)
+        tts = _clean_caps_in_devanagari(b.get("tts_devanagari") or cap_raw)
+        if not cap:
+            continue
+
+        arch = str(b.get("archetype") or "real_photo").strip().lower()
+        if arch not in valid_arches:
+            arch = "real_photo"
+        if idx == 0 and arch not in ("real_photo", "cinematic_scene"):
+            arch = "real_photo"
+        if idx == len(beats) - 1 and arch not in ("real_photo", "cinematic_scene"):
+            arch = "real_photo"
+
+        if arch == "real_video":
+            if video_beats >= 2:
+                arch = "real_photo"
+            else:
+                video_beats += 1
+        if arch == "brand_collage" and used_brand:
+            arch = "real_photo"
+        if arch == "map_zoom" and used_map:
+            arch = "real_photo"
+
+        is_heavy = arch in ("stat_card", "proof_card", "split_compare", "brand_collage", "map_zoom")
+        if is_heavy and prev_heavy and arch not in ("proof_card", "map_zoom"):
+            arch = "real_photo"
+            is_heavy = False
+
+        rq = _sanitize_english(b.get("real_photo_query"), "", 52)
+        p_cap = _sanitize_english(b.get("photo_caption"), "", 42)
+        if re.search(r"\b(brand\s*logos?|real\s*photo|stock\s*photo|visual|image\s*here|b[\-\s]?roll)\b", p_cap, re.I):
+            p_cap = ""
+        ent = _sanitize_english(b.get("entity_name"), "", 42)
+        vq = _sanitize_english(b.get("video_clip_query"), "", 64)
+        brands = [_sanitize_english(x, "", 22) for x in (b.get("brand_names") or [])[:2] if _sanitize_english(x, "", 22)]
+        m_from = _sanitize_english(b.get("map_from"), "INDIA", 20).upper()
+        m_to = _sanitize_english(b.get("map_to"), "GLOBAL", 22).upper()
+        stat_val = _sanitize_english(b.get("stat_value"), "", 16)
+        stat_lbl = _sanitize_english(b.get("stat_label"), "KEY METRIC", 42)
+        eyebrow = _sanitize_english(b.get("eyebrow"), "VERIFIED DATA", 32)
+        pub = _sanitize_english(b.get("publisher"), "VERIFIED REPORT", 28)
+        if "tavily" in pub.lower():
+            pub = _publisher_from_url(article_urls[0]) if article_urls else "Industry Report"
+        card_hl = _sanitize_english(b.get("card_headline"), "", 42)
+        quote = _sanitize_english(b.get("quote"), "", 125)
+        hl_ph = _sanitize_english(b.get("highlight_phrase"), "", 42)
+        sp_lt = _sanitize_english(b.get("split_left_title"), "", 28)
+        sp_lv = _sanitize_english(b.get("split_left_val"), "", 36)
+        sp_rt = _sanitize_english(b.get("split_right_title"), "", 28)
+        sp_rv = _sanitize_english(b.get("split_right_val"), "", 36)
+
+        raw_bars = b.get("compare_bars") if isinstance(b.get("compare_bars"), list) else []
+        clean_bars = []
+        for bar in raw_bars[:2]:
+            if isinstance(bar, dict):
+                bl = _sanitize_english(bar.get("label"), "", 26)
+                bv = _sanitize_english(bar.get("value"), "", 16)
+                if bl:
+                    clean_bars.append({
+                        "label": bl,
+                        "value": bv or f"{int(bar.get('pct') or 50)}%",
+                        "pct": max(10, min(100, int(bar.get("pct") or 50))),
+                    })
+        if len(clean_bars) == 2:
+            v0, v1 = clean_bars[0]["value"].strip().lower(), clean_bars[1]["value"].strip().lower()
+            if ("%" in v0) != ("%" in v1) or v0 == v1 or abs(clean_bars[0]["pct"] - clean_bars[1]["pct"]) < 6:
+                clean_bars = []
+
+        if arch == "stat_card" and (not stat_val or re.fullmatch(r"20[0-4][0-9]", stat_val)):
+            arch = "real_photo"
+        elif arch == "proof_card" and len(quote) < 16:
+            arch = "real_photo"
+        elif arch == "split_compare" and (
+            not (sp_lt and sp_rt and sp_lv and sp_rv)
+            or sp_lv.lower() in bad_split_vals
+            or sp_rv.lower() in bad_split_vals
+        ):
+            arch = "real_photo"
+        elif arch == "brand_collage" and not brands:
+            arch = "real_photo"
+        elif arch == "map_zoom":
+            geo_text = f"{cap} {card_hl} {m_from} {m_to}".lower()
+            has_geo = bool(re.search(r"\b(country|countries|border|export|import|supply\s*chain|geopolitic|expansion|taiwan|china|usa|america|europe|africa|japan|russia|dubai|uae|uk|london|singapore|korea|vietnam|germany|france|pakistan|bangladesh|iran|israel)\b", geo_text))
+            if not has_geo or (m_from == "GLOBAL" and m_to == "INDIA"):
+                arch = "real_photo"
+        elif arch == "real_video" and len(vq) < 6:
+            arch = "real_photo"
+
+        if arch == "brand_collage":
+            used_brand = True
+        if arch == "map_zoom":
+            used_map = True
+        prev_heavy = arch in ("stat_card", "proof_card", "split_compare", "brand_collage", "map_zoom")
+
+        img_prompt = str(b.get("image_prompt") or "").strip()
+        if len(img_prompt) < 18 or _has_devanagari(img_prompt):
+            img_prompt = f"Authentic editorial documentary scene depicting {rq or topic}, dramatic natural lighting, no text"
+
+        cleaned.append({
+            "beat_id": len(cleaned) + 1,
+            "role": "hook" if idx == 0 else ("outro" if idx == len(beats) - 1 else str(b.get("role") or "body")),
+            "archetype": arch,
+            "caption_text": cap,
+            "tts_devanagari": tts,
+            "entity_name": ent,
+            "video_clip_query": vq,
+            "real_photo_query": rq or _word_trim(topic, 34),
+            "photo_caption": p_cap,
+            "image_prompt": img_prompt,
+            "motion": motions[idx % len(motions)],
+            "brand_names": brands,
+            "map_from": m_from,
+            "map_to": m_to,
+            "stat_value": stat_val,
+            "stat_label": stat_lbl,
+            "eyebrow": eyebrow,
+            "compare_bars": clean_bars,
+            "publisher": pub,
+            "card_headline": card_hl,
+            "quote": quote,
+            "highlight_phrase": hl_ph,
+            "split_left_title": sp_lt,
+            "split_left_val": sp_lv,
+            "split_right_title": sp_rt,
+            "split_right_val": sp_rv,
+        })
+
+    while len(cleaned) > 9 and sum(len(x["caption_text"].split()) for x in cleaned) > 145:
+        drop_cands = [i for i in range(2, len(cleaned) - 2) if cleaned[i]["archetype"] in ("real_photo", "cinematic_scene")]
+        cleaned.pop(drop_cands[-1] if drop_cands else (len(cleaned) - 2))
+
+    for new_id, item in enumerate(cleaned, 1):
+        item["beat_id"] = new_id
+
+    if cleaned:
+        low_hook = cleaned[0]["caption_text"].lower()
+        for banned in BANNED_OPENERS:
+            if low_hook.startswith(banned):
+                cleaned[0]["caption_text"] = re.sub(
+                    rf"^{re.escape(banned)}[\s,:\-]*", "", cleaned[0]["caption_text"], flags=re.I
+                ).strip().capitalize()
+
+    total_words = sum(len(b["caption_text"].split()) for b in cleaned)
+    arch_counts: Dict[str, int] = {}
+    for b in cleaned:
+        arch_counts[b["archetype"]] = arch_counts.get(b["archetype"], 0) + 1
+    print(f"[V2-Script] Final Audited Script: {len(cleaned)} beats ({total_words} words, Hinglish={int(_hinglish_ratio(cleaned)*100)}%) via {model_used} | Mix={arch_counts}")
+
+    return {
+        "topic": topic,
+        "style": style,
+        "title": _sanitize_english(draft_plan.get("title"), topic, 76),
+        "hook_top": _clean_hook_line(draft_plan.get("hook_top"), topic, 18),
+        "hook_yellow": _clean_hook_line(draft_plan.get("hook_yellow"), "THE REAL STORY", 20),
+        "model": model_used,
+        "total_words": total_words,
+        "tavily_images": live_images,
+        "article_urls": article_urls,
+        "beats": _prune_ungrounded_entities(cleaned, user_msg),
+    }

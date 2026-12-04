@@ -41,3 +41,8 @@ kaggle_renderer/assets/
 engines/remotion_studio/public/assets/test_task_spec/
 reference_analysis/
 archive/
+v2_output/
+brain_data/
+engines/remotion_studio/public/v2_assets/
+engines/remotion_studio/src/data/
+data/fact_vaults/
