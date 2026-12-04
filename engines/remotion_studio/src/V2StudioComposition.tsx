@@ -28,6 +28,11 @@ export interface V2TimelineItem {
   label: string;
 }
 
+export interface V2SpecItem {
+  label: string;
+  value: string;
+}
+
 export interface V2Beat {
   beat_id: number;
   role: string;
@@ -39,6 +44,8 @@ export interface V2Beat {
     | "stat_card"
     | "proof_card"
     | "split_compare"
+    | "news_collage"
+    | "spec_grid"
     | "timeline_reveal"
     | "headline_cutout"
     | "cinematic_scene";
@@ -70,6 +77,7 @@ export interface V2Beat {
   split_right_title?: string;
   split_right_val?: string;
   timeline_items?: V2TimelineItem[];
+  spec_items?: V2SpecItem[];
 }
 
 export interface V2CaptionWord {
@@ -322,7 +330,7 @@ const RealEditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ThemePalette; isH
         display: "flex",
         flexDirection: "column",
         gap: 18,
-        transform: `translateY(${(1 - enter) * 30}px) scale(${0.94 + 0.06 * enter})`,
+        transform: `perspective(1200px) rotateY(${interpolate(frame, [0, Math.max(20, beat.duration_frames)], [-2.6, 2.6], { extrapolateRight: 'clamp' })}deg) rotateX(1.2deg) translateY(${(1 - enter) * 30}px) scale(${0.94 + 0.06 * enter})`,
         opacity: Math.min(1, frame / 5),
       }}
     >
@@ -759,6 +767,284 @@ const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = (
             {beat.quote}
           </div>
         ) : null}
+      </div>
+    </div>
+  );
+};
+
+
+/* Pro Beat-Cut Visual Effects Layer (Rotates Chromatic Flash / Film Light-Leak / Cyber Scan Wipe) */
+const TransitionFXOverlay: React.FC<{ beatIdx: number; theme: ThemePalette }> = ({ beatIdx, theme }) => {
+  const frame = useCurrentFrame();
+  if (beatIdx === 0 || frame > 11) return null;
+  const fxKind = beatIdx % 3;
+
+  if (fxKind === 0) {
+    // Warm Cinema Light-Leak Flare
+    const op = interpolate(frame, [0, 3, 11], [0, 0.42, 0], { extrapolateRight: "clamp" });
+    const shift = interpolate(frame, [0, 11], [-180, 220], { extrapolateRight: "clamp" });
+    return (
+      <AbsoluteFill style={{ pointerEvents: "none", opacity: op, mixBlendMode: "screen" }}>
+        <div
+          style={{
+            position: "absolute",
+            inset: -120,
+            transform: `translateX(${shift}px) rotate(-14deg)`,
+            background: `radial-gradient(ellipse 45% 75% at 50% 45%, ${theme.accent} 0%, ${theme.secondary} 38%, transparent 72%)`,
+          }}
+        />
+      </AbsoluteFill>
+    );
+  }
+
+  if (fxKind === 1) {
+    // Cyber Scanline Light Sweep
+    const sweepY = interpolate(frame, [0, 10], [-200, 1920], { extrapolateRight: "clamp" });
+    const op = interpolate(frame, [0, 2, 10], [0, 0.55, 0], { extrapolateRight: "clamp" });
+    return (
+      <AbsoluteFill style={{ pointerEvents: "none", opacity: op }}>
+        <div
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: sweepY,
+            height: 160,
+            background: `linear-gradient(180deg, transparent 0%, ${theme.accentSoft} 45%, ${theme.accent} 50%, ${theme.accentSoft} 55%, transparent 100%)`,
+          }}
+        />
+      </AbsoluteFill>
+    );
+  }
+
+  // Crisp RGB Impact Flash
+  const op = interpolate(frame, [0, 6], [0.28, 0], { extrapolateRight: "clamp" });
+  return (
+    <AbsoluteFill
+      style={{
+        pointerEvents: "none",
+        opacity: op,
+        background: `linear-gradient(135deg, rgba(56,189,248,0.45) 0%, rgba(255,255,255,0.22) 50%, rgba(249,115,22,0.45) 100%)`,
+        mixBlendMode: "screen",
+      }}
+    />
+  );
+};
+
+/* NEW ARCHETYPE: 3D Editorial Magazine Real-Photo Collage with Scanner Sweep & Official Brand Chips */
+const NewsCollageOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette; isHook: boolean }> = ({
+  beat,
+  theme,
+  isHook,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const dur = Math.max(20, beat.duration_frames);
+  const enter = spring({ frame, fps, config: { damping: 14, stiffness: 205, mass: 0.62 } });
+  const rotY = interpolate(frame, [0, dur], [3.5, -3.5], { extrapolateRight: "clamp" });
+  const innerScale = interpolate(frame, [0, dur], [1.02, 1.13], { extrapolateRight: "clamp" });
+  const scanX = interpolate(frame, [6, 32], [-140, 1080], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: isHook ? 470 : 295,
+        left: 46,
+        right: 46,
+        transform: `perspective(1300px) rotateY(${rotY}deg) rotateZ(${interpolate(enter, [0, 1], [-3.2, -0.8])}deg) scale(${0.92 + 0.08 * enter})`,
+        opacity: Math.min(1, frame / 4),
+      }}
+    >
+      {/* Offset editorial paper backplate */}
+      <div
+        style={{
+          position: "absolute",
+          inset: 10,
+          transform: "translate(14px, 16px) rotate(1.8deg)",
+          borderRadius: 24,
+          backgroundColor: theme.accentSoft,
+          border: `2px solid ${theme.accent}`,
+          opacity: 0.55,
+        }}
+      />
+      <div
+        style={{
+          position: "relative",
+          borderRadius: 24,
+          overflow: "hidden",
+          backgroundColor: "#0B0F1A",
+          border: "3px solid rgba(255,255,255,0.88)",
+          boxShadow: "0 36px 96px rgba(0,0,0,0.86)",
+        }}
+      >
+        <div style={{ width: "100%", height: 690, overflow: "hidden", position: "relative" }}>
+          <Img
+            src={resolveMedia(beat.image_url)}
+            style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${innerScale})` }}
+          />
+          {/* Glossy Light-Sweep over real photo */}
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: scanX,
+              width: 110,
+              transform: "skewX(-20deg)",
+              background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent)",
+              pointerEvents: "none",
+            }}
+          />
+          {beat.source_badge ? (
+            <div
+              style={{
+                position: "absolute",
+                top: 18,
+                left: 18,
+                padding: "8px 16px",
+                borderRadius: 999,
+                backgroundColor: "rgba(9,11,18,0.88)",
+                border: `1.5px solid ${theme.accent}`,
+                color: "#FFFFFF",
+                fontFamily: FONT_UI,
+                fontSize: 18,
+                fontWeight: 800,
+                letterSpacing: "0.08em",
+              }}
+            >
+              {beat.source_badge}
+            </div>
+          ) : null}
+
+          {beat.brand_logos && beat.brand_logos.length > 0 ? (
+            <div
+              style={{
+                position: "absolute",
+                bottom: 18,
+                right: 18,
+                padding: "10px 16px",
+                borderRadius: 16,
+                backgroundColor: "rgba(248,250,252,0.95)",
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                boxShadow: "0 12px 30px rgba(0,0,0,0.55)",
+              }}
+            >
+              {beat.brand_logos.slice(0, 2).map((lg, i) => (
+                <Img key={i} src={resolveMedia(lg.url)} style={{ height: 34, maxWidth: 96, objectFit: "contain" }} />
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {beat.photo_caption ? (
+          <div
+            style={{
+              padding: "16px 24px",
+              backgroundColor: theme.cardBg,
+              borderTop: `2px solid ${theme.accent}`,
+              fontFamily: FONT_DISPLAY,
+              fontSize: 34,
+              color: "#FFFFFF",
+              letterSpacing: "0.03em",
+              textTransform: "uppercase",
+              textAlign: "center",
+            }}
+          >
+            {beat.photo_caption}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+};
+
+/* NEW ARCHETYPE: 2x2 Apple Dark-Glass Bento Spec Grid (Zero Empty Hallways on Tech/Price/Spec Beats!) */
+const SpecGridOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const items = (beat.spec_items || []).slice(0, 4);
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 300,
+        left: 52,
+        right: 52,
+        display: "flex",
+        flexDirection: "column",
+        gap: 20,
+      }}
+    >
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+        <div
+          style={{
+            padding: "7px 20px",
+            borderRadius: 999,
+            backgroundColor: theme.accentSoft,
+            border: `1.5px solid ${theme.accent}`,
+            color: theme.accent,
+            fontFamily: FONT_UI,
+            fontSize: 20,
+            fontWeight: 800,
+            letterSpacing: "0.1em",
+            textTransform: "uppercase",
+          }}
+        >
+          {beat.eyebrow || "KEY BREAKDOWN"}
+        </div>
+        {beat.card_headline ? (
+          <div
+            style={{
+              fontFamily: FONT_DISPLAY,
+              fontSize: 54,
+              color: "#FFFFFF",
+              textAlign: "center",
+              textTransform: "uppercase",
+              lineHeight: 1.05,
+              textShadow: "0 8px 28px rgba(0,0,0,0.85)",
+            }}
+          >
+            {beat.card_headline}
+          </div>
+        ) : null}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
+        {items.map((it, idx) => {
+          const pop = spring({
+            frame: Math.max(0, frame - idx * 5),
+            fps,
+            config: { damping: 14, stiffness: 210, mass: 0.6 },
+          });
+          return (
+            <div
+              key={idx}
+              style={{
+                padding: "28px 24px",
+                borderRadius: 24,
+                backgroundColor: theme.cardBg,
+                border: idx === 0 ? `2px solid ${theme.accent}` : `1.5px solid ${theme.cardBorder}`,
+                boxShadow: "0 24px 64px rgba(0,0,0,0.72)",
+                transform: `perspective(1000px) translateY(${(1 - pop) * 34}px) scale(${0.90 + 0.10 * pop})`,
+                opacity: Math.min(1, Math.max(0, (frame - idx * 4) / 5)),
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+            >
+              <div style={{ fontFamily: FONT_UI, fontSize: 20, fontWeight: 800, color: "#94A3B8", letterSpacing: "0.08em", textTransform: "uppercase" }}>
+                {it.label}
+              </div>
+              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 52, color: idx % 2 === 0 ? theme.accent : "#FFFFFF", lineHeight: 1.05, letterSpacing: "0.01em" }}>
+                {it.value}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1213,6 +1499,8 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
           beat.archetype === "split_compare" ||
           beat.archetype === "brand_collage" ||
           beat.archetype === "map_zoom" ||
+          beat.archetype === "news_collage" ||
+          beat.archetype === "spec_grid" ||
           beat.archetype === "timeline_reveal" ||
           beat.archetype === "headline_cutout";
 
@@ -1232,8 +1520,19 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
             )}
 
             <SurfaceTextureOverlay mode={theme.surfaceMode} />
+            <TransitionFXOverlay beatIdx={idx} theme={theme} />
 
             {idx === 0 && <HookBanner topLine={spec.hook_top} yellowLine={spec.hook_yellow} theme={theme} />}
+            {idx === 0 && beat.brand_logos && beat.brand_logos.length > 0 && beat.archetype !== "brand_collage" && beat.archetype !== "news_collage" ? (
+              <div style={{ position: "absolute", top: 418, left: 0, right: 0, display: "flex", justifyContent: "center", gap: 14 }}>
+                {beat.brand_logos.slice(0, 2).map((lg, bi) => (
+                  <div key={bi} style={{ padding: "8px 18px", borderRadius: 16, backgroundColor: "rgba(248,250,252,0.95)", boxShadow: "0 12px 32px rgba(0,0,0,0.55)", display: "flex", alignItems: "center", gap: 8 }}>
+                    <Img src={resolveMedia(lg.url)} style={{ height: 30, maxWidth: 96, objectFit: "contain" }} />
+                    <span style={{ fontFamily: FONT_UI, fontSize: 18, fontWeight: 800, color: "#0F172A" }}>{lg.name}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {useEditorialFrame && <RealEditorialPhotoFrame beat={beat} theme={theme} isHook={idx === 0} />}
 
             {beat.archetype === "real_photo" && beat.is_real_photo && !beat.is_landscape && idx > 0 && beat.source_badge ? (
@@ -1249,6 +1548,8 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
             {beat.archetype === "split_compare" && <SplitCompareOverlay beat={beat} theme={theme} />}
             {beat.archetype === "timeline_reveal" && <TimelineRevealOverlay beat={beat} theme={theme} />}
             {beat.archetype === "headline_cutout" && <HeadlineCutoutOverlay beat={beat} theme={theme} />}
+            {beat.archetype === "news_collage" && <NewsCollageOverlay beat={beat} theme={theme} isHook={idx === 0} />}
+            {beat.archetype === "spec_grid" && <SpecGridOverlay beat={beat} theme={theme} />}
           </Sequence>
         );
       })}

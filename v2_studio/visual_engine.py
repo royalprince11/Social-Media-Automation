@@ -47,7 +47,7 @@ SIMPLE_ICON_OVERRIDES = {
     "spacex": ("spacex", "005288"), "nasa": ("nasa", "FC3D21"),
     "microsoft": ("microsoft", "00A4EF"), "amazon": ("amazon", "FF9900"),
     "amd": ("amd", "ED1C24"), "intel": ("intel", "0071C5"),
-    "samsung": ("samsung", "1428A0"), "netflix": ("netflix", "E50914"),
+    "samsung": ("samsung", "1428A0"), "netflix": ("netflix", "E50914"), "anthropic": ("anthropic", "191919"), "claude": ("anthropic", "191919"), "ibm": ("ibm", "052FAD"), "cisco": ("cisco", "1BA0D7"), "meta": ("meta", "0668E1"),
     "youtube": ("youtube", "FF0000"), "instagram": ("instagram", "E4405F"),
     "whatsapp": ("whatsapp", "25D366"), "x": ("x", "000000"),
     "visa": ("visa", "1A1F71"), "mastercard": ("mastercard", "EB001B"),
@@ -167,29 +167,36 @@ def _call_gemini_vision(g_key: str, parts: List[Dict[str, Any]]) -> Tuple[bool, 
     last_err = "no_model"
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={g_key}"
-        payload = {
-            "contents": [{"parts": parts}],
-            "generationConfig": {"temperature": 0.0, "maxOutputTokens": 256},
-        }
-        try:
-            with httpx.Client(timeout=16.0) as client:
-                r = client.post(url, json=payload)
-            if r.status_code == 200:
-                cands = r.json().get("candidates") or []
-                txt = ""
-                if cands:
-                    p_list = (cands[0].get("content") or {}).get("parts") or []
-                    txt = " ".join(str(p.get("text") or "") for p in p_list if not p.get("thought")).strip()
-                if txt:
-                    return True, txt, model
-                last_err = f"{model}:empty"
-            elif r.status_code == 429:
-                return False, "quota_skip", model
-            else:
-                last_err = f"{model}:HTTP_{r.status_code}"
-        except Exception as exc:
-            last_err = f"{model}:{str(exc)[:28]}"
+        for use_no_think in (True, False):
+            gen_cfg: Dict[str, Any] = {"temperature": 0.0, "maxOutputTokens": 512}
+            if use_no_think:
+                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+            payload = {"contents": [{"parts": parts}], "generationConfig": gen_cfg}
+            try:
+                with httpx.Client(timeout=14.0) as client:
+                    r = client.post(url, json=payload)
+                if r.status_code == 200:
+                    cands = r.json().get("candidates") or []
+                    txt = ""
+                    if cands:
+                        p_list = (cands[0].get("content") or {}).get("parts") or []
+                        txt = " ".join(str(p.get("text") or "") for p in p_list if not p.get("thought")).strip()
+                    if txt:
+                        return True, txt, model
+                    last_err = f"{model}:empty"
+                    break
+                elif r.status_code == 400 and use_no_think:
+                    continue
+                elif r.status_code == 429:
+                    return False, "quota_skip", model
+                else:
+                    last_err = f"{model}:HTTP_{r.status_code}"
+                    break
+            except Exception as exc:
+                last_err = f"{model}:{str(exc)[:28]}"
+                break
     return False, last_err, ""
+
 
 
 def _is_person_subject(entity_name: str, query: str = "", raw_prompt: str = "", caption: str = "") -> bool:
@@ -218,7 +225,7 @@ def _gemini_vision_accepts(
 ) -> Tuple[bool, str]:
     g_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     if not g_key or not image_path.is_file():
-        return (False, "no_key_strict") if strict_news else (True, "no_key")
+        return True, "no_key_pass"
     try:
         with Image.open(image_path) as im:
             im = im.convert("RGB")
@@ -228,20 +235,20 @@ def _gemini_vision_accepts(
             b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
         person_guard = (
-            f" STRICT PERSON LOCK: Expected person/subject is '{visual_query}'. Reply NO if the person shown is clearly someone else, a generic stock model, or an unrecognizable crowd blur."
+            f" STRICT PERSON LOCK: Expected person/subject is '{visual_query}'. Reply NO if the person shown is clearly someone else or a generic stock model."
             if is_person
             else ""
         )
         prompt = (
-            "You are a ruthless documentary video editor. "
+            "You are a documentary video editor checking a real web/news photo. "
             f"Narration: {beat_caption}. Expected visual: {visual_query}. "
             "Reply ONLY 'YES' or 'NO' followed by 3 words. "
-            "Reply NO IMMEDIATELY if the image has ANY of these: "
-            "1) Large overlaid text, '2016 vs 2026' or 'Before vs After' comparison text, YouTube/Instagram thumbnail titles, news ticker banners, or memes; "
-            "2) Split-screen collage, PowerPoint slide, chart/graph screenshot, or giant logo pasted over a background; "
-            "3) Unrelated person/selfie/stock model, cartoon/sketch/engraving, watermark, or off-topic subject."
+            "Reply NO if the image has: "
+            "1) Giant overlaid clickbait/comparison text like '2016 vs 2026', YouTube thumbnail headlines, or memes; "
+            "2) PowerPoint slide, chart screenshot, watermarked stock photo, or cartoon/sketch; "
+            "3) Completely unrelated subject or wrong person."
             f"{person_guard} "
-            "Reply YES ONLY if it is a clean, text-free, authentic real-world photograph directly matching the narration."
+            "Reply YES if it is a clean, authentic real-world photo or official product/press image matching the topic."
         )
         parts = [
             {"text": prompt},
@@ -249,20 +256,16 @@ def _gemini_vision_accepts(
         ]
         ok, txt, _ = _call_gemini_vision(g_key, parts)
         if not ok:
-            # Fail-CLOSED on live news photos so unverified text-banner thumbnails never hijack the video!
-            if strict_news:
-                return False, f"unverified_news_reject:{txt}"
-            return True, txt
+            # If Vision API hits temporary quota/network hiccup, allow pre-filtered non-person photos instead of dropping to 0 real images!
+            if is_person:
+                return False, f"person_unverified:{txt}"
+            return True, f"api_fallback_pass:{txt}"
         up = txt.upper().strip()
-        if up.startswith("NO") or " NO " in f" {up[:16]} ":
+        if up.startswith("NO") or " NO " in f" {up[:14]} ":
             return False, txt[:56]
-        if strict_news and not up.startswith("YES"):
-            return False, f"ambiguous_reject:{txt[:40]}"
         return True, txt[:56]
     except Exception as exc:
-        if strict_news:
-            return False, f"err_reject:{str(exc)[:28]}"
-        return True, "err_skip"
+        return (False, f"err:{str(exc)[:24]}") if is_person else (True, "err_pass")
 
 
 # =========================================================================
@@ -599,6 +602,66 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
         return None
 
 
+
+# =========================================================================
+# LAYER 1C: REAL-TIME WEB IMAGE SEARCH (DuckDuckGo Images — Live Internet!)
+# =========================================================================
+def _search_ddg_real_images(query: str, max_results: int = 8) -> List[Dict[str, str]]:
+    """Fetch real-time web/press/product/news photos from across the live internet via ddgs."""
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    if len(q) < 4:
+        return []
+    DDGS = None
+    try:
+        from ddgs import DDGS as _DDGS
+        DDGS = _DDGS
+    except Exception:
+        try:
+            from duckduckgo_search import DDGS as _DDGS
+            DDGS = _DDGS
+        except Exception:
+            DDGS = None
+    if DDGS is None:
+        return []
+
+    banned_domains = (
+        "pinterest.", "ytimg.com", "youtube.com", "tiktok.com", "shutterstock.",
+        "gettyimages.", "istockphoto.", "alamy.", "dreamstime.", "123rf.",
+        "vecteezy.", "freepik.", "stockcake.", "slideshare.", "canva.",
+        "quoracdn.", "redd.it/preview", "facebook.com", "fbcdn.",
+    )
+    out: List[Dict[str, str]] = []
+    seen: Set[str] = set()
+    try:
+        with DDGS() as ddgs:
+            rows = list(ddgs.images(f"{q} photo", max_results=max_results, safesearch="moderate") or [])
+        for r in rows:
+            u = str(r.get("image") or "").strip()
+            if not u.startswith("http") or u in seen:
+                continue
+            low_u = u.lower()
+            title = str(r.get("title") or q).strip()
+            src_dom = str(r.get("source") or "").strip()
+            if any(bd in low_u for bd in banned_domains) or any(bt in low_u for bt in BAD_NEWS_IMG_TERMS):
+                continue
+            if re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|thumbnail)\b", f"{title} {low_u}", re.I):
+                continue
+            w = int(r.get("width") or 0)
+            h = int(r.get("height") or 0)
+            if (w and w < 420) or (h and h < 320):
+                continue
+            seen.add(u)
+            badge_src = re.sub(r"[^A-Za-z0-9\s]", "", src_dom or "WEB ARCHIVE").strip().upper()[:16] or "WEB PHOTO"
+            out.append({
+                "url": u,
+                "description": title[:100],
+                "source": f"WEB • {badge_src}",
+            })
+    except Exception as exc:
+        print(f"  [WebImg WARN] ddgs search failed for '{q[:36]}': {exc}")
+    return out
+
+
 def fetch_brand_logo(brand_name: str, out_dir: Path, rel_prefix: str) -> Optional[str]:
     raw_name = re.sub(r"\s+", " ", str(brand_name or "").strip())
     key = raw_name.lower()
@@ -736,7 +799,7 @@ def _sanitize_flux_prompt(
         )
 
     # 2. Never ask FLUX to render dashboards/charts/newspapers/UI screens/scoreboards
-    if re.search(r"\b(dashboard|trend\s*line|bar\s*chart|line\s*graph|balance\s*graph|spreadsheet|infographic|analytics\s*screen|newspaper|front\s*page|breaking\s*headline|stock\s*ticker|scoreboard|whiteboard|chalkboard|laptop\s*screen|phone\s*screen|document|certificate|magazine|book\s*cover|poster|placard)\b", p, re.I):
+    if re.search(r"\b(dashboard|trend\s*line|bar\s*chart|line\s*graph|balance\s*graph|spreadsheet|infographic|analytics\s*screen|newspaper|front\s*page|breaking\s*headline|stock\s*ticker|scoreboard|whiteboard|chalkboard|document|certificate|magazine|book\s*cover|poster|placard)\b", p, re.I):
         p = _pick_faceless_environment(combined_ctx)
 
     # 3. Never ask FLUX to draw modern paper currency notes
@@ -884,19 +947,27 @@ def generate_v2_visuals(
     public_asset_dir.mkdir(parents=True, exist_ok=True)
 
     beats = script_plan["beats"]
+    topic_str = str(script_plan.get("topic") or "").strip()
     used_urls: Set[str] = set()
     used_hashes: List[int] = []
 
-    # Pre-fetch official brand logos ONLY for explicit brand_collage beats
+    # Pre-fetch official brand logos for brand_collage AND named brand mentions on key beats
     logo_cache: Dict[str, str] = {}
-    collage_brands = {
+    all_brands = {
         str(bn).strip()
         for b in beats
-        if b.get("archetype") == "brand_collage"
         for bn in (b.get("brand_names") or [])
         if str(bn).strip()
     }
-    for bn in sorted(collage_brands):
+    # Also auto-detect famous brands mentioned in title/beats if LLM forgot brand_names
+    for b in beats:
+        txt_b = f"{b.get('caption_text', '')} {b.get('real_photo_query', '')}".lower()
+        detected = [k for k in SIMPLE_ICON_OVERRIDES.keys() if re.search(rf"\b{re.escape(k)}\b", txt_b)]
+        if detected and not b.get("brand_names"):
+            b["brand_names"] = [d.title() for d in detected[:2]]
+            all_brands.update(b["brand_names"])
+
+    for bn in sorted(all_brands):
         rel_logo = fetch_brand_logo(bn, public_asset_dir, rel_prefix)
         if rel_logo:
             logo_cache[bn.lower()] = rel_logo
@@ -910,7 +981,7 @@ def generate_v2_visuals(
         if u and u not in seen_news and not any(bad in u.lower() for bad in BAD_NEWS_IMG_TERMS):
             seen_news.add(u)
             news_pool.append({"url": u, "description": str(item.get("description") or ""), "source": "LIVE NEWS"})
-    for item in _extract_article_og_images(script_plan.get("article_urls") or [], limit=5):
+    for item in _extract_article_og_images(script_plan.get("article_urls") or [], limit=6):
         u = item["url"]
         if u not in seen_news:
             seen_news.add(u)
@@ -922,6 +993,7 @@ def generate_v2_visuals(
     clip_count = 0
     entity_count = 0
     news_count = 0
+    web_img_count = 0
     flux_count = 0
     known_script_entities = [
         str(bx.get("entity_name") or "").strip()
@@ -949,18 +1021,13 @@ def generate_v2_visuals(
         clip_q = str(b.get("video_clip_query") or "").strip()
         raw_img_prompt = str(b.get("image_prompt") or f"{q} {b.get('caption_text', '')}")
         person_beat = _is_person_subject(entity, q, raw_img_prompt, b.get("caption_text", ""))
-        allow_photo_lookup = arch == "real_photo" or (bool(entity) and arch in ("stat_card", "proof_card", "split_compare"))
+        allow_photo_lookup = arch in ("real_photo", "news_collage", "headline_cutout") or is_hook or (bool(entity) and arch in ("stat_card", "proof_card", "split_compare", "spec_grid"))
 
-        # Brand logos ONLY on brand_collage beats (NEVER randomly stamped on photos!)
-        resolved_logos = (
-            [
-                {"name": str(bn).strip(), "url": logo_cache.get(str(bn).strip().lower(), "")}
-                for bn in (b.get("brand_names") or [])[:2]
-                if str(bn).strip() and logo_cache.get(str(bn).strip().lower(), "")
-            ]
-            if arch == "brand_collage"
-            else []
-        )
+        resolved_logos = [
+            {"name": str(bn).strip(), "url": logo_cache.get(str(bn).strip().lower(), "")}
+            for bn in (b.get("brand_names") or [])[:2]
+            if str(bn).strip() and logo_cache.get(str(bn).strip().lower(), "")
+        ]
 
         got_visual = False
         video_rel = ""
@@ -979,7 +1046,7 @@ def generate_v2_visuals(
                 clip_count += 1
                 print(f"  [RealClip OK beat {bid}] {v_badge} | query='{clip_q}'")
 
-        # --- LAYER 1A: EXACT WIKIPEDIA / WIKIMEDIA ENTITY PHOTO (Anchored immediately for real people/entities!) ---
+        # --- LAYER 1A: EXACT WIKIPEDIA / WIKIMEDIA ENTITY PHOTO ---
         if not got_visual and entity and entity.lower() not in used_urls and allow_photo_lookup:
             for cand in _search_wikipedia_entity_photo(entity):
                 u = cand["url"]
@@ -1011,15 +1078,16 @@ def generate_v2_visuals(
                     print(f"  [EntityPhoto OK beat {bid}] {entity} -> {cand['description']}")
                     break
 
-        # --- LAYER 1B: LIVE BREAKING NEWS ARCHIVE PHOTO (Allowed on Hook if real person/entity, strictly VisionGate verified) ---
-        if not got_visual and news_pool and news_count < 4 and allow_photo_lookup and (not is_hook or person_beat or bool(entity)):
+        # --- LAYER 1B: LIVE BREAKING NEWS ARCHIVE PHOTO (Tavily + Article og:image, allowed on Hook!) ---
+        if not got_visual and news_pool and news_count < 5 and allow_photo_lookup:
             scored_news = [
-                (_score_news_match(c.get("description", "") + " " + c["url"], f"{entity} {q}", entity_name=entity), c)
+                (_score_news_match(c.get("description", "") + " " + c["url"], f"{entity} {q} {topic_str}", entity_name=entity), c)
                 for c in news_pool
-                if c["url"] not in used_urls and not any(bt in (c.get("description", "") + " " + c["url"]).lower() for bt in BAD_NEWS_IMG_TERMS) and not re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|then\s*vs\s*now)\b", (c.get("description", "") + " " + c["url"]), re.I)
+                if c["url"] not in used_urls
+                and not any(bt in (c.get("description", "") + " " + c["url"]).lower() for bt in BAD_NEWS_IMG_TERMS)
+                and not re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|then\s*vs\s*now)\b", (c.get("description", "") + " " + c["url"]), re.I)
             ]
-            min_score = 2
-            scored_news = [(sc, c) for sc, c in scored_news if sc >= min_score]
+            scored_news = [(sc, c) for sc, c in scored_news if sc >= 1]
             scored_news.sort(key=lambda x: x[0], reverse=True)
             for sc, cand in scored_news[:4]:
                 dims = _validate_and_save_real_photo(cand["url"], out_p)
@@ -1029,7 +1097,7 @@ def generate_v2_visuals(
                         used_urls.add(cand["url"])
                         out_p.unlink(missing_ok=True)
                         continue
-                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity or q, is_person=person_beat, strict_news=True)
+                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity or q or topic_str, is_person=person_beat, strict_news=True)
                     used_urls.add(cand["url"])
                     if not ok_vis:
                         print(f"  [VisionGate REJECT News beat {bid}] {reason}")
@@ -1046,11 +1114,45 @@ def generate_v2_visuals(
                             "is_landscape": is_landscape,
                             "badge": f"ARCHIVE • {entity.upper()[:18]}",
                         }
-                    print(f"  [NewsPhoto OK beat {bid}] score={sc} | {cand['description'][:52]}")
+                    print(f"  [NewsPhoto OK beat {bid}] score={sc} | {cand['description'][:52]} ({reason})")
                     break
 
-        # --- LAYER 1C: VERIFIED REAL-PERSON PHOTO REUSE (Prevent random AI faces when another fresh photo of the SAME person isn't available) ---
-        if not got_visual and person_beat and entity and entity.lower() in verified_entity_cache and arch == "real_photo":
+        # --- LAYER 1C: REAL-TIME WEB IMAGE SEARCH (DuckDuckGo Live Internet Photos!) ---
+        if not got_visual and allow_photo_lookup and web_img_count < 6:
+            ddg_q = " ".join(x for x in (entity, q) if x).strip() or topic_str
+            for cand in _search_ddg_real_images(ddg_q, max_results=7)[:5]:
+                u = cand["url"]
+                if u in used_urls:
+                    continue
+                dims = _validate_and_save_real_photo(u, out_p)
+                if dims:
+                    dh = _compute_dhash(out_p)
+                    if _is_visual_duplicate(dh, used_hashes):
+                        used_urls.add(u)
+                        out_p.unlink(missing_ok=True)
+                        continue
+                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), ddg_q, is_person=person_beat, strict_news=True)
+                    used_urls.add(u)
+                    if not ok_vis:
+                        print(f"  [VisionGate REJECT WebImg beat {bid}] {reason}")
+                        out_p.unlink(missing_ok=True)
+                        continue
+                    w, h = dims
+                    is_landscape = (w / float(max(1, h))) > 1.08
+                    src_badge = cand["source"]
+                    got_visual = True
+                    web_img_count += 1
+                    if entity and entity.lower() not in verified_entity_cache:
+                        verified_entity_cache[entity.lower()] = {
+                            "path": out_p,
+                            "is_landscape": is_landscape,
+                            "badge": f"ARCHIVE • {entity.upper()[:18]}",
+                        }
+                    print(f"  [WebPhoto OK beat {bid}] {cand['source']} | {cand['description'][:52]} ({reason})")
+                    break
+
+        # --- LAYER 1D: VERIFIED REAL-PERSON PHOTO REUSE ---
+        if not got_visual and person_beat and entity and entity.lower() in verified_entity_cache and arch in ("real_photo", "news_collage"):
             if entity_reuse_counts.get(entity.lower(), 0) < 2:
                 cached = verified_entity_cache[entity.lower()]
                 if Path(cached["path"]).is_file():
@@ -1059,9 +1161,9 @@ def generate_v2_visuals(
                     src_badge = str(cached["badge"])
                     got_visual = True
                     entity_reuse_counts[entity.lower()] = entity_reuse_counts.get(entity.lower(), 0) + 1
-                    print(f"  [EntityReuse OK beat {bid}] Reused verified real photo for '{entity}' (prevented fake AI face)")
+                    print(f"  [EntityReuse OK beat {bid}] Reused verified real photo for '{entity}'")
 
-        # --- LAYER 2: PRIMARY BESPOKE 9:16 VISUAL ENGINE (Cloudflare FLUX.1-schnell — Faceless & Brand-Clean on Person/Brand Beats!) ---
+        # --- LAYER 2: BESPOKE 9:16 CLOUDFLARE FLUX (Atmospheric/Conceptual Scenes) ---
         if not got_visual:
             if arch == "map_zoom":
                 _make_editorial_fallback(out_p, bid)
@@ -1092,9 +1194,9 @@ def generate_v2_visuals(
                 if ok_f:
                     flux_count += 1
                     is_landscape = False
-                    src_badge = ""  # Clean full-bleed cinema look (no ugly 'AI VISUAL' stamp!)
+                    src_badge = ""
                     got_visual = True
-                    print(f"  [Cloudflare FLUX OK beat {bid}] clean 9:16 bespoke scene ({f_src} | face_shield={not allow_face})")
+                    print(f"  [Cloudflare FLUX OK beat {bid}] clean 9:16 bespoke scene ({f_src})")
                 else:
                     _make_editorial_fallback(out_p, bid)
 
@@ -1106,10 +1208,10 @@ def generate_v2_visuals(
         if video_rel and not out_p.is_file():
             _make_editorial_fallback(out_p, bid)
 
-        # Prevent mismatched caption pills under photos/FLUX scenes!
-        if src_badge == "LIVE NEWS ARCHIVE" or src_badge == "":
-            b["photo_caption"] = ""
-        elif src_badge.startswith("ARCHIVE \u2022 "):
+        if src_badge == "" or src_badge == "LIVE NEWS ARCHIVE":
+            if not b.get("photo_caption"):
+                b["photo_caption"] = ""
+        elif src_badge.startswith("ARCHIVE • "):
             b["photo_caption"] = entity.upper() if entity else ""
 
         results[bid] = {
@@ -1122,16 +1224,19 @@ def generate_v2_visuals(
             "provider_tier": "real_video" if video_rel else (
                 "wiki_entity" if src_badge.startswith("ARCHIVE") else (
                     "news_photo" if src_badge == "LIVE NEWS ARCHIVE" else (
-                        f"flux:{f_src}" if (got_visual and 'f_src' in locals()) else "backdrop"
+                        "web_photo" if src_badge.startswith("WEB") else (
+                            f"flux:{f_src}" if got_visual else "backdrop"
+                        )
                     )
                 )
             ),
         }
 
     print(
-        f"[V2-Visuals] ZERO-UNSPLASH REAL MEDIA MIX -> {clip_count} Real Video Clips | "
-        f"{entity_count} Exact Entity Photos | {news_count} Live News Photos | {flux_count} Cloudflare FLUX Bespoke 9:16"
+        f"[V2-Visuals] 5-SOURCE LIVE MEDIA MIX -> {clip_count} Real Video Clips | "
+        f"{entity_count} Wiki Entity Photos | {news_count} Live News Photos | "
+        f"{web_img_count} Real-Time Web Photos | {flux_count} Cloudflare FLUX 9:16"
     )
-    if (clip_count + entity_count + news_count + flux_count) < max(1, int(len(beats) * 0.65)):
+    if (clip_count + entity_count + news_count + web_img_count + flux_count) < max(1, int(len(beats) * 0.65)):
         raise RuntimeError("Visual Gate FAILED: too few valid visuals resolved")
     return results

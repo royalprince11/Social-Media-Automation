@@ -3,798 +3,898 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Shorts Empire Studio</title>
+  <title>Shorts Empire — Autonomous Studio</title>
   <style>
     :root {
-      --bg: #05070d;
-      --bg-elev: rgba(17, 22, 34, 0.72);
-      --bg-solid: #101522;
-      --border: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(255, 255, 255, 0.16);
-      --text: #f5f7fb;
-      --muted: #94a3b8;
-      --accent: #3b82f6;
-      --accent-soft: rgba(59, 130, 246, 0.16);
-      --ok: #10b981;
-      --ok-soft: rgba(16, 185, 129, 0.15);
-      --warn: #f59e0b;
-      --warn-soft: rgba(245, 158, 11, 0.15);
-      --err: #ef4444;
-      --err-soft: rgba(239, 68, 68, 0.15);
-      --radius: 18px;
-      --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
+      --bg: #05070c;
+      --surface: rgba(18, 23, 35, 0.70);
+      --surface-2: rgba(25, 32, 48, 0.65);
+      --solid: #0f1420;
+      --hairline: rgba(255, 255, 255, 0.08);
+      --hairline-hi: rgba(255, 255, 255, 0.16);
+      --text: #f8fafc;
+      --text-2: #cbd5e1;
+      --muted: #8492a6;
+      --blue: #3b82f6;
+      --blue-soft: rgba(59, 130, 246, 0.15);
+      --green: #10b981;
+      --green-soft: rgba(16, 185, 129, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.14);
+      --ig-grad: linear-gradient(135deg, #f58529, #dd2a7b, #8134af);
+      --yt-red: #ff0033;
+      --r-lg: 22px;
+      --r-md: 15px;
+      --r-sm: 11px;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", sans-serif;
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
       margin: 0; padding: 0;
       width: 100%; max-width: 100vw; overflow-x: hidden;
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--font);
-      font-size: 14px;
-      line-height: 1.45;
+      background: var(--bg); color: var(--text);
+      font-family: var(--font); font-size: 14px; line-height: 1.5;
       -webkit-font-smoothing: antialiased;
     }
     body {
       background-image:
-        radial-gradient(700px 420px at 10% -10%, rgba(59, 130, 246, 0.14), transparent 65%),
-        radial-gradient(600px 420px at 95% 5%, rgba(16, 185, 129, 0.09), transparent 65%);
+        radial-gradient(900px 500px at 15% -15%, rgba(59, 130, 246, 0.15), transparent 60%),
+        radial-gradient(700px 480px at 88% 8%, rgba(16, 185, 129, 0.09), transparent 60%),
+        radial-gradient(600px 500px at 50% 105%, rgba(129, 140, 248, 0.08), transparent 60%);
       background-attachment: fixed;
     }
 
-    /* Top Bar */
-    .topbar {
-      position: sticky; top: 0; z-index: 40;
+    /* App Layout */
+    .app { display: flex; min-height: 100dvh; width: 100%; }
+
+    /* Desktop Left Glass Rail */
+    .sidebar {
+      display: none;
+      width: 244px; flex-shrink: 0;
+      position: sticky; top: 0; height: 100dvh;
+      padding: 20px 14px;
+      background: rgba(8, 11, 19, 0.78);
+      backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px);
+      border-right: 1px solid var(--hairline);
+      flex-direction: column; gap: 18px;
+    }
+    .logo-wrap { display: flex; align-items: center; gap: 11px; padding: 4px 8px; }
+    .logo-orb {
+      width: 32px; height: 32px; border-radius: 10px;
+      background: linear-gradient(135deg, #38bdf8, #2563eb);
+      box-shadow: 0 8px 24px rgba(37, 99, 235, 0.45);
+      display: grid; place-items: center; font-size: 16px;
+    }
+    .logo-name { font-weight: 700; font-size: 15px; letter-spacing: -0.02em; }
+    .logo-sub { font-size: 11px; color: var(--muted); }
+
+    .rail-nav { display: flex; flex-direction: column; gap: 4px; }
+    .rail-btn {
+      width: 100%; border: 0; background: transparent; color: var(--muted);
+      padding: 11px 12px; border-radius: 12px;
+      display: flex; align-items: center; gap: 11px;
+      font-family: var(--font); font-size: 13.5px; font-weight: 600;
+      cursor: pointer; text-align: left; transition: all 0.16s ease;
+    }
+    .rail-btn:hover { color: var(--text); background: rgba(255,255,255,0.05); }
+    .rail-btn.active { color: #fff; background: rgba(59, 130, 246, 0.16); box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.35); }
+    .rail-btn .ic { font-size: 16px; width: 20px; text-align: center; }
+    .rail-count {
+      margin-left: auto; font-size: 11px; font-weight: 700;
+      padding: 2px 7px; border-radius: 999px;
+      background: rgba(255,255,255,0.08); color: var(--text-2);
+    }
+
+    .rail-foot {
+      margin-top: auto; display: flex; flex-direction: column; gap: 8px;
+      padding-top: 14px; border-top: 1px solid var(--hairline);
+    }
+    .status-pill {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 11px; border-radius: 11px; font-size: 12px; font-weight: 600;
+      background: rgba(255,255,255,0.04); border: 1px solid var(--hairline);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+    .dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(16,185,129,0.8); }
+    .dot.warn { background: var(--amber); }
+    .dot.err { background: var(--red); }
+
+    /* Content Area */
+    .content-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+    /* Mobile / Slim Top Header */
+    .header {
+      position: sticky; top: 0; z-index: 30;
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
       padding: 12px 16px;
-      background: rgba(5, 7, 13, 0.78);
-      backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
-      border-bottom: 1px solid var(--border);
+      background: rgba(5, 7, 12, 0.72);
+      backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+      border-bottom: 1px solid var(--hairline);
     }
-    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-    .brand-dot {
-      width: 10px; height: 10px; border-radius: 50%;
-      background: linear-gradient(135deg, #38bdf8, #3b82f6);
-      box-shadow: 0 0 12px rgba(59, 130, 246, 0.8);
-      flex-shrink: 0;
-    }
-    .brand-title { font-weight: 700; font-size: 15px; letter-spacing: -0.02em; white-space: nowrap; }
-    .ist-pill {
-      font-size: 11px; color: var(--muted); background: rgba(255,255,255,0.05);
-      border: 1px solid var(--border); padding: 3px 8px; border-radius: 999px;
+    .header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .page-heading { font-size: 17px; font-weight: 700; letter-spacing: -0.02em; margin: 0; white-space: nowrap; }
+    .ist-tag {
+      font-size: 11px; font-weight: 600; color: var(--muted);
+      padding: 3px 9px; border-radius: 999px;
+      background: rgba(255,255,255,0.05); border: 1px solid var(--hairline);
       white-space: nowrap;
     }
-    .top-actions { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
-    .sync-chip {
-      display: inline-flex; align-items: center; gap: 6px;
-      font-size: 11px; font-weight: 600; padding: 5px 10px; border-radius: 999px;
-      border: 1px solid var(--border); background: rgba(255,255,255,0.04);
-      white-space: nowrap;
-    }
-    .sync-chip.ok { color: #6ee7b7; border-color: rgba(16,185,129,0.3); background: var(--ok-soft); }
-    .sync-chip.warn { color: #fcd34d; border-color: rgba(245,158,11,0.3); background: var(--warn-soft); }
-    .sync-chip.err { color: #fca5a5; border-color: rgba(239,68,68,0.3); background: var(--err-soft); }
-    .icon-btn {
-      min-width: 36px; height: 36px; padding: 0 10px; border-radius: 10px;
-      border: 1px solid var(--border); background: rgba(255,255,255,0.05);
-      color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer;
-      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-    }
-    .icon-btn:hover { background: rgba(255,255,255,0.1); }
+    .header-right { display: flex; align-items: center; gap: 7px; }
 
-    /* Desktop Tabs */
-    .desk-tabs {
-      display: none; gap: 6px; padding: 4px;
-      background: rgba(255,255,255,0.04); border: 1px solid var(--border);
-      border-radius: 12px;
+    .main-pad {
+      width: 100%; max-width: 1060px; margin: 0 auto;
+      padding: 18px 14px 104px;
     }
-    .desk-tab {
-      border: 0; background: transparent; color: var(--muted);
-      padding: 7px 14px; border-radius: 9px; font-weight: 600; font-size: 13px;
-      cursor: pointer; transition: all 0.16s ease;
-    }
-    .desk-tab.active { background: rgba(255,255,255,0.12); color: #fff; }
-
-    /* Main Shell */
-    .shell {
-      width: 100%; max-width: 1440px; margin: 0 auto;
-      padding: 14px 14px 92px;
-      display: grid; grid-template-columns: 1fr; gap: 16px;
-    }
-    .main-col { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
-    .chat-col { display: none; min-width: 0; }
 
     @media (min-width: 1024px) {
-      .desk-tabs { display: flex; }
-      .shell {
-        grid-template-columns: minmax(0, 1fr) 390px;
-        padding: 18px 22px 28px;
-        align-items: start;
-      }
-      .chat-col {
-        display: flex; flex-direction: column;
-        position: sticky; top: 76px;
-        height: calc(100dvh - 96px);
-      }
-      .bottom-nav { display: none !important; }
-      .mobile-only-chat { display: none !important; }
+      .sidebar { display: flex; }
+      .main-pad { padding: 26px 32px 48px; }
+      .mobile-dock { display: none !important; }
+      .mob-brand { display: none !important; }
     }
 
-    /* Glass Cards */
+    /* Glass Cards & Typography */
     .card {
-      background: var(--bg-elev);
-      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 16px;
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+      background: var(--surface);
+      backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-lg);
+      padding: 20px;
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
     }
-    .card-head {
-      display: flex; align-items: center; justify-content: space-between;
-      gap: 10px; flex-wrap: wrap; margin-bottom: 12px;
+    .subcard {
+      background: rgba(10, 14, 24, 0.76);
+      border: 1px solid var(--hairline);
+      border-radius: var(--r-md);
+      padding: 14px;
     }
-    .card-title { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; margin: 0; }
-    .card-sub { font-size: 12px; color: var(--muted); margin: 2px 0 0; }
+    .section-head {
+      display: flex; align-items: flex-start; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 16px;
+    }
+    .h2 { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; margin: 0; }
+    .h3 { font-size: 15px; font-weight: 700; letter-spacing: -0.015em; margin: 0; }
+    .sub { font-size: 12.5px; color: var(--muted); margin: 3px 0 0; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 
-    /* Form Controls (16px font prevents mobile Safari zoom) */
-    label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
-    input[type="text"], input[type="password"], input[type="number"], select, textarea {
-      width: 100%; min-height: 44px; padding: 10px 13px;
-      border-radius: 12px; border: 1px solid var(--border-strong);
-      background: rgba(6, 10, 19, 0.85); color: var(--text);
-      font-family: var(--font); font-size: 15px; outline: none;
+    /* Grids */
+    .g2 { display: grid; grid-template-columns: 1fr; gap: 14px; }
+    .g3 { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 680px) {
+      .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .g3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
-    input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+    /* Inputs & Buttons */
+    label.lbl { display: block; font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 7px; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea {
+      width: 100%; min-height: 46px; padding: 11px 14px;
+      border-radius: 13px; border: 1px solid var(--hairline-hi);
+      background: rgba(6, 9, 17, 0.88); color: var(--text);
+      font-family: var(--font); font-size: 15px; outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft);
+    }
 
     .btn {
-      min-height: 44px; padding: 10px 16px; border-radius: 12px;
-      border: 1px solid var(--border-strong); background: rgba(255,255,255,0.06);
-      color: var(--text); font-family: var(--font); font-size: 14px; font-weight: 600;
+      min-height: 44px; padding: 10px 16px; border-radius: 13px;
+      border: 1px solid var(--hairline-hi); background: rgba(255,255,255,0.06);
+      color: var(--text); font-family: var(--font); font-size: 13.5px; font-weight: 600;
       cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-      transition: transform 0.1s ease, background 0.15s ease;
+      text-decoration: none; transition: all 0.14s ease; white-space: nowrap;
     }
+    .btn:hover { background: rgba(255,255,255,0.11); }
     .btn:active { transform: scale(0.98); }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary {
       background: linear-gradient(135deg, #2563eb, #3b82f6);
-      border-color: rgba(96, 165, 250, 0.4); color: #fff;
-      box-shadow: 0 8px 24px rgba(37, 99, 235, 0.35);
+      border-color: rgba(96, 165, 250, 0.45); color: #fff;
+      box-shadow: 0 10px 26px rgba(37, 99, 235, 0.36);
     }
-    .btn-ok { background: var(--ok-soft); border-color: rgba(16,185,129,0.4); color: #6ee7b7; }
-    .btn-warn { background: var(--warn-soft); border-color: rgba(245,158,11,0.4); color: #fcd34d; }
-    .btn-danger { background: var(--err-soft); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn-yt { background: rgba(255, 0, 51, 0.16); border-color: rgba(255, 0, 51, 0.45); color: #ff8099; }
+    .btn-ig { background: rgba(221, 42, 123, 0.16); border-color: rgba(221, 42, 123, 0.45); color: #f9a8d4; }
+    .btn-tg { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.42); color: #7dd3fc; }
+    .btn-ok { background: var(--green-soft); border-color: rgba(16,185,129,0.42); color: #6ee7b7; }
+    .btn-danger { background: var(--red-soft); border-color: rgba(239,68,68,0.4); color: #fca5a5; }
     .btn-sm { min-height: 36px; padding: 6px 12px; font-size: 12px; border-radius: 10px; }
-
-    /* Category Pills */
-    .pill-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
-    .cat-pill {
-      min-height: 40px; padding: 7px 13px; border-radius: 999px;
-      border: 1px solid var(--border-strong); background: rgba(255,255,255,0.04);
-      color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer;
-      display: inline-flex; align-items: center; gap: 6px;
+    .icon-btn {
+      width: 38px; height: 38px; padding: 0; border-radius: 11px;
+      border: 1px solid var(--hairline); background: rgba(255,255,255,0.05);
+      color: var(--text); font-size: 15px; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center;
     }
-    .cat-pill.active {
-      background: var(--accent-soft); border-color: rgba(59,130,246,0.65); color: #fff;
-    }
+    .icon-btn:hover { background: rgba(255,255,255,0.11); }
 
     /* Badges */
     .badge {
       display: inline-flex; align-items: center; gap: 5px;
       padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
-      border: 1px solid var(--border); background: rgba(255,255,255,0.05); color: var(--muted);
+      background: rgba(255,255,255,0.06); border: 1px solid var(--hairline); color: var(--text-2);
     }
-    .badge.ok { background: var(--ok-soft); border-color: rgba(16,185,129,0.35); color: #6ee7b7; }
-    .badge.warn { background: var(--warn-soft); border-color: rgba(245,158,11,0.35); color: #fcd34d; }
-    .badge.err { background: var(--err-soft); border-color: rgba(239,68,68,0.35); color: #fca5a5; }
-    .badge.info { background: var(--accent-soft); border-color: rgba(59,130,246,0.4); color: #93c5fd; }
+    .badge.ok { background: var(--green-soft); border-color: rgba(16,185,129,0.35); color: #6ee7b7; }
+    .badge.warn { background: var(--amber-soft); border-color: rgba(245,158,11,0.35); color: #fcd34d; }
+    .badge.err { background: var(--red-soft); border-color: rgba(239,68,68,0.35); color: #fca5a5; }
+    .badge.info { background: var(--blue-soft); border-color: rgba(59,130,246,0.4); color: #93c5fd; }
 
-    /* Grids */
-    .grid-2 { display: grid; grid-template-columns: 1fr; gap: 12px; }
-    .grid-3 { display: grid; grid-template-columns: 1fr; gap: 12px; }
-    @media (min-width: 640px) {
-      .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    /* Segmented Control (Apple style) */
+    .seg {
+      display: inline-flex; padding: 4px; border-radius: 13px;
+      background: rgba(255,255,255,0.05); border: 1px solid var(--hairline);
+      gap: 4px;
     }
-    .video-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
-    .video-card {
-      background: rgba(8, 12, 22, 0.85); border: 1px solid var(--border);
-      border-radius: 16px; overflow: hidden; display: flex; flex-direction: column;
+    .seg-btn {
+      border: 0; background: transparent; color: var(--muted);
+      padding: 8px 16px; border-radius: 9px; font-family: var(--font);
+      font-size: 13px; font-weight: 600; cursor: pointer;
     }
-    .video-card video { width: 100%; aspect-ratio: 9/16; max-height: 310px; object-fit: cover; background: #000; }
-    .video-meta { padding: 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+    .seg-btn.active { background: rgba(255,255,255,0.14); color: #fff; }
 
-    /* Collapsible Details */
-    details.drawer {
-      margin-top: 12px; border: 1px solid var(--border); border-radius: 14px;
-      background: rgba(255,255,255,0.02); padding: 10px 14px;
+    /* Niche Pills */
+    .niche-strip { display: flex; flex-wrap: wrap; gap: 8px; }
+    .niche-pill {
+      min-height: 40px; padding: 7px 14px; border-radius: 999px;
+      border: 1px solid var(--hairline-hi); background: rgba(255,255,255,0.04);
+      color: var(--text-2); font-size: 13px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px; transition: all 0.14s ease;
     }
-    details.drawer summary {
-      cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted);
-      list-style: none; display: flex; align-items: center; justify-content: space-between;
-      min-height: 28px;
-    }
-    details.drawer[open] summary { color: var(--text); margin-bottom: 12px; }
-
-    /* Channel Cards */
-    .ch-card {
-      background: rgba(9, 13, 24, 0.85); border: 1px solid var(--border);
-      border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 12px;
-    }
-    .plat-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-      padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,0.03);
-      border: 1px solid var(--border);
+    .niche-pill:hover { background: rgba(255,255,255,0.09); }
+    .niche-pill.active {
+      background: var(--blue-soft); border-color: rgba(59, 130, 246, 0.72); color: #fff;
+      box-shadow: 0 0 18px rgba(59, 130, 246, 0.22);
     }
 
-    /* Telemetry Stepper */
-    .phase-list { display: grid; grid-template-columns: 1fr; gap: 8px; }
-    @media (min-width: 640px) { .phase-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-    .phase-item {
-      padding: 11px 12px; border-radius: 13px;
-      background: rgba(255,255,255,0.03); border: 1px solid var(--border);
+    /* Visual Style Preview Cards */
+    .style-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
     }
-    .phase-item.completed { border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.07); }
-    .phase-item.running { border-color: rgba(59,130,246,0.6); background: rgba(59,130,246,0.10); }
-    .phase-item.failed { border-color: rgba(239,68,68,0.5); background: rgba(239,68,68,0.08); }
-    .log-box {
-      background: #04060b; border: 1px solid var(--border); border-radius: 12px;
-      padding: 12px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-      font-size: 12px; color: #cbd5e1; max-height: 220px; overflow-y: auto;
+    @media (min-width: 680px) { .style-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    .style-card {
+      border: 1px solid var(--hairline); border-radius: 14px;
+      background: rgba(9, 13, 22, 0.8); padding: 11px 12px;
+      cursor: pointer; text-align: left; color: var(--text);
+      display: flex; flex-direction: column; gap: 5px; transition: all 0.15s ease;
+    }
+    .style-card:hover { border-color: var(--hairline-hi); transform: translateY(-1px); }
+    .style-card.active { border-color: var(--blue); background: rgba(59, 130, 246, 0.14); box-shadow: 0 0 0 1px rgba(59,130,246,0.4); }
+    .swatch { height: 6px; border-radius: 99px; width: 42px; margin-bottom: 2px; }
+
+    /* Quick Viral Ideas Strip on Studio */
+    .idea-chip {
+      padding: 10px 13px; border-radius: 13px;
+      background: rgba(255,255,255,0.035); border: 1px solid var(--hairline);
+      cursor: pointer; text-align: left; color: var(--text);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      transition: all 0.14s ease; width: 100%;
+    }
+    .idea-chip:hover { border-color: rgba(59,130,246,0.5); background: rgba(59,130,246,0.08); }
+
+    /* Video Vault Grid */
+    .vault-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
+    .v-card {
+      background: rgba(9, 13, 22, 0.85); border: 1px solid var(--hairline);
+      border-radius: 18px; overflow: hidden; display: flex; flex-direction: column;
+    }
+    .v-card video { width: 100%; aspect-ratio: 9/16; max-height: 350px; object-fit: cover; background: #000; }
+    .v-body { padding: 13px; display: flex; flex-direction: column; gap: 9px; flex: 1; }
+
+    /* Collapsible Fine-Tune */
+    details.tune {
+      border: 1px solid var(--hairline); border-radius: 14px;
+      background: rgba(255,255,255,0.02); padding: 11px 14px;
+    }
+    details.tune summary {
+      cursor: pointer; list-style: none; font-size: 13px; font-weight: 600; color: var(--muted);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    details.tune[open] summary { color: var(--text); margin-bottom: 14px; }
+
+    /* Progress & Live Phases */
+    .progress-bar { width: 100%; height: 8px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; }
+    .progress-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #3b82f6, #10b981); transition: width 0.35s ease; }
+    .phase-grid { display: grid; grid-template-columns: 1fr; gap: 9px; }
+    @media (min-width: 680px) { .phase-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    .phase {
+      padding: 12px; border-radius: 14px;
+      background: rgba(255,255,255,0.03); border: 1px solid var(--hairline);
+    }
+    .phase.completed { border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.07); }
+    .phase.running { border-color: rgba(59,130,246,0.65); background: rgba(59,130,246,0.10); }
+    .phase.failed { border-color: rgba(239,68,68,0.55); background: rgba(239,68,68,0.08); }
+    .logs {
+      background: #04060b; border: 1px solid var(--hairline); border-radius: 14px;
+      padding: 13px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px; color: #cbd5e1; max-height: 240px; overflow-y: auto;
       white-space: pre-wrap; word-break: break-word;
     }
 
-    /* Chat Panel (never cuts off!) */
-    .chat-box {
-      display: flex; flex-direction: column; height: 100%; min-height: 0;
-      padding: 14px;
+    /* Slide-Over AI Co-Pilot Drawer (Zero workspace clutter!) */
+    .copilot-fab {
+      position: fixed; right: 20px; bottom: 22px; z-index: 55;
+      min-height: 48px; padding: 0 18px; border-radius: 999px;
+      border: 1px solid rgba(96, 165, 250, 0.5);
+      background: linear-gradient(135deg, #2563eb, #3b82f6);
+      color: #fff; font-family: var(--font); font-size: 14px; font-weight: 700;
+      box-shadow: 0 14px 36px rgba(37, 99, 235, 0.5);
+      cursor: pointer; display: none; align-items: center; gap: 8px;
     }
-    .chat-messages {
+    @media (min-width: 1024px) { .copilot-fab { display: inline-flex; } }
+
+    .drawer-mask {
+      position: fixed; inset: 0; z-index: 70;
+      background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(8px);
+      opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
+    }
+    .drawer-mask.open { opacity: 1; pointer-events: auto; }
+    .copilot-drawer {
+      position: fixed; top: 0; right: 0; bottom: 0; z-index: 75;
+      width: 100%; max-width: 430px;
+      background: rgba(11, 15, 26, 0.94);
+      backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+      border-left: 1px solid var(--hairline-hi);
+      transform: translateX(100%); transition: transform 0.24s cubic-bezier(.22,1,.36,1);
+      display: flex; flex-direction: column;
+      padding: 16px 16px calc(16px + env(safe-area-inset-bottom));
+    }
+    .copilot-drawer.open { transform: translateX(0); }
+    .chat-feed {
       flex: 1; min-height: 0; overflow-y: auto;
       display: flex; flex-direction: column; gap: 10px;
-      padding: 4px 2px 10px;
+      padding: 12px 2px;
     }
-    .bubble {
-      max-width: 92%; padding: 10px 13px; border-radius: 15px;
+    .msg {
+      max-width: 90%; padding: 11px 14px; border-radius: 16px;
       font-size: 13.5px; line-height: 1.5; word-wrap: break-word;
     }
-    .bubble.user {
-      align-self: flex-end; background: linear-gradient(135deg, #2563eb, #3b82f6);
-      color: #fff; border-bottom-right-radius: 4px;
-    }
-    .bubble.bot {
-      align-self: flex-start; background: rgba(255,255,255,0.06);
-      border: 1px solid var(--border); color: var(--text);
-      border-bottom-left-radius: 4px;
-    }
-    .bubble code {
-      background: rgba(0,0,0,0.45); padding: 1px 6px; border-radius: 6px;
-      font-size: 12px; color: #93c5fd;
-    }
-    .chat-chips {
-      display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 8px;
-      scrollbar-width: none;
-    }
-    .chat-chips::-webkit-scrollbar { display: none; }
-    .chip-btn {
+    .msg.user { align-self: flex-end; background: linear-gradient(135deg, #2563eb, #3b82f6); color: #fff; border-bottom-right-radius: 4px; }
+    .msg.bot { align-self: flex-start; background: rgba(255,255,255,0.06); border: 1px solid var(--hairline); color: var(--text); border-bottom-left-radius: 4px; }
+    .msg code { background: rgba(0,0,0,0.45); padding: 1px 6px; border-radius: 6px; font-size: 12px; color: #93c5fd; }
+    .chips-row { display: flex; gap: 6px; overflow-x: auto; padding: 6px 0 9px; scrollbar-width: none; }
+    .chips-row::-webkit-scrollbar { display: none; }
+    .chip {
       flex-shrink: 0; padding: 6px 11px; border-radius: 999px;
-      border: 1px solid var(--border-strong); background: rgba(255,255,255,0.05);
-      color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
+      border: 1px solid var(--hairline-hi); background: rgba(255,255,255,0.05);
+      color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer;
     }
-    .chip-btn:hover { color: #fff; border-color: var(--accent); }
-    .chat-form { display: flex; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+    .chip:hover { border-color: var(--blue); color: #fff; }
+    .chat-bar { display: flex; gap: 8px; padding-top: 8px; border-top: 1px solid var(--hairline); }
 
-    /* Mobile Bottom Nav */
-    .bottom-nav {
-      position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
+    /* Mobile Floating Glass Bottom Dock */
+    .mobile-dock {
+      position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 50;
       display: grid; grid-template-columns: repeat(5, 1fr);
-      background: rgba(9, 12, 21, 0.88);
-      backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
-      border-top: 1px solid var(--border);
-      padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+      padding: 5px; border-radius: 20px;
+      background: rgba(12, 16, 28, 0.88);
+      backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+      border: 1px solid var(--hairline-hi);
+      box-shadow: 0 14px 36px rgba(0,0,0,0.65);
     }
-    .nav-btn {
+    .dock-btn {
       border: 0; background: transparent; color: var(--muted);
+      min-height: 48px; border-radius: 14px;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: 3px; min-height: 48px; border-radius: 12px; font-size: 11px; font-weight: 600;
-      cursor: pointer;
+      gap: 2px; font-size: 10.5px; font-weight: 600; cursor: pointer;
     }
-    .nav-btn .ico { font-size: 17px; line-height: 1; }
-    .nav-btn.active { color: #60a5fa; background: rgba(59, 130, 246, 0.12); }
+    .dock-btn .ic { font-size: 17px; line-height: 1; }
+    .dock-btn.active { color: #60a5fa; background: rgba(59, 130, 246, 0.16); }
 
-    /* Views */
-    .view { display: none; flex-direction: column; gap: 16px; }
-    .view.active { display: flex; }
-    .mobile-chat-view { height: calc(100dvh - 150px); }
+    /* Views & Modals */
+    .page { display: none; flex-direction: column; gap: 18px; }
+    .page.active { display: flex; }
 
-    /* Modal */
-    .modal-backdrop {
-      position: fixed; inset: 0; z-index: 80;
-      background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(10px);
+    .modal-bg {
+      position: fixed; inset: 0; z-index: 90;
+      background: rgba(0,0,0,0.72); backdrop-filter: blur(10px);
       display: none; align-items: center; justify-content: center; padding: 16px;
     }
-    .modal-backdrop.open { display: flex; }
-    .modal {
-      width: 100%; max-width: 480px; max-height: 88dvh; overflow-y: auto;
-      background: #0e1422; border: 1px solid var(--border-strong);
-      border-radius: 22px; padding: 20px; box-shadow: 0 24px 64px rgba(0,0,0,0.7);
+    .modal-bg.open { display: flex; }
+    .modal-box {
+      width: 100%; max-width: 470px; max-height: 88dvh; overflow-y: auto;
+      background: #0e1422; border: 1px solid var(--hairline-hi);
+      border-radius: 22px; padding: 20px; box-shadow: 0 24px 64px rgba(0,0,0,0.75);
     }
+
     .toast {
-      position: fixed; top: 72px; left: 50%; transform: translateX(-50%);
-      z-index: 95; padding: 11px 18px; border-radius: 999px;
-      background: #111827; border: 1px solid var(--border-strong); color: #fff;
-      font-size: 13px; font-weight: 600; box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+      position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+      z-index: 100; padding: 11px 18px; border-radius: 999px;
+      background: #111827; border: 1px solid var(--hairline-hi); color: #fff;
+      font-size: 13px; font-weight: 600; box-shadow: 0 14px 36px rgba(0,0,0,0.7);
       display: none; max-width: 92vw; text-align: center;
     }
     .toast.show { display: block; }
     .toast.ok { border-color: rgba(16,185,129,0.6); color: #6ee7b7; }
     .toast.err { border-color: rgba(239,68,68,0.6); color: #fca5a5; }
     .banner {
-      padding: 12px 14px; border-radius: 14px; font-size: 13px; line-height: 1.45;
-      border: 1px solid rgba(245,158,11,0.35); background: var(--warn-soft); color: #fde68a;
+      padding: 13px 15px; border-radius: 15px; font-size: 13px; line-height: 1.5;
+      border: 1px solid rgba(245,158,11,0.35); background: var(--amber-soft); color: #fde68a;
     }
-    .banner.ok { border-color: rgba(16,185,129,0.35); background: var(--ok-soft); color: #a7f3d0; }
-    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-    .row-gap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .muted { color: var(--muted); font-size: 12px; }
+    .banner.ok { border-color: rgba(16,185,129,0.35); background: var(--green-soft); color: #a7f3d0; }
   </style>
 </head>
 <body>
   <div id="toast" class="toast"></div>
 
-  <!-- Top Header -->
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-dot"></span>
-      <span class="brand-title">Shorts Empire</span>
-      <span id="istClock" class="ist-pill">--:-- IST</span>
-    </div>
+  <div class="app">
+    <!-- ==================== DESKTOP LEFT RAIL ==================== -->
+    <aside class="sidebar">
+      <div class="logo-wrap">
+        <div class="logo-orb">⚡</div>
+        <div>
+          <div class="logo-name">Shorts Empire</div>
+          <div class="logo-sub">Autonomous V3 Studio</div>
+        </div>
+      </div>
 
-    <nav class="desk-tabs" aria-label="Main Tabs">
-      <button class="desk-tab active" data-tab="create" onclick="switchTab('create')">Create</button>
-      <button class="desk-tab" data-tab="channels" onclick="switchTab('channels')">Channels &amp; Queue</button>
-      <button class="desk-tab" data-tab="spy" onclick="switchTab('spy')">Spy &amp; Brain</button>
-      <button class="desk-tab" data-tab="live" onclick="switchTab('live')">Live</button>
-    </nav>
+      <nav class="rail-nav">
+        <button class="rail-btn active" data-page="studio" onclick="go('studio')"><span class="ic">🎬</span>Studio</button>
+        <button class="rail-btn" data-page="vault" onclick="go('vault')"><span class="ic">🎞️</span>Vault &amp; Telegram<span id="railVidCount" class="rail-count">0</span></button>
+        <button class="rail-btn" data-page="channels" onclick="go('channels')"><span class="ic">🔌</span>Channels &amp; Queue<span id="railQueueCount" class="rail-count">0</span></button>
+        <button class="rail-btn" data-page="brain" onclick="go('brain')"><span class="ic">🧠</span>Spy &amp; Brain</button>
+        <button class="rail-btn" data-page="live" onclick="go('live')"><span class="ic">📡</span>Live Activity</button>
+      </nav>
 
-    <div class="top-actions">
-      <span id="syncChip" class="sync-chip">Syncing...</span>
-      <button class="icon-btn" title="Force Sync" onclick="forceSync()">↻</button>
-      <button class="icon-btn" title="Universal Settings" onclick="openUniversalModal()">⚙️</button>
-      <button class="icon-btn" title="Studio PIN" onclick="openPinModal()">🔒</button>
-    </div>
-  </header>
+      <div class="rail-foot">
+        <div class="status-pill">
+          <span><span id="sbDot" class="dot"></span> Supabase Cloud</span>
+          <span id="sbStateTxt" class="muted">...</span>
+        </div>
+        <div class="status-pill">
+          <span><span id="tgDot" class="dot"></span> Telegram Storage</span>
+          <span id="tgStateTxt" class="muted">...</span>
+        </div>
+        <div class="row" style="margin-top:4px;">
+          <button class="btn btn-sm" style="flex:1;" onclick="forceSync()">↻ Sync</button>
+          <button class="btn btn-sm" style="flex:1;" onclick="openUniModal()">⚙️ Defaults</button>
+        </div>
+      </div>
+    </aside>
 
-  <main class="shell">
-    <div class="main-col">
+    <!-- ==================== MAIN CONTENT ==================== -->
+    <div class="content-wrap">
+      <header class="header">
+        <div class="header-left">
+          <div class="logo-orb mob-brand" style="width:28px;height:28px;font-size:14px;">⚡</div>
+          <h1 id="pageTitle" class="page-heading">Studio</h1>
+          <span id="istClock" class="ist-tag">--:-- IST</span>
+        </div>
+        <div class="header-right">
+          <span id="topSyncBadge" class="badge">Syncing...</span>
+          <button class="icon-btn" title="AI Co-Pilot (Ctrl+K)" onclick="openCopilot()">✨</button>
+          <button class="icon-btn" title="Universal Settings" onclick="openUniModal()">⚙️</button>
+          <button class="icon-btn" title="PIN Lock" onclick="openPinModal()">🔒</button>
+        </div>
+      </header>
 
-      <!-- ==================== TAB 1: CREATE & VAULT ==================== -->
-      <section id="view-create" class="view active">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">Create Viral 9:16 Short</h2>
-              <p class="card-sub" id="createRuleSub">Pick a category or leave topic blank for #1 AI viral idea</p>
+      <main class="main-pad">
+
+        <!-- ==================== PAGE 1: STUDIO (CREATE) ==================== -->
+        <section id="page-studio" class="page active">
+          <div class="card stack">
+            <div class="section-head" style="margin-bottom:0;">
+              <div>
+                <h2 class="h2">Produce a 9:16 Viral Short</h2>
+                <p id="studioSub" class="sub">Real-time internet photos + 5 visual themes + Hinglish AI narration</p>
+              </div>
+              <span id="studioChannelBadge" class="badge warn">Checking...</span>
             </div>
-            <span id="createReadinessBadge" class="badge">Checking...</span>
-          </div>
 
-          <label>Category / Niche</label>
-          <div id="createCatPills" class="pill-grid"></div>
+            <div>
+              <label class="lbl">1. Choose Category</label>
+              <div id="studioNichePills" class="niche-strip"></div>
+            </div>
 
-          <div style="margin-bottom: 12px;">
-            <label for="topicInput">Topic (Optional — blank = Auto #1 Viral Outlier)</label>
-            <input id="topicInput" type="text" placeholder="e.g. Why India is building its own AI chips in 2026" />
-          </div>
+            <div>
+              <label class="lbl" for="topicInput">2. Topic <span class="muted">(leave blank to auto-pick #1 viral outlier)</span></label>
+              <input id="topicInput" type="text" placeholder="Type any topic, or tap a trending idea below..." />
+            </div>
 
-          <div class="row-gap">
-            <button id="launchBtn" class="btn btn-primary" style="flex:1; min-width: 190px;" onclick="launchRender()">
-              🚀 Generate 9:16 Short
-            </button>
-            <button class="btn" onclick="triggerScan(state.selectedNiche)">📡 Scan &amp; Train</button>
-          </div>
+            <div>
+              <label class="lbl">3. Visual Theme &amp; Effects Pack</label>
+              <div id="styleCardsGrid" class="style-grid"></div>
+            </div>
 
-          <details class="drawer">
-            <summary>Advanced Options (Style, Voice, Pace, Platforms &amp; Schedule) <span>▾</span></summary>
-            <div class="grid-2">
-              <div>
-                <label>Visual Style</label>
-                <select id="ovStyle">
-                  <option value="auto">Auto (Category Default)</option>
-                  <option value="finance_pro">Finance Pro (Gold Grid HUD)</option>
-                  <option value="tech_glass">Tech Glass (Cyan Cyber)</option>
-                  <option value="aevy_doc">Aevy Doc (Editorial Stamp)</option>
-                  <option value="mystery_dark">Mystery Dark (Noir Dossier)</option>
-                  <option value="viral_fast">Viral Fast (Broadcast Punch)</option>
-                </select>
-              </div>
-              <div>
-                <label>Voice Speaker</label>
-                <select id="ovSpeaker">
-                  <option value="shubh">Shubh (Deep Male)</option>
-                  <option value="aditya">Aditya (Crisp News Male)</option>
-                  <option value="rahul">Rahul (Energetic Male)</option>
-                  <option value="ritu">Ritu (Female)</option>
-                  <option value="priya">Priya (Female)</option>
-                </select>
-              </div>
-              <div>
-                <label>Approval Rule</label>
-                <select id="ovApproval">
-                  <option value="approval_required">Approval Required</option>
-                  <option value="auto_publish">Auto Publish</option>
-                  <option value="draft_only">Draft Only</option>
-                </select>
-              </div>
-              <div>
-                <label>YouTube Privacy</label>
-                <select id="ovPrivacy">
-                  <option value="unlisted">Unlisted</option>
-                  <option value="private">Private</option>
-                  <option value="public">Public</option>
-                </select>
-              </div>
-              <div>
-                <label>Custom IST Time (Optional, e.g. 20:00)</label>
-                <input id="ovSlot" type="text" placeholder="Auto next IST slot" />
-              </div>
-              <div>
-                <label>Target Platforms</label>
-                <div class="row-gap" style="min-height:44px;">
-                  <label style="margin:0; display:inline-flex; gap:6px; align-items:center; color:#fff;">
-                    <input type="checkbox" id="ovYt" checked /> YouTube Shorts
-                  </label>
-                  <label style="margin:0; display:inline-flex; gap:6px; align-items:center; color:#fff;">
-                    <input type="checkbox" id="ovIg" checked /> Instagram Reels
-                  </label>
+            <div class="row">
+              <button id="launchBtn" class="btn btn-primary" style="flex:1; min-width:200px; min-height:48px; font-size:15px;" onclick="launchRender()">
+                🚀 Generate 9:16 Short
+              </button>
+              <button class="btn" style="min-height:48px;" onclick="triggerScan(state.niche)">🧠 Scan &amp; Train</button>
+            </div>
+
+            <details class="tune">
+              <summary>Fine-Tune Voice, Approval, Platforms &amp; Schedule <span>▾</span></summary>
+              <div class="g2">
+                <div>
+                  <label class="lbl">Voice Speaker</label>
+                  <select id="ovSpeaker">
+                    <option value="shubh">Shubh — Deep Documentary Male</option>
+                    <option value="aditya">Aditya — Crisp News Anchor</option>
+                    <option value="rahul">Rahul — Energetic Sports/Viral</option>
+                    <option value="ritu">Ritu — Expressive Female</option>
+                    <option value="priya">Priya — Warm Narrator Female</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="lbl">Approval Mode</label>
+                  <select id="ovApproval">
+                    <option value="approval_required">Review Before Posting</option>
+                    <option value="auto_publish">Auto-Publish on Schedule</option>
+                    <option value="draft_only">Save as Draft Only</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="lbl">YouTube Visibility</label>
+                  <select id="ovPrivacy">
+                    <option value="unlisted">Unlisted</option>
+                    <option value="private">Private</option>
+                    <option value="public">Public</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="lbl">Custom IST Time (optional)</label>
+                  <input id="ovSlot" type="text" placeholder="Auto next slot (e.g. 19:30)" />
                 </div>
               </div>
-            </div>
-          </details>
-        </div>
-
-        <!-- Video Vault -->
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">Ready Shorts Vault</h2>
-              <p class="card-sub" id="vaultSub">Synced from Supabase Storage</p>
-            </div>
-            <button class="btn btn-sm" onclick="refreshAll()">Refresh</button>
-          </div>
-          <div id="videoVaultGrid" class="video-grid">
-            <div class="muted">Loading videos...</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== TAB 2: CHANNELS & QUEUE ==================== -->
-      <section id="view-channels" class="view">
-        <div id="channelSetupBanner" class="banner" style="display:none;"></div>
-
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">Connect YouTube &amp; Instagram (Category-Wise)</h2>
-              <p class="card-sub">Har niche ke liye alag YouTube channel &amp; Instagram account connect karo (ya Universal Fallback set karo)</p>
-            </div>
-            <button class="btn btn-ok btn-sm" onclick="openAddCategoryModal()">+ Add Custom Niche</button>
+              <div class="row" style="margin-top:12px;">
+                <label class="row" style="cursor:pointer; font-weight:600;">
+                  <input type="checkbox" id="ovYt" checked /> YouTube Shorts
+                </label>
+                <label class="row" style="cursor:pointer; font-weight:600; margin-left:14px;">
+                  <input type="checkbox" id="ovIg" checked /> Instagram Reels
+                </label>
+              </div>
+            </details>
           </div>
 
-          <!-- Universal Fallback Card -->
-          <div id="universalChannelCard" class="ch-card" style="margin-bottom:14px; border-color: rgba(59,130,246,0.35);"></div>
-
-          <!-- Per-Category Channel Cards -->
-          <div id="categoryChannelsGrid" class="grid-2"></div>
-        </div>
-
-        <!-- Approval & Schedule Queue -->
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">Schedule &amp; Publishing Queue (IST)</h2>
-              <p class="card-sub">Approve, Reschedule, Revise, or Publish directly</p>
+          <!-- Instant Trending Ideas Strip right inside Studio -->
+          <div class="card">
+            <div class="section-head">
+              <div>
+                <h3 class="h3">🔥 Instant Viral Ideas for This Category</h3>
+                <p class="sub">Tap any learned playbook idea or live headline to load it immediately</p>
+              </div>
+              <button class="btn btn-sm" onclick="go('brain')">Open Full Brain →</button>
             </div>
-            <div class="row-gap">
-              <select id="queueFilter" style="min-height:36px; width:auto; font-size:13px;" onchange="renderQueue()">
-                <option value="all">All Items</option>
+            <div id="studioQuickIdeas" class="g2">
+              <div class="muted">Loading live ideas...</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== PAGE 2: VAULT & TELEGRAM STORAGE ==================== -->
+        <section id="page-vault" class="page">
+          <div class="card">
+            <div class="section-head">
+              <div>
+                <h2 class="h2">Rendered Shorts Vault</h2>
+                <p id="vaultSub" class="sub">Stored in Supabase Vault • 1-click backup to Telegram Storage</p>
+              </div>
+              <div class="row">
+                <button class="btn btn-tg btn-sm" onclick="sendBriefToTelegram()">✈️ Send Brief to Telegram</button>
+                <button class="btn btn-sm" onclick="refreshAll()">↻ Refresh</button>
+              </div>
+            </div>
+            <div id="vaultGrid" class="vault-grid">
+              <div class="muted">Loading rendered Shorts...</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ==================== PAGE 3: CHANNELS & QUEUE (SEGMENTED) ==================== -->
+        <section id="page-channels" class="page">
+          <div class="between">
+            <div class="seg">
+              <button id="segAccBtn" class="seg-btn active" onclick="setChannelSub('accounts')">Connected Accounts</button>
+              <button id="segQueueBtn" class="seg-btn" onclick="setChannelSub('queue')">Schedule Queue</button>
+            </div>
+            <div class="row">
+              <button class="btn btn-ok btn-sm" onclick="openAddCatModal()">+ Custom Niche</button>
+              <button class="btn btn-sm" onclick="dispatchPublishDue()">🚀 Publish Due (CI)</button>
+            </div>
+          </div>
+
+          <div id="channelsAccountsWrap" class="stack">
+            <div id="channelAlertBanner" class="banner" style="display:none;"></div>
+            <div id="universalAccountsCard" class="card stack"></div>
+            <div id="categoryAccountsGrid" class="g2"></div>
+          </div>
+
+          <div id="channelsQueueWrap" class="card stack" style="display:none;">
+            <div class="section-head" style="margin-bottom:0;">
+              <div>
+                <h2 class="h2">Publishing Queue (IST)</h2>
+                <p class="sub">Approve, reschedule, revise with AI, send to Telegram, or publish</p>
+              </div>
+              <select id="queueFilter" style="width:auto; min-height:38px; font-size:13px;" onchange="renderQueue()">
+                <option value="all">All Statuses</option>
                 <option value="pending_approval">Pending Approval</option>
-                <option value="approved">Approved / Scheduled</option>
+                <option value="approved">Scheduled / Approved</option>
                 <option value="published">Published</option>
                 <option value="setup_needed">Setup Needed</option>
               </select>
-              <button class="btn btn-sm" onclick="dispatchPublishDue()">Publish Due via CI</button>
+            </div>
+            <div id="queueList" class="stack"></div>
+          </div>
+        </section>
+
+        <!-- ==================== PAGE 4: SPY & SELF-TRAINING BRAIN ==================== -->
+        <section id="page-brain" class="page">
+          <!-- 3-Way Real Storage Proof -->
+          <div class="g3" id="storageCards">
+            <div class="subcard">
+              <div class="muted">Local Brain Memory</div>
+              <strong style="font-size:14px;">SQLite DB</strong>
+              <div class="muted" style="margin-top:4px;"><code>brain_data/brain_memory.db</code></div>
+            </div>
+            <div class="subcard">
+              <div class="muted">Cloud Sync Database</div>
+              <strong id="proofSbTitle" style="font-size:14px;">Supabase Postgres</strong>
+              <div id="proofSbSub" class="muted" style="margin-top:4px;">Loading counts...</div>
+            </div>
+            <div class="subcard">
+              <div class="muted">Media &amp; Alerts Archive</div>
+              <strong id="proofTgTitle" style="font-size:14px;">Telegram Storage</strong>
+              <div id="proofTgSub" class="muted" style="margin-top:4px;">Checking status...</div>
             </div>
           </div>
-          <div id="queueList" style="display:flex; flex-direction:column; gap:10px;">
-            <div class="muted">Loading queue...</div>
-          </div>
-        </div>
-      </section>
 
-      <!-- ==================== TAB 3: SPY & SELF-TRAINING PROOF ==================== -->
-      <section id="view-spy" class="view">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">YouTuber Self-Training &amp; Storage Proof</h2>
-              <p class="card-sub">Dekho kaunse YouTubers se AI seekh raha hai aur data kahan store ho raha hai</p>
-            </div>
-            <div class="row-gap">
-              <select id="spyNicheSelect" style="min-height:38px; width:auto; font-size:13px;" onchange="loadSpy(this.value)"></select>
-              <button class="btn btn-primary btn-sm" onclick="triggerScan(document.getElementById('spyNicheSelect').value)">📡 Scan &amp; Train</button>
-            </div>
-          </div>
-
-          <div id="storageProofBox" class="banner ok" style="margin-bottom:14px;">Loading real storage proof...</div>
-
-          <div style="margin-bottom:14px;">
-            <label>Watched YouTubers in This Niche</label>
-            <div id="watchedYoutubersList" class="row-gap"></div>
-          </div>
-
-          <div class="grid-2">
-            <div class="ch-card">
-              <div class="row-between">
-                <strong>Learned Playbook &amp; 1-Click Ideas</strong>
-                <span id="pbUpdatedTag" class="badge">-</span>
+          <div class="card stack">
+            <div class="section-head" style="margin-bottom:0;">
+              <div>
+                <h2 class="h2">YouTuber Spy Radar &amp; Self-Training</h2>
+                <p class="sub">Track top creators + live websites/news to auto-train viral hooks every day</p>
               </div>
-              <div id="pbHooksList" class="muted"></div>
-              <div id="pbIdeasList" style="display:flex; flex-direction:column; gap:8px;"></div>
-            </div>
-
-            <div class="ch-card">
-              <div class="row-between">
-                <strong>Viral Creator Outliers</strong>
-                <span id="outliersCountBadge" class="badge info">0</span>
-              </div>
-              <div id="outliersList" style="display:flex; flex-direction:column; gap:8px;"></div>
-              <div style="margin-top:8px; border-top:1px solid var(--border); padding-top:10px;">
-                <strong style="font-size:13px;">Live India News Radar</strong>
-                <div id="liveNewsList" style="display:flex; flex-direction:column; gap:6px; margin-top:6px;"></div>
+              <div class="row">
+                <select id="brainNicheSelect" style="width:auto; min-height:38px; font-size:13px;" onchange="loadBrain(this.value)"></select>
+                <button class="btn btn-primary btn-sm" onclick="triggerScan($('brainNicheSelect').value)">📡 Scan &amp; Train Now</button>
               </div>
             </div>
-          </div>
-        </div>
-      </section>
 
-      <!-- ==================== TAB 4: LIVE TELEMETRY ==================== -->
-      <section id="view-live" class="view">
-        <div class="card">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">Exact Kab Kya Ho Ra Hai — Live Pipeline</h2>
-              <p class="card-sub" id="liveMetaSub">Real-time GitHub Actions + Supabase Telemetry</p>
+            <!-- Add YouTuber right from UI -->
+            <div class="subcard">
+              <div class="between" style="margin-bottom:10px;">
+                <strong>Watched YouTubers in This Niche</strong>
+                <span id="watchedCountBadge" class="badge info">0</span>
+              </div>
+              <div id="watchedList" class="row" style="margin-bottom:12px;"></div>
+              <div class="row">
+                <input id="addCreatorInput" type="text" placeholder="Add YouTuber @handle (e.g. @ThinkSchool or @AevyTV)" style="flex:1; min-width:200px; min-height:40px;" />
+                <button class="btn btn-ok btn-sm" style="min-height:40px;" onclick="addCreatorToWatchlist()">+ Add Creator</button>
+              </div>
             </div>
-            <div class="row-gap">
-              <label style="margin:0; display:inline-flex; gap:6px; align-items:center;">
-                <input type="checkbox" id="livePollChk" checked onchange="toggleLivePoll()" /> Auto 5s
-              </label>
-              <button class="btn btn-sm" onclick="loadTelemetry()">Refresh</button>
+
+            <div class="g2">
+              <div class="subcard stack" style="gap:10px;">
+                <div class="between">
+                  <strong>Learned Playbook &amp; Hooks</strong>
+                  <span id="pbStyleBadge" class="badge">-</span>
+                </div>
+                <div id="pbHooksBox" class="muted"></div>
+                <div id="pbIdeasBox" class="stack" style="gap:8px;"></div>
+              </div>
+
+              <div class="subcard stack" style="gap:10px;">
+                <div class="between">
+                  <strong>Viral Outliers &amp; Live Web News</strong>
+                  <span id="outlierCountBadge" class="badge ok">0</span>
+                </div>
+                <div id="outliersBox" class="stack" style="gap:8px;"></div>
+                <div style="border-top:1px solid var(--hairline); padding-top:10px;">
+                  <strong style="font-size:13px;">Live Internet &amp; News Headlines</strong>
+                  <div id="liveNewsBox" class="stack" style="gap:6px; margin-top:8px;"></div>
+                </div>
+              </div>
             </div>
           </div>
+        </section>
 
-          <div id="liveStatusBanner" class="banner ok" style="margin-bottom:12px;">Checking live pipeline...</div>
-          <div id="liveFallbacks" class="row-gap" style="margin-bottom:12px;"></div>
-          <div id="phaseStepper" class="phase-list"></div>
-        </div>
+        <!-- ==================== PAGE 5: LIVE TELEMETRY ==================== -->
+        <section id="page-live" class="page">
+          <div class="card stack">
+            <div class="section-head" style="margin-bottom:0;">
+              <div>
+                <h2 class="h2">Live Pipeline Activity</h2>
+                <p id="liveSub" class="sub">Real-time step progress, fallbacks &amp; runner telemetry</p>
+              </div>
+              <div class="row">
+                <label class="row" style="cursor:pointer; font-size:12.5px; color:var(--muted);">
+                  <input type="checkbox" id="liveAutoPoll" checked onchange="togglePoll()" /> Auto 5s
+                </label>
+                <button class="btn btn-sm" onclick="loadLive()">↻ Refresh</button>
+              </div>
+            </div>
 
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-head"><h3 class="card-title">Rolling Execution Logs (IST)</h3></div>
-            <div id="liveLogsBox" class="log-box">Waiting for logs...</div>
+            <div id="liveBanner" class="banner ok">Checking live pipeline...</div>
+            <div class="progress-bar"><div id="liveProgressFill" class="progress-fill" style="width:0%"></div></div>
+            <div id="liveFallbacks" class="row"></div>
+            <div id="livePhasesGrid" class="phase-grid"></div>
           </div>
-          <div class="card">
-            <div class="card-head"><h3 class="card-title">GitHub Actions Runs</h3></div>
-            <div id="ghRunsList" style="display:flex; flex-direction:column; gap:8px;"></div>
+
+          <div class="g2">
+            <div class="card">
+              <div class="section-head"><h3 class="h3">Execution Logs (IST)</h3></div>
+              <div id="liveLogs" class="logs">Waiting for logs...</div>
+            </div>
+            <div class="card">
+              <div class="section-head"><h3 class="h3">Recent Cloud Runs</h3></div>
+              <div id="liveRunsList" class="stack" style="gap:8px;"></div>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      <!-- ==================== MOBILE TAB 5: FULLSCREEN CHAT ==================== -->
-      <section id="view-chat" class="view mobile-only-chat">
-        <div class="card chat-box mobile-chat-view" id="mobileChatHost"></div>
-      </section>
-
+      </main>
     </div>
+  </div>
 
-    <!-- Desktop Right Co-Pilot Column -->
-    <aside class="chat-col">
-      <div class="card chat-box" id="desktopChatHost"></div>
-    </aside>
-  </main>
+  <!-- Desktop Floating AI Co-Pilot Button -->
+  <button class="copilot-fab" onclick="openCopilot()">✨ AI Co-Pilot</button>
 
-  <!-- Mobile Bottom Navigation -->
-  <nav class="bottom-nav" aria-label="Mobile Navigation">
-    <button class="nav-btn active" data-tab="create" onclick="switchTab('create')"><span class="ico">🎬</span>Create</button>
-    <button class="nav-btn" data-tab="channels" onclick="switchTab('channels')"><span class="ico">🔌</span>Channels</button>
-    <button class="nav-btn" data-tab="spy" onclick="switchTab('spy')"><span class="ico">🧠</span>Spy</button>
-    <button class="nav-btn" data-tab="live" onclick="switchTab('live')"><span class="ico">⚡</span>Live</button>
-    <button class="nav-btn" data-tab="chat" onclick="switchTab('chat')"><span class="ico">🤖</span>Chat</button>
+  <!-- Slide-Over Glass AI Co-Pilot Drawer -->
+  <div id="drawerMask" class="drawer-mask" onclick="closeCopilot()"></div>
+  <aside id="copilotDrawer" class="copilot-drawer" aria-label="AI Co-Pilot">
+    <div class="between" style="padding-bottom:12px; border-bottom:1px solid var(--hairline);">
+      <div>
+        <strong style="font-size:16px;">✨ AI Producer Co-Pilot</strong>
+        <div class="muted">Past • Present • Future • Full Control</div>
+      </div>
+      <button class="icon-btn" onclick="closeCopilot()">✕</button>
+    </div>
+    <div id="chatFeed" class="chat-feed"></div>
+    <div class="chips-row">
+      <button class="chip" onclick="sendChat('Abhi kya chal ra hai?')">Present</button>
+      <button class="chip" onclick="sendChat('Pichle runs aur errors batao')">Past</button>
+      <button class="chip" onclick="sendChat('Aage ka schedule kya hai?')">Future</button>
+      <button class="chip" onclick="sendChat('Kaunse YouTubers se seekha aur kahan store hai?')">Spy Proof</button>
+      <button class="chip" onclick="sendChat('Channel kaise connect karun?')">Connect Guide</button>
+      <button class="chip" onclick="sendChat('approve kar do')">Approve</button>
+    </div>
+    <div class="chat-bar">
+      <input id="chatInput" type="text" placeholder="Hinglish / English mein kuch bhi bolo..." onkeydown="if(event.key==='Enter') sendChat()" />
+      <button class="btn btn-primary btn-sm" style="min-height:46px; padding:0 16px;" onclick="sendChat()">Send</button>
+    </div>
+  </aside>
+
+  <!-- Mobile Floating Bottom Dock -->
+  <nav class="mobile-dock" aria-label="Mobile Navigation">
+    <button class="dock-btn active" data-page="studio" onclick="go('studio')"><span class="ic">🎬</span>Studio</button>
+    <button class="dock-btn" data-page="vault" onclick="go('vault')"><span class="ic">🎞️</span>Vault</button>
+    <button class="dock-btn" data-page="channels" onclick="go('channels')"><span class="ic">🔌</span>Channels</button>
+    <button class="dock-btn" data-page="brain" onclick="go('brain')"><span class="ic">🧠</span>Brain</button>
+    <button class="dock-btn" data-page="live" onclick="go('live')"><span class="ic">📡</span>Live</button>
   </nav>
 
   <!-- ==================== MODALS ==================== -->
-  <!-- PIN Modal -->
-  <div id="pinModal" class="modal-backdrop">
-    <div class="modal">
-      <div class="card-head">
-        <h3 class="card-title">🔒 Studio Access PIN</h3>
-        <button class="icon-btn" onclick="closeModal('pinModal')">✕</button>
-      </div>
-      <p class="card-sub" style="margin-bottom:12px;">Enter your Cloudflare `STUDIO_PIN` to unlock real sync &amp; actions.</p>
+  <div id="pinModal" class="modal-bg">
+    <div class="modal-box">
+      <div class="between" style="margin-bottom:10px;"><h3 class="h3">🔒 Studio PIN</h3><button class="icon-btn" onclick="closeModal('pinModal')">✕</button></div>
+      <p class="sub" style="margin-bottom:14px;">Enter your Cloudflare <code>STUDIO_PIN</code> to unlock cloud controls.</p>
       <input id="pinInput" type="password" placeholder="Enter PIN" onkeydown="if(event.key==='Enter') savePin()" />
-      <div class="row-gap" style="margin-top:14px;">
-        <button class="btn btn-primary" style="flex:1;" onclick="savePin()">Unlock Studio</button>
-      </div>
+      <button class="btn btn-primary" style="width:100%; margin-top:12px;" onclick="savePin()">Unlock Studio</button>
     </div>
   </div>
 
-  <!-- Instagram Connect Modal -->
-  <div id="igModal" class="modal-backdrop">
-    <div class="modal">
-      <div class="card-head">
-        <h3 class="card-title">📸 Connect Instagram Reels</h3>
-        <button class="icon-btn" onclick="closeModal('igModal')">✕</button>
-      </div>
-      <p class="card-sub" id="igModalSub" style="margin-bottom:12px;">Live-verified via Meta Graph API (never fakes Connected).</p>
+  <div id="igModal" class="modal-bg">
+    <div class="modal-box">
+      <div class="between" style="margin-bottom:10px;"><h3 class="h3">📸 Connect Instagram Reels</h3><button class="icon-btn" onclick="closeModal('igModal')">✕</button></div>
+      <p id="igModalSub" class="sub" style="margin-bottom:12px;">Live Meta Graph API verification (saves securely in Supabase RLS table).</p>
       <input type="hidden" id="igModalNiche" />
-      <div style="margin-bottom:10px;">
-        <label>Instagram Business / Creator Account ID</label>
-        <input id="igUserIdInput" type="text" placeholder="e.g. 17841400000000000" />
-      </div>
-      <div style="margin-bottom:12px;">
-        <label>Long-Lived Meta Graph Access Token</label>
-        <input id="igTokenInput" type="password" placeholder="EAAG..." />
-      </div>
-      <div class="row-gap">
-        <button id="igConnectBtn" class="btn btn-primary" style="flex:1;" onclick="submitInstagramConnect()">Verify &amp; Connect</button>
-        <button class="btn" onclick="closeModal('igModal')">Cancel</button>
+      <div class="stack" style="gap:10px;">
+        <div><label class="lbl">Instagram Business Account ID</label><input id="igUid" type="text" placeholder="e.g. 17841400000000000" /></div>
+        <div><label class="lbl">Long-Lived Graph Access Token</label><input id="igTok" type="password" placeholder="EAAG..." /></div>
+        <button id="igSubmitBtn" class="btn btn-primary" onclick="submitIgConnect()">Verify &amp; Connect</button>
       </div>
     </div>
   </div>
 
-  <!-- YouTube Setup / Token Fallback Modal -->
-  <div id="ytSetupModal" class="modal-backdrop">
-    <div class="modal">
-      <div class="card-head">
-        <h3 class="card-title">▶️ YouTube 1-Click OAuth Setup</h3>
-        <button class="icon-btn" onclick="closeModal('ytSetupModal')">✕</button>
-      </div>
-      <p class="card-sub" style="margin-bottom:12px;">Sirf 1 baar Google Cloud OAuth App connect karna hai — uske baad har niche ka channel 1-click Google login se jud jayega:</p>
-      <ol style="padding-left:18px; color:#cbd5e1; font-size:13px; line-height:1.6; margin:0 0 14px;">
+  <div id="ytSetupModal" class="modal-bg">
+    <div class="modal-box">
+      <div class="between" style="margin-bottom:10px;"><h3 class="h3">▶️ 1-Time YouTube OAuth Setup</h3><button class="icon-btn" onclick="closeModal('ytSetupModal')">✕</button></div>
+      <p class="sub" style="margin-bottom:12px;">Ek baar Google Cloud OAuth App connect kar do — phir har niche ka channel 1-click Google login se connect hoga:</p>
+      <ol style="padding-left:18px; color:var(--text-2); font-size:13px; line-height:1.65; margin:0 0 14px;">
         <li>Google Cloud Console -&gt; <strong>APIs &amp; Services -&gt; Credentials</strong> -&gt; Create OAuth Client ID (Web App).</li>
-        <li>Authorized Redirect URI mein ye exact URL daalo:
-          <div class="row-gap" style="margin-top:6px;">
-            <input id="ytRedirectUriBox" type="text" readonly style="font-size:12px; min-height:36px;" />
-            <button class="btn btn-sm" onclick="copyText('ytRedirectUriBox')">Copy</button>
+        <li>Authorized Redirect URI mein ye exact link paste karo:
+          <div class="row" style="margin-top:6px;">
+            <input id="ytRedirectBox" type="text" readonly style="flex:1; font-size:12px; min-height:38px;" />
+            <button class="btn btn-sm" onclick="copyEl('ytRedirectBox')">Copy</button>
           </div>
         </li>
-        <li><code>YT_CLIENT_ID</code> aur <code>YT_CLIENT_SECRET</code> ko <strong>Cloudflare Pages Env Vars</strong> + <strong>GitHub Actions Secrets</strong> mein paste karke redeploy karo.</li>
+        <li><code>YT_CLIENT_ID</code> aur <code>YT_CLIENT_SECRET</code> ko Cloudflare Pages Env Vars + GitHub Secrets mein save karo.</li>
       </ol>
-      <div class="row-gap">
-        <button class="btn btn-primary" style="flex:1;" onclick="closeModal('ytSetupModal')">Samajh Gaya</button>
+      <button class="btn btn-primary" style="width:100%;" onclick="closeModal('ytSetupModal')">Got It</button>
+    </div>
+  </div>
+
+  <div id="addCatModal" class="modal-bg">
+    <div class="modal-box">
+      <div class="between" style="margin-bottom:10px;"><h3 class="h3">➕ Add Custom Category</h3><button class="icon-btn" onclick="closeModal('addCatModal')">✕</button></div>
+      <div class="stack" style="gap:10px;">
+        <div><label class="lbl">Category Name</label><input id="newCatName" type="text" placeholder="e.g. Indian Startups" /></div>
+        <div><label class="lbl">Live News Keywords (comma separated)</label><input id="newCatKw" type="text" placeholder="Zepto, Blinkit, startup funding India" /></div>
+        <div><label class="lbl">IST Posting Slots</label><input id="newCatSlots" type="text" value="10:00, 20:00" /></div>
+        <button class="btn btn-primary" onclick="submitCustomCat()">Create Category</button>
       </div>
     </div>
   </div>
 
-  <!-- Add Custom Niche Modal -->
-  <div id="addCatModal" class="modal-backdrop">
-    <div class="modal">
-      <div class="card-head">
-        <h3 class="card-title">➕ Add Custom Category</h3>
-        <button class="icon-btn" onclick="closeModal('addCatModal')">✕</button>
+  <div id="uniModal" class="modal-bg">
+    <div class="modal-box">
+      <div class="between" style="margin-bottom:10px;"><h3 class="h3">⚙️ Universal Studio Defaults</h3><button class="icon-btn" onclick="closeModal('uniModal')">✕</button></div>
+      <div class="g2">
+        <div><label class="lbl">Default Style</label><select id="uStyle"><option value="aevy_doc">Aevy Doc</option><option value="finance_pro">Finance Pro</option><option value="tech_glass">Tech Glass</option><option value="mystery_dark">Mystery Dark</option><option value="viral_fast">Viral Fast</option></select></div>
+        <div><label class="lbl">Default Voice</label><select id="uVoice"><option value="shubh">Shubh</option><option value="aditya">Aditya</option><option value="rahul">Rahul</option><option value="ritu">Ritu</option><option value="priya">Priya</option></select></div>
+        <div><label class="lbl">Speaking Pace</label><input id="uPace" type="number" step="0.02" min="0.85" max="1.3" value="1.06" /></div>
+        <div><label class="lbl">Duplicate Guard (Days)</label><input id="uDup" type="number" min="1" max="120" value="30" /></div>
+        <div><label class="lbl">Default Approval</label><select id="uApp"><option value="approval_required">Review Before Post</option><option value="auto_publish">Auto-Publish</option><option value="draft_only">Draft Only</option></select></div>
+        <div><label class="lbl">Default YT Privacy</label><select id="uPriv"><option value="unlisted">Unlisted</option><option value="private">Private</option><option value="public">Public</option></select></div>
       </div>
-      <div style="display:flex; flex-direction:column; gap:10px;">
-        <div><label>Category Name</label><input id="newCatLabel" type="text" placeholder="e.g. Indian Startups" /></div>
-        <div><label>Keywords (comma separated for Spy News)</label><input id="newCatKeywords" type="text" placeholder="Zepto, Blinkit, Indian founders, funding" /></div>
-        <div><label>IST Posting Slots (comma separated)</label><input id="newCatSlots" type="text" value="10:00, 20:00" /></div>
-        <button class="btn btn-primary" onclick="submitNewCategory()">Create Category</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Universal Settings Modal -->
-  <div id="uniModal" class="modal-backdrop">
-    <div class="modal">
-      <div class="card-head">
-        <h3 class="card-title">⚙️ Universal Studio Settings</h3>
-        <button class="icon-btn" onclick="closeModal('uniModal')">✕</button>
-      </div>
-      <div class="grid-2">
-        <div>
-          <label>Default Style</label>
-          <select id="uStyle">
-            <option value="aevy_doc">aevy_doc</option>
-            <option value="finance_pro">finance_pro</option>
-            <option value="tech_glass">tech_glass</option>
-            <option value="mystery_dark">mystery_dark</option>
-            <option value="viral_fast">viral_fast</option>
-          </select>
-        </div>
-        <div>
-          <label>Default Voice</label>
-          <select id="uVoice">
-            <option value="shubh">shubh</option>
-            <option value="aditya">aditya</option>
-            <option value="rahul">rahul</option>
-            <option value="ritu">ritu</option>
-            <option value="priya">priya</option>
-          </select>
-        </div>
-        <div>
-          <label>Default Pace</label>
-          <input id="uPace" type="number" step="0.02" min="0.85" max="1.3" value="1.06" />
-        </div>
-        <div>
-          <label>Duplicate Guard (Days)</label>
-          <input id="uDupDays" type="number" min="1" max="120" value="30" />
-        </div>
-        <div>
-          <label>Default Approval Mode</label>
-          <select id="uApproval">
-            <option value="approval_required">approval_required</option>
-            <option value="auto_publish">auto_publish</option>
-            <option value="draft_only">draft_only</option>
-          </select>
-        </div>
-        <div>
-          <label>Default YT Privacy</label>
-          <select id="uPrivacy">
-            <option value="unlisted">unlisted</option>
-            <option value="private">private</option>
-            <option value="public">public</option>
-          </select>
-        </div>
-      </div>
-      <div class="row-gap" style="margin-top:14px;">
-        <button class="btn btn-primary" style="flex:1;" onclick="saveUniversalSettings()">Save Universal Defaults</button>
-      </div>
+      <button class="btn btn-primary" style="width:100%; margin-top:14px;" onclick="saveUniSettings()">Save Universal Defaults</button>
     </div>
   </div>
 
   <script>
+    const STYLES = [
+      { id: "auto", name: "Auto Smart", desc: "Matches category", grad: "linear-gradient(90deg,#60a5fa,#34d399)" },
+      { id: "finance_pro", name: "Finance Pro", desc: "Gold Grid HUD", grad: "linear-gradient(90deg,#facc15,#10b981)" },
+      { id: "tech_glass", name: "Tech Glass", desc: "Cyan Cyber FX", grad: "linear-gradient(90deg,#38bdf8,#818cf8)" },
+      { id: "aevy_doc", name: "Aevy Doc", desc: "Editorial Stamp", grad: "linear-gradient(90deg,#fde047,#f97316)" },
+      { id: "mystery_dark", name: "Mystery Dark", desc: "Noir Dossier", grad: "linear-gradient(90deg,#f59e0b,#ef4444)" },
+      { id: "viral_fast", name: "Viral Fast", desc: "Broadcast Punch", grad: "linear-gradient(90deg,#bef264,#2563eb)" },
+    ];
+
+    const PAGE_TITLES = {
+      studio: "Studio",
+      vault: "Vault & Telegram",
+      channels: "Channels & Queue",
+      brain: "Spy & Brain",
+      live: "Live Activity",
+    };
+
     const state = {
-      tab: "create",
-      selectedNiche: "finance_business",
+      page: "studio",
+      channelSub: "accounts",
+      niche: "finance_business",
+      style: "auto",
       settings: null,
       readiness: null,
       channelsMeta: null,
-      vault: null,
+      tgMeta: null,
+      vaultVideos: [],
+      vaultData: null,
       queue: [],
-      telemetry: null,
+      brainIdeas: [],
+      brainNews: [],
+      quickIdeas: [],
       pollTimer: null,
-      chatHistory: [
+      chat: [
         {
           role: "bot",
-          text: "Namaste! Main **Shorts Empire AI Co-Pilot** hun (Past + Present + Future synced).\nKuch bhi poochho ya command do — jaise **\"channel kaise connect karun\"**, **\"abhi kya chal ra hai\"**, **\"kaunse YouTubers se seekha\"**, ya **\"approve kar do\"**."
+          text: "Namaste! Main **Shorts Empire AI Co-Pilot** hun.\nAb studio clean & fast hai — mujhse kuch bhi poochho ya command do: **\"abhi kya chal ra hai\"**, **\"channel kaise connect karun\"**, **\"kaunse YouTubers se seekha\"**, ya **\"approve kar do\"**."
         }
       ],
     };
 
     const $ = (id) => document.getElementById(id);
     const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const md = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/\n/g, "<br>");
 
-    function renderMd(raw) {
-      let s = esc(raw);
-      s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
-      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-      s = s.replace(/\n/g, "<br>");
-      return s;
-    }
-
-    function showToast(msg, kind = "") {
-      const t = $("toast");
-      t.textContent = msg;
-      t.className = "toast show " + kind;
-      clearTimeout(t._tm);
-      t._tm = setTimeout(() => { t.className = "toast"; }, 3400);
+    function toast(msg, kind = "") {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = "toast show " + kind;
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.className = "toast"; }, 3400);
     }
 
     function updateClock() {
-      const now = new Date(Date.now() + 19800000);
-      const hh = String(now.getUTCHours()).padStart(2, "0");
-      const mm = String(now.getUTCMinutes()).padStart(2, "0");
-      $("istClock").textContent = `${hh}:${mm} IST`;
+      const d = new Date(Date.now() + 19800000);
+      $("istClock").textContent = `${String(d.getUTCHours()).padStart(2,"0")}:${String(d.getUTCMinutes()).padStart(2,"0")} IST`;
     }
     setInterval(updateClock, 10000);
     updateClock();
@@ -803,16 +903,27 @@
     function openModal(id) { $(id).classList.add("open"); }
     function closeModal(id) { $(id).classList.remove("open"); }
     function openPinModal() { $("pinInput").value = getPin(); openModal("pinModal"); setTimeout(() => $("pinInput").focus(), 60); }
-    function savePin() {
-      localStorage.setItem("studio_pin", $("pinInput").value.trim());
-      closeModal("pinModal");
-      refreshAll();
-    }
-    function copyText(id) {
+    function savePin() { localStorage.setItem("studio_pin", $("pinInput").value.trim()); closeModal("pinModal"); refreshAll(); }
+    function copyEl(id) {
       const el = $(id);
       if (!el) return;
-      navigator.clipboard?.writeText(el.value).then(() => showToast("Copied!", "ok")).catch(() => { el.select(); document.execCommand("copy"); showToast("Copied!", "ok"); });
+      navigator.clipboard?.writeText(el.value).then(() => toast("Copied!", "ok")).catch(() => { el.select(); document.execCommand("copy"); toast("Copied!", "ok"); });
     }
+
+    function openCopilot() {
+      $("drawerMask").classList.add("open");
+      $("copilotDrawer").classList.add("open");
+      renderChat();
+      setTimeout(() => $("chatInput")?.focus(), 180);
+    }
+    function closeCopilot() {
+      $("drawerMask").classList.remove("open");
+      $("copilotDrawer").classList.remove("open");
+    }
+    window.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCopilot(); }
+      if (e.key === "Escape") closeCopilot();
+    });
 
     async function api(path, opts = {}) {
       const headers = { ...(opts.headers || {}) };
@@ -831,128 +942,112 @@
       return { status: res.status, ...data };
     }
 
-    // Mount single shared Chat UI into desktop or mobile container cleanly
-    function mountChatUI() {
-      const isDesk = window.innerWidth >= 1024;
-      const target = isDesk ? $("desktopChatHost") : $("mobileChatHost");
-      const other = isDesk ? $("mobileChatHost") : $("desktopChatHost");
-      if (!target) return;
-      if (target.dataset.mounted === "1") return;
-      other.innerHTML = "";
-      other.dataset.mounted = "0";
-      target.dataset.mounted = "1";
-      target.innerHTML = `
-        <div class="row-between" style="padding-bottom:10px; border-bottom:1px solid var(--border); margin-bottom:8px;">
-          <div>
-            <strong style="font-size:15px;">🤖 AI Producer Co-Pilot</strong>
-            <div class="muted">Past • Present • Future • Telegram HQ Parity</div>
-          </div>
-          <span class="badge info">Live</span>
-        </div>
-        <div id="chatMessages" class="chat-messages"></div>
-        <div class="chat-chips">
-          <button class="chip-btn" onclick="sendChat('Abhi kya chal ra hai?')">Present</button>
-          <button class="chip-btn" onclick="sendChat('Pichle runs aur errors batao')">Past</button>
-          <button class="chip-btn" onclick="sendChat('Aage ka schedule kya hai?')">Future</button>
-          <button class="chip-btn" onclick="sendChat('Kaunse YouTubers se seekha aur kahan store hai?')">Spy Proof</button>
-          <button class="chip-btn" onclick="sendChat('Channel kaise connect karun?')">Connect Help</button>
-          <button class="chip-btn" onclick="sendChat('approve kar do')">Approve</button>
-        </div>
-        <div class="chat-form">
-          <input id="chatInput" type="text" placeholder="Hinglish / English command..." onkeydown="if(event.key==='Enter') sendChat()" />
-          <button id="chatSendBtn" class="btn btn-primary btn-sm" style="min-height:44px; padding:0 16px;" onclick="sendChat()">Send</button>
-        </div>
-      `;
-      renderChatMessages();
-    }
-    window.addEventListener("resize", mountChatUI);
-
-    function renderChatMessages() {
-      const box = $("chatMessages");
-      if (!box) return;
-      box.innerHTML = state.chatHistory
-        .map((m) => `<div class="bubble ${m.role}">${renderMd(m.text)}</div>`)
-        .join("");
-      box.scrollTop = box.scrollHeight;
-    }
-
-    async function sendChat(quickText = "") {
-      const inp = $("chatInput");
-      const msg = (quickText || (inp ? inp.value : "")).trim();
-      if (!msg) return;
-      if (inp && !quickText) inp.value = "";
-      state.chatHistory.push({ role: "user", text: msg });
-      state.chatHistory.push({ role: "bot", text: "Thinking..." });
-      renderChatMessages();
-      try {
-        const res = await api("/api/chat", { method: "POST", body: { message: msg } });
-        state.chatHistory.pop();
-        state.chatHistory.push({ role: "bot", text: res.reply || res.error || "No response" });
-        renderChatMessages();
-        if (Array.isArray(res.refresh) && res.refresh.length) refreshAll();
-      } catch (err) {
-        state.chatHistory.pop();
-        state.chatHistory.push({ role: "bot", text: `⚠️ ${err.message || err}` });
-        renderChatMessages();
-      }
-    }
-
-    function switchTab(tab) {
-      state.tab = tab;
-      document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
-      const target = $("view-" + tab);
+    function go(page) {
+      state.page = page;
+      $("pageTitle").textContent = PAGE_TITLES[page] || "Studio";
+      document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
+      const target = $("page-" + page);
       if (target) target.classList.add("active");
-      document.querySelectorAll(".desk-tab, .nav-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.tab === tab);
+      document.querySelectorAll(".rail-btn, .dock-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.page === page);
       });
-      if (tab === "chat") mountChatUI();
-      if (tab === "spy") loadSpy($("spyNicheSelect").value || state.selectedNiche);
-      if (tab === "live") loadTelemetry();
-      if (tab === "channels") loadChannels();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (page === "channels") loadChannels();
+      if (page === "brain") loadBrain($("brainNicheSelect").value || state.niche);
+      if (page === "live") loadLive();
     }
 
-    function renderCreatePills() {
+    function setChannelSub(sub) {
+      state.channelSub = sub;
+      $("segAccBtn").classList.toggle("active", sub === "accounts");
+      $("segQueueBtn").classList.toggle("active", sub === "queue");
+      $("channelsAccountsWrap").style.display = sub === "accounts" ? "flex" : "none";
+      $("channelsQueueWrap").style.display = sub === "queue" ? "flex" : "none";
+    }
+
+    // ==================== STUDIO ====================
+    function renderStyleCards() {
+      $("styleCardsGrid").innerHTML = STYLES.map((st) => `
+        <button class="style-card ${state.style === st.id ? "active" : ""}" onclick="pickStyle('${st.id}')">
+          <div class="swatch" style="background:${st.grad};"></div>
+          <strong style="font-size:13px;">${esc(st.name)}</strong>
+          <span class="muted">${esc(st.desc)}</span>
+        </button>
+      `).join("");
+    }
+    function pickStyle(id) { state.style = id; renderStyleCards(); }
+
+    function renderStudioControls() {
       const cats = state.settings?.categories || {};
       const keys = Object.keys(cats);
       if (!keys.length) return;
-      if (!cats[state.selectedNiche]) state.selectedNiche = keys[0];
+      if (!cats[state.niche]) state.niche = keys[0];
 
-      $("createCatPills").innerHTML = keys.map((k) => {
+      $("studioNichePills").innerHTML = keys.map((k) => {
         const c = cats[k];
-        return `<button class="cat-pill ${k === state.selectedNiche ? "active" : ""}" onclick="selectCreateNiche('${esc(k)}')">${esc(c.emoji || "🎬")} ${esc(c.label || k)}</button>`;
+        return `<button class="niche-pill ${k === state.niche ? "active" : ""}" onclick="pickNiche('${esc(k)}')">${esc(c.emoji || "🎬")} ${esc(c.label || k)}</button>`;
       }).join("");
 
-      const spySel = $("spyNicheSelect");
-      const prevSpy = spySel.value || state.selectedNiche;
-      spySel.innerHTML = keys.map((k) => `<option value="${esc(k)}">${esc(cats[k].label || k)}</option>`).join("");
-      spySel.value = cats[prevSpy] ? prevSpy : keys[0];
+      const bSel = $("brainNicheSelect");
+      const prev = bSel.value || state.niche;
+      bSel.innerHTML = keys.map((k) => `<option value="${esc(k)}">${esc(cats[k].label || k)}</option>`).join("");
+      bSel.value = cats[prev] ? prev : keys[0];
 
-      const cur = cats[state.selectedNiche];
-      const rd = state.readiness?.by_category?.[state.selectedNiche] || state.readiness;
-      $("createRuleSub").textContent = `${cur.label}: ${cur.approval_mode} • Slots: ${(cur.schedule_slots_ist || []).join(", ") || "Auto"} IST`;
-      $("ovStyle").value = cur.style || "auto";
+      const cur = cats[state.niche];
+      $("studioSub").textContent = `${cur.label} • Slots: ${(cur.schedule_slots_ist || []).join(", ") || "Auto"} IST`;
       $("ovSpeaker").value = cur.speaker || "shubh";
       $("ovApproval").value = cur.approval_mode || "approval_required";
       $("ovPrivacy").value = cur.yt_privacy || "unlisted";
       $("ovYt").checked = cur.yt_enabled !== false;
       $("ovIg").checked = cur.ig_enabled !== false;
 
-      const badge = $("createReadinessBadge");
-      const ytOk = rd?.youtube?.configured;
-      const igOk = rd?.instagram?.configured;
-      badge.className = "badge " + (ytOk || igOk ? "ok" : "warn");
-      badge.textContent = ytOk && igOk ? "YT + IG Connected" : ytOk ? "YT Connected" : igOk ? "IG Connected" : "Channels: Setup Needed";
+      const rd = state.readiness?.by_category?.[state.niche] || state.readiness || {};
+      const ytOk = rd.youtube?.configured;
+      const igOk = rd.instagram?.configured;
+      const b = $("studioChannelBadge");
+      b.className = "badge " + (ytOk || igOk ? "ok" : "warn");
+      b.textContent = ytOk && igOk ? "YT + IG Connected" : ytOk ? "YouTube Ready" : igOk ? "Instagram Ready" : "Connect Channel";
+      renderStyleCards();
     }
 
-    function selectCreateNiche(k) {
-      state.selectedNiche = k;
-      renderCreatePills();
+    function pickNiche(k) {
+      state.niche = k;
+      renderStudioControls();
+      loadQuickIdeas(k);
+    }
+
+    async function loadQuickIdeas(niche) {
+      try {
+        const res = await api(`/api/trends?niche=${encodeURIComponent(niche)}`);
+        if (!res.ok) return;
+        const pbIdeas = (res.playbook?.top_ideas || []).slice(0, 4).map((x) => ({ title: x.topic, meta: `Playbook • ${x.viral_score || 90}/100` }));
+        const newsIdeas = (res.items || []).slice(0, 4).map((x) => ({ title: x.title, meta: `Live • ${x.source}` }));
+        state.quickIdeas = [...pbIdeas, ...newsIdeas].slice(0, 6);
+        $("studioQuickIdeas").innerHTML = state.quickIdeas.length
+          ? state.quickIdeas.map((it, i) => `
+              <button class="idea-chip" onclick="useQuickIdea(${i})">
+                <div style="min-width:0;">
+                  <div style="font-weight:600; font-size:13px; overflow:hidden; text-overflow:ellipsis;">${esc(it.title)}</div>
+                  <div class="muted">${esc(it.meta)}</div>
+                </div>
+                <span class="badge info">Use</span>
+              </button>
+            `).join("")
+          : `<div class="muted">Tap Scan &amp; Train to fetch fresh viral ideas for this category.</div>`;
+      } catch {}
+    }
+
+    function useQuickIdea(idx) {
+      const it = state.quickIdeas[idx];
+      if (!it) return;
+      $("topicInput").value = it.title;
+      $("topicInput").focus();
+      toast("Topic loaded! Tap Generate 9:16 Short.", "ok");
     }
 
     async function launchRender() {
       const btn = $("launchBtn");
-      btn.disabled = true;
-      btn.textContent = "Dispatching...";
+      btn.disabled = true; btn.textContent = "Dispatching to Cloud...";
       try {
         const plats = [];
         if ($("ovYt").checked) plats.push("youtube");
@@ -961,9 +1056,9 @@
           method: "POST",
           body: {
             action: "auto_render",
-            niche: state.selectedNiche,
+            niche: state.niche,
             topic: $("topicInput").value.trim(),
-            style: $("ovStyle").value,
+            style: state.style,
             speaker: $("ovSpeaker").value,
             approval_mode: $("ovApproval").value,
             yt_privacy: $("ovPrivacy").value,
@@ -972,426 +1067,426 @@
           },
         });
         if (!res.ok) {
-          showToast(res.error || "Dispatch failed", "err");
+          toast(res.error || "Dispatch failed", "err");
         } else {
-          showToast(res.message || "Render dispatched!", "ok");
+          toast(res.message || "Short render started!", "ok");
           $("topicInput").value = "";
-          switchTab("live");
+          go("live");
         }
-      } catch (e) {
-        showToast(e.message || "Error", "err");
-      } finally {
-        btn.disabled = false;
-        btn.textContent = "🚀 Generate 9:16 Short";
-      }
+      } catch (e) { toast(e.message, "err"); }
+      finally { btn.disabled = false; btn.textContent = "🚀 Generate 9:16 Short"; }
     }
 
-    async function triggerScan(niche = "") {
-      showToast("Starting Spy Radar & Self-Training...", "ok");
+    async function triggerScan(niche) {
+      toast("Starting YouTuber Spy & Playbook Self-Training...", "ok");
       try {
-        const res = await api("/api/trigger", {
-          method: "POST",
-          body: { action: "daily_scan", niche: niche || state.selectedNiche },
-        });
-        showToast(res.ok ? "Spy Scan & Playbook Training queued!" : (res.error || "Scan failed"), res.ok ? "ok" : "err");
-        if (res.ok) switchTab("live");
-      } catch (e) {
-        showToast(e.message, "err");
-      }
+        const res = await api("/api/trigger", { method: "POST", body: { action: "daily_scan", niche: niche || state.niche } });
+        toast(res.ok ? "Scan & Train queued on GitHub Actions!" : (res.error || "Scan failed"), res.ok ? "ok" : "err");
+        if (res.ok) go("live");
+      } catch (e) { toast(e.message, "err"); }
     }
 
+    // ==================== VAULT & TELEGRAM STORAGE ====================
     function renderVault() {
-      const vids = state.vault?.videos || [];
-      $("vaultSub").textContent = `${vids.length} rendered Shorts synced from Supabase`;
-      const grid = $("videoVaultGrid");
-      if (!vids.length) {
-        grid.innerHTML = `<div class="muted">No rendered videos yet. Tap Generate 9:16 Short above!</div>`;
-        return;
-      }
-      grid.innerHTML = vids.slice(0, 8).map((v) => `
-        <div class="video-card">
-          ${v.video_url ? `<video src="${esc(v.video_url)}" controls preload="metadata" playsinline></video>` : `<div style="height:220px;display:grid;place-items:center;" class="muted">No MP4 URL</div>`}
-          <div class="video-meta">
-            <span class="badge info" style="align-self:flex-start;">${esc(v.content_mode || v.channel_id || "short")}</span>
-            <strong style="font-size:13px; line-height:1.35;">${esc(v.topic || v.title || "Untitled")}</strong>
-            <div class="row-gap" style="margin-top:auto;">
-              ${v.video_url ? `<a class="btn btn-sm" style="text-decoration:none; flex:1;" href="${esc(v.video_url)}" target="_blank">Open MP4</a>` : ""}
-              <button class="btn btn-ok btn-sm" style="flex:1;" onclick="queueVideoFromVault(${esc(JSON.stringify({ niche: v.content_mode || "tech_ai", topic: v.topic || v.title, video_url: v.video_url || "" }))})">+ Queue</button>
+      const vids = state.vaultVideos || [];
+      $("railVidCount").textContent = vids.length;
+      $("vaultSub").textContent = `${vids.length} Shorts synced • 1-click Telegram Storage backup`;
+      $("vaultGrid").innerHTML = vids.length
+        ? vids.map((v, i) => `
+            <div class="v-card">
+              ${v.video_url ? `<video src="${esc(v.video_url)}" controls preload="metadata" playsinline></video>` : `<div style="height:240px;display:grid;place-items:center;" class="muted">No MP4</div>`}
+              <div class="v-body">
+                <span class="badge info" style="align-self:flex-start;">${esc(v.content_mode || v.channel_id || "short")}</span>
+                <strong style="font-size:13.5px; line-height:1.35;">${esc(v.topic || v.title || "Untitled")}</strong>
+                <div class="row" style="margin-top:auto;">
+                  ${v.video_url ? `<a class="btn btn-sm" style="flex:1;" href="${esc(v.video_url)}" target="_blank">MP4</a>` : ""}
+                  <button class="btn btn-tg btn-sm" style="flex:1;" onclick="sendVaultToTelegram(${i})">✈️ Telegram</button>
+                  <button class="btn btn-ok btn-sm" style="flex:1;" onclick="queueVaultItem(${i})">+ Queue</button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      `).join("");
+          `).join("")
+        : `<div class="muted">No rendered Shorts yet. Create one in Studio!</div>`;
     }
 
-    async function queueVideoFromVault(v) {
+    async function sendVaultToTelegram(idx) {
+      const v = state.vaultVideos[idx];
+      if (!v?.video_url) return toast("No public MP4 URL available", "err");
+      toast("Sending Short to Telegram Storage...", "ok");
+      try {
+        const res = await api("/api/telegram", {
+          method: "POST",
+          body: { action: "send_video", video_url: v.video_url, title: v.topic || v.title, niche: v.content_mode || v.channel_id },
+        });
+        toast(res.ok ? res.message : (res.error || "Telegram failed"), res.ok ? "ok" : "err");
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function sendBriefToTelegram() {
+      toast("Sending Daily Brief to Telegram...", "ok");
+      const res = await api("/api/telegram", { method: "POST", body: { action: "send_brief" } });
+      toast(res.ok ? res.message : (res.error || "Telegram failed"), res.ok ? "ok" : "err");
+    }
+
+    async function queueVaultItem(idx) {
+      const v = state.vaultVideos[idx];
+      if (!v) return;
       const res = await api("/api/schedule", {
         method: "POST",
-        body: { action: "create_draft", niche: v.niche, topic: v.topic, video_url: v.video_url },
+        body: { action: "create_draft", niche: v.content_mode || v.channel_id || "tech_ai", topic: v.topic || v.title, video_url: v.video_url || "" },
       });
-      showToast(res.ok ? res.message : (res.error || "Queue failed"), res.ok ? "ok" : "err");
-      if (res.ok) { await refreshAll(); switchTab("channels"); }
+      toast(res.ok ? res.message : (res.error || "Failed"), res.ok ? "ok" : "err");
+      if (res.ok) { await refreshAll(); go("channels"); setChannelSub("queue"); }
     }
 
-    // ==================== CHANNELS & OAUTH ====================
+    // ==================== CHANNELS & QUEUE ====================
     async function loadChannels() {
       try {
         const res = await api("/api/channels");
-        if (!res.ok) return;
-        state.channelsMeta = res;
-        state.readiness = res.readiness;
-        renderChannels();
+        if (res.ok) { state.channelsMeta = res; state.readiness = res.readiness; renderChannels(); }
       } catch {}
     }
 
     function renderChannels() {
-      const meta = state.channelsMeta;
+      const meta = state.channelsMeta || {};
       const cats = state.settings?.categories || {};
-      const rdAll = state.readiness || meta?.readiness || {};
+      const rdAll = state.readiness || meta.readiness || {};
 
-      const banner = $("channelSetupBanner");
-      if (meta?.credentials_table_missing) {
+      const banner = $("channelAlertBanner");
+      if (meta.credentials_table_missing) {
         banner.style.display = "block";
-        banner.innerHTML = `⚠️ <strong>Supabase Table Missing:</strong> Supabase SQL Editor mein <code>Logs</code> ki jagah <code>Database</code> select karke <code>channel_credentials</code> table create karo, tabhi Connect buttons tokens save kar payenge.`;
-      } else if (meta && !meta.yt_oauth_app_ready) {
+        banner.innerHTML = `⚠️ Supabase mein <code>channel_credentials</code> table missing hai — SQL Editor mein run karo.`;
+      } else if (meta.redirect_uri && !meta.yt_oauth_app_ready) {
         banner.style.display = "block";
-        banner.innerHTML = `ℹ️ <strong>1-Time YouTube App Setup Needed:</strong> Google Cloud se <code>YT_CLIENT_ID</code> &amp; <code>YT_CLIENT_SECRET</code> Cloudflare Pages Env Vars mein add karo (Redirect URI: <code>${esc(meta.redirect_uri)}</code>). Instagram abhi bhi seedha connect ho sakta hai!`;
+        banner.innerHTML = `ℹ️ <strong>YouTube 1-Click OAuth:</strong> Cloudflare Pages Env mein <code>YT_CLIENT_ID</code> &amp; <code>YT_CLIENT_SECRET</code> daalte hi 1-click Google login chal jayega. Instagram abhi direct connect kar sakte ho!`;
       } else {
         banner.style.display = "none";
       }
 
-      // Universal fallback card
       const uYt = rdAll.youtube || {};
       const uIg = rdAll.instagram || {};
-      $("universalChannelCard").innerHTML = `
-        <div class="row-between">
+      $("universalAccountsCard").innerHTML = `
+        <div class="between">
           <div>
-            <strong>🌐 Universal Fallback Channels</strong>
-            <div class="muted">Agar kisi niche ka apna channel set nahi hai toh ye default use honge</div>
+            <h3 class="h3">🌐 Default (Universal) Channels</h3>
+            <p class="sub">Used automatically for any category that does not have its own dedicated channel</p>
           </div>
-          <span class="badge info">Default</span>
+          <span class="badge info">Universal Fallback</span>
         </div>
-        <div class="plat-row">
-          <div>
-            <strong>▶️ YouTube Shorts</strong>
-            <div class="muted">${esc(uYt.connected_account || uYt.status || "Not Connected")}</div>
+        <div class="g2">
+          <div class="subcard between">
+            <div>
+              <strong>▶️ YouTube Shorts</strong>
+              <div class="muted">${esc(uYt.connected_account || uYt.status || "Not Connected")}</div>
+            </div>
+            <div class="row">
+              <button class="btn btn-yt btn-sm" onclick="connectYt('universal')">${uYt.configured ? "Switch" : "Connect YouTube"}</button>
+              ${uYt.connected_account ? `<button class="btn btn-danger btn-sm" onclick="disconnectAcc('youtube','universal')">✕</button>` : ""}
+            </div>
           </div>
-          <div class="row-gap">
-            <span class="badge ${uYt.configured ? "ok" : "warn"}">${uYt.configured ? "Connected" : "Setup Needed"}</span>
-            <button class="btn btn-primary btn-sm" onclick="connectYoutube('universal')">${uYt.configured ? "Switch" : "Connect YouTube"}</button>
-            ${uYt.connected_account ? `<button class="btn btn-danger btn-sm" onclick="disconnectChannel('youtube','universal')">Disconnect</button>` : ""}
-          </div>
-        </div>
-        <div class="plat-row">
-          <div>
-            <strong>📸 Instagram Reels</strong>
-            <div class="muted">${esc(uIg.connected_account || uIg.status || "Not Connected")}</div>
-          </div>
-          <div class="row-gap">
-            <span class="badge ${uIg.configured ? "ok" : "warn"}">${uIg.configured ? "Connected" : "Setup Needed"}</span>
-            <button class="btn btn-primary btn-sm" onclick="openIgModal('universal', 'Universal Default')">${uIg.configured ? "Update" : "Connect Instagram"}</button>
-            ${uIg.connected_account ? `<button class="btn btn-danger btn-sm" onclick="disconnectChannel('instagram','universal')">Disconnect</button>` : ""}
+          <div class="subcard between">
+            <div>
+              <strong>📸 Instagram Reels</strong>
+              <div class="muted">${esc(uIg.connected_account || uIg.status || "Not Connected")}</div>
+            </div>
+            <div class="row">
+              <button class="btn btn-ig btn-sm" onclick="openIgModal('universal','Universal Default')">${uIg.configured ? "Update" : "Connect Instagram"}</button>
+              ${uIg.connected_account ? `<button class="btn btn-danger btn-sm" onclick="disconnectAcc('instagram','universal')">✕</button>` : ""}
+            </div>
           </div>
         </div>
       `;
 
-      // Per-category cards
-      $("categoryChannelsGrid").innerHTML = Object.entries(cats).map(([slug, c]) => {
+      $("categoryAccountsGrid").innerHTML = Object.entries(cats).map(([slug, c]) => {
         const cr = rdAll.by_category?.[slug] || {};
         const yt = cr.youtube || {};
         const ig = cr.instagram || {};
-        const ytCatConnected = Boolean(meta?.connected_rows?.[`youtube:${slug}`]);
-        const igCatConnected = Boolean(meta?.connected_rows?.[`instagram:${slug}`]);
+        const ytOwn = Boolean(meta.connected_rows?.[`youtube:${slug}`]);
+        const igOwn = Boolean(meta.connected_rows?.[`instagram:${slug}`]);
         return `
-          <div class="ch-card">
-            <div class="row-between">
-              <strong>${esc(c.emoji || "🎬")} ${esc(c.label || slug)}</strong>
-              <span class="badge">${esc(slug)}</span>
+          <div class="card stack" style="gap:12px; padding:16px;">
+            <div class="between">
+              <strong style="font-size:15px;">${esc(c.emoji || "🎬")} ${esc(c.label || slug)}</strong>
+              <span class="badge ${yt.configured || ig.configured ? "ok" : "warn"}">${yt.configured || ig.configured ? "Ready" : "Setup"}</span>
             </div>
 
-            <div class="plat-row">
+            <div class="subcard between">
               <div>
                 <div style="font-weight:700; font-size:13px;">▶️ YouTube</div>
-                <div class="muted">${esc(yt.connected_account || c.yt_channel_handle || yt.status || "Not linked")}</div>
+                <div class="muted">${esc(yt.connected_account || c.yt_channel_handle || (yt.configured ? "Using Universal" : "Not linked"))}</div>
               </div>
-              <div class="row-gap">
-                <span class="badge ${yt.configured ? "ok" : "warn"}">${yt.configured ? (ytCatConnected ? "Linked" : "Universal") : "Not Linked"}</span>
-                <button class="btn btn-sm ${ytCatConnected ? "" : "btn-primary"}" onclick="connectYoutube('${esc(slug)}')">${ytCatConnected ? "Change" : "Connect"}</button>
-                ${ytCatConnected ? `<button class="btn btn-danger btn-sm" onclick="disconnectChannel('youtube','${esc(slug)}')">✕</button>` : ""}
+              <div class="row">
+                <button class="btn btn-yt btn-sm" onclick="connectYt('${esc(slug)}')">${ytOwn ? "Change" : "Connect"}</button>
+                ${ytOwn ? `<button class="btn btn-danger btn-sm" onclick="disconnectAcc('youtube','${esc(slug)}')">✕</button>` : ""}
               </div>
             </div>
 
-            <div class="plat-row">
+            <div class="subcard between">
               <div>
                 <div style="font-weight:700; font-size:13px;">📸 Instagram</div>
-                <div class="muted">${esc(ig.connected_account || c.ig_account_handle || ig.status || "Not linked")}</div>
+                <div class="muted">${esc(ig.connected_account || c.ig_account_handle || (ig.configured ? "Using Universal" : "Not linked"))}</div>
               </div>
-              <div class="row-gap">
-                <span class="badge ${ig.configured ? "ok" : "warn"}">${ig.configured ? (igCatConnected ? "Linked" : "Universal") : "Not Linked"}</span>
-                <button class="btn btn-sm ${igCatConnected ? "" : "btn-primary"}" onclick="openIgModal('${esc(slug)}', '${esc(c.label || slug)}')">${igCatConnected ? "Change" : "Connect"}</button>
-                ${igCatConnected ? `<button class="btn btn-danger btn-sm" onclick="disconnectChannel('instagram','${esc(slug)}')">✕</button>` : ""}
+              <div class="row">
+                <button class="btn btn-ig btn-sm" onclick="openIgModal('${esc(slug)}','${esc(c.label || slug)}')">${igOwn ? "Change" : "Connect"}</button>
+                ${igOwn ? `<button class="btn btn-danger btn-sm" onclick="disconnectAcc('instagram','${esc(slug)}')">✕</button>` : ""}
               </div>
             </div>
 
-            <div class="grid-2">
+            <div class="g2" style="gap:10px;">
               <div>
-                <label>IST Slots (comma sep)</label>
-                <input id="slots_${esc(slug)}" type="text" value="${esc((c.schedule_slots_ist || []).join(", "))}" />
+                <label class="lbl">IST Schedule Slots</label>
+                <input id="slots_${esc(slug)}" type="text" style="min-height:40px; font-size:13.5px;" value="${esc((c.schedule_slots_ist || []).join(", "))}" />
               </div>
               <div>
-                <label>Approval Rule</label>
-                <select id="app_${esc(slug)}">
-                  <option value="approval_required" ${c.approval_mode === "approval_required" ? "selected" : ""}>Approval Required</option>
-                  <option value="auto_publish" ${c.approval_mode === "auto_publish" ? "selected" : ""}>Auto Publish</option>
+                <label class="lbl">Publishing Rule</label>
+                <select id="app_${esc(slug)}" style="min-height:40px; font-size:13.5px;">
+                  <option value="approval_required" ${c.approval_mode === "approval_required" ? "selected" : ""}>Review First</option>
+                  <option value="auto_publish" ${c.approval_mode === "auto_publish" ? "selected" : ""}>Auto-Publish</option>
                   <option value="draft_only" ${c.approval_mode === "draft_only" ? "selected" : ""}>Draft Only</option>
                 </select>
               </div>
             </div>
 
-            <div class="row-between">
-              <div class="row-gap">
-                <span class="muted">Style: <strong>${esc(c.style || "aevy_doc")}</strong></span>
-                <span class="muted">Voice: <strong>${esc(c.speaker || "shubh")}</strong></span>
-              </div>
-              <button class="btn btn-ok btn-sm" onclick="saveCategoryRule('${esc(slug)}')">Save Rule</button>
+            <div class="between">
+              <span class="muted">Style: <strong>${esc(c.style || "auto")}</strong> • Voice: <strong>${esc(c.speaker || "shubh")}</strong></span>
+              <button class="btn btn-ok btn-sm" onclick="saveCatRule('${esc(slug)}')">Save</button>
             </div>
           </div>
         `;
       }).join("");
     }
 
-    async function connectYoutube(niche) {
+    async function connectYt(niche) {
       try {
         const res = await api("/api/oauth/youtube", { method: "POST", body: { niche } });
-        if (res.ok && res.auth_url) {
-          window.location.href = res.auth_url;
-          return;
-        }
+        if (res.ok && res.auth_url) { window.location.href = res.auth_url; return; }
         if (res.setup_needed) {
-          $("ytRedirectUriBox").value = res.redirect_uri || `${location.origin}/api/oauth/youtube`;
+          $("ytRedirectBox").value = res.redirect_uri || `${location.origin}/api/oauth/youtube`;
           openModal("ytSetupModal");
           return;
         }
-        showToast(res.error || "YouTube OAuth start failed", "err");
-      } catch (e) {
-        showToast(e.message, "err");
-      }
+        toast(res.error || "YouTube OAuth failed", "err");
+      } catch (e) { toast(e.message, "err"); }
     }
 
     function openIgModal(niche, label) {
       $("igModalNiche").value = niche;
-      $("igModalSub").textContent = `Connecting Instagram Reels for: ${label} (live Graph API verification)`;
-      $("igUserIdInput").value = "";
-      $("igTokenInput").value = "";
+      $("igModalSub").textContent = `Live Meta Graph API verification for ${label}`;
+      $("igUid").value = ""; $("igTok").value = "";
       openModal("igModal");
     }
 
-    async function submitInstagramConnect() {
-      const btn = $("igConnectBtn");
+    async function submitIgConnect() {
+      const btn = $("igSubmitBtn");
       btn.disabled = true; btn.textContent = "Verifying...";
       try {
         const res = await api("/api/channels", {
           method: "POST",
-          body: {
-            action: "connect_instagram",
-            niche: $("igModalNiche").value,
-            ig_user_id: $("igUserIdInput").value.trim(),
-            ig_access_token: $("igTokenInput").value.trim(),
-          },
+          body: { action: "connect_instagram", niche: $("igModalNiche").value, ig_user_id: $("igUid").value.trim(), ig_access_token: $("igTok").value.trim() },
         });
-        if (res.ok) {
-          closeModal("igModal");
-          showToast(res.message || "Instagram Connected!", "ok");
-          await refreshAll();
-        } else {
-          showToast(res.error || "Verify failed", "err");
-        }
-      } catch (e) {
-        showToast(e.message, "err");
-      } finally {
-        btn.disabled = false; btn.textContent = "Verify & Connect";
-      }
+        if (res.ok) { closeModal("igModal"); toast(res.message || "Instagram Connected!", "ok"); refreshAll(); }
+        else toast(res.error || "Verify failed", "err");
+      } catch (e) { toast(e.message, "err"); }
+      finally { btn.disabled = false; btn.textContent = "Verify & Connect"; }
     }
 
-    async function disconnectChannel(platform, niche) {
-      if (!confirm(`Disconnect ${platform} for ${niche}?`)) return;
+    async function disconnectAcc(platform, niche) {
+      if (!confirm(`Disconnect ${platform} from ${niche}?`)) return;
       const res = await api("/api/channels", { method: "POST", body: { action: "disconnect", platform, niche } });
-      showToast(res.ok ? res.message : res.error, res.ok ? "ok" : "err");
+      toast(res.ok ? res.message : res.error, res.ok ? "ok" : "err");
       if (res.ok) refreshAll();
     }
 
-    async function saveCategoryRule(slug) {
-      const slots = $("slots_" + slug).value;
-      const approval = $("app_" + slug).value;
+    async function saveCatRule(slug) {
       const res = await api("/api/settings", {
         method: "POST",
-        body: { action: "upsert_category", slug, schedule_slots_ist: slots, approval_mode: approval },
+        body: { action: "upsert_category", slug, schedule_slots_ist: $("slots_" + slug).value, approval_mode: $("app_" + slug).value },
       });
-      showToast(res.ok ? `Saved ${slug} schedule & rule!` : (res.error || "Save failed"), res.ok ? "ok" : "err");
+      toast(res.ok ? `Saved ${slug}!` : (res.error || "Save failed"), res.ok ? "ok" : "err");
       if (res.ok) refreshAll();
     }
 
-    function openAddCategoryModal() { $("newCatLabel").value = ""; openModal("addCatModal"); }
-    async function submitNewCategory() {
-      const label = $("newCatLabel").value.trim();
-      if (!label) return showToast("Enter category name", "err");
+    function openAddCatModal() { $("newCatName").value = ""; openModal("addCatModal"); }
+    async function submitCustomCat() {
+      const label = $("newCatName").value.trim();
+      if (!label) return toast("Enter category name", "err");
       const res = await api("/api/settings", {
         method: "POST",
-        body: {
-          action: "upsert_category",
-          label,
-          keywords: $("newCatKeywords").value.trim(),
-          schedule_slots_ist: $("newCatSlots").value.trim(),
-        },
+        body: { action: "upsert_category", label, keywords: $("newCatKw").value.trim(), schedule_slots_ist: $("newCatSlots").value.trim() },
       });
-      if (res.ok) { closeModal("addCatModal"); showToast(`Added "${label}"!`, "ok"); refreshAll(); }
-      else showToast(res.error || "Failed", "err");
+      if (res.ok) { closeModal("addCatModal"); toast(`Added "${label}"!`, "ok"); refreshAll(); }
+      else toast(res.error || "Failed", "err");
     }
 
-    // ==================== QUEUE & PUBLISH ====================
     function renderQueue() {
-      const filter = $("queueFilter").value;
-      const items = (state.queue || []).filter((i) => filter === "all" || i.status === filter);
-      const box = $("queueList");
-      if (!items.length) {
-        box.innerHTML = `<div class="muted">No queue items matching "${esc(filter)}".</div>`;
-        return;
-      }
-      box.innerHTML = items.map((it) => {
-        const stCls = it.status === "published" ? "ok" : it.status === "approved" ? "info" : it.status === "failed" ? "err" : "warn";
-        const pm = it.publish_meta || {};
-        return `
-          <div class="ch-card">
-            <div class="row-between">
-              <div class="row-gap">
-                <span class="badge ${stCls}">${esc(it.status)}</span>
-                <span class="badge">${esc(it.niche)}</span>
-                <span class="muted">Slot: ${esc(it.scheduled_for_ist || "-")}</span>
+      const f = $("queueFilter").value;
+      const all = state.queue || [];
+      $("railQueueCount").textContent = all.filter((x) => x.status === "pending_approval" || x.status === "approved").length;
+      const list = all.filter((x) => f === "all" || x.status === f);
+      $("queueList").innerHTML = list.length
+        ? list.map((it) => {
+            const pm = it.publish_meta || {};
+            const cls = it.status === "published" ? "ok" : it.status === "approved" ? "info" : it.status === "failed" ? "err" : "warn";
+            return `
+              <div class="subcard stack" style="gap:10px;">
+                <div class="between">
+                  <div class="row">
+                    <span class="badge ${cls}">${esc(it.status)}</span>
+                    <span class="badge">${esc(it.niche)}</span>
+                    <span class="muted">${esc(it.scheduled_for_ist || "-")}</span>
+                  </div>
+                  <span class="muted">#${esc(it.id)} v${esc(it.version || 1)}</span>
+                </div>
+                <strong>${esc(it.topic || it.title)}</strong>
+                <div class="row">
+                  <span class="badge">YT: ${esc(pm.yt_status || "-")}</span>
+                  <span class="badge">IG: ${esc(pm.ig_status || "-")}</span>
+                  ${pm.yt_url ? `<a class="badge ok" href="${esc(pm.yt_url)}" target="_blank">YouTube ↗</a>` : ""}
+                  ${pm.ig_url ? `<a class="badge ok" href="${esc(pm.ig_url)}" target="_blank">Instagram ↗</a>` : ""}
+                </div>
+                <div class="row">
+                  ${(it.status === "pending_approval" || it.status === "draft") ? `<button class="btn btn-ok btn-sm" onclick="queueAct('approve',${it.id})">✓ Approve</button>` : ""}
+                  ${(it.status === "approved" || it.status === "setup_needed" || it.status === "failed") ? `<button class="btn btn-primary btn-sm" onclick="publishDraft(${it.id})">Publish Now</button>` : ""}
+                  ${it.video_url ? `<button class="btn btn-tg btn-sm" onclick="sendQueueToTg(${it.id})">✈️ Telegram</button>` : ""}
+                  <button class="btn btn-sm" onclick="reschedDraft(${it.id})">🕒 Time</button>
+                  <button class="btn btn-sm" onclick="reviseDraft(${it.id})">✏️ Revise</button>
+                  ${it.status !== "cancelled" ? `<button class="btn btn-danger btn-sm" onclick="queueAct('cancel',${it.id})">Cancel</button>` : ""}
+                </div>
               </div>
-              <span class="muted">#${esc(it.id)} v${esc(it.version || 1)}</span>
-            </div>
-            <strong>${esc(it.topic || it.title)}</strong>
-            <div class="row-gap">
-              <span class="badge">YT: ${esc(pm.yt_status || "-")}</span>
-              <span class="badge">IG: ${esc(pm.ig_status || "-")}</span>
-              ${pm.yt_url ? `<a class="badge ok" href="${esc(pm.yt_url)}" target="_blank">YT Link</a>` : ""}
-              ${pm.ig_url ? `<a class="badge ok" href="${esc(pm.ig_url)}" target="_blank">IG Link</a>` : ""}
-            </div>
-            <div class="row-gap">
-              ${it.status === "pending_approval" || it.status === "draft" ? `<button class="btn btn-ok btn-sm" onclick="queueAct('approve', ${it.id})">✓ Approve</button>` : ""}
-              ${it.status === "approved" || it.status === "setup_needed" || it.status === "failed" ? `<button class="btn btn-primary btn-sm" onclick="publishDraft(${it.id}, false)">Publish Now</button>` : ""}
-              <button class="btn btn-sm" onclick="rescheduleDraft(${it.id})">🕒 Time</button>
-              <button class="btn btn-sm" onclick="reviseDraft(${it.id})">✏️ Revise</button>
-              ${it.status !== "cancelled" ? `<button class="btn btn-danger btn-sm" onclick="queueAct('cancel', ${it.id})">Cancel</button>` : ""}
-            </div>
-          </div>
-        `;
-      }).join("");
+            `;
+          }).join("")
+        : `<div class="muted">No items in queue for "${esc(f)}".</div>`;
     }
 
     async function queueAct(action, draft_id, extra = {}) {
       const res = await api("/api/schedule", { method: "POST", body: { action, draft_id, ...extra } });
-      showToast(res.ok ? (res.message || "Updated!") : (res.error || "Failed"), res.ok ? "ok" : "err");
+      toast(res.ok ? (res.message || "Updated!") : (res.error || "Failed"), res.ok ? "ok" : "err");
       if (res.ok) refreshAll();
     }
-    async function rescheduleDraft(id) {
+    function reschedDraft(id) {
       const t = prompt("New IST timestamp (e.g. 2026-12-05T19:30:00+05:30):");
       if (t) queueAct("reschedule", id, { scheduled_for_ist: t.trim() });
     }
-    async function reviseDraft(id) {
-      const fb = prompt("Kya change karwana hai? (e.g. hook aur tez karo, map hatao):");
+    function reviseDraft(id) {
+      const fb = prompt("Kya change karwana hai? (e.g. hook aur tez karo, real photos zyada daalo):");
       if (fb) queueAct("revise", id, { feedback: fb.trim() });
     }
-    async function publishDraft(id, use_ci = false) {
-      showToast("Publishing...", "ok");
-      const res = await api("/api/publish", { method: "POST", body: { draft_id: id, use_ci } });
-      showToast(res.ok ? `Published #${id}!` : (res.error || `Status: ${res.status}`), res.ok ? "ok" : "err");
+    async function publishDraft(id) {
+      toast("Publishing...", "ok");
+      const res = await api("/api/publish", { method: "POST", body: { draft_id: id } });
+      toast(res.ok ? `Published #${id}!` : (res.error || `Status: ${res.status}`), res.ok ? "ok" : "err");
       refreshAll();
+    }
+    async function sendQueueToTg(id) {
+      const it = state.queue.find((x) => Number(x.id) === Number(id));
+      if (!it?.video_url) return toast("No MP4 URL", "err");
+      const res = await api("/api/telegram", { method: "POST", body: { action: "send_video", video_url: it.video_url, title: it.topic, niche: it.niche } });
+      toast(res.ok ? res.message : res.error, res.ok ? "ok" : "err");
     }
     async function dispatchPublishDue() {
       const res = await api("/api/publish", { method: "POST", body: { use_ci: true } });
-      showToast(res.ok ? res.message : res.error, res.ok ? "ok" : "err");
+      toast(res.ok ? res.message : res.error, res.ok ? "ok" : "err");
     }
 
-    // ==================== SPY & BRAIN ====================
-    async function loadSpy(niche) {
+    // ==================== BRAIN & SPY ====================
+    async function loadBrain(niche) {
       try {
-        const res = await api(`/api/trends?niche=${encodeURIComponent(niche || state.selectedNiche)}`);
+        const res = await api(`/api/trends?niche=${encodeURIComponent(niche || state.niche)}`);
         if (!res.ok) return;
         const sp = res.storage_proof || {};
-        $("storageProofBox").innerHTML = `
-          <strong>✅ Real Storage Proof:</strong> Local SQLite (<code>${esc(sp.sqlite_db || "brain_data/brain_memory.db")}</code>) + Supabase Cloud (<code>watchlist_channels</code>: ${esc(sp.channels_watched || 0)}, <code>viral_outliers</code>: ${esc(sp.outliers_tracked || 0)}) • Playbook Updated: <code>${esc(sp.playbook_updated_at || "Not yet")}</code>
-        `;
+        $("proofSbTitle").textContent = `Supabase (${sp.channels_watched || 0} Creators • ${sp.outliers_tracked || 0} Outliers)`;
+        $("proofSbSub").textContent = `Updated: ${sp.playbook_updated_at || "Run Scan & Train"}`;
 
         const wl = res.watchlist_channels || [];
-        $("watchedYoutubersList").innerHTML = wl.length
-          ? wl.map((c) => `<span class="badge info">${esc(c.handle)} (${Number(c.median_views || 0).toLocaleString()} med)</span>`).join("")
-          : `<span class="muted">No creators scanned for this niche yet — tap Scan &amp; Train!</span>`;
+        $("watchedCountBadge").textContent = wl.length;
+        $("watchedList").innerHTML = wl.length
+          ? wl.map((c) => `<span class="badge info">${esc(c.handle)} (${Number(c.median_views || 0).toLocaleString()})</span>`).join("")
+          : `<span class="muted">No YouTubers added for this category yet — add one below!</span>`;
 
         const pb = res.playbook;
-        $("pbUpdatedTag").textContent = pb?.recommended_style || "untrained";
-        $("pbHooksList").innerHTML = (pb?.winning_hooks || []).length
-          ? `<strong>Winning Hooks:</strong><br>` + pb.winning_hooks.map((h) => `• ${esc(h)}`).join("<br>")
-          : "No hooks learned yet.";
-        $("pbIdeasList").innerHTML = (pb?.top_ideas || []).map((id) => `
-          <div class="plat-row">
-            <div style="flex:1; min-width:180px;">
-              <strong style="font-size:13px;">${esc(id.topic)}</strong>
-              <div class="muted">${esc(id.why_viral || "")}</div>
-            </div>
-            <button class="btn btn-primary btn-sm" onclick="useSpyIdea('${esc(res.niche)}', ${esc(JSON.stringify(id.topic))})">Use Topic</button>
-          </div>
-        `).join("") || `<div class="muted">Run Scan &amp; Train to generate fresh viral ideas.</div>`;
+        $("pbStyleBadge").textContent = pb?.recommended_style || "untrained";
+        $("pbHooksBox").innerHTML = (pb?.winning_hooks || []).length
+          ? `<strong>Learned Hooks:</strong><br>` + pb.winning_hooks.map((h) => `• ${esc(h)}`).join("<br>")
+          : "Run Scan & Train to learn winning hooks.";
+
+        state.brainIdeas = pb?.top_ideas || [];
+        $("pbIdeasBox").innerHTML = state.brainIdeas.length
+          ? state.brainIdeas.map((id, i) => `
+              <div class="idea-chip" onclick="useBrainIdea('${esc(res.niche)}', ${i})">
+                <div style="min-width:0;">
+                  <strong style="font-size:13px;">${esc(id.topic)}</strong>
+                  <div class="muted">${esc(id.why_viral || "")}</div>
+                </div>
+                <span class="badge info">Use</span>
+              </div>
+            `).join("")
+          : `<div class="muted">No trained ideas yet.</div>`;
 
         const outs = res.outliers || [];
-        $("outliersCountBadge").textContent = outs.length;
-        $("outliersList").innerHTML = outs.slice(0, 8).map((o) => `
-          <div class="plat-row">
-            <div>
-              <span class="badge ok">${esc(o.outlier_score)}x</span> <strong>${esc(o.channel_handle)}</strong>
-              <div class="muted" style="margin-top:3px;">${esc(o.title)} (${Number(o.views || 0).toLocaleString()} views)</div>
-            </div>
+        $("outlierCountBadge").textContent = outs.length;
+        $("outliersBox").innerHTML = outs.slice(0, 6).map((o) => `
+          <div class="subcard" style="padding:10px;">
+            <span class="badge ok">${esc(o.outlier_score)}x</span> <strong>${esc(o.channel_handle)}</strong>
+            <div class="muted" style="margin-top:4px;">${esc(o.title)} (${Number(o.views || 0).toLocaleString()} views)</div>
           </div>
-        `).join("") || `<div class="muted">No outlier records yet.</div>`;
+        `).join("") || `<div class="muted">No outliers tracked yet.</div>`;
 
-        $("liveNewsList").innerHTML = (res.items || []).slice(0, 8).map((it) => `
-          <div class="row-between" style="padding:6px 0; border-bottom:1px solid var(--border);">
+        state.brainNews = res.items || [];
+        $("liveNewsBox").innerHTML = state.brainNews.slice(0, 7).map((it, i) => `
+          <div class="between" style="padding:6px 0; border-bottom:1px solid var(--hairline);">
             <span style="font-size:12.5px; flex:1;">${esc(it.title)} <span class="muted">(${esc(it.source)})</span></span>
-            <button class="btn btn-sm" onclick="useSpyIdea('${esc(res.niche)}', ${esc(JSON.stringify(it.title))})">Use</button>
+            <button class="btn btn-sm" onclick="useBrainNews('${esc(res.niche)}', ${i})">Use</button>
           </div>
-        `).join("") || `<div class="muted">No live RSS headlines loaded.</div>`;
+        `).join("") || `<div class="muted">No headlines fetched.</div>`;
       } catch {}
     }
 
-    function useSpyIdea(niche, topic) {
-      state.selectedNiche = niche;
-      renderCreatePills();
-      $("topicInput").value = topic;
-      switchTab("create");
-      showToast("Topic loaded in Create tab!", "ok");
+    function useBrainIdea(niche, idx) {
+      const it = state.brainIdeas[idx];
+      if (!it) return;
+      state.niche = niche; renderStudioControls();
+      $("topicInput").value = it.topic;
+      go("studio"); toast("Idea loaded in Studio!", "ok");
+    }
+    function useBrainNews(niche, idx) {
+      const it = state.brainNews[idx];
+      if (!it) return;
+      state.niche = niche; renderStudioControls();
+      $("topicInput").value = it.title;
+      go("studio"); toast("Headline loaded in Studio!", "ok");
+    }
+
+    async function addCreatorToWatchlist() {
+      const inp = $("addCreatorInput");
+      const handle = inp.value.trim();
+      const niche = $("brainNicheSelect").value || state.niche;
+      if (!handle) return toast("Enter a YouTuber @handle", "err");
+      const res = await api("/api/trends", { method: "POST", body: { action: "add_creator", niche, handle } });
+      toast(res.ok ? res.message : (res.error || "Failed"), res.ok ? "ok" : "err");
+      if (res.ok) { inp.value = ""; loadBrain(niche); }
     }
 
     // ==================== LIVE TELEMETRY ====================
-    async function loadTelemetry() {
+    async function loadLive() {
       try {
         const res = await api("/api/telemetry");
         if (!res.ok) return;
         const tel = res.telemetry || {};
-        state.telemetry = tel;
         const st = String(tel.status || "idle").toUpperCase();
-        const banner = $("liveStatusBanner");
-        banner.className = "banner " + (st === "FAILED" ? "" : "ok");
-        banner.innerHTML = `<strong>${esc(st)}</strong> — ${esc(tel.current_step || "Idle")} <span class="muted">(${esc(tel.niche || "-")} • ${esc(tel.style || "-")})</span>`;
-        $("liveMetaSub").textContent = `Topic: ${tel.topic || "-"} • Polled ${res.polled_at_ist || ""}`;
+        const b = $("liveBanner");
+        b.className = "banner " + (st === "FAILED" ? "" : "ok");
+        b.innerHTML = `<strong>${esc(st)}</strong> — ${esc(tel.current_step || "Idle")} <span class="muted">(${esc(tel.niche || "-")} • ${esc(tel.style || "-")})</span>`;
+        $("liveSub").textContent = `Topic: ${tel.topic || "-"} • Polled ${res.polled_at_ist || ""}`;
 
-        const fbs = tel.fallbacks_used || [];
-        $("liveFallbacks").innerHTML = fbs.length
-          ? fbs.map((f) => `<span class="badge warn">Fallback: ${esc(f)}</span>`).join("")
-          : "";
+        const phases = Object.entries(tel.phases || {});
+        const doneCount = phases.filter(([, p]) => p.status === "completed" || p.status === "skipped").length;
+        const pct = phases.length ? Math.round((doneCount / phases.length) * 100) : 0;
+        $("liveProgressFill").style.width = `${st === "COMPLETED" ? 100 : pct}%`;
 
-        const phases = tel.phases || {};
-        $("phaseStepper").innerHTML = Object.entries(phases).map(([k, p]) => `
-          <div class="phase-item ${esc(p.status || "pending")}">
-            <div class="row-between">
+        $("liveFallbacks").innerHTML = (tel.fallbacks_used || []).map((f) => `<span class="badge warn">Fallback: ${esc(f)}</span>`).join("");
+        $("livePhasesGrid").innerHTML = phases.map(([k, p]) => `
+          <div class="phase ${esc(p.status || "pending")}">
+            <div class="between">
               <strong style="font-size:12.5px;">${esc(p.label || k)}</strong>
               <span class="badge ${p.status === "completed" ? "ok" : p.status === "running" ? "info" : p.status === "failed" ? "err" : ""}">${esc(p.status || "pending")}</span>
             </div>
@@ -1399,104 +1494,144 @@
           </div>
         `).join("");
 
-        $("liveLogsBox").textContent = (tel.logs || []).join("\n") || "No execution logs yet.";
-        $("ghRunsList").innerHTML = (res.recent_runs || []).map((r) => `
-          <div class="plat-row">
+        $("liveLogs").textContent = (tel.logs || []).join("\n") || "No execution logs yet.";
+        $("liveRunsList").innerHTML = (res.recent_runs || []).map((r) => `
+          <div class="subcard between">
             <div>
               <strong>Run #${esc(r.run_number)}</strong> <span class="muted">(${esc(r.event)})</span>
               <div class="muted">${esc(r.created_at || "")}</div>
             </div>
-            <div class="row-gap">
+            <div class="row">
               <span class="badge ${r.conclusion === "success" ? "ok" : r.status === "in_progress" ? "info" : "err"}">${esc(r.conclusion || r.status)}</span>
-              <a class="btn btn-sm" style="text-decoration:none;" href="${esc(r.html_url)}" target="_blank">Logs ↗</a>
+              <a class="btn btn-sm" href="${esc(r.html_url)}" target="_blank">Logs ↗</a>
             </div>
           </div>
-        `).join("") || `<div class="muted">No recent GitHub runs found.</div>`;
+        `).join("") || `<div class="muted">No recent runs.</div>`;
       } catch {}
     }
 
-    function toggleLivePoll() {
+    function togglePoll() {
       clearInterval(state.pollTimer);
-      if ($("livePollChk").checked) {
-        state.pollTimer = setInterval(() => { if (state.tab === "live") loadTelemetry(); }, 5000);
+      if ($("liveAutoPoll").checked) {
+        state.pollTimer = setInterval(() => { if (state.page === "live") loadLive(); }, 5000);
       }
     }
 
-    // ==================== UNIVERSAL SETTINGS ====================
-    function openUniversalModal() {
+    // ==================== AI CO-PILOT CHAT ====================
+    function renderChat() {
+      const box = $("chatFeed");
+      box.innerHTML = state.chat.map((m) => `<div class="msg ${m.role}">${md(m.text)}</div>`).join("");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function sendChat(quick = "") {
+      const inp = $("chatInput");
+      const msg = (quick || inp.value || "").trim();
+      if (!msg) return;
+      if (!quick) inp.value = "";
+      state.chat.push({ role: "user", text: msg });
+      state.chat.push({ role: "bot", text: "Thinking..." });
+      renderChat();
+      try {
+        const res = await api("/api/chat", { method: "POST", body: { message: msg } });
+        state.chat.pop();
+        state.chat.push({ role: "bot", text: res.reply || res.error || "No response" });
+        renderChat();
+        if (Array.isArray(res.refresh) && res.refresh.length) refreshAll();
+      } catch (e) {
+        state.chat.pop();
+        state.chat.push({ role: "bot", text: `⚠️ ${e.message}` });
+        renderChat();
+      }
+    }
+
+    // ==================== UNIVERSAL SETTINGS & SYNC ====================
+    function openUniModal() {
       const u = state.settings?.universal || {};
       const p = state.settings?.platforms || {};
       $("uStyle").value = u.default_style || "aevy_doc";
       $("uVoice").value = u.default_speaker || "shubh";
       $("uPace").value = u.default_pace || 1.06;
-      $("uDupDays").value = u.duplicate_guard_days || 30;
-      $("uApproval").value = u.approval_mode || "approval_required";
-      $("uPrivacy").value = p.youtube?.default_privacy || "unlisted";
+      $("uDup").value = u.duplicate_guard_days || 30;
+      $("uApp").value = u.approval_mode || "approval_required";
+      $("uPriv").value = p.youtube?.default_privacy || "unlisted";
       openModal("uniModal");
     }
 
-    async function saveUniversalSettings() {
+    async function saveUniSettings() {
       const next = structuredClone(state.settings || {});
       next.universal = {
         ...(next.universal || {}),
         default_style: $("uStyle").value,
         default_speaker: $("uVoice").value,
         default_pace: Number($("uPace").value) || 1.06,
-        duplicate_guard_days: Number($("uDupDays").value) || 30,
-        approval_mode: $("uApproval").value,
+        duplicate_guard_days: Number($("uDup").value) || 30,
+        approval_mode: $("uApp").value,
       };
       next.platforms = next.platforms || { youtube: {}, instagram: {} };
-      next.platforms.youtube = { ...(next.platforms.youtube || {}), default_privacy: $("uPrivacy").value };
+      next.platforms.youtube = { ...(next.platforms.youtube || {}), default_privacy: $("uPriv").value };
       const res = await api("/api/settings", { method: "POST", body: { action: "save_all", settings: next } });
-      if (res.ok) { closeModal("uniModal"); showToast("Universal settings saved!", "ok"); refreshAll(); }
-      else showToast(res.error || "Save failed", "err");
+      if (res.ok) { closeModal("uniModal"); toast("Universal defaults saved!", "ok"); refreshAll(); }
+      else toast(res.error || "Failed", "err");
     }
 
     async function forceSync() {
-      showToast("Syncing Supabase & GitHub...", "ok");
-      try {
-        const res = await api("/api/vault", { method: "POST", body: { action: "force_sync", dispatch_ci: false } });
-        if (res.ok) {
-          applyVaultData(res);
-          showToast("Cloud Synced!", "ok");
-        }
-      } catch (e) { showToast(e.message, "err"); }
+      toast("Syncing Cloud DB & Runners...", "ok");
+      const res = await api("/api/vault", { method: "POST", body: { action: "force_sync", dispatch_ci: false } });
+      if (res.ok) { applyVault(res); toast("Cloud Synced!", "ok"); }
     }
 
-    function applyVaultData(data) {
-      state.vault = data;
-      state.settings = data.settings || state.settings;
-      state.readiness = data.platform_readiness || state.readiness;
-      const sbState = data.sync_status?.supabase?.state || "Error";
-      const chip = $("syncChip");
-      chip.className = "sync-chip " + (sbState === "Synced" ? "ok" : sbState === "Partial" ? "warn" : "err");
-      chip.textContent = sbState === "Synced" ? `Synced (${data.videos?.length || 0} vids)` : `DB: ${sbState}`;
-      renderCreatePills();
+    function applyVault(d) {
+      state.vaultData = d;
+      state.vaultVideos = d.videos || [];
+      state.settings = d.settings || state.settings;
+      state.readiness = d.platform_readiness || state.readiness;
+      const st = d.sync_status?.supabase?.state || "Error";
+      $("sbDot").className = "dot " + (st === "Synced" ? "ok" : st === "Partial" ? "warn" : "err");
+      $("sbStateTxt").textContent = st;
+      $("topSyncBadge").className = "badge " + (st === "Synced" ? "ok" : st === "Partial" ? "warn" : "err");
+      $("topSyncBadge").textContent = st === "Synced" ? `Synced • ${state.vaultVideos.length} vids` : st;
+      renderStudioControls();
       renderVault();
+    }
+
+    function applyTelegramMeta(t) {
+      state.tgMeta = t;
+      const ok = Boolean(t?.configured);
+      $("tgDot").className = "dot " + (ok ? "ok" : "warn");
+      $("tgStateTxt").textContent = ok ? "Connected" : "Setup Needed";
+      $("proofTgTitle").textContent = ok ? "Telegram Storage (Active)" : "Telegram Storage (Env Needed)";
+      $("proofTgSub").textContent = ok
+        ? "1-click Shorts backup & daily briefs ready"
+        : "Add TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID in Cloudflare Pages Env";
     }
 
     async function refreshAll() {
       try {
-        const [vRes, qRes, cRes] = await Promise.all([
+        const [vRes, qRes, cRes, tgRes] = await Promise.all([
           api("/api/vault"),
           api("/api/schedule"),
           api("/api/channels"),
+          api("/api/telegram").catch(() => ({ ok: false, configured: false })),
         ]);
-        if (vRes.ok) applyVaultData(vRes);
+        if (vRes.ok) applyVault(vRes);
         if (qRes.ok) { state.queue = qRes.items || []; renderQueue(); }
-        if (cRes.ok) { state.channelsMeta = cRes; state.readiness = cRes.readiness; renderCreatePills(); renderChannels(); }
+        if (cRes.ok) { state.channelsMeta = cRes; state.readiness = cRes.readiness; renderStudioControls(); renderChannels(); }
+        applyTelegramMeta(tgRes);
+        loadQuickIdeas(state.niche);
       } catch {}
     }
 
-    // Boot
     (async function boot() {
-      mountChatUI();
-      toggleLivePoll();
+      renderStyleCards();
+      renderChat();
+      togglePoll();
       const params = new URLSearchParams(location.search);
-      if (params.get("connected")) {
-        showToast(`${params.get("connected").toUpperCase()} connected for ${params.get("niche") || "universal"}!`, "ok");
+      if (params.get("connected")) toast(`${params.get("connected").toUpperCase()} connected!`, "ok");
+      if (params.get("tab")) {
+        const map = { create: "studio", channels: "channels", spy: "brain", live: "live", vault: "vault" };
+        go(map[params.get("tab")] || "studio");
       }
-      if (params.get("tab")) switchTab(params.get("tab"));
       await refreshAll();
     })();
   </script>

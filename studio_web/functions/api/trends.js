@@ -164,3 +164,37 @@ export async function onRequestGet({ request, env }) {
     return jsonResp({ ok: false, error: String(err), items: [] }, 500);
   }
 }
+
+export async function onRequestPost({ request, env }) {
+  const pinErr = requirePin(request, env);
+  if (pinErr) return pinErr;
+
+  try {
+    const body = await request.json().catch(() => ({}));
+    const action = String(body.action || "add_creator").trim().toLowerCase();
+    if (action === "add_creator") {
+      const niche = slugifyCategory(body.niche || "tech_ai");
+      let handle = String(body.handle || "").trim().replace(/^https?:\/\/(www\.)?youtube\.com\//i, "").split(/[/?#]/)[0];
+      if (!handle) return jsonResp({ ok: false, error: "YouTuber @handle enter karo (e.g. @ThinkSchool)" }, 400);
+      if (!handle.startsWith("@")) handle = "@" + handle;
+      const displayName = String(body.display_name || handle.replace(/^@/, "")).trim();
+      const res = await sbRest(env, "watchlist_channels?on_conflict=handle", {
+        method: "POST",
+        prefer: "resolution=merge-duplicates,return=minimal",
+        body: {
+          handle,
+          channel_id: "",
+          niche,
+          display_name: displayName,
+          median_views: 0,
+          last_scanned_at: "",
+        },
+      });
+      if (!res.ok) return jsonResp({ ok: false, error: res.error || "Supabase save failed" }, 502);
+      return jsonResp({ ok: true, handle, niche, message: `Added ${handle} to ${niche} spy watchlist! Next scan will learn from them.` });
+    }
+    return jsonResp({ ok: false, error: `Unknown trends action: ${action}` }, 400);
+  } catch (err) {
+    return jsonResp({ ok: false, error: String(err) }, 500);
+  }
+}

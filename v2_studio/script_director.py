@@ -386,14 +386,16 @@ STORY-DRIVEN VISUAL ARCHETYPES:
 ALL card text fields MUST BE CRISP ENGLISH ONLY (ZERO Devanagari!).
 Keep "hook_top" <= 18 chars (2-3 COMPLETE English words, e.g. "FLIPKART AI SHIFT") and "hook_yellow" <= 20 chars (2-3 COMPLETE English words, e.g. "NEW CEO PLAN") — STRICTLY ENGLISH ONLY, NEVER cut off mid-phrase!
 - "real_video" (1-2 beats ONLY for genuine official/action footage): 4-6 word YouTube query in "video_clip_query".
-- "real_photo" (4-6 beats): Put exact Wikipedia name in "entity_name" ONLY if a famous person/landmark/org is shown, plus clean 2-4 word "real_photo_query".
+- "real_photo" (4-5 beats, INCLUDING Hook Beat #1): Put exact Wikipedia name in "entity_name" if a famous person/org/product/landmark is shown, plus a super-specific 3-6 word English web search query in "real_photo_query" (e.g. "Samsung Galaxy S26 Ultra smartphone", "Google Apple Microsoft headquarters").
+- "news_collage" (1-2 beats — GREAT for real news/product/press photos with magazine framing + source ribbon): requires specific "real_photo_query" and crisp 2-4 word "photo_caption".
+- "spec_grid" (OPTIONAL, max 1 beat — GREAT for tech specs, prices, multi-number reveals like Battery/Charging/Price): 2 to 4 crisp tiles in "spec_items": [{"label": "BATTERY", "value": "5,250 mAh"}].
 - "stat_card" (1 beat ONLY on real scale/money/percentage number — NEVER a bare year): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit (never equal bars!).
 - "proof_card" (OPTIONAL, max 1 beat): "publisher" matches voiceover source, "quote" <= 105 chars, "highlight_phrase" exact 2-4 word substring.
 - "timeline_reveal" (OPTIONAL, max 1 beat — GREAT for history, evolution, deals, records): 3 short chronological milestones in "timeline_items": [{"year": "1750", "label": "Short 3-5 word English milestone"}].
 - "headline_cutout" (OPTIONAL, max 1 beat — GREAT for breaking news, shocks, discoveries): crisp press clipping with "publisher", punchy English "card_headline" (<= 48 chars), and "highlight_phrase" (exact 2-3 word substring inside card_headline).
-- VISUAL VARIETY RULE (NO REPETITIVE TEMPLATE!): Pick ONLY 2 or 3 graphic cards total that best fit THIS story (rotate between timeline_reveal, headline_cutout, stat_card, proof_card, split_compare, map_zoom — NEVER copy the exact same split_compare + stat_card + proof_card combo in every video!).
+- VISUAL VARIETY RULE (REAL PHOTOS FIRST + PRO TEMPLATES!): At least 5-6 beats MUST be real-world visuals ("real_photo", "news_collage", "real_video", "brand_collage"). Pick ONLY 2-3 graphic cards total rotating between "spec_grid", "timeline_reveal", "headline_cutout", "stat_card", "proof_card", "split_compare", "map_zoom" — NEVER repeat the same combo!
 - "split_compare" (1 beat ONLY if real Side A vs Side B contrast): concrete short facts in "split_left_val" & "split_right_val".
-- "brand_collage" (OPTIONAL — ONLY if 2 major companies with famous logos are central).
+- "brand_collage" (USE THIS whenever 2+ famous companies/brands like Google, Apple, Microsoft, Samsung, Nvidia, OpenAI, Puma are central! Put exact names in "brand_names").
 - "map_zoom" (OPTIONAL — ONLY if countries/borders/trade routes are literally discussed).
 - "cinematic_scene" (2-4 beats): Concrete, hyper-specific physical location/object from THIS beat (e.g. "Underwater seabed of Visakhapatnam coast with corroded antique brass coins in sand", NOT generic dark corridors or hooded silhouettes!). ZERO people/silhouettes/faces, ZERO text/signboards/logos/brand names!
 
@@ -430,7 +432,8 @@ RETURN ONLY VALID JSON:
       "split_left_val": "",
       "split_right_title": "",
       "split_right_val": "",
-      "timeline_items": []
+      "timeline_items": [],
+      "spec_items": []
     }
   ]
 }
@@ -731,7 +734,7 @@ def generate_v2_script(
     if len(beats) < 6:
         raise RuntimeError(f"Script returned too few beats ({len(beats)})")
 
-    valid_arches = ("real_video", "real_photo", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "cinematic_scene")
+    valid_arches = ("real_video", "real_photo", "news_collage", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "spec_grid", "cinematic_scene")
     motions = ("zoom_in", "pan_right", "zoom_out", "pan_left", "whip_zoom")
     bad_split_vals = {"red", "green", "blue", "yellow", "old", "new"}
 
@@ -751,7 +754,7 @@ def generate_v2_script(
         arch = str(b.get("archetype") or "real_photo").strip().lower()
         if arch not in valid_arches:
             arch = "real_photo"
-        if idx == 0 and arch not in ("real_photo", "cinematic_scene"):
+        if idx == 0 and arch not in ("real_photo", "news_collage", "cinematic_scene"):
             arch = "real_photo"
         if idx == len(beats) - 1 and arch not in ("real_photo", "cinematic_scene"):
             arch = "real_photo"
@@ -766,7 +769,7 @@ def generate_v2_script(
         if arch == "map_zoom" and used_map:
             arch = "real_photo"
 
-        is_heavy = arch in ("stat_card", "proof_card", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout")
+        is_heavy = arch in ("stat_card", "proof_card", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout", "spec_grid")
         if is_heavy and prev_heavy and arch not in ("proof_card", "map_zoom"):
             arch = "real_photo"
             is_heavy = False
@@ -844,11 +847,22 @@ def generate_v2_script(
         elif arch == "headline_cutout" and len(card_hl) < 10:
             arch = "real_photo"
 
+        raw_specs = b.get("spec_items") if isinstance(b.get("spec_items"), list) else []
+        clean_specs = []
+        for sp_it in raw_specs[:4]:
+            if isinstance(sp_it, dict):
+                sl = _sanitize_english(sp_it.get("label"), "", 20)
+                sv = _sanitize_english(sp_it.get("value"), "", 22)
+                if sl and sv:
+                    clean_specs.append({"label": sl.upper(), "value": sv})
+        if arch == "spec_grid" and len(clean_specs) < 2:
+            arch = "real_photo"
+
         if arch == "brand_collage":
             used_brand = True
         if arch == "map_zoom":
             used_map = True
-        prev_heavy = arch in ("stat_card", "proof_card", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout")
+        prev_heavy = arch in ("stat_card", "proof_card", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout", "spec_grid")
 
         img_prompt = str(b.get("image_prompt") or "").strip()
         if len(img_prompt) < 18 or _has_devanagari(img_prompt):
@@ -882,6 +896,7 @@ def generate_v2_script(
             "split_right_title": sp_rt,
             "split_right_val": sp_rv,
             "timeline_items": clean_tl,
+            "spec_items": clean_specs,
         })
 
     while len(cleaned) > 9 and sum(len(x["caption_text"].split()) for x in cleaned) > 145:
