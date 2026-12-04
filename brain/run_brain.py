@@ -168,6 +168,8 @@ def main() -> None:
     ap.add_argument("--auto", action="store_true", help="Auto-pick #1 viral idea from learned playbook and render Short")
     ap.add_argument("--publish-due", action="store_true", help="Publish approved scheduled posts that are due or targeted")
     ap.add_argument("--force-sync", action="store_true", help="Bidirectional SQLite <-> Supabase sync & diagnostics")
+    ap.add_argument("--hourly-scout", action="store_true", help="Run zero-LLM hourly multi-source news/tech/space/history scout")
+    ap.add_argument("--agent-plan", action="store_true", help="Run all 7 specialist agents ANALYSE -> NO-REPEAT -> PLAN cycle")
     ap.add_argument("--niche", default="tech_ai", help="Target niche / custom category")
     ap.add_argument("--topic", default="", help="Optional custom topic override for --auto mode")
     ap.add_argument("--style", default="auto", help="Optional style override for --auto mode")
@@ -199,6 +201,17 @@ def main() -> None:
 
     if args.bot:
         tg.run_polling_bot()
+        return
+
+    if args.hourly_scout:
+        from brain.hourly_scout import run_hourly_scout
+        run_hourly_scout()
+        return
+
+    if args.agent_plan:
+        from brain.niche_agents import AGENT_PROFILES, run_specialist_agent
+        for n in AGENT_PROFILES.keys():
+            run_specialist_agent(n, execute=False)
         return
 
     # --- FORCE SYNC ---
@@ -408,6 +421,28 @@ def main() -> None:
                 hook_preview = top.get("hook_preview", "")
 
             print(f"\n=== [AUTOPILOT] Producing Short for '{target_niche}': {chosen_topic} (style={chosen_style}, speaker={eff['speaker']}) ===")
+            auto_bp = None
+            try:
+                from brain.niche_agents import AGENT_PROFILES
+                from brain.visual_spy import build_youtuber_visual_blueprint
+                from brain.hourly_scout import query_cached_intel_images
+                prof = AGENT_PROFILES.get(target_niche, {})
+                auto_bp = build_youtuber_visual_blueprint(
+                    chosen_topic,
+                    target_niche,
+                    outlier_videos=mem.get_top_outliers(niche=target_niche, limit=6),
+                    enable_frame_scan=True,
+                )
+                if prof:
+                    auto_bp["agent_name"] = prof.get("agent_name", "")
+                    auto_bp["editing_brief"] = prof.get("editing_brief", "")
+                    auto_bp["preferred_archetypes"] = prof.get("preferred_archetypes", [])
+                cached_imgs = [x["url"] for x in query_cached_intel_images(chosen_topic, limit=5) if x.get("url")]
+                if cached_imgs:
+                    auto_bp["intel_image_urls"] = cached_imgs
+            except Exception as bp_exc:
+                print(f"[VisualSpy WARN] Blueprint skipped cleanly: {bp_exc}")
+
             mp4 = render_v2_short(
                 chosen_topic,
                 style=chosen_style,
@@ -417,6 +452,7 @@ def main() -> None:
                 prev_script=prev_script,
                 pace=eff["pace"],
                 telemetry_cb=tel.set_phase,
+                visual_blueprint=auto_bp,
             )
 
             # Sync to Supabase Storage (shorts-vault) + studio_videos + produced_videos + scheduled_posts

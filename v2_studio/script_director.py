@@ -563,6 +563,51 @@ def _call_cloudflare_json(system_prompt: str, user_msg: str, temperature: float 
     return _extract_json(str(raw or "")), model
 
 
+
+def _call_nvidia_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
+    nv_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
+    if not nv_key:
+        raise RuntimeError("NVIDIA_API_KEY missing")
+    model = "meta/llama-3.3-70b-instruct"
+    with httpx.Client(timeout=95.0) as client:
+        r = client.post(
+            "https://integrate.api.nvidia.com/v1/chat/completions",
+            headers={"Authorization": f"Bearer {nv_key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_msg}],
+            },
+        )
+    if r.status_code != 200:
+        raise RuntimeError(f"NVIDIA LLM HTTP {r.status_code}: {r.text[:160]}")
+    raw = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    return _extract_json(raw), f"nvidia:{model}"
+
+
+def _call_groq_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
+    gk = (os.getenv("GROQ_API_KEY") or "").strip()
+    if not gk:
+        raise RuntimeError("GROQ_API_KEY missing")
+    model = "llama-3.3-70b-versatile"
+    with httpx.Client(timeout=60.0) as client:
+        r = client.post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {gk}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_msg}],
+            },
+        )
+    if r.status_code != 200:
+        raise RuntimeError(f"Groq LLM HTTP {r.status_code}: {r.text[:160]}")
+    raw = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    return _extract_json(raw), f"groq:{model}"
+
+
 def _call_sarvam_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
     global _SARVAM_OUT_OF_CREDITS
     api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
@@ -609,6 +654,18 @@ def _call_sarvam_json(system_prompt: str, user_msg: str, temperature: float = 0.
     except Exception as exc:
         errors.append(str(exc))
 
+    # Free Fallback 3: NVIDIA NIM Llama 3.3 70B
+    try:
+        return _call_nvidia_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens)
+    except Exception as exc:
+        errors.append(str(exc))
+
+    # Free Fallback 4: Groq Llama 3.3 70B (optional)
+    try:
+        return _call_groq_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens)
+    except Exception as exc:
+        errors.append(str(exc))
+
     raise RuntimeError("All LLM JSON providers failed: " + " | ".join(errors))
 
 
@@ -647,6 +704,7 @@ def generate_v2_script(
     niche: str = "",
     user_feedback: str = "",
     prev_script: Optional[Dict[str, Any]] = None,
+    visual_blueprint: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     facts, live_images, article_urls = fetch_realtime_research(topic)
     today_str = _today_ist().strftime("%d %B %Y")
@@ -681,6 +739,19 @@ def generate_v2_script(
         user_msg += (
             "\nCRITICAL OWNER REVISION FEEDBACK (OBEY EVERY SINGLE POINT!):\n"
             f"OWNER SAYS: {user_feedback.strip()}\n{prev_summary}"
+        )
+
+    if isinstance(visual_blueprint, dict):
+        bp_brief = str(visual_blueprint.get("editing_brief") or "").strip()
+        bp_archs = ", ".join(visual_blueprint.get("preferred_archetypes") or [])
+        bp_cues = " | ".join((visual_blueprint.get("non_face_cues") or [])[:4])
+        bp_qs = " | ".join((visual_blueprint.get("web_queries") or [])[:4])
+        user_msg += (
+            "\nSPECIALIST AGENT & NON-FACE VISUAL BLUEPRINT (OBEY FOR TOP VISUAL VARIETY):\n"
+            + (f"Editing Brief: {bp_brief}\n" if bp_brief else "")
+            + (f"Preferred Archetypes for this category: {bp_archs}\n" if bp_archs else "")
+            + (f"Non-Face Visual Cues from Top Creators: {bp_cues}\n" if bp_cues else "")
+            + (f"Suggested Clean Real-Web Photo Queries: {bp_qs}\n" if bp_qs else "")
         )
 
     user_msg += "\nWrite the Stage-1 gripping Indian Hinglish documentary JSON script now."
@@ -789,7 +860,7 @@ def generate_v2_script(
         pub = _sanitize_english(b.get("publisher"), "VERIFIED REPORT", 28)
         if "tavily" in pub.lower():
             pub = _publisher_from_url(article_urls[0]) if article_urls else "Industry Report"
-        card_hl = _sanitize_english(b.get("card_headline"), "", 42)
+        card_hl = _sanitize_english(b.get("card_headline"), "", 58)
         quote = _sanitize_english(b.get("quote"), "", 125)
         hl_ph = _sanitize_english(b.get("highlight_phrase"), "", 42)
         sp_lt = _sanitize_english(b.get("split_left_title"), "", 28)
@@ -930,5 +1001,6 @@ def generate_v2_script(
         "total_words": total_words,
         "tavily_images": live_images,
         "article_urls": article_urls,
+        "visual_blueprint": visual_blueprint or {},
         "beats": _prune_ungrounded_entities(cleaned, user_msg),
     }

@@ -136,6 +136,7 @@ def render_v2_short(
     prev_script: dict = None,
     pace: float = 1.06,
     telemetry_cb: Optional[Callable[..., None]] = None,
+    visual_blueprint: Optional[Dict[str, Any]] = None,
 ) -> Path:
     def _emit(phase: str, msg: str, status: str = "running", **kw: Any) -> None:
         if telemetry_cb:
@@ -165,7 +166,7 @@ def render_v2_short(
     # 1. Script (Live Tavily Research + Dual Roman Hinglish + Phonetic Devanagari)
     _emit("research", f"Researching verified facts for: {topic}", topic=topic, style=style)
     _emit("script_critic", "Writing Hinglish documentary script & running Stage-2 Critic audit...", topic=topic, style=style)
-    script_plan = generate_v2_script(topic=topic, style=style, niche=niche, user_feedback=user_feedback, prev_script=prev_script)
+    script_plan = generate_v2_script(topic=topic, style=style, niche=niche, user_feedback=user_feedback, prev_script=prev_script, visual_blueprint=visual_blueprint)
     llm_mod = str(script_plan.get("model") or "")
     llm_fb = f"Script LLM fallback -> {llm_mod}" if (llm_mod and "sarvam" not in llm_mod.lower()) else ""
     _emit(

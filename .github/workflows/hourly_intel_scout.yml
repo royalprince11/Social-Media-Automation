@@ -1,0 +1,34 @@
+name: Shorts Empire - Hourly Multi-Source Intel Scout
+
+on:
+  schedule:
+    # Runs EVERY HOUR (0 LLM calls, ~30s per run -> ~360 mins/month, 100% free tier!)
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+jobs:
+  hourly-intel-scout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install lightweight scout deps
+        run: pip install httpx python-dotenv
+
+      - name: Run Hourly Multi-Source Scout (Indian/Global News, AI/Tech, Space, History, Cricket)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GSHEET_WEBHOOK_URL: ${{ secrets.GSHEET_WEBHOOK_URL }}
+        run: |
+          python -m brain.hourly_scout
+          python -m brain.niche_agents --plan-only --niche all

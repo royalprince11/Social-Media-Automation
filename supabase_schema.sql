@@ -96,3 +96,18 @@ CREATE TABLE IF NOT EXISTS channel_credentials (
     updated_at TIMESTAMPTZ DEFAULT now()
 );
 ALTER TABLE channel_credentials ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS intel_feed (
+    story_key TEXT PRIMARY KEY,
+    niche TEXT NOT NULL,
+    region TEXT DEFAULT 'IN',
+    title TEXT NOT NULL,
+    url TEXT NOT NULL,
+    summary TEXT DEFAULT '',
+    sources_json JSONB DEFAULT '[]'::jsonb,
+    heat_score INTEGER DEFAULT 1,
+    image_urls_json JSONB DEFAULT '[]'::jsonb,
+    video_urls_json JSONB DEFAULT '[]'::jsonb,
+    published_at TEXT DEFAULT '',
+    scraped_at TIMESTAMPTZ DEFAULT now()
+);

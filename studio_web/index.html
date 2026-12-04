@@ -624,14 +624,14 @@
           </div>
         </section>
 
-        <!-- ==================== PAGE 4: SPY & SELF-TRAINING BRAIN ==================== -->
+        <!-- ==================== PAGE 4: SPY, HOURLY INTEL & 7 NICHE AGENTS ==================== -->
         <section id="page-brain" class="page">
           <!-- 3-Way Real Storage Proof -->
           <div class="g3" id="storageCards">
             <div class="subcard">
-              <div class="muted">Local Brain Memory</div>
-              <strong style="font-size:14px;">SQLite DB</strong>
-              <div class="muted" style="margin-top:4px;"><code>brain_data/brain_memory.db</code></div>
+              <div class="muted">Hourly Multi-Source Intel</div>
+              <strong id="proofIntelTitle" style="font-size:14px;">Loading Intel...</strong>
+              <div id="proofIntelSub" class="muted" style="margin-top:4px;">Indian/Global News, AI, Space &amp; History</div>
             </div>
             <div class="subcard">
               <div class="muted">Cloud Sync Database</div>
@@ -645,7 +645,60 @@
             </div>
           </div>
 
-          <div class="card stack">
+          <!-- Clean Segmented Control inside Brain -->
+          <div class="between">
+            <div class="seg">
+              <button id="segAgentsBtn" class="seg-btn active" onclick="setBrainSub('agents')">🤖 7 Niche Agents</button>
+              <button id="segIntelBtn" class="seg-btn" onclick="setBrainSub('intel')">🌐 Hourly Intel</button>
+              <button id="segSpyBtn" class="seg-btn" onclick="setBrainSub('spy')">📺 YouTuber Spy</button>
+            </div>
+            <div class="row">
+              <button class="btn btn-ok btn-sm" onclick="runHourlyScoutFromUI()">⚡ Run Hourly Scout</button>
+              <button class="btn btn-primary btn-sm" onclick="triggerScan($('brainNicheSelect').value)">📡 Scan &amp; Train</button>
+            </div>
+          </div>
+
+          <!-- SUB-VIEW 1: 7 AUTONOMOUS SPECIALIST AGENTS -->
+          <div id="brainAgentsWrap" class="stack">
+            <div class="card">
+              <div class="section-head" style="margin-bottom:12px;">
+                <div>
+                  <h2 class="h2">Autonomous Per-Niche Specialist Agents</h2>
+                  <p id="agentsUpdatedSub" class="sub">ANALYSE → NO-REPEAT LOCK → THINK &amp; PLAN → EXECUTE → APPROVAL → SCHEDULE</p>
+                </div>
+                <button class="btn btn-sm" onclick="loadAgentsAndIntel()">↻ Refresh Agents</button>
+              </div>
+              <div id="agentsGrid" class="g2">
+                <div class="muted">Loading specialist agents...</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- SUB-VIEW 2: HOURLY MULTI-SOURCE INTEL FEED -->
+          <div id="brainIntelWrap" class="card stack" style="display:none;">
+            <div class="section-head" style="margin-bottom:0;">
+              <div>
+                <h2 class="h2">Hourly Multi-Source Intel Feed</h2>
+                <p id="intelFeedSub" class="sub">Deduplicated Indian &amp; Global stories ranked by Cross-Source Heat Score + Real Photos</p>
+              </div>
+              <select id="intelNicheFilter" style="width:auto; min-height:38px; font-size:13px;" onchange="renderIntelFeed()">
+                <option value="all">All Categories</option>
+                <option value="breaking_news">Breaking News</option>
+                <option value="finance_business">Finance &amp; Business</option>
+                <option value="tech_ai">Tech &amp; AI</option>
+                <option value="india_geopolitics">India &amp; Geopolitics</option>
+                <option value="science_mystery">Science &amp; Space</option>
+                <option value="history_untold">History Untold</option>
+                <option value="cricket_sports">Cricket &amp; Sports</option>
+              </select>
+            </div>
+            <div id="intelFeedGrid" class="g2">
+              <div class="muted">Loading hourly stories...</div>
+            </div>
+          </div>
+
+          <!-- SUB-VIEW 3: YOUTUBER SPY & PLAYBOOKS -->
+          <div id="brainSpyWrap" class="card stack" style="display:none;">
             <div class="section-head" style="margin-bottom:0;">
               <div>
                 <h2 class="h2">YouTuber Spy Radar &amp; Self-Training</h2>
@@ -653,11 +706,9 @@
               </div>
               <div class="row">
                 <select id="brainNicheSelect" style="width:auto; min-height:38px; font-size:13px;" onchange="loadBrain(this.value)"></select>
-                <button class="btn btn-primary btn-sm" onclick="triggerScan($('brainNicheSelect').value)">📡 Scan &amp; Train Now</button>
               </div>
             </div>
 
-            <!-- Add YouTuber right from UI -->
             <div class="subcard">
               <div class="between" style="margin-bottom:10px;">
                 <strong>Watched YouTubers in This Niche</strong>
@@ -870,6 +921,10 @@
       queue: [],
       brainIdeas: [],
       brainNews: [],
+      brainSub: 'agents',
+      agentsMap: {},
+      intelItems: [],
+      intelStats: {},
       quickIdeas: [],
       pollTimer: null,
       chat: [
@@ -953,7 +1008,7 @@
       });
       window.scrollTo({ top: 0, behavior: "smooth" });
       if (page === "channels") loadChannels();
-      if (page === "brain") loadBrain($("brainNicheSelect").value || state.niche);
+      if (page === "brain") { loadAgentsAndIntel(); loadBrain($("brainNicheSelect").value || state.niche); }
       if (page === "live") loadLive();
     }
 
@@ -1619,7 +1674,167 @@
         if (cRes.ok) { state.channelsMeta = cRes; state.readiness = cRes.readiness; renderStudioControls(); renderChannels(); }
         applyTelegramMeta(tgRes);
         loadQuickIdeas(state.niche);
+        loadAgentsAndIntel();
       } catch {}
+    }
+
+
+    // ==================== 7 SPECIALIST AGENTS & HOURLY INTEL ====================
+    function setBrainSub(sub) {
+      state.brainSub = sub;
+      $("segAgentsBtn").classList.toggle("active", sub === "agents");
+      $("segIntelBtn").classList.toggle("active", sub === "intel");
+      $("segSpyBtn").classList.toggle("active", sub === "spy");
+      $("brainAgentsWrap").style.display = sub === "agents" ? "flex" : "none";
+      $("brainIntelWrap").style.display = sub === "intel" ? "flex" : "none";
+      $("brainSpyWrap").style.display = sub === "spy" ? "flex" : "none";
+    }
+
+    async function loadAgentsAndIntel() {
+      try {
+        const res = await api("/api/agents");
+        if (!res.ok) return;
+        state.agentsMap = res.agents || {};
+        state.intelItems = res.intel_items || [];
+        state.intelStats = res.intel_stats || {};
+
+        const st = state.intelStats;
+        $("proofIntelTitle").textContent = `${st.unique_stories || state.intelItems.length} Live Stories (${st.stories_with_real_images || 0} w/ Photos)`;
+        $("proofIntelSub").textContent = res.intel_updated_at
+          ? `Scouted ${res.intel_updated_at} • India: ${st.india_stories || 0}`
+          : "Tap Run Hourly Scout to populate live intel";
+        $("agentsUpdatedSub").textContent = res.agents_updated_at
+          ? `Last Agent Cycle: ${res.agents_updated_at} • ANALYSE → NO-REPEAT → PLAN → EXECUTE`
+          : "ANALYSE → NO-REPEAT LOCK → THINK & PLAN → EXECUTE → APPROVAL → SCHEDULE";
+        $("intelFeedSub").textContent = `${state.intelItems.length} deduplicated stories across Indian & Global feeds`;
+
+        renderAgents();
+        renderIntelFeed();
+      } catch {}
+    }
+
+    function renderAgents() {
+      const entries = Object.values(state.agentsMap || {});
+      const grid = $("agentsGrid");
+      if (!entries.length) {
+        grid.innerHTML = `<div class="muted">No agent plan synced yet — tap <strong>⚡ Run Hourly Scout</strong> above!</div>`;
+        return;
+      }
+      grid.innerHTML = entries.map((ag) => {
+        const pCls = ag.phase === "planned" ? "info" : ag.phase === "awaiting_approval" ? "warn" : ag.phase === "failed" ? "err" : "ok";
+        const archs = (ag.visual_blueprint?.preferred_archetypes || []).slice(0, 4).join(" • ");
+        return `
+          <div class="subcard stack" style="gap:10px;">
+            <div class="between">
+              <div>
+                <strong style="font-size:14.5px;">🤖 ${esc(ag.agent_name || ag.niche)}</strong>
+                <div class="muted">${esc(ag.role || ag.niche)}</div>
+              </div>
+              <span class="badge ${pCls}">${esc(ag.phase || "ready")}</span>
+            </div>
+
+            <div class="row">
+              <span class="badge">Analysed: ${esc(ag.analysed_intel_count || 0)}</span>
+              <span class="badge ok">No-Repeat Blocked: ${esc(ag.skipped_duplicates_count || 0)}</span>
+              <span class="badge info">Photos: ${esc(ag.pre_cached_images || 0)}</span>
+            </div>
+
+            <div style="padding:10px 12px; border-radius:11px; background:rgba(255,255,255,0.035); border:1px solid var(--hairline);">
+              <div class="muted" style="margin-bottom:3px;">Next Planned Topic (${esc(ag.chosen_source || "intel")}):</div>
+              <strong style="font-size:13.5px; line-height:1.35;">${esc(ag.chosen_topic || "-")}</strong>
+              <div class="muted" style="margin-top:5px;">Style: <strong>${esc(ag.style)}</strong> • Voice: <strong>${esc(ag.speaker)}</strong> • Templates: ${esc(archs || "auto")}</div>
+            </div>
+
+            <div class="between">
+              <span class="muted">Slots: ${esc((ag.schedule_slots_ist || []).join(", ") || "Auto")} IST</span>
+              <div class="row">
+                <button class="btn btn-sm" onclick="loadAgentTopicToStudio('${esc(ag.niche)}')">Edit</button>
+                <button class="btn btn-primary btn-sm" onclick="executeAgentFromUI('${esc(ag.niche)}')">🚀 Execute</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function loadAgentTopicToStudio(niche) {
+      const ag = state.agentsMap?.[niche];
+      if (!ag) return;
+      state.niche = niche;
+      state.style = ag.style || "auto";
+      renderStudioControls();
+      $("topicInput").value = ag.chosen_topic || "";
+      go("studio");
+      toast(`${ag.agent_name} plan loaded in Studio!`, "ok");
+    }
+
+    async function executeAgentFromUI(niche) {
+      const ag = state.agentsMap?.[niche];
+      if (!ag) return;
+      toast(`Launching ${ag.agent_name}...`, "ok");
+      try {
+        const res = await api("/api/agents", {
+          method: "POST",
+          body: {
+            action: "execute_agent",
+            niche: ag.niche,
+            topic: ag.chosen_topic,
+            style: ag.style,
+            speaker: ag.speaker,
+          },
+        });
+        toast(res.ok ? res.message : (res.error || "Dispatch failed"), res.ok ? "ok" : "err");
+        if (res.ok) go("live");
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function runHourlyScoutFromUI() {
+      toast("Starting Hourly Multi-Source Intel Scout + 7-Agent Planner...", "ok");
+      try {
+        const res = await api("/api/agents", { method: "POST", body: { action: "run_scout" } });
+        toast(res.ok ? res.message : (res.error || "Scout dispatch failed"), res.ok ? "ok" : "err");
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    function renderIntelFeed() {
+      const f = $("intelNicheFilter").value;
+      const items = (state.intelItems || []).filter((it) => f === "all" || it.niche === f);
+      const grid = $("intelFeedGrid");
+      if (!items.length) {
+        grid.innerHTML = `<div class="muted">No intel stories cached for "${esc(f)}". Tap ⚡ Run Hourly Scout!</div>`;
+        return;
+      }
+      grid.innerHTML = items.slice(0, 30).map((it, idx) => {
+        const thumb = (it.image_urls && it.image_urls[0]) ? it.image_urls[0] : "";
+        return `
+          <div class="subcard" style="display:flex; gap:12px; align-items:flex-start;">
+            ${thumb ? `<img src="${esc(thumb)}" alt="" style="width:76px; height:76px; object-fit:cover; border-radius:10px; flex-shrink:0; background:#0b0f19;" onerror="this.style.display='none'" />` : ""}
+            <div style="min-width:0; flex:1; display:flex; flex-direction:column; gap:6px;">
+              <div class="row" style="gap:5px;">
+                <span class="badge warn">🔥 Heat ${esc(it.heat_score || 1)}</span>
+                <span class="badge ${it.region === "IN" ? "ok" : "info"}">${esc(it.region || "IN")}</span>
+                <span class="badge">${esc(it.niche)}</span>
+              </div>
+              <strong style="font-size:13px; line-height:1.35;">${esc(it.title)}</strong>
+              <div class="between">
+                <span class="muted">${esc((it.sources || []).slice(0, 2).join(", "))} • ${(it.image_urls || []).length} img</span>
+                <button class="btn btn-primary btn-sm" onclick="useIntelStory(${idx}, '${esc(f)}')">Use Topic</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function useIntelStory(idx, filterVal) {
+      const items = (state.intelItems || []).filter((it) => filterVal === "all" || it.niche === filterVal);
+      const it = items[idx];
+      if (!it) return;
+      state.niche = it.niche || state.niche;
+      renderStudioControls();
+      $("topicInput").value = it.title;
+      go("studio");
+      toast("Live Intel story loaded in Studio!", "ok");
     }
 
     (async function boot() {

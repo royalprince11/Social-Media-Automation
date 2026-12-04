@@ -94,6 +94,8 @@ STYLE_BIBLES = {
 }
 
 _CACHED_VISION_MODELS: Optional[List[str]] = None
+_VISION_QUOTA_EXHAUSTED = False
+_CF_FLUX_EXHAUSTED = False
 
 
 def _compute_dhash(image_path: Path) -> Optional[int]:
@@ -163,6 +165,9 @@ def _get_active_gemini_vision_models(g_key: str) -> List[str]:
 
 
 def _call_gemini_vision(g_key: str, parts: List[Dict[str, Any]]) -> Tuple[bool, str, str]:
+    global _VISION_QUOTA_EXHAUSTED
+    if _VISION_QUOTA_EXHAUSTED:
+        return False, "quota_skip", ""
     models = _get_active_gemini_vision_models(g_key)
     last_err = "no_model"
     for model in models:
@@ -188,6 +193,7 @@ def _call_gemini_vision(g_key: str, parts: List[Dict[str, Any]]) -> Tuple[bool, 
                 elif r.status_code == 400 and use_no_think:
                     continue
                 elif r.status_code == 429:
+                    _VISION_QUOTA_EXHAUSTED = True
                     return False, "quota_skip", model
                 else:
                     last_err = f"{model}:HTTP_{r.status_code}"
@@ -257,7 +263,7 @@ def _gemini_vision_accepts(
         ok, txt, _ = _call_gemini_vision(g_key, parts)
         if not ok:
             # If Vision API hits temporary quota/network hiccup, allow pre-filtered non-person photos instead of dropping to 0 real images!
-            if is_person:
+            if is_person and txt != "quota_skip":
                 return False, f"person_unverified:{txt}"
             return True, f"api_fallback_pass:{txt}"
         up = txt.upper().strip()
@@ -607,9 +613,9 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
 # LAYER 1C: REAL-TIME WEB IMAGE SEARCH (DuckDuckGo Images — Live Internet!)
 # =========================================================================
 def _search_ddg_real_images(query: str, max_results: int = 8) -> List[Dict[str, str]]:
-    """Fetch real-time web/press/product/news photos from across the live internet via ddgs."""
+    """Fetch & relevance-rank real-time web/press/product/news photos via ddgs."""
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
-    if len(q) < 4:
+    if len(q) < 3:
         return []
     DDGS = None
     try:
@@ -629,12 +635,19 @@ def _search_ddg_real_images(query: str, max_results: int = 8) -> List[Dict[str, 
         "gettyimages.", "istockphoto.", "alamy.", "dreamstime.", "123rf.",
         "vecteezy.", "freepik.", "stockcake.", "slideshare.", "canva.",
         "quoracdn.", "redd.it/preview", "facebook.com", "fbcdn.",
+        "realtor", "realty", "realestate", "housing.", "99acres", "magicbricks",
+        "nobroker", "apartments.", "zillow.", "floorplan", "wallpaper",
     )
-    out: List[Dict[str, str]] = []
+    q_low = q.lower()
+    real_estate_ok = any(w in q_low for w in ("real estate", "housing", "property", "apartment", "home", "builder"))
+    stop_w = {"the", "and", "for", "with", "from", "that", "this", "photo", "image", "news", "latest", "india", "indian"}
+    q_toks = {t for t in re.findall(r"[a-z0-9]{3,}", q_low) if t not in stop_w}
+
+    scored_out: List[Tuple[int, Dict[str, str]]] = []
     seen: Set[str] = set()
     try:
         with DDGS() as ddgs:
-            rows = list(ddgs.images(f"{q} photo", max_results=max_results, safesearch="moderate") or [])
+            rows = list(ddgs.images(f"{q} photo", max_results=max_results + 4, safesearch="moderate") or [])
         for r in rows:
             u = str(r.get("image") or "").strip()
             if not u.startswith("http") or u in seen:
@@ -642,24 +655,27 @@ def _search_ddg_real_images(query: str, max_results: int = 8) -> List[Dict[str, 
             low_u = u.lower()
             title = str(r.get("title") or q).strip()
             src_dom = str(r.get("source") or "").strip()
-            if any(bd in low_u for bd in banned_domains) or any(bt in low_u for bt in BAD_NEWS_IMG_TERMS):
+            comb = f"{title} {low_u} {src_dom}".lower()
+            if any(bt in comb for bt in BAD_NEWS_IMG_TERMS):
                 continue
-            if re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|thumbnail)\b", f"{title} {low_u}", re.I):
+            if any(bd in comb for bd in banned_domains if (not real_estate_ok) or bd not in ("realtor", "realty", "realestate", "housing.", "apartments.")):
+                continue
+            if re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|thumbnail|meme|clipart|template)\b", comb, re.I):
                 continue
             w = int(r.get("width") or 0)
             h = int(r.get("height") or 0)
             if (w and w < 420) or (h and h < 320):
                 continue
             seen.add(u)
+            t_toks = set(re.findall(r"[a-z0-9]{3,}", comb))
+            rel_score = len(q_toks & t_toks)
             badge_src = re.sub(r"[^A-Za-z0-9\s]", "", src_dom or "WEB ARCHIVE").strip().upper()[:16] or "WEB PHOTO"
-            out.append({
-                "url": u,
-                "description": title[:100],
-                "source": f"WEB • {badge_src}",
-            })
+            scored_out.append((rel_score, {"url": u, "description": title[:100], "source": f"WEB • {badge_src}"}))
     except Exception as exc:
         print(f"  [WebImg WARN] ddgs search failed for '{q[:36]}': {exc}")
-    return out
+    scored_out.sort(key=lambda x: x[0], reverse=True)
+    return [item for _, item in scored_out[:max_results]]
+
 
 
 def fetch_brand_logo(brand_name: str, out_dir: Path, rel_prefix: str) -> Optional[str]:
@@ -843,6 +859,9 @@ def _generate_one_cloudflare_flux(
     brand_names: Optional[List[str]] = None,
     allow_human_face: bool = True,
 ) -> Tuple[bool, str]:
+    global _CF_FLUX_EXHAUSTED
+    if _CF_FLUX_EXHAUSTED:
+        return False, "cf_quota_skip"
     acc_id = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
     token = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
     if not acc_id or not token:
@@ -882,7 +901,11 @@ def _generate_one_cloudflare_flux(
                     if len(raw) >= 12000:
                         _save_cropped_916(raw, out_path)
                         return True, "cf_flux_ok"
-                elif r.status_code in (429, 500, 502, 503, 504):
+                elif r.status_code == 429 or "10,000 neurons" in (r.text or "").lower():
+                    _CF_FLUX_EXHAUSTED = True
+                    print("  [Cloudflare FLUX 429] Daily 10k free neurons exhausted -> using Real-Web Photo Rescue!")
+                    return False, "cf_quota_429"
+                elif r.status_code in (500, 502, 503, 504):
                     time.sleep(2.0 * (attempt + 1))
                 else:
                     break
@@ -976,6 +999,11 @@ def generate_v2_visuals(
     # Build verified live news photo pool (Tavily + article og:image)
     news_pool: List[Dict[str, str]] = []
     seen_news: Set[str] = set()
+    for bpu in ((script_plan.get("visual_blueprint") or {}).get("intel_image_urls") or []):
+        u = str(bpu or "").strip()
+        if u and u not in seen_news and not any(bad in u.lower() for bad in BAD_NEWS_IMG_TERMS):
+            seen_news.add(u)
+            news_pool.append({"url": u, "description": topic_str, "source": "HOURLY INTEL"})
     for item in (script_plan.get("tavily_images") or []):
         u = str(item.get("url") or "").strip()
         if u and u not in seen_news and not any(bad in u.lower() for bad in BAD_NEWS_IMG_TERMS):
@@ -986,6 +1014,15 @@ def generate_v2_visuals(
         if u not in seen_news:
             seen_news.add(u)
             news_pool.append(item)
+    try:
+        from brain.hourly_scout import query_cached_intel_images
+        for item in query_cached_intel_images(topic_str, limit=10):
+            u = item["url"]
+            if u not in seen_news and not any(bad in u.lower() for bad in BAD_NEWS_IMG_TERMS):
+                seen_news.add(u)
+                news_pool.append(item)
+    except Exception:
+        pass
 
     results: Dict[int, Dict[str, Any]] = {}
     verified_entity_cache: Dict[str, Dict[str, Any]] = {}
@@ -1118,7 +1155,7 @@ def generate_v2_visuals(
                     break
 
         # --- LAYER 1C: REAL-TIME WEB IMAGE SEARCH (DuckDuckGo Live Internet Photos!) ---
-        if not got_visual and allow_photo_lookup and web_img_count < 6:
+        if not got_visual and allow_photo_lookup and web_img_count < 10:
             ddg_q = " ".join(x for x in (entity, q) if x).strip() or topic_str
             for cand in _search_ddg_real_images(ddg_q, max_results=7)[:5]:
                 u = cand["url"]
@@ -1198,7 +1235,43 @@ def generate_v2_visuals(
                     got_visual = True
                     print(f"  [Cloudflare FLUX OK beat {bid}] clean 9:16 bespoke scene ({f_src})")
                 else:
-                    _make_editorial_fallback(out_p, bid)
+                    rescue_q = " ".join(x for x in (entity, q) if x).strip() or topic_str
+                    for r_cand in _search_ddg_real_images(rescue_q, max_results=6)[:5]:
+                        ru = r_cand["url"]
+                        if ru in used_urls:
+                            continue
+                        r_dims = _validate_and_save_real_photo(ru, out_p)
+                        if r_dims:
+                            r_dh = _compute_dhash(out_p)
+                            if _is_visual_duplicate(r_dh, used_hashes):
+                                used_urls.add(ru)
+                                out_p.unlink(missing_ok=True)
+                                continue
+                            used_urls.add(ru)
+                            rw, rh = r_dims
+                            is_landscape = (rw / float(max(1, rh))) > 1.08
+                            src_badge = "" if arch in ("cinematic_scene", "stat_card", "proof_card", "split_compare", "spec_grid", "timeline_reveal", "headline_cutout") else r_cand["source"]
+                            got_visual = True
+                            web_img_count += 1
+                            print(f"  [WebRescue OK beat {bid}] Replaced empty FLUX slot -> {r_cand['description'][:54]}")
+                            break
+                    if not got_visual and news_pool:
+                        for np_cand in news_pool:
+                            nu = np_cand["url"]
+                            if nu in used_urls:
+                                continue
+                            r_dims = _validate_and_save_real_photo(nu, out_p)
+                            if r_dims:
+                                used_urls.add(nu)
+                                rw, rh = r_dims
+                                is_landscape = (rw / float(max(1, rh))) > 1.08
+                                src_badge = ""
+                                got_visual = True
+                                news_count += 1
+                                print(f"  [NewsRescue OK beat {bid}] Replaced empty FLUX slot -> {np_cand['description'][:54]}")
+                                break
+                    if not got_visual:
+                        _make_editorial_fallback(out_p, bid)
 
         if out_p.is_file() and arch != "map_zoom" and not video_rel:
             ah = _compute_dhash(out_p)
