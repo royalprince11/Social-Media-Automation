@@ -1,9 +1,9 @@
 """
-Live Pipeline Telemetry Tracker ("Exact Kab Kya Ho Ra Hai"):
+Live Pipeline Telemetry Tracker ("Exact Kab Kya Ho Ra Hai" — V6 Multi-Run Safe):
 Tracks exact phase/step transitions, IST timestamps, trigger source, fallbacks used,
-rolling logs, and syncs live to Supabase Storage (`_state/live_telemetry.json`),
-`pipeline_runs` (when table exists), `studio_jobs` (`status` + `error_message`),
-and local `brain_data/live_telemetry.json`.
+rolling logs, and syncs live to Supabase Storage (`_state/live_telemetry.json` +
+`_state/runs/{run_id}.json`), `pipeline_runs`, `studio_jobs`, and local JSON.
+Parallel runs never overwrite each other's active status.
 """
 from __future__ import annotations
 
@@ -41,6 +41,21 @@ def ist_clock() -> str:
     return datetime.now(IST).strftime("%I:%M:%S %p IST")
 
 
+def _is_recent_running(run_obj: Dict[str, Any], max_age_mins: int = 35) -> bool:
+    if not isinstance(run_obj, dict) or run_obj.get("status") != "running":
+        return False
+    ts = str(run_obj.get("updated_at_ist") or run_obj.get("started_at_ist") or "").strip()
+    if not ts:
+        return False
+    try:
+        dt = datetime.fromisoformat(ts)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=IST)
+        return (datetime.now(IST) - dt) <= timedelta(minutes=max_age_mins)
+    except Exception:
+        return True
+
+
 class LiveTelemetryTracker:
     def __init__(
         self,
@@ -57,13 +72,15 @@ class LiveTelemetryTracker:
         self.sb_key = ((os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip() or (os.getenv("SUPABASE_KEY") or "").strip())
         self.run_id = job_id or f"run_{datetime.now(IST).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
         self.job_id = str(job_id or "").strip()
-        self.github_run_id = str(github_run_id or os.getenv("GITHUB_RUN_NUMBER") or os.getenv("GITHUB_RUN_ID") or "").strip()
+        self.github_run_id = str(github_run_id or os.getenv("GITHUB_RUN_ID") or "").strip()
+        self.github_run_number = str(os.getenv("GITHUB_RUN_NUMBER") or "").strip()
 
         now = ist_iso()
         self.state: Dict[str, Any] = {
             "run_id": self.run_id,
             "job_id": self.job_id,
             "github_run_id": self.github_run_id,
+            "github_run_number": self.github_run_number,
             "trigger_source": trigger_source,
             "action": action,
             "niche": niche,
@@ -90,8 +107,8 @@ class LiveTelemetryTracker:
         line = f"[{ist_clock()}] {message}"
         logs = self.state.setdefault("logs", [])
         logs.append(line)
-        if len(logs) > 45:
-            del logs[: len(logs) - 45]
+        if len(logs) > 55:
+            del logs[: len(logs) - 55]
 
     def note_fallback(self, reason: str) -> None:
         r = str(reason or "").strip()
@@ -169,13 +186,23 @@ class LiveTelemetryTracker:
             self.log(f"FAILED ({cur}): {err[:200]}")
         self._flush()
 
+    def _merge_runs(self, others: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        by_id: Dict[str, Dict[str, Any]] = {}
+        for r in others:
+            if isinstance(r, dict) and r.get("run_id"):
+                by_id[str(r["run_id"])] = r
+        by_id[str(self.run_id)] = self.state
+        merged = list(by_id.values())
+        merged.sort(key=lambda x: str(x.get("updated_at_ist") or x.get("started_at_ist") or ""), reverse=True)
+        return merged[:30]
+
     def _flush(self) -> None:
         LOCAL_TELEMETRY_PATH.parent.mkdir(parents=True, exist_ok=True)
         existing_runs: List[Dict[str, Any]] = []
         if LOCAL_TELEMETRY_PATH.is_file():
             try:
                 old = json.loads(LOCAL_TELEMETRY_PATH.read_text(encoding="utf-8"))
-                existing_runs = [r for r in (old.get("runs") or []) if isinstance(r, dict) and r.get("run_id") != self.run_id]
+                existing_runs = [r for r in (old.get("runs") or []) if isinstance(r, dict)]
             except Exception:
                 existing_runs = []
 
@@ -201,43 +228,58 @@ class LiveTelemetryTracker:
         except Exception:
             creds = None
 
+        merged_local = self._merge_runs(existing_runs)
+        active_local = [r for r in merged_local if _is_recent_running(r)]
         bundle = {
             "updated_at_ist": self.state["updated_at_ist"],
-            "active_run": self.state if self.state["status"] == "running" else None,
+            "active_run": active_local[0] if active_local else None,
+            "active_runs": active_local[:6],
             "latest_run": self.state,
             "credentials": creds,
             "credentials_by_category": creds_by_cat,
-            "runs": ([self.state] + existing_runs)[:25],
+            "runs": merged_local,
         }
         LOCAL_TELEMETRY_PATH.write_text(json.dumps(bundle, ensure_ascii=False, indent=2), encoding="utf-8")
 
         if not (self.sb_url and self.sb_key):
             return
 
-        # Keep recent cloud runs cleanly merged without clobbering parallel cloud entries
         try:
             with httpx.Client(timeout=10.0) as client:
-                gr = client.get(f"{self.sb_url}/storage/v1/object/public/shorts-vault/_state/live_telemetry.json")
-                if gr.status_code == 200 and isinstance(gr.json(), dict):
-                    cloud_runs = [
-                        r for r in (gr.json().get("runs") or [])
-                        if isinstance(r, dict) and r.get("run_id") != self.run_id
-                    ]
-                    if len(cloud_runs) > len(existing_runs):
-                        bundle["runs"] = ([self.state] + cloud_runs)[:25]
                 st_headers = {
                     "apikey": self.sb_key,
                     "Authorization": f"Bearer {self.sb_key}",
                     "Content-Type": "application/json",
                     "x-upsert": "true",
                 }
+                # 1. Always write isolated per-run JSON so parallel runs NEVER lose logs!
+                safe_rid = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in str(self.run_id))[:64]
+                client.post(
+                    f"{self.sb_url}/storage/v1/object/shorts-vault/_state/runs/{safe_rid}.json",
+                    headers=st_headers,
+                    content=json.dumps(self.state, ensure_ascii=False).encode("utf-8"),
+                )
+
+                # 2. Merge with cloud live_telemetry.json preserving ALL active parallel runs
+                gr = client.get(
+                    f"{self.sb_url}/storage/v1/object/shorts-vault/_state/live_telemetry.json",
+                    headers={"apikey": self.sb_key, "Authorization": f"Bearer {self.sb_key}", "Cache-Control": "no-cache"},
+                )
+                if gr.status_code == 200 and isinstance(gr.json(), dict):
+                    cloud_runs = [r for r in (gr.json().get("runs") or []) if isinstance(r, dict)]
+                    merged_cloud = self._merge_runs(existing_runs + cloud_runs)
+                    active_cloud = [r for r in merged_cloud if _is_recent_running(r)]
+                    bundle["runs"] = merged_cloud
+                    bundle["active_runs"] = active_cloud[:6]
+                    bundle["active_run"] = active_cloud[0] if active_cloud else None
+
                 client.post(
                     f"{self.sb_url}/storage/v1/object/shorts-vault/_state/live_telemetry.json",
                     headers=st_headers,
                     content=json.dumps(bundle, ensure_ascii=False).encode("utf-8"),
                 )
 
-                # Update studio_jobs when triggered with a job_id
+                # 3. Update studio_jobs when triggered with a job_id
                 if self.job_id:
                     rest_h = {"apikey": self.sb_key, "Content-Type": "application/json"}
                     if self.sb_key.startswith("eyJ"):
@@ -246,8 +288,8 @@ class LiveTelemetryTracker:
                         "status": "running" if self.state["status"] == "running" else self.state["status"],
                         "updated_at": datetime.now(timezone.utc).isoformat(),
                     }
-                    if self.github_run_id:
-                        job_patch["github_run_id"] = self.github_run_id
+                    if self.github_run_id or self.github_run_number:
+                        job_patch["github_run_id"] = self.github_run_id or self.github_run_number
                     if self.state["status"] == "failed":
                         job_patch["error_message"] = self.state.get("error_message", "")[:480]
                     elif self.state["status"] == "completed":
@@ -260,7 +302,7 @@ class LiveTelemetryTracker:
                         json=job_patch,
                     )
 
-                # Optionally upsert into pipeline_runs if SQL migration was applied
+                # 4. Upsert into pipeline_runs table (if migrated)
                 pr_headers = {"apikey": self.sb_key, "Content-Type": "application/json", "Prefer": "resolution=merge-duplicates,return=minimal"}
                 if self.sb_key.startswith("eyJ"):
                     pr_headers["Authorization"] = f"Bearer {self.sb_key}"
@@ -270,7 +312,7 @@ class LiveTelemetryTracker:
                     json=[{
                         "run_id": self.run_id,
                         "job_id": self.job_id or None,
-                        "github_run_id": self.github_run_id,
+                        "github_run_id": self.github_run_id or self.github_run_number,
                         "trigger_source": self.state["trigger_source"],
                         "action": self.state["action"],
                         "niche": self.state["niche"],

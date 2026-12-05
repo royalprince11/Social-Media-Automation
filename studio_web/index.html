@@ -34,7 +34,7 @@
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
       margin: 0; padding: 0;
-      width: 100%; max-width: 100vw; overflow-x: hidden;
+      width: 100%; max-width: 100vw; overflow-x: clip;
       background: var(--bg); color: var(--text);
       font-family: var(--font); font-size: 14px; line-height: 1.5;
       -webkit-font-smoothing: antialiased;
@@ -54,8 +54,8 @@
     .sidebar {
       display: none;
       width: 244px; flex-shrink: 0;
-      position: sticky; top: 0; height: 100dvh;
-      padding: 20px 14px;
+      position: sticky; top: 0; height: 100dvh; overflow-y: auto;
+      padding: 18px 14px;
       background: rgba(8, 11, 19, 0.78);
       backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px);
       border-right: 1px solid var(--hairline);
@@ -416,6 +416,11 @@
       padding: 13px 15px; border-radius: 15px; font-size: 13px; line-height: 1.5;
       border: 1px solid rgba(245,158,11,0.35); background: var(--amber-soft); color: #fde68a;
     }
+    .run-card { cursor: pointer; transition: all 0.14s ease; }
+    .run-card:hover { border-color: rgba(59,130,246,0.45); background: rgba(59,130,246,0.06); }
+    .run-card.selected { border-color: var(--blue); background: rgba(59,130,246,0.14); box-shadow: 0 0 0 1px rgba(59,130,246,0.4); }
+    @keyframes pulseDot { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.4;transform:scale(.78)} }
+    .dot.live { background: #38bdf8; box-shadow: 0 0 10px #38bdf8; animation: pulseDot 1.3s infinite; }
     .banner.ok { border-color: rgba(16,185,129,0.35); background: var(--green-soft); color: #a7f3d0; }
   </style>
 </head>
@@ -438,7 +443,7 @@
         <button class="rail-btn" data-page="vault" onclick="go('vault')"><span class="ic">🎞️</span>Vault &amp; Telegram<span id="railVidCount" class="rail-count">0</span></button>
         <button class="rail-btn" data-page="channels" onclick="go('channels')"><span class="ic">🔌</span>Channels &amp; Queue<span id="railQueueCount" class="rail-count">0</span></button>
         <button class="rail-btn" data-page="brain" onclick="go('brain')"><span class="ic">🧠</span>Spy &amp; Brain</button>
-        <button class="rail-btn" data-page="live" onclick="go('live')"><span class="ic">📡</span>Live Activity</button>
+        <button class="rail-btn" data-page="live" onclick="go('live')"><span class="ic">📡</span>Live Activity<span id="railLiveCount" class="rail-count" style="display:none;background:rgba(59,130,246,0.28);color:#93c5fd;">0</span></button>
       </nav>
 
       <div class="rail-foot">
@@ -746,21 +751,26 @@
           </div>
         </section>
 
-        <!-- ==================== PAGE 5: LIVE TELEMETRY ==================== -->
+        <!-- ==================== PAGE 5: LIVE TELEMETRY (MULTI-RUN) ==================== -->
         <section id="page-live" class="page">
           <div class="card stack">
             <div class="section-head" style="margin-bottom:0;">
               <div>
                 <h2 class="h2">Live Pipeline Activity</h2>
-                <p id="liveSub" class="sub">Real-time step progress, fallbacks &amp; runner telemetry</p>
+                <p id="liveSub" class="sub">Click any running or completed run below to inspect its exact live status</p>
               </div>
               <div class="row">
                 <label class="row" style="cursor:pointer; font-size:12.5px; color:var(--muted);">
                   <input type="checkbox" id="liveAutoPoll" checked onchange="togglePoll()" /> Auto 5s
                 </label>
+                <button id="stopRunBtn" class="btn btn-danger btn-sm" style="display:none;" onclick="controlSelectedRun('cancel_run')">⏹ Stop Run</button>
+                <button id="rerunBtn" class="btn btn-sm" style="display:none;" onclick="controlSelectedRun('rerun')">↻ Re-Run</button>
                 <button class="btn btn-sm" onclick="loadLive()">↻ Refresh</button>
               </div>
             </div>
+
+            <!-- Multi-Run Quick Switcher Bar -->
+            <div id="liveRunTabs" class="row" style="gap:6px;"></div>
 
             <div id="liveBanner" class="banner ok">Checking live pipeline...</div>
             <div class="progress-bar"><div id="liveProgressFill" class="progress-fill" style="width:0%"></div></div>
@@ -769,12 +779,21 @@
           </div>
 
           <div class="g2">
-            <div class="card">
-              <div class="section-head"><h3 class="h3">Execution Logs (IST)</h3></div>
+            <div class="card stack" style="gap:12px;">
+              <div class="section-head" style="margin-bottom:0;">
+                <h3 class="h3">Execution Logs &amp; Cloud Runner Steps</h3>
+                <span id="liveStepsBadge" class="badge">0 steps</span>
+              </div>
+              <div id="ghStepsBox" class="row" style="gap:6px;"></div>
               <div id="liveLogs" class="logs">Waiting for logs...</div>
             </div>
             <div class="card">
-              <div class="section-head"><h3 class="h3">Recent Cloud Runs</h3></div>
+              <div class="section-head">
+                <div>
+                  <h3 class="h3">Recent Cloud Runs</h3>
+                  <p class="sub">Tap any run to inspect its live progress &amp; logs</p>
+                </div>
+              </div>
               <div id="liveRunsList" class="stack" style="gap:8px;"></div>
             </div>
           </div>
@@ -845,20 +864,43 @@
   </div>
 
   <div id="ytSetupModal" class="modal-bg">
-    <div class="modal-box">
-      <div class="between" style="margin-bottom:10px;"><h3 class="h3">▶️ 1-Time YouTube OAuth Setup</h3><button class="icon-btn" onclick="closeModal('ytSetupModal')">✕</button></div>
-      <p class="sub" style="margin-bottom:12px;">Ek baar Google Cloud OAuth App connect kar do — phir har niche ka channel 1-click Google login se connect hoga:</p>
-      <ol style="padding-left:18px; color:var(--text-2); font-size:13px; line-height:1.65; margin:0 0 14px;">
-        <li>Google Cloud Console -&gt; <strong>APIs &amp; Services -&gt; Credentials</strong> -&gt; Create OAuth Client ID (Web App).</li>
-        <li>Authorized Redirect URI mein ye exact link paste karo:
-          <div class="row" style="margin-top:6px;">
-            <input id="ytRedirectBox" type="text" readonly style="flex:1; font-size:12px; min-height:38px;" />
+    <div class="modal-box" style="max-width:520px;">
+      <div class="between" style="margin-bottom:10px;">
+        <h3 class="h3">▶️ Connect YouTube Channel</h3>
+        <button class="icon-btn" onclick="closeModal('ytSetupModal')">✕</button>
+      </div>
+      <p id="ytModalSub" class="sub" style="margin-bottom:12px;">Direct in-Studio setup — Cloudflare dashboard kholne ki koi zaroorat nahi!</p>
+      <input type="hidden" id="ytModalNiche" value="universal" />
+
+      <div class="seg" style="margin-bottom:14px; width:100%;">
+        <button id="ytTabOAuth" class="seg-btn active" style="flex:1;" onclick="setYtModalTab('oauth')">1-Click Google Login</button>
+        <button id="ytTabToken" class="seg-btn" style="flex:1;" onclick="setYtModalTab('token')">Direct Refresh Token</button>
+      </div>
+
+      <!-- TAB 1: In-UI OAuth App Setup + Instant Google Redirect -->
+      <div id="ytOAuthPane" class="stack" style="gap:10px;">
+        <div class="subcard" style="font-size:12px; color:var(--text-2); line-height:1.55;">
+          <strong>1-Time Google App Link:</strong> Google Cloud Console → <em>Credentials → OAuth Client ID (Web App)</em> mein ye Redirect URI add karo aur neeche ID &amp; Secret save kar do:
+          <div class="row" style="margin-top:7px;">
+            <input id="ytRedirectBox" type="text" readonly style="flex:1; font-size:11.5px; min-height:36px;" />
             <button class="btn btn-sm" onclick="copyEl('ytRedirectBox')">Copy</button>
           </div>
-        </li>
-        <li><code>YT_CLIENT_ID</code> aur <code>YT_CLIENT_SECRET</code> ko Cloudflare Pages Env Vars + GitHub Secrets mein save karo.</li>
-      </ol>
-      <button class="btn btn-primary" style="width:100%;" onclick="closeModal('ytSetupModal')">Got It</button>
+        </div>
+        <div><label class="lbl">Google OAuth Client ID</label><input id="ytClientIdIn" type="text" placeholder="1234567890-xxxx.apps.googleusercontent.com" /></div>
+        <div><label class="lbl">Google OAuth Client Secret</label><input id="ytClientSecIn" type="password" placeholder="GOCSPX-..." /></div>
+        <button id="ytSaveOAuthBtn" class="btn btn-primary" onclick="saveYtAppAndConnect()">Save &amp; Continue with Google →</button>
+      </div>
+
+      <!-- TAB 2: Direct Refresh Token Paste -->
+      <div id="ytTokenPane" class="stack" style="gap:10px; display:none;">
+        <div><label class="lbl">YouTube OAuth Refresh Token</label><input id="ytRefreshTokIn" type="password" placeholder="1//0g..." /></div>
+        <div class="muted">Agar Google App pehle save nahi hai toh optional Client ID/Secret bhi yahan daal sakte ho:</div>
+        <div class="g2" style="gap:8px;">
+          <input id="ytTokCidIn" type="text" placeholder="Client ID (optional if saved)" style="min-height:40px; font-size:13px;" />
+          <input id="ytTokCsecIn" type="password" placeholder="Client Secret (optional)" style="min-height:40px; font-size:13px;" />
+        </div>
+        <button id="ytSaveTokBtn" class="btn btn-primary" onclick="submitYtDirectToken()">Verify &amp; Connect Channel</button>
+      </div>
     </div>
   </div>
 
@@ -927,6 +969,9 @@
       intelStats: {},
       quickIdeas: [],
       pollTimer: null,
+      selectedGhRunId: '',
+      selectedRunId: '',
+      lastLiveData: null,
       chat: [
         {
           role: "bot",
@@ -1213,7 +1258,7 @@
         banner.innerHTML = `⚠️ Supabase mein <code>channel_credentials</code> table missing hai — SQL Editor mein run karo.`;
       } else if (meta.redirect_uri && !meta.yt_oauth_app_ready) {
         banner.style.display = "block";
-        banner.innerHTML = `ℹ️ <strong>YouTube 1-Click OAuth:</strong> Cloudflare Pages Env mein <code>YT_CLIENT_ID</code> &amp; <code>YT_CLIENT_SECRET</code> daalte hi 1-click Google login chal jayega. Instagram abhi direct connect kar sakte ho!`;
+        banner.innerHTML = `ℹ️ <strong>YouTube Ready in 30 Seconds:</strong> Kisi bhi <strong>Connect YouTube</strong> button par click karo — wahi popup mein apna Google Client ID/Secret ya Refresh Token save karke direct channel link kar sakte ho!`;
       } else {
         banner.style.display = "none";
       }
@@ -1311,17 +1356,69 @@
       }).join("");
     }
 
+    function setYtModalTab(tab) {
+      $("ytTabOAuth").classList.toggle("active", tab === "oauth");
+      $("ytTabToken").classList.toggle("active", tab === "token");
+      $("ytOAuthPane").style.display = tab === "oauth" ? "flex" : "none";
+      $("ytTokenPane").style.display = tab === "token" ? "flex" : "none";
+    }
+
     async function connectYt(niche) {
+      $("ytModalNiche").value = niche;
+      $("ytModalSub").textContent = `Linking YouTube channel for: ${niche === "universal" ? "Universal Default" : niche}`;
       try {
         const res = await api("/api/oauth/youtube", { method: "POST", body: { niche } });
         if (res.ok && res.auth_url) { window.location.href = res.auth_url; return; }
         if (res.setup_needed) {
           $("ytRedirectBox").value = res.redirect_uri || `${location.origin}/api/oauth/youtube`;
+          setYtModalTab("oauth");
           openModal("ytSetupModal");
           return;
         }
         toast(res.error || "YouTube OAuth failed", "err");
       } catch (e) { toast(e.message, "err"); }
+    }
+
+    async function saveYtAppAndConnect() {
+      const btn = $("ytSaveOAuthBtn");
+      const cid = $("ytClientIdIn").value.trim();
+      const csec = $("ytClientSecIn").value.trim();
+      const niche = $("ytModalNiche").value || "universal";
+      if (!cid || !csec) return toast("Client ID aur Client Secret dono enter karo", "err");
+      btn.disabled = true; btn.textContent = "Saving & Starting Google Login...";
+      try {
+        const sRes = await api("/api/channels", { method: "POST", body: { action: "save_youtube_app", client_id: cid, client_secret: csec } });
+        if (!sRes.ok) { toast(sRes.error || "Save failed", "err"); return; }
+        toast(sRes.message || "Saved!", "ok");
+        const oRes = await api("/api/oauth/youtube", { method: "POST", body: { niche } });
+        if (oRes.ok && oRes.auth_url) { window.location.href = oRes.auth_url; return; }
+        closeModal("ytSetupModal");
+        refreshAll();
+      } catch (e) { toast(e.message, "err"); }
+      finally { btn.disabled = false; btn.textContent = "Save & Continue with Google →"; }
+    }
+
+    async function submitYtDirectToken() {
+      const btn = $("ytSaveTokBtn");
+      const tok = $("ytRefreshTokIn").value.trim();
+      const niche = $("ytModalNiche").value || "universal";
+      if (!tok) return toast("Refresh Token paste karo", "err");
+      btn.disabled = true; btn.textContent = "Verifying with Google...";
+      try {
+        const res = await api("/api/channels", {
+          method: "POST",
+          body: {
+            action: "connect_youtube_token",
+            niche,
+            refresh_token: tok,
+            client_id: $("ytTokCidIn").value.trim(),
+            client_secret: $("ytTokCsecIn").value.trim(),
+          },
+        });
+        if (res.ok) { closeModal("ytSetupModal"); toast(res.message || "YouTube Connected!", "ok"); refreshAll(); }
+        else toast(res.error || "Verify failed", "err");
+      } catch (e) { toast(e.message, "err"); }
+      finally { btn.disabled = false; btn.textContent = "Verify & Connect Channel"; }
     }
 
     function openIgModal(niche, label) {
@@ -1521,17 +1618,65 @@
       if (res.ok) { inp.value = ""; loadBrain(niche); }
     }
 
-    // ==================== LIVE TELEMETRY ====================
+    // ==================== LIVE TELEMETRY (MULTI-RUN) ====================
+    function selectLiveRun(ghId, runId = "") {
+      state.selectedGhRunId = String(ghId || "");
+      state.selectedRunId = String(runId || "");
+      loadLive();
+    }
+
+    async function controlSelectedRun(action) {
+      const gid = state.lastLiveData?.selected_gh_run_id || state.selectedGhRunId;
+      if (!gid) return toast("No cloud run selected", "err");
+      if (action === "cancel_run" && !confirm("Stop this running GitHub Actions job?")) return;
+      const res = await api("/api/telemetry", { method: "POST", body: { action, gh_run_id: gid } });
+      toast(res.ok ? res.message : (res.error || "Action failed"), res.ok ? "ok" : "err");
+      setTimeout(loadLive, 1800);
+    }
+
     async function loadLive() {
       try {
-        const res = await api("/api/telemetry");
+        const qs = new URLSearchParams();
+        if (state.selectedGhRunId) qs.set("gh_run_id", state.selectedGhRunId);
+        else if (state.selectedRunId) qs.set("run_id", state.selectedRunId);
+        const res = await api("/api/telemetry" + (qs.toString() ? `?${qs.toString()}` : ""));
         if (!res.ok) return;
+        state.lastLiveData = res;
+
+        // Sidebar live active counter badge
+        const activeCnt = Number(res.active_runs_count || 0);
+        const rc = $("railLiveCount");
+        if (rc) {
+          rc.style.display = activeCnt > 0 ? "inline-block" : "none";
+          rc.textContent = `${activeCnt} LIVE`;
+        }
+
         const tel = res.telemetry || {};
+        const selGhId = String(res.selected_gh_run_id || "");
+        const runs = res.recent_runs || [];
+        const selGhObj = runs.find((r) => String(r.id) === selGhId) || null;
+        const isRunning = tel.status === "running" || selGhObj?.status === "in_progress" || selGhObj?.status === "queued";
+
+        $("stopRunBtn").style.display = (selGhId && isRunning) ? "inline-flex" : "none";
+        $("rerunBtn").style.display = (selGhId && !isRunning) ? "inline-flex" : "none";
+
+        // Top Multi-Run Switcher Pills (highlights all running jobs + latest 4)
+        $("liveRunTabs").innerHTML = runs.slice(0, 6).map((r) => {
+          const active = String(r.id) === selGhId;
+          const live = r.status === "in_progress" || r.status === "queued";
+          return `
+            <button class="niche-pill ${active ? "active" : ""}" style="min-height:34px; padding:5px 12px; font-size:12px;" onclick="selectLiveRun('${esc(r.id)}', '${esc(r.matched_run_id || "")}')">
+              <span class="dot ${live ? "live" : r.conclusion === "success" ? "ok" : "err"}"></span>
+              Run #${esc(r.run_number)}${r.niche ? ` • ${esc(r.niche)}` : ""}${live ? " (LIVE)" : ""}
+            </button>
+          `;
+        }).join("");
+
         const st = String(tel.status || "idle").toUpperCase();
         const b = $("liveBanner");
         b.className = "banner " + (st === "FAILED" ? "" : "ok");
-        b.innerHTML = `<strong>${esc(st)}</strong> — ${esc(tel.current_step || "Idle")} <span class="muted">(${esc(tel.niche || "-")} • ${esc(tel.style || "-")})</span>`;
-        $("liveSub").textContent = `Topic: ${tel.topic || "-"} • Polled ${res.polled_at_ist || ""}`;
+        b.innerHTML = `<strong>${selGhObj ? `RUN #${esc(selGhObj.run_number)} • ` : ""}${esc(st)}</strong> — ${esc(tel.current_step || "Idle")} <span class="muted">(${esc(tel.niche || "-")} • ${esc(tel.style || "-")})</span>`;
+        $("liveSub").textContent = `Topic: ${tel.topic || selGhObj?.topic || "-"} • Polled ${res.polled_at_ist || ""}`;
 
         const phases = Object.entries(tel.phases || {});
         const doneCount = phases.filter(([, p]) => p.status === "completed" || p.status === "skipped").length;
@@ -1549,19 +1694,33 @@
           </div>
         `).join("");
 
+        const ghSteps = res.github_steps || [];
+        $("liveStepsBadge").textContent = `${ghSteps.length} runner steps`;
+        $("ghStepsBox").innerHTML = ghSteps.slice(0, 14).map((stObj) => {
+          const cls = stObj.conclusion === "success" ? "ok" : stObj.status === "in_progress" ? "info" : stObj.conclusion === "failure" ? "err" : "";
+          return `<span class="badge ${cls}" style="font-size:10.5px;">${stObj.status === "in_progress" ? "⏳ " : stObj.conclusion === "success" ? "✓ " : ""}${esc(stObj.name)}</span>`;
+        }).join("");
+
         $("liveLogs").textContent = (tel.logs || []).join("\n") || "No execution logs yet.";
-        $("liveRunsList").innerHTML = (res.recent_runs || []).map((r) => `
-          <div class="subcard between">
-            <div>
-              <strong>Run #${esc(r.run_number)}</strong> <span class="muted">(${esc(r.event)})</span>
-              <div class="muted">${esc(r.created_at || "")}</div>
+
+        $("liveRunsList").innerHTML = runs.map((r) => {
+          const selected = String(r.id) === selGhId;
+          const live = r.status === "in_progress" || r.status === "queued";
+          return `
+            <div class="subcard run-card ${selected ? "selected" : ""}" onclick="selectLiveRun('${esc(r.id)}', '${esc(r.matched_run_id || "")}')">
+              <div class="between">
+                <div>
+                  <strong>Run #${esc(r.run_number)}</strong> <span class="muted">(${esc(r.niche || r.event)})</span>
+                  <div class="muted" style="margin-top:2px;">${esc(r.topic || r.created_at || "")}</div>
+                </div>
+                <div class="row">
+                  <span class="badge ${r.conclusion === "success" ? "ok" : live ? "info" : "err"}">${esc(r.conclusion || r.status)}</span>
+                  <a class="btn btn-sm" href="${esc(r.html_url)}" target="_blank" onclick="event.stopPropagation()">GH ↗</a>
+                </div>
+              </div>
             </div>
-            <div class="row">
-              <span class="badge ${r.conclusion === "success" ? "ok" : r.status === "in_progress" ? "info" : "err"}">${esc(r.conclusion || r.status)}</span>
-              <a class="btn btn-sm" href="${esc(r.html_url)}" target="_blank">Logs ↗</a>
-            </div>
-          </div>
-        `).join("") || `<div class="muted">No recent runs.</div>`;
+          `;
+        }).join("") || `<div class="muted">No recent runs.</div>`;
       } catch {}
     }
 
@@ -1675,6 +1834,7 @@
         applyTelegramMeta(tgRes);
         loadQuickIdeas(state.niche);
         loadAgentsAndIntel();
+        loadLive();
       } catch {}
     }
 

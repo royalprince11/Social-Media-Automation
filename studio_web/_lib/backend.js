@@ -686,8 +686,9 @@ export function evalPlatformReadiness(env, telemetryData = null, settings = null
   const cMap = dbCredsMap && typeof dbCredsMap === "object" ? dbCredsMap : {};
   const evalOneCategory = (nicheSlug = "") => {
     const sfx = String(nicheSlug || "").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-    const cid = String(env.YT_CLIENT_ID || "").trim();
-    const csec = String(env.YT_CLIENT_SECRET || "").trim();
+    const dbYtApp = cMap["youtube_app:global"] || null;
+    const cid = String(env.YT_CLIENT_ID || dbYtApp?.account_id || "").trim();
+    const csec = String(env.YT_CLIENT_SECRET || (dbYtApp?.account_id ? "db_saved" : "")).trim();
     const yTok = pickNicheEnv(env, "YT_REFRESH_TOKEN", nicheSlug);
     const dbYtCat = nicheSlug ? cMap[`youtube:${nicheSlug}`] : null;
     const dbYtUni = cMap["youtube:universal"] || null;
@@ -740,7 +741,7 @@ export function evalPlatformReadiness(env, telemetryData = null, settings = null
             : "Token/Setup Needed",
         missing_cf_vars: cfYtMissing,
         token_hint: sfx ? `YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN_${sfx}` : "YT_CLIENT_ID, YT_CLIENT_SECRET, YT_REFRESH_TOKEN",
-        reason: ytConfigured ? "" : (!cid || !csec ? "Add YT_CLIENT_ID & YT_CLIENT_SECRET in Cloudflare Pages + GitHub Secrets, then click Connect YouTube." : "Click Connect YouTube Channel in Channels tab."),
+        reason: ytConfigured ? "" : (!cid || !csec ? "Click Connect YouTube in Channels tab to connect your Google Account directly inside Studio." : "Click Connect YouTube Channel in Channels tab."),
       },
       instagram: {
         configured: igConfigured,
@@ -844,44 +845,80 @@ export async function persistPublishQueueRow(env, row, allItems = null) {
 }
 
 export async function loadLiveTelemetry(env) {
-  const stg = await sbStorageGetJson(env, "_state/live_telemetry.json");
-  const tbl = await sbRest(env, "pipeline_runs?select=*&order=updated_at.desc&limit=1");
-  let data = null;
+  const [stg, tbl] = await Promise.all([
+    sbStorageGetJson(env, "_state/live_telemetry.json"),
+    sbRest(env, "pipeline_runs?select=*&order=updated_at.desc&limit=15"),
+  ]);
+
+  const byId = new Map();
   let credentials = null;
-  let runsHistory = [];
   let source = "none";
+
   if (stg.ok && stg.data && typeof stg.data === "object") {
     const bundle = stg.data;
     credentials = bundle.credentials || bundle.latest_run?.credentials || null;
-    runsHistory = Array.isArray(bundle.runs) ? bundle.runs : [];
-    data = bundle.active_run || bundle.latest_run || (bundle.phases ? bundle : null);
+    const list = [
+      ...(Array.isArray(bundle.active_runs) ? bundle.active_runs : []),
+      ...(bundle.active_run ? [bundle.active_run] : []),
+      ...(bundle.latest_run ? [bundle.latest_run] : []),
+      ...(Array.isArray(bundle.runs) ? bundle.runs : []),
+    ];
+    for (const r of list) {
+      if (r && typeof r === "object" && r.run_id) {
+        const prev = byId.get(r.run_id);
+        const rUp = String(r.updated_at_ist || r.started_at_ist || "");
+        const pUp = String(prev?.updated_at_ist || prev?.started_at_ist || "");
+        if (!prev || rUp >= pUp) byId.set(r.run_id, r);
+      }
+    }
     source = "supabase_storage";
   }
-  if (tbl.ok && Array.isArray(tbl.data) && tbl.data[0]?.payload_json) {
-    const row = tbl.data[0];
-    const p = typeof row.payload_json === "string" ? JSON.parse(row.payload_json) : row.payload_json;
-    if (p && typeof p === "object") {
-      const pUp = String(p.updated_at_ist || row.updated_at || "");
-      const dUp = String(data?.updated_at_ist || data?.updated_at || "");
-      if (!data || pUp >= dUp) {
-        data = p;
-        credentials = p.credentials || credentials;
-        source = "pipeline_runs_table";
+
+  if (tbl.ok && Array.isArray(tbl.data)) {
+    for (const row of tbl.data) {
+      if (!row?.payload_json) continue;
+      let p = null;
+      try { p = typeof row.payload_json === "string" ? JSON.parse(row.payload_json) : row.payload_json; } catch {}
+      if (p && typeof p === "object" && p.run_id) {
+        const prev = byId.get(p.run_id);
+        const pUp = String(p.updated_at_ist || row.updated_at || "");
+        const prevUp = String(prev?.updated_at_ist || "");
+        if (!prev || pUp >= prevUp) {
+          byId.set(p.run_id, p);
+          if (p.credentials) credentials = p.credentials;
+          source = "pipeline_runs_table";
+        }
       }
     }
   }
+
+  const runsHistory = Array.from(byId.values())
+    .sort((a, b) => String(b.updated_at_ist || b.started_at_ist || "").localeCompare(String(a.updated_at_ist || a.started_at_ist || "")))
+    .slice(0, 25);
+
+  const cutoffMs = Date.now() - 35 * 60 * 1000;
+  const activeRuns = runsHistory.filter((r) => {
+    if (r.status !== "running") return false;
+    const ms = Date.parse(r.updated_at_ist || r.started_at_ist || "") || 0;
+    return ms === 0 || ms >= cutoffMs;
+  });
+
+  let data = activeRuns[0] || runsHistory[0] || null;
   if (data && credentials && !data.credentials) {
     data = { ...data, credentials };
   }
+
   return {
     telemetry: data,
     credentials,
+    active_runs: activeRuns,
     runs_history: runsHistory,
     source,
     storage_error: stg.notFound ? "" : stg.error,
     table_missing: Boolean(tbl.missingTable),
   };
 }
+
 
 export async function loadChannelCredentials(env) {
   const res = await sbRest(env, "channel_credentials?select=key,platform,niche,account_name,account_handle,account_id,updated_at&limit=100");
@@ -929,3 +966,20 @@ export async function deleteChannelCredential(env, key) {
   });
 }
 
+export async function getYoutubeOAuthApp(env) {
+  const envCid = String(env.YT_CLIENT_ID || "").trim();
+  const envCsec = String(env.YT_CLIENT_SECRET || "").trim();
+  if (envCid && envCsec) {
+    return { client_id: envCid, client_secret: envCsec, source: "env", configured: true };
+  }
+  const res = await sbRest(env, "channel_credentials?select=account_id,access_token,updated_at&key=eq.youtube_app%3Aglobal&limit=1");
+  if (res.ok && Array.isArray(res.data) && res.data[0]?.account_id && res.data[0]?.access_token) {
+    return {
+      client_id: String(res.data[0].account_id).trim(),
+      client_secret: String(res.data[0].access_token).trim(),
+      source: "db",
+      configured: true,
+    };
+  }
+  return { client_id: "", client_secret: "", source: "none", configured: false };
+}

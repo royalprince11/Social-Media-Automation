@@ -1,6 +1,7 @@
 import {
   evalPlatformReadiness,
   getChannelSecret,
+  getYoutubeOAuthApp,
   loadChannelCredentials,
   getGhConfig,
   ghFetch,

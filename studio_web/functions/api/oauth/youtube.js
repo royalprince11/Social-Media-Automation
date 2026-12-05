@@ -1,4 +1,5 @@
 import {
+  getYoutubeOAuthApp,
   jsonResp,
   loadStudioSettings,
   requirePin,
@@ -33,15 +34,16 @@ export async function onRequestPost({ request, env }) {
   const niche = rawNiche === "universal" ? "universal" : slugifyCategory(rawNiche);
   const redirectUri = `${url.origin}/api/oauth/youtube`;
 
-  const cid = String(env.YT_CLIENT_ID || "").trim();
-  const csec = String(env.YT_CLIENT_SECRET || "").trim();
+  const ytApp = await getYoutubeOAuthApp(env);
+  const cid = ytApp.client_id;
+  const csec = ytApp.client_secret;
   if (!cid || !csec) {
     return jsonResp({
       ok: false,
       setup_needed: true,
       redirect_uri: redirectUri,
       missing: [!cid ? "YT_CLIENT_ID" : null, !csec ? "YT_CLIENT_SECRET" : null].filter(Boolean),
-      error: "Google Cloud OAuth App secrets (YT_CLIENT_ID & YT_CLIENT_SECRET) pehle Cloudflare Pages -> Settings -> Environment Variables mein add karo.",
+      error: "Enter your Google OAuth Client ID & Client Secret right here in the Studio Connect popup (1-time setup).",
     }, 400);
   }
 
@@ -87,8 +89,9 @@ export async function onRequestGet({ request, env }) {
     if (parsed?.niche && parsed.niche !== "universal") niche = slugifyCategory(parsed.niche);
   } catch {}
 
-  const cid = String(env.YT_CLIENT_ID || "").trim();
-  const csec = String(env.YT_CLIENT_SECRET || "").trim();
+  const ytApp = await getYoutubeOAuthApp(env);
+  const cid = ytApp.client_id;
+  const csec = ytApp.client_secret;
   const redirectUri = `${url.origin}/api/oauth/youtube`;
   if (!cid || !csec) {
     return htmlBanner("Server Config Missing", "YT_CLIENT_ID or YT_CLIENT_SECRET missing in Cloudflare Pages.", backBase, false);

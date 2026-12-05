@@ -2,6 +2,7 @@ import {
   BUILTIN_NICHES,
   deleteChannelCredential,
   evalPlatformReadiness,
+  getYoutubeOAuthApp,
   jsonResp,
   loadChannelCredentials,
   loadLiveTelemetry,
@@ -18,18 +19,21 @@ export async function onRequestGet({ request, env }) {
 
   try {
     const url = new URL(request.url);
-    const [settingsLoaded, telLoaded, credsLoaded] = await Promise.all([
+    const [settingsLoaded, telLoaded, credsLoaded, ytApp] = await Promise.all([
       loadStudioSettings(env),
       loadLiveTelemetry(env),
       loadChannelCredentials(env),
+      getYoutubeOAuthApp(env),
     ]);
     const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings, credsLoaded.map);
-    const ytOAuthAppReady = Boolean(String(env.YT_CLIENT_ID || "").trim() && String(env.YT_CLIENT_SECRET || "").trim());
+    const ytOAuthAppReady = ytApp.configured;
 
     return jsonResp({
       ok: true,
       redirect_uri: `${url.origin}/api/oauth/youtube`,
       yt_oauth_app_ready: ytOAuthAppReady,
+      yt_oauth_app_source: ytApp.source,
+      yt_client_id_preview: ytApp.client_id ? (ytApp.client_id.slice(0, 14) + "..." + ytApp.client_id.slice(-18)) : "",
       credentials_table_missing: credsLoaded.table_missing,
       connected_rows: credsLoaded.map,
       readiness,
@@ -110,13 +114,61 @@ export async function onRequestPost({ request, env }) {
       });
     }
 
-    // 2. Live-Verify & Connect YouTube via Refresh Token (optional direct paste)
+    // 1B. Save Google OAuth App (Client ID + Client Secret) directly from UI into Supabase RLS table!
+    if (action === "save_youtube_app") {
+      const clientId = String(body.client_id || "").trim();
+      const clientSecret = String(body.client_secret || "").trim();
+      if (!clientId || !clientSecret) {
+        return jsonResp({ ok: false, error: "Google OAuth Client ID aur Client Secret dono fill karo." }, 400);
+      }
+      if (!clientId.includes(".apps.googleusercontent.com")) {
+        return jsonResp({ ok: false, error: "Client ID valid nahi lag raha (end mein .apps.googleusercontent.com hona chahiye)." }, 400);
+      }
+      const saveRes = await upsertChannelCredential(env, {
+        key: "youtube_app:global",
+        platform: "youtube_app",
+        niche: "global",
+        account_name: "Google OAuth App",
+        account_handle: clientId.slice(0, 28),
+        account_id: clientId,
+        access_token: clientSecret,
+        refresh_token: "",
+      });
+      if (!saveRes.ok) {
+        return jsonResp({
+          ok: false,
+          table_missing: saveRes.missingTable,
+          error: saveRes.missingTable
+            ? "Supabase mein 'channel_credentials' table missing hai."
+            : `Save failed: ${saveRes.error}`,
+        }, 502);
+      }
+      return jsonResp({ ok: true, message: "Google OAuth App saved securely inside Studio! Ab 1-Click Google Login ready hai." });
+    }
+
+    // 2. Live-Verify & Connect YouTube via Refresh Token (directly inside UI!)
     if (action === "connect_youtube_token") {
       const refreshToken = String(body.refresh_token || "").trim();
-      const cid = String(env.YT_CLIENT_ID || "").trim();
-      const csec = String(env.YT_CLIENT_SECRET || "").trim();
+      let cid = String(body.client_id || "").trim();
+      let csec = String(body.client_secret || "").trim();
+      if (cid && csec) {
+        await upsertChannelCredential(env, {
+          key: "youtube_app:global",
+          platform: "youtube_app",
+          niche: "global",
+          account_name: "Google OAuth App",
+          account_handle: cid.slice(0, 28),
+          account_id: cid,
+          access_token: csec,
+          refresh_token: "",
+        });
+      } else {
+        const ytApp = await getYoutubeOAuthApp(env);
+        cid = ytApp.client_id;
+        csec = ytApp.client_secret;
+      }
       if (!cid || !csec) {
-        return jsonResp({ ok: false, error: "Pehle Cloudflare Pages env mein YT_CLIENT_ID aur YT_CLIENT_SECRET add karo." }, 400);
+        return jsonResp({ ok: false, error: "Google OAuth Client ID aur Client Secret upar fill karo." }, 400);
       }
       if (!refreshToken) {
         return jsonResp({ ok: false, error: "YouTube Refresh Token empty hai." }, 400);
