@@ -580,7 +580,16 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
                 px = list(small.getdata())
                 white_frac = sum(1 for (rr, gg, bb) in px if rr > 236 and gg > 236 and bb > 236) / float(len(px))
                 dark_frac = sum(1 for (rr, gg, bb) in px if rr < 20 and gg < 20 and bb < 20) / float(len(px))
-                if white_frac > 0.60 or dark_frac > 0.80:
+                if white_frac > 0.56 or dark_frac > 0.80:
+                    return None
+                # Reject news social-share cards (e.g., Indian Express/TOI) with solid light headline header in top 36%
+                top_strip = im.crop((0, 0, w, int(h * 0.36))).resize((40, 16))
+                top_px = list(top_strip.getdata())
+                top_light_frac = sum(1 for (rr, gg, bb) in top_px if rr > 205 and gg > 205 and bb > 205) / float(len(top_px))
+                bot_strip = im.crop((0, int(h * 0.45), w, h)).resize((40, 20))
+                bot_px = list(bot_strip.getdata())
+                bot_light_frac = sum(1 for (rr, gg, bb) in bot_px if rr > 205 and gg > 205 and bb > 205) / float(len(bot_px))
+                if top_light_frac > 0.58 and bot_light_frac < 0.30:
                     return None
                 if force_916_if_portrait and h >= w:
                     target = 9.0 / 16.0
@@ -612,10 +621,25 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
 # =========================================================================
 # LAYER 1C: REAL-TIME WEB IMAGE SEARCH (DuckDuckGo Images — Live Internet!)
 # =========================================================================
-def _search_ddg_real_images(query: str, max_results: int = 8) -> List[Dict[str, str]]:
-    """Fetch & relevance-rank real-time web/press/product/news photos via ddgs."""
+def _extract_topic_anchor(topic_str: str) -> str:
+    stop = {
+        "the", "and", "for", "with", "from", "that", "this", "into", "over", "after", "why", "how",
+        "what", "when", "who", "now", "see", "sees", "new", "live", "news", "latest", "historic",
+        "turnout", "record", "big", "major", "breaking", "report", "says", "will", "are", "was",
+    }
+    toks = [t for t in re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", str(topic_str or "")) if t.lower() not in stop]
+    return " ".join(toks[:3])
+
+
+def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str = "") -> List[Dict[str, str]]:
+    """Fetch & STRICTLY relevance-filter real-time web photos (zero meatballs/crochet/unrelated blogs!)."""
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
-    if len(q) < 3:
+    anchor = _extract_topic_anchor(topic_anchor)
+    if anchor:
+        anc_first = anchor.split()[0].lower()
+        if anc_first not in q.lower():
+            q = f"{anchor} {q}".strip()
+    if len(q) < 4:
         return []
     DDGS = None
     try:
@@ -632,45 +656,71 @@ def _search_ddg_real_images(query: str, max_results: int = 8) -> List[Dict[str, 
 
     banned_domains = (
         "pinterest.", "ytimg.com", "youtube.com", "tiktok.com", "shutterstock.",
-        "gettyimages.", "istockphoto.", "alamy.", "dreamstime.", "123rf.",
+        "gettyimages.", "istockphoto.", "alamy.", "dreamstime.", "123rf.", "depositphotos.",
         "vecteezy.", "freepik.", "stockcake.", "slideshare.", "canva.",
         "quoracdn.", "redd.it/preview", "facebook.com", "fbcdn.",
         "realtor", "realty", "realestate", "housing.", "99acres", "magicbricks",
         "nobroker", "apartments.", "zillow.", "floorplan", "wallpaper",
+        "food", "recipe", "kitchen", "cook", "bake", "yummy", "tasty", "delish",
+        "crochet", "knit", "craft", "sewing", "pattern", "etsy.", "ebay.", "amazon.",
+        "autograph", "imdb.", "fandom.", "wattpad", "deviantart", "goodreads",
+        "shopify", "walmart.", "target.", "aliexpress", "temu.",
     )
     q_low = q.lower()
-    real_estate_ok = any(w in q_low for w in ("real estate", "housing", "property", "apartment", "home", "builder"))
-    stop_w = {"the", "and", "for", "with", "from", "that", "this", "photo", "image", "news", "latest", "india", "indian"}
+    food_ok = any(w in q_low for w in ("food", "restaurant", "zomato", "swiggy", "farming", "agriculture", "wheat", "rice", "cuisine"))
+    real_estate_ok = any(w in q_low for w in ("real estate", "housing", "property", "apartment", "builder"))
+    stop_w = {
+        "the", "and", "for", "with", "from", "that", "this", "photo", "image", "news",
+        "latest", "india", "indian", "people", "public", "crowd", "modern", "scene",
+        "ahead", "lies", "future", "results", "winter", "cold", "status", "rights",
+    }
     q_toks = {t for t in re.findall(r"[a-z0-9]{3,}", q_low) if t not in stop_w}
+    anchor_toks = {t for t in re.findall(r"[a-z0-9]{3,}", anchor.lower()) if t not in stop_w}
 
     scored_out: List[Tuple[int, Dict[str, str]]] = []
     seen: Set[str] = set()
     try:
         with DDGS() as ddgs:
-            rows = list(ddgs.images(f"{q} photo", max_results=max_results + 4, safesearch="moderate") or [])
+            rows = list(ddgs.images(f"{q}", max_results=max_results + 6, safesearch="moderate") or [])
         for r in rows:
             u = str(r.get("image") or "").strip()
             if not u.startswith("http") or u in seen:
                 continue
             low_u = u.lower()
-            title = str(r.get("title") or q).strip()
+            title = str(r.get("title") or "").strip()
             src_dom = str(r.get("source") or "").strip()
             comb = f"{title} {low_u} {src_dom}".lower()
             if any(bt in comb for bt in BAD_NEWS_IMG_TERMS):
                 continue
-            if any(bd in comb for bd in banned_domains if (not real_estate_ok) or bd not in ("realtor", "realty", "realestate", "housing.", "apartments.")):
+            skip_dom = False
+            for bd in banned_domains:
+                if bd in comb:
+                    if food_ok and bd in ("food", "recipe", "kitchen", "cook"):
+                        continue
+                    if real_estate_ok and bd in ("realtor", "realty", "realestate", "housing.", "apartments."):
+                        continue
+                    skip_dom = True
+                    break
+            if skip_dom:
                 continue
-            if re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|thumbnail|meme|clipart|template)\b", comb, re.I):
+            if re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|thumbnail|meme|clipart|template|autograph|signed\s+photo|meatball|sweater|hoodie|crochet)\b", comb, re.I):
                 continue
             w = int(r.get("width") or 0)
             h = int(r.get("height") or 0)
             if (w and w < 420) or (h and h < 320):
                 continue
-            seen.add(u)
+
             t_toks = set(re.findall(r"[a-z0-9]{3,}", comb))
             rel_score = len(q_toks & t_toks)
+            anc_hits = len(anchor_toks & t_toks)
+            if rel_score < 1:
+                continue
+            if anchor_toks and anc_hits < 1 and rel_score < 2:
+                continue
+
+            seen.add(u)
             badge_src = re.sub(r"[^A-Za-z0-9\s]", "", src_dom or "WEB ARCHIVE").strip().upper()[:16] or "WEB PHOTO"
-            scored_out.append((rel_score, {"url": u, "description": title[:100], "source": f"WEB • {badge_src}"}))
+            scored_out.append((rel_score + anc_hits * 2, {"url": u, "description": (title or q)[:100], "source": f"WEB • {badge_src}"}))
     except Exception as exc:
         print(f"  [WebImg WARN] ddgs search failed for '{q[:36]}': {exc}")
     scored_out.sort(key=lambda x: x[0], reverse=True)
@@ -1157,7 +1207,7 @@ def generate_v2_visuals(
         # --- LAYER 1C: REAL-TIME WEB IMAGE SEARCH (DuckDuckGo Live Internet Photos!) ---
         if not got_visual and allow_photo_lookup and web_img_count < 10:
             ddg_q = " ".join(x for x in (entity, q) if x).strip() or topic_str
-            for cand in _search_ddg_real_images(ddg_q, max_results=7)[:5]:
+            for cand in _search_ddg_real_images(ddg_q, max_results=8, topic_anchor=topic_str)[:5]:
                 u = cand["url"]
                 if u in used_urls:
                     continue
@@ -1236,7 +1286,7 @@ def generate_v2_visuals(
                     print(f"  [Cloudflare FLUX OK beat {bid}] clean 9:16 bespoke scene ({f_src})")
                 else:
                     rescue_q = " ".join(x for x in (entity, q) if x).strip() or topic_str
-                    for r_cand in _search_ddg_real_images(rescue_q, max_results=6)[:5]:
+                    for r_cand in _search_ddg_real_images(rescue_q, max_results=7, topic_anchor=topic_str)[:5]:
                         ru = r_cand["url"]
                         if ru in used_urls:
                             continue
@@ -1310,6 +1360,6 @@ def generate_v2_visuals(
         f"{entity_count} Wiki Entity Photos | {news_count} Live News Photos | "
         f"{web_img_count} Real-Time Web Photos | {flux_count} Cloudflare FLUX 9:16"
     )
-    if (clip_count + entity_count + news_count + web_img_count + flux_count) < max(1, int(len(beats) * 0.65)):
+    if (clip_count + entity_count + news_count + web_img_count + flux_count) < max(1, int(len(beats) * 0.45)):
         raise RuntimeError("Visual Gate FAILED: too few valid visuals resolved")
     return results

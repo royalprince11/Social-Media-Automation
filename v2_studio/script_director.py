@@ -81,12 +81,24 @@ def _extract_json(raw: str) -> Dict[str, Any]:
     s = re.sub(r"<think>[\s\S]*?</think>", "", s, flags=re.I).strip()
     s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
     s = re.sub(r"\s*```$", "", s)
+    dec = json.JSONDecoder()
+    pos = s.find("{")
+    while pos != -1:
+        chunk = re.sub(r",\s*([}\]])", r"\1", s[pos:])
+        try:
+            obj, _ = dec.raw_decode(chunk)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+        pos = s.find("{", pos + 1)
     start = s.find("{")
     end = s.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        raise ValueError(f"No JSON object found: {s[:200]!r}")
-    blob = re.sub(r",\s*([}\]])", r"\1", s[start : end + 1])
-    return json.loads(blob)
+    if start != -1 and end > start:
+        blob = re.sub(r",\s*([}\]])", r"\1", s[start : end + 1])
+        return json.loads(blob)
+    raise ValueError(f"No valid JSON object found: {s[:200]!r}")
+
 
 
 def _has_devanagari(s: str) -> bool:
@@ -564,26 +576,83 @@ def _call_cloudflare_json(system_prompt: str, user_msg: str, temperature: float 
 
 
 
+_CACHED_NVIDIA_MODELS: Optional[List[str]] = None
+
+
+def _get_active_nvidia_models(nv_key: str) -> List[str]:
+    global _CACHED_NVIDIA_MODELS
+    if _CACHED_NVIDIA_MODELS is not None:
+        return _CACHED_NVIDIA_MODELS
+    found: List[str] = []
+    try:
+        with httpx.Client(timeout=12.0) as client:
+            r = client.get(
+                "https://integrate.api.nvidia.com/v1/models",
+                headers={"Authorization": f"Bearer {nv_key}"},
+            )
+        if r.status_code == 200:
+            cands = []
+            for m in (r.json().get("data") or []):
+                mid = str(m.get("id") or "").strip()
+                low = mid.lower()
+                if not mid:
+                    continue
+                if any(b in low for b in ("embed", "rerank", "reward", "guard", "shield", "parse", "ocr", "flux", "sdxl", "diffusion", "tts", "asr", "whisper", "parakeet", "riva", "vision", "vlm", "cosmos", "bionemo", "3.3-70b")):
+                    continue
+                if not any(k in low for k in ("llama", "qwen", "deepseek", "mistral", "gemma", "nemotron")):
+                    continue
+                score = 0
+                if "instruct" in low or "chat" in low:
+                    score += 20
+                if any(x in low for x in ("llama-4", "qwen3", "deepseek-v3", "nemotron-ultra", "nemotron-super")):
+                    score += 30
+                elif any(x in low for x in ("70b", "72b", "235b", "120b", "49b", "32b", "27b")):
+                    score += 18
+                if "8b" in low or "7b" in low or "mini" in low:
+                    score -= 10
+                cands.append((score, mid))
+            cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
+            found = [mid for _, mid in cands[:5]]
+    except Exception:
+        pass
+    if not found:
+        found = [
+            "meta/llama-4-maverick-17b-128e-instruct",
+            "meta/llama-4-scout-17b-16e-instruct",
+            "qwen/qwen3-235b-a22b",
+            "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+        ]
+    _CACHED_NVIDIA_MODELS = found
+    return found
+
+
 def _call_nvidia_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
     nv_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if not nv_key:
         raise RuntimeError("NVIDIA_API_KEY missing")
-    model = "meta/llama-3.3-70b-instruct"
-    with httpx.Client(timeout=95.0) as client:
-        r = client.post(
-            "https://integrate.api.nvidia.com/v1/chat/completions",
-            headers={"Authorization": f"Bearer {nv_key}", "Content-Type": "application/json"},
-            json={
-                "model": model,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_msg}],
-            },
-        )
-    if r.status_code != 200:
-        raise RuntimeError(f"NVIDIA LLM HTTP {r.status_code}: {r.text[:160]}")
-    raw = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-    return _extract_json(raw), f"nvidia:{model}"
+    errors = []
+    for model in _get_active_nvidia_models(nv_key):
+        try:
+            with httpx.Client(timeout=85.0) as client:
+                r = client.post(
+                    "https://integrate.api.nvidia.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {nv_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": model,
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                        "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_msg}],
+                    },
+                )
+            if r.status_code != 200:
+                errors.append(f"{model} HTTP {r.status_code}")
+                continue
+            raw = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            return _extract_json(raw), f"nvidia:{model}"
+        except Exception as exc:
+            errors.append(f"{model}:{str(exc)[:45]}")
+    raise RuntimeError("NVIDIA NIM failed: " + " | ".join(errors[:4]))
+
 
 
 def _call_groq_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
@@ -860,7 +929,11 @@ def generate_v2_script(
         pub = _sanitize_english(b.get("publisher"), "VERIFIED REPORT", 28)
         if "tavily" in pub.lower():
             pub = _publisher_from_url(article_urls[0]) if article_urls else "Industry Report"
-        card_hl = _sanitize_english(b.get("card_headline"), "", 58)
+        card_hl = _sanitize_english(b.get("card_headline"), "", 58).rstrip(" ,:-;")
+        _hl_words = card_hl.split()
+        while len(_hl_words) > 2 and _hl_words[-1].strip(".,:-!?").upper() in (_DANGLING_TAIL_WORDS | {"NOW", "TODAY", "HERE", "OVER", "INTO"}):
+            _hl_words.pop()
+        card_hl = " ".join(_hl_words).rstrip(" ,:-;")
         quote = _sanitize_english(b.get("quote"), "", 125)
         hl_ph = _sanitize_english(b.get("highlight_phrase"), "", 42)
         sp_lt = _sanitize_english(b.get("split_left_title"), "", 28)

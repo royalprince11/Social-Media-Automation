@@ -100,7 +100,8 @@ def build_youtuber_visual_blueprint(
     with tempfile.TemporaryDirectory(prefix="vspy_") as td:
         td_p = Path(td)
         try:
-            target = chosen_url if chosen_url else f"ytsearch1:{re.sub(r'[^A-Za-z0-9\\s]', ' ', topic)[:55]} shorts OR explainer"
+            clean_topic_q = re.sub(r"[^A-Za-z0-9\s]", " ", topic)[:55].strip()
+            target = chosen_url if chosen_url else f"ytsearch1:{clean_topic_q} shorts OR explainer"
             raw_mp4 = td_p / "ref.mp4"
             ff = find_ffmpeg()
             dl_cmd = [
