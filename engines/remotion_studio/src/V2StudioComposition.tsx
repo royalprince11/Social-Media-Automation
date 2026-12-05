@@ -66,6 +66,7 @@ export interface V2Beat {
   video_url?: string;
   is_real_photo?: boolean;
   is_landscape?: boolean;
+  is_fallback_backdrop?: boolean;
   image_aspect?: number;
   image_width?: number;
   image_height?: number;
@@ -556,7 +557,7 @@ const WebEvidenceOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ 
                 {beat.card_headline}
               </div>
             ) : null}
-            {beat.image_url ? (
+            {beat.image_url && !beat.is_fallback_backdrop ? (
               <div style={{ width: "100%", height: 430, borderRadius: 12, overflow: "hidden", marginBottom: 16, border: "1px solid #CBD5E1", backgroundColor: "#0F172A" }}>
                 <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
               </div>
@@ -892,7 +893,7 @@ const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = 
           {match ? <span style={{ backgroundImage: `linear-gradient(90deg, #FDE047 ${sweep}%, transparent ${sweep}%)`, padding: "0 8px" }}>{match}</span> : null}
           {after}
         </div>
-        {beat.image_url ? (
+        {beat.image_url && !beat.is_fallback_backdrop ? (
           <div style={{ marginTop: 20, width: "100%", height: 410, borderRadius: 10, overflow: "hidden", border: "1.5px solid #CBD5E1", backgroundColor: "#0F172A" }}>
             <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
           </div>
@@ -1076,7 +1077,7 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ bea
           <div style={{ width: "100%", height: 16, borderRadius: 999, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)", overflow: "hidden" }}>
             <div style={{ width: `${gaugeFill}%`, height: "100%", borderRadius: 999, background: `linear-gradient(90deg, ${theme.secondary}, ${theme.accent})` }} />
           </div>
-          {beat.image_url ? (
+          {beat.image_url && !beat.is_fallback_backdrop ? (
             <div style={{ width: "100%", height: 370, borderRadius: 18, overflow: "hidden", border: `1.5px solid ${theme.cardBorder}`, marginTop: 4, backgroundColor: "#0F172A" }}>
               <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
             </div>

@@ -1621,10 +1621,11 @@ def generate_v2_visuals(
             "is_landscape": is_landscape,
             "source_badge": src_badge,
             "brand_logos": resolved_logos,
+            "is_fallback_backdrop": bool((not got_visual) and (not video_rel)),
             "provider_tier": "real_video" if video_rel else (
                 "wiki_entity" if src_badge.startswith("ARCHIVE") else (
-                    "news_photo" if src_badge == "LIVE NEWS ARCHIVE" else (
-                        "web_photo" if src_badge.startswith("WEB") else (
+                    "news_photo" if (src_badge.startswith("NEWS") or src_badge.startswith("LIVE")) else (
+                        "web_photo" if (src_badge.startswith("PHOTO") or src_badge.startswith("WEB")) else (
                             f"flux:{f_src}" if got_visual else "backdrop"
                         )
                     )
@@ -1637,8 +1638,25 @@ def generate_v2_visuals(
         f"{entity_count} Wiki Entity Photos | {news_count} Live News Photos | "
         f"{web_img_count} Real-Time Web Photos | {flux_count} Cloudflare FLUX 9:16"
     )
+    # --- LAYER 3: SUPER-AGENT MULTIMODAL QA INSPECTOR & SELF-HEALING PASS ---
+    try:
+        from brain.qa_supervisor import run_super_agent_visual_qa
+        qa_rep = run_super_agent_visual_qa(
+            script_plan=script_plan,
+            visuals_map=results,
+            public_asset_dir=public_asset_dir,
+            rel_prefix=rel_prefix,
+            style=style,
+            used_urls=used_urls,
+            used_hashes=used_hashes,
+        )
+        script_plan["qa_report"] = qa_rep
+    except Exception as qa_exc:
+        print(f"[SuperAgent-QA WARN] Skipped cleanly: {qa_exc}")
+
     evidence_or_map_count = sum(1 for bid_k, v_d in results.items() if v_d.get("evidence_screenshot_url") or any(bx["beat_id"] == bid_k and bx.get("archetype") == "map_zoom" for bx in beats))
-    total_valid_vis = clip_count + entity_count + news_count + web_img_count + flux_count + evidence_or_map_count
+    qa_fixed_count = sum(1 for v_d in results.values() if str(v_d.get("provider_tier") or "").startswith("qa_"))
+    total_valid_vis = clip_count + entity_count + news_count + web_img_count + flux_count + evidence_or_map_count + qa_fixed_count
     if total_valid_vis < max(1, int(len(beats) * 0.35)):
         raise RuntimeError("Visual Gate FAILED: too few valid visuals resolved")
     return results

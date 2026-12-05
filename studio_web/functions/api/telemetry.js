@@ -9,6 +9,7 @@ import {
   loadChannelCredentials,
   loadLiveTelemetry,
   loadStudioSettings,
+  normalizeChoiceInputs,
   requirePin,
   sbRest,
   sbStorageGetJson,
@@ -222,6 +223,55 @@ export async function onRequestPost({ request, env }) {
       return jsonResp({ ok: r.ok, message: r.ok ? `Cancel requested for Run #${ghRunId}` : r.error, error: r.error }, r.ok ? 200 : 502);
     }
     if (action === "rerun") {
+      // ALWAYS dispatch fresh workflow_dispatch on `main` so Retry runs LATEST fixed code (NOT old failing commit!)
+      let niche = String(body.niche || "").trim();
+      let topic = String(body.topic || "").trim();
+      let style = String(body.style || "auto").trim() || "auto";
+      let runAction = "auto_render";
+
+      if (!niche || !topic) {
+        const telLoaded = await loadLiveTelemetry(env);
+        const match = (telLoaded.runs_history || []).find(
+          (r) => String(r.github_run_id || "") === ghRunId || String(r.github_run_number || "") === ghRunId
+        );
+        if (match) {
+          niche = niche || String(match.niche || "");
+          topic = topic || String(match.topic || "");
+          style = style !== "auto" ? style : String(match.style || "auto");
+          if (match.action === "daily_scan") runAction = "daily_scan";
+        }
+      }
+
+      if (niche.includes(",")) {
+        niche = niche.split(",")[0].trim();
+        if (!topic) runAction = "daily_scan";
+      }
+
+      if (niche || topic) {
+        const inputs = normalizeChoiceInputs({
+          action: runAction,
+          niche: niche || "breaking_news",
+          topic,
+          style,
+          runConfigObj: { retried_from_gh_run: ghRunId, retry_latest_main: true },
+        });
+        const disp = await ghFetch(env, `/repos/${ghCfg.repo}/actions/workflows/${ghCfg.workflow}/dispatches`, {
+          method: "POST",
+          body: { ref: "main", inputs },
+        });
+        return jsonResp(
+          {
+            ok: disp.ok,
+            mode: "latest_main_dispatch",
+            message: disp.ok
+              ? `Fresh Retry dispatched on LATEST main code (${inputs.niche}${topic ? ` • ${topic.slice(0, 36)}` : ""})!`
+              : disp.error,
+            error: disp.error,
+          },
+          disp.ok ? 200 : 502
+        );
+      }
+
       const r = await ghFetch(env, `/repos/${ghCfg.repo}/actions/runs/${encodeURIComponent(ghRunId)}/rerun`, { method: "POST" });
       return jsonResp({ ok: r.ok, message: r.ok ? `Re-run queued for Run #${ghRunId}` : r.error, error: r.error }, r.ok ? 200 : 502);
     }

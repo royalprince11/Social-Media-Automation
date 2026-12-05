@@ -764,7 +764,7 @@
                   <input type="checkbox" id="liveAutoPoll" checked onchange="togglePoll()" /> Auto 5s
                 </label>
                 <button id="stopRunBtn" class="btn btn-danger btn-sm" style="display:none;" onclick="controlSelectedRun('cancel_run')">⏹ Stop Run</button>
-                <button id="rerunBtn" class="btn btn-sm" style="display:none;" onclick="controlSelectedRun('rerun')">↻ Re-Run</button>
+                <button id="rerunBtn" class="btn btn-sm" style="display:none;" onclick="controlSelectedRun('rerun')">↻ Retry (Latest)</button>
                 <button class="btn btn-sm" onclick="loadLive()">↻ Refresh</button>
               </div>
             </div>
@@ -1629,9 +1629,19 @@
       const gid = state.lastLiveData?.selected_gh_run_id || state.selectedGhRunId;
       if (!gid) return toast("No cloud run selected", "err");
       if (action === "cancel_run" && !confirm("Stop this running GitHub Actions job?")) return;
-      const res = await api("/api/telemetry", { method: "POST", body: { action, gh_run_id: gid } });
+      const tel = state.lastLiveData?.telemetry || {};
+      const selGh = (state.lastLiveData?.recent_runs || []).find((r) => String(r.id) === String(gid)) || {};
+      const payload = {
+        action,
+        gh_run_id: gid,
+        niche: tel.niche || selGh.niche || "",
+        topic: tel.topic || selGh.topic || "",
+        style: tel.style || "auto",
+      };
+      const res = await api("/api/telemetry", { method: "POST", body: payload });
       toast(res.ok ? res.message : (res.error || "Action failed"), res.ok ? "ok" : "err");
-      setTimeout(loadLive, 1800);
+      if (action === "rerun" && res.ok) { state.selectedGhRunId = ""; state.selectedRunId = ""; }
+      setTimeout(loadLive, 2200);
     }
 
     async function loadLive() {
