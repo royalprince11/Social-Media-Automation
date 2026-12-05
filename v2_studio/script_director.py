@@ -591,7 +591,8 @@ def fetch_realtime_research(topic: str, niche: str = "") -> Tuple[str, List[Dict
         f"[V2-Freshness] Date={today_str} | FreshNews={len(fresh_blocks)} | Background={len(bg_blocks)} | "
         f"WebImages={len(live_images)} | Articles={len(article_urls)}"
     )
-    articles.sort(key=lambda a: _article_source_rank(a.get("url", "")))
+    if isinstance(articles_meta, list):
+        articles_meta.sort(key=lambda a: _article_source_rank(a.get('url', '') if isinstance(a, dict) else str(a)))
     return report, live_images, article_urls, articles_meta
 
 
