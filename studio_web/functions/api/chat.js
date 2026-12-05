@@ -98,11 +98,11 @@ async function callAgentLlm(env, systemPrompt, historyMsgs, userMessage) {
 
   // 1. Gemini Multi-Key + High-Quota Fast Models First (thinkingBudget=0 prevents empty responses!)
   const gemModels = [
-    "gemini-2.5-flash-lite",
+    "gemini-3.8-flash-lite",
     "gemini-flash-latest",
-    "gemini-2.5-flash",
-    "gemini-3.6-flash",
     "gemini-3.8-flash",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
   ];
 
   for (let pass = 0; pass < 2; pass++) {

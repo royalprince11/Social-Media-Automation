@@ -37,7 +37,7 @@ BAD_NEWS_IMG_TERMS = (
     "ytimg.com", "i.ytimg", "hqdefault", "maxresdefault", "mqdefault", "sddefault",
     "youtube.com", "thumbnail", "thumb_", "livestream", "live-stream", "sketch",
     "caricature", "cartoon", "watercolor", "drawing", "clipart", "infographic",
-    "default-ie", "vip-powered", "button", "screenshot", "slide", "presentation", "chart", "graph", "marketbeat", "constellationr", "revenue", "airhelp", "fractal", "mandelbrot", "abstract-blue", "3d-icon", "vector-art", "illustration", "promo-banner", "news18-debate", "exclusive-tv", "shortnews", "gujaratshortnews", "ai-image", "ai_image", "ai-generated", "razorpay",
+    "default-ie", "vip-powered", "button", "screenshot", "slide", "presentation", "chart", "graph", "marketbeat", "constellationr", "revenue", "airhelp", "fractal", "mandelbrot", "abstract-blue", "3d-icon", "vector-art", "illustration", "promo-banner", "news18-debate", "exclusive-tv", "shortnews", "gujaratshortnews", "ai-image", "ai_image", "ai-generated", "razorpay", "redd.it", "reddit.com", "twimg.com", "mapsofindia", "myvistage", "fashionnewsera", "guidely", "adda247", "testbook", "drishtiias", "oliveboard", "flaticon", "iconscout",
 )
 
 SIMPLE_ICON_OVERRIDES = {
@@ -128,10 +128,7 @@ def _get_active_gemini_vision_models(g_key: str) -> List[str]:
         return _CACHED_VISION_MODELS
     found: List[str] = []
     try:
-        r = httpx.get(
-            f"https://generativelanguage.googleapis.com/v1beta/models?key={g_key}",
-            timeout=12.0,
-        )
+        r = httpx.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={g_key}", timeout=12.0)
         if r.status_code == 200:
             cands = []
             for m in (r.json().get("models") or []):
@@ -140,89 +137,199 @@ def _get_active_gemini_vision_models(g_key: str) -> List[str]:
                 low = name.lower()
                 if "generateContent" not in methods or "gemini" not in low:
                     continue
-                if any(bad in low for bad in ("tts", "audio", "image", "live", "robotics", "computer-use", "embedding", "aqa", "veo", "imagen")):
-                    continue
-                if "2.0-flash" in low or low == "gemini-2.5-flash":
+                if any(bad in low for bad in ("tts", "audio", "image", "live", "robotics", "computer-use", "embedding", "aqa", "veo", "imagen", "2.0-flash", "2.5-flash-lite")):
                     continue
                 score = 0
-                if "flash" in low:
-                    score += 30
+                if "flash-lite" in low:
+                    score += 36
+                elif "flash" in low:
+                    score += 28
+                if "3.8" in low or "3.7" in low or "3.6" in low:
+                    score += 24
                 if "latest" in low:
-                    score += 15
-                if "3." in low or "gemini-3" in low:
-                    score += 25
-                if "lite" in low:
-                    score -= 3
+                    score += 18
                 cands.append((score, name))
             cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
             found = [n for _, n in cands[:5]]
     except Exception as exc:
         print(f"  [VisionList WARN] {exc}")
-    if not found:
-        found = ["gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-pro-latest"]
-    _CACHED_VISION_MODELS = found
-    return found
+    for fb in ("gemini-3.8-flash-lite", "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.6-flash"):
+        if fb not in found:
+            found.append(fb)
+    _CACHED_VISION_MODELS = found[:5]
+    return _CACHED_VISION_MODELS
+
+
+
+def _extract_prompt_and_images_from_parts(parts: List[Dict[str, Any]]) -> Tuple[str, List[Tuple[str, str]]]:
+    texts: List[str] = []
+    imgs: List[Tuple[str, str]] = []
+    for p in parts:
+        if isinstance(p, dict):
+            if p.get("text"):
+                texts.append(str(p["text"]))
+            inl = p.get("inline_data") or p.get("inlineData")
+            if isinstance(inl, dict) and inl.get("data"):
+                imgs.append((str(inl.get("mime_type") or inl.get("mimeType") or "image/jpeg"), str(inl["data"])))
+    return "\n".join(texts).strip(), imgs
+
+
+def _call_nvidia_vision(prompt: str, imgs: List[Tuple[str, str]], max_tokens: int = 900) -> Tuple[bool, str, str]:
+    nv_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
+    if not nv_key or not imgs:
+        return False, "no_nv_key", ""
+    content: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+    for mime, b64 in imgs[:2]:
+        content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+    for model in (
+        "meta/llama-4-maverick-17b-128e-instruct",
+        "meta/llama-4-scout-17b-16e-instruct",
+        "meta/llama-3.2-90b-vision-instruct",
+        "meta/llama-3.2-11b-vision-instruct",
+    ):
+        try:
+            with httpx.Client(timeout=26.0) as client:
+                r = client.post(
+                    "https://integrate.api.nvidia.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {nv_key}", "Content-Type": "application/json"},
+                    json={"model": model, "temperature": 0.05, "max_tokens": max_tokens, "messages": [{"role": "user", "content": content}]},
+                )
+            if r.status_code == 200:
+                txt = str((((r.json().get("choices") or [{}])[0].get("message") or {}).get("content")) or "").strip()
+                if txt:
+                    return True, txt, f"nvidia:{model.split('/')[-1]}"
+        except Exception:
+            continue
+    return False, "nv_vision_failed", ""
+
+
+def _call_groq_vision(prompt: str, imgs: List[Tuple[str, str]], max_tokens: int = 900) -> Tuple[bool, str, str]:
+    gk = (os.getenv("GROQ_API_KEY") or "").strip()
+    if not gk or not imgs:
+        return False, "no_groq_key", ""
+    content: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+    for mime, b64 in imgs[:2]:
+        content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+    for model in ("meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"):
+        try:
+            with httpx.Client(timeout=22.0) as client:
+                r = client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {gk}", "Content-Type": "application/json"},
+                    json={"model": model, "temperature": 0.05, "max_tokens": max_tokens, "messages": [{"role": "user", "content": content}]},
+                )
+            if r.status_code == 200:
+                txt = str((((r.json().get("choices") or [{}])[0].get("message") or {}).get("content")) or "").strip()
+                if txt:
+                    return True, txt, f"groq:{model.split('/')[-1]}"
+        except Exception:
+            continue
+    return False, "groq_vision_failed", ""
+
+
+def _call_cloudflare_vision(prompt: str, imgs: List[Tuple[str, str]], max_tokens: int = 700) -> Tuple[bool, str, str]:
+    acc = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    tok = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
+    if not (acc and tok) or not imgs:
+        return False, "no_cf_key", ""
+    try:
+        raw_bytes = base64.b64decode(imgs[0][1])
+        url = f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/@cf/meta/llama-3.2-11b-vision-instruct"
+        with httpx.Client(timeout=24.0) as client:
+            r = client.post(
+                url,
+                headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                json={"prompt": prompt[:2400], "image": list(raw_bytes), "max_tokens": max_tokens},
+            )
+        if r.status_code == 200:
+            res = r.json().get("result") or {}
+            txt = str(res.get("response") or res.get("description") or "").strip()
+            if txt:
+                return True, txt, "cloudflare:llama-3.2-11b-vision"
+    except Exception:
+        pass
+    return False, "cf_vision_failed", ""
+
+
+def _call_multimodal_vision(
+    parts: List[Dict[str, Any]],
+    *,
+    max_tokens: int = 512,
+    json_mode: bool = False,
+    g_key_hint: str = "",
+) -> Tuple[bool, str, str]:
+    global _VISION_QUOTA_EXHAUSTED
+    from v2_studio.gemini_keys import get_gemini_keys, mark_key_exhausted
+
+    prompt_txt, imgs = _extract_prompt_and_images_from_parts(parts)
+    last_err = "no_provider"
+
+    if not _VISION_QUOTA_EXHAUSTED:
+        keys = get_gemini_keys("vision")
+        if not keys and g_key_hint:
+            keys = [g_key_hint]
+        all_keys_429 = bool(keys)
+        for k_cur in keys:
+            models = _get_active_gemini_vision_models(k_cur)
+            key_429 = True
+            for model in models[:4]:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k_cur}"
+                for use_no_think in (True, False):
+                    gen_cfg: Dict[str, Any] = {"temperature": 0.05, "maxOutputTokens": max_tokens}
+                    if json_mode:
+                        gen_cfg["responseMimeType"] = "application/json"
+                    if use_no_think:
+                        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+                    payload = {"contents": [{"parts": parts}], "generationConfig": gen_cfg}
+                    try:
+                        with httpx.Client(timeout=20.0) as client:
+                            r = client.post(url, json=payload)
+                        if r.status_code == 200:
+                            cands = r.json().get("candidates") or []
+                            txt = ""
+                            if cands:
+                                p_list = (cands[0].get("content") or {}).get("parts") or []
+                                txt = " ".join(str(p.get("text") or "") for p in p_list if not p.get("thought")).strip()
+                            if txt:
+                                return True, txt, f"gemini:{model}"
+                            key_429 = False
+                            all_keys_429 = False
+                            last_err = f"{model}:empty"
+                            break
+                        elif r.status_code == 400 and use_no_think:
+                            continue
+                        elif r.status_code == 429:
+                            last_err = f"{model}:HTTP_429"
+                            break
+                        else:
+                            key_429 = False
+                            all_keys_429 = False
+                            last_err = f"{model}:HTTP_{r.status_code}"
+                            break
+                    except Exception as exc:
+                        key_429 = False
+                        all_keys_429 = False
+                        last_err = f"{model}:{str(exc)[:28]}"
+                        break
+            if key_429:
+                mark_key_exhausted(k_cur, "vision")
+        if all_keys_429 and keys:
+            _VISION_QUOTA_EXHAUSTED = True
+
+    ok_nv, txt_nv, mod_nv = _call_nvidia_vision(prompt_txt, imgs, max_tokens=max_tokens)
+    if ok_nv:
+        return True, txt_nv, mod_nv
+    ok_gq, txt_gq, mod_gq = _call_groq_vision(prompt_txt, imgs, max_tokens=max_tokens)
+    if ok_gq:
+        return True, txt_gq, mod_gq
+    ok_cf, txt_cf, mod_cf = _call_cloudflare_vision(prompt_txt, imgs, max_tokens=max_tokens)
+    if ok_cf:
+        return True, txt_cf, mod_cf
+    return False, f"all_vision_failed:{last_err}", ""
 
 
 def _call_gemini_vision(g_key: str, parts: List[Dict[str, Any]]) -> Tuple[bool, str, str]:
-    global _VISION_QUOTA_EXHAUSTED
-    if _VISION_QUOTA_EXHAUSTED:
-        return False, "quota_skip", ""
-    from v2_studio.gemini_keys import get_gemini_keys, mark_key_exhausted
-    keys = get_gemini_keys("vision")
-    if not keys and g_key:
-        keys = [g_key]
-    if not keys:
-        return False, "no_key", ""
-
-    last_err = "no_model"
-    all_keys_429 = True
-    for k_cur in keys:
-        models = _get_active_gemini_vision_models(k_cur)
-        key_429 = True
-        for model in models:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k_cur}"
-            for use_no_think in (True, False):
-                gen_cfg: Dict[str, Any] = {"temperature": 0.0, "maxOutputTokens": 512}
-                if use_no_think:
-                    gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-                payload = {"contents": [{"parts": parts}], "generationConfig": gen_cfg}
-                try:
-                    with httpx.Client(timeout=14.0) as client:
-                        r = client.post(url, json=payload)
-                    if r.status_code == 200:
-                        cands = r.json().get("candidates") or []
-                        txt = ""
-                        if cands:
-                            p_list = (cands[0].get("content") or {}).get("parts") or []
-                            txt = " ".join(str(p.get("text") or "") for p in p_list if not p.get("thought")).strip()
-                        if txt:
-                            return True, txt, model
-                        key_429 = False
-                        all_keys_429 = False
-                        last_err = f"{model}:empty"
-                        break
-                    elif r.status_code == 400 and use_no_think:
-                        continue
-                    elif r.status_code == 429:
-                        last_err = f"{model}:HTTP_429"
-                        break
-                    else:
-                        key_429 = False
-                        all_keys_429 = False
-                        last_err = f"{model}:HTTP_{r.status_code}"
-                        break
-                except Exception as exc:
-                    key_429 = False
-                    all_keys_429 = False
-                    last_err = f"{model}:{str(exc)[:28]}"
-                    break
-        if key_429:
-            mark_key_exhausted(k_cur, "vision")
-    if all_keys_429:
-        _VISION_QUOTA_EXHAUSTED = True
-        return False, "quota_skip", ""
-    return False, last_err, ""
+    return _call_multimodal_vision(parts, max_tokens=256, json_mode=False, g_key_hint=g_key)
 
 
 
@@ -280,9 +387,9 @@ def _gemini_vision_accepts(
             f"Narration: {beat_caption}. Expected visual: {must_show or visual_query}. "
             "Reply ONLY 'YES' or 'NO' followed by 3 words. "
             "Reply NO immediately if the image has: "
-            "1) Cropped article paragraphs, yellow/white text slides, quote graphics, PowerPoint slides, financial tables, or YouTube clickbait thumbnails ('543 -> 850?', '2016 vs 2026'); "
-            "2) Watermarked stock photos, product catalog PNGs on flat white backgrounds, or cartoons/sketches; "
-            "3) Wrong political camp, rival company/brand, or unrelated person/statue."
+            "1) Cropped Twitter/news text banners, YouTube clickbait thumbnails, Reddit screenshots (r/MapPorn), dense unreadable political maps, yellow/white text slides, quote graphics, or financial tables; "
+            "2) Generic blue AI/tech stock clipart (robot hand clicking cloud/wifi/network icons), watermarked stock photos, product catalog PNGs on flat white backgrounds, or cartoons/sketches; "
+            "3) Unrelated tourist monuments (Statue of Unity, random mosques/temples when talking about drones/tech), random ceilings/empty dark roads, wrong political camp, or wrong person/brand."
             f"{person_guard}{stance_guard} "
             "Reply YES ONLY if it is a clean, authentic real-world photograph matching this exact beat."
         )
@@ -629,12 +736,17 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
                 px = list(small.getdata())
                 white_frac = sum(1 for (rr, gg, bb) in px if rr > 236 and gg > 236 and bb > 236) / float(len(px))
                 dark_frac = sum(1 for (rr, gg, bb) in px if rr < 20 and gg < 20 and bb < 20) / float(len(px))
-                if white_frac > 0.56 or dark_frac > 0.72:
+                if white_frac > 0.56 or dark_frac > 0.65:
                     return None
-                mid_crop = im.crop((int(w * 0.15), int(h * 0.12), int(w * 0.85), int(h * 0.78))).resize((36, 36))
+                mid_crop = im.crop((int(w * 0.12), int(h * 0.12), int(w * 0.88), int(h * 0.80))).resize((36, 36))
                 mid_px = list(mid_crop.getdata())
-                mid_dark_frac = sum(1 for (rr, gg, bb) in mid_px if rr < 24 and gg < 24 and bb < 24) / float(len(mid_px))
-                if mid_dark_frac > 0.66:
+                mid_dark_frac = sum(1 for (rr, gg, bb) in mid_px if rr < 28 and gg < 28 and bb < 28) / float(len(mid_px))
+                if mid_dark_frac > 0.58:
+                    return None
+                mid_luma = [0.299 * r + 0.587 * g + 0.114 * b for (r, g, b) in mid_px]
+                mean_l = sum(mid_luma) / float(len(mid_luma))
+                std_l = (sum((v - mean_l) ** 2 for v in mid_luma) / float(len(mid_luma))) ** 0.5
+                if std_l < 16.0:
                     return None
                 # Reject news social-share cards (e.g., Indian Express/TOI) with solid light headline header in top 36%
                 top_strip = im.crop((0, 0, w, int(h * 0.36))).resize((40, 16))
@@ -880,9 +992,20 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
             t_toks = set(re.findall(r"[a-z0-9]{3,}", comb))
             rel_score = len(q_toks & t_toks)
             anc_hits = len(anchor_toks & t_toks)
+            geo_only = {
+                "gujarat", "india", "indian", "delhi", "mumbai", "bihar", "kerala", "chennai",
+                "bengaluru", "bangalore", "maharashtra", "rajasthan", "ladakh", "kutch", "patna",
+                "pakistan", "china", "america", "europe", "russia", "desert", "state", "city",
+                "project", "brain", "lakh", "crore", "billion", "million", "prototype", "status",
+                "corridor", "corridors", "design", "mystery", "explained", "lock", "locked",
+            }
+            concrete_q_toks = {t for t in (q_toks | anchor_toks) if t not in geo_only and len(t) >= 3}
+            concrete_hits = len(concrete_q_toks & t_toks)
             if rel_score < 1:
                 continue
-            if anchor_toks and anc_hits < 1:
+            if concrete_q_toks and concrete_hits < 1:
+                continue
+            if anchor_toks and anc_hits < 1 and concrete_hits < 2:
                 continue
 
             seen.add(u)

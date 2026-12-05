@@ -47,7 +47,7 @@ RETURN ONLY VALID JSON:
 
 
 def train_niche_playbook(mem: BrainMemory, niche: str, scan_result: Dict[str, Any]) -> Dict[str, Any]:
-    if not any((os.getenv(k) or "").strip() for k in ("SARVAM_API_KEY", "GEMINI_API_KEY", "CLOUDFLARE_API_TOKEN")):
+    if not any((os.getenv(k) or "").strip() for k in ("SARVAM_API_KEY", "GEMINI_API_KEY", "GEMINI_API_KEYS", "CLOUDFLARE_API_TOKEN")):
         raise RuntimeError("No LLM API key (SARVAM/GEMINI/CLOUDFLARE) available for Brain Playbook Trainer")
 
     outliers = scan_result.get("top_outliers") or mem.get_top_outliers(niche=niche, limit=12)

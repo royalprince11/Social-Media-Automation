@@ -247,7 +247,7 @@ class TelegramHQ:
         if active_draft and re.fullmatch(r"(cancel|cancel kar do|mat daalo|delete|drop|rehnedo|skip)[.! ]*", low):
             return {"action": "CANCEL", "detail": ""}
 
-        if not any((os.getenv(k) or "").strip() for k in ("SARVAM_API_KEY", "GEMINI_API_KEY", "CLOUDFLARE_API_TOKEN")):
+        if not any((os.getenv(k) or "").strip() for k in ("SARVAM_API_KEY", "GEMINI_API_KEY", "GEMINI_API_KEYS", "CLOUDFLARE_API_TOKEN")):
             return {"action": "REVISE" if active_draft else "MAKE_CUSTOM", "detail": text}
 
         draft_ctx = (

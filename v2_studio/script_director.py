@@ -126,7 +126,17 @@ def _unwrap_script_plan(obj: Any) -> Dict[str, Any]:
     return cur
 
 
-def _is_valid_script_plan(obj: Any, min_beats: int = 6) -> bool:
+def _count_plan_words(obj: Any) -> int:
+    if not isinstance(obj, dict) or not isinstance(obj.get("beats"), list):
+        return 0
+    return sum(
+        len(str(b.get("caption_text") or b.get("tts_devanagari") or "").split())
+        for b in obj["beats"]
+        if isinstance(b, dict)
+    )
+
+
+def _is_valid_script_plan(obj: Any, min_beats: int = 8, min_words: int = 92) -> bool:
     if not isinstance(obj, dict):
         return False
     beats = obj.get("beats")
@@ -134,9 +144,14 @@ def _is_valid_script_plan(obj: Any, min_beats: int = 6) -> bool:
         return False
     valid_text = sum(
         1 for b in beats
-        if isinstance(b, dict) and len(str(b.get("caption_text") or b.get("tts_devanagari") or "").strip()) >= 8
+        if isinstance(b, dict) and len(str(b.get("caption_text") or b.get("tts_devanagari") or "").strip()) >= 12
     )
-    return valid_text >= min_beats
+    if valid_text < min_beats:
+        return False
+    if _count_plan_words(obj) < min_words:
+        return False
+    return True
+
 
 
 def _extract_json(raw: str, require_beats: bool = False) -> Dict[str, Any]:
@@ -330,6 +345,26 @@ def _clean_caps_in_devanagari(text: str) -> str:
 
 
 
+_BANNED_RESEARCH_DOMAINS = (
+    "guidely.in", "adda247.com", "testbook.com", "oliveboard.in", "drishtiias.com",
+    "byjus.com", "jagranjosh.com", "gktoday.in", "affairscloud.com", "scribd.com",
+    "slideshare.net", "studyiq.com", "nextias.com", "visionias.in", "clearias.com",
+    "current-affairs-capsule", "monthly-current-affairs",
+)
+
+
+def _is_banned_research_url(url: str, title: str = "") -> bool:
+    u_low = str(url or "").lower().strip()
+    t_low = str(title or "").lower().strip()
+    if u_low.split("?")[0].endswith(".pdf"):
+        return True
+    if any(b in u_low for b in _BANNED_RESEARCH_DOMAINS):
+        return True
+    if any(k in t_low for k in ("current affairs capsule", "monthly current affairs", "daily gk quiz", "upsc prelims pdf", "ibps po")):
+        return True
+    return False
+
+
 def _publisher_from_url(url: str) -> str:
     try:
         host = urllib.parse.urlparse(str(url or "")).netloc.lower().replace("www.", "")
@@ -348,7 +383,7 @@ def _publisher_from_url(url: str) -> str:
                 return v
         if not host or "tavily" in host:
             return "Industry Report"
-        parts = [p for p in host.split(".") if p not in ("com", "in", "co", "org", "net", "news", "io", "ai")]
+        parts = [p for p in host.split(".") if p not in ("com", "in", "co", "org", "net", "news", "io", "ai", "cdn", "static", "media", "assets", "m", "amp")]
         return parts[0].replace("-", " ").title() if parts else "News Report"
     except Exception:
         return "News Report"
@@ -421,7 +456,8 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
                     fresh_blocks.insert(0, f"LATEST SUMMARY (AS OF {today_str}): {ans[:520]}")
                 for res in (data.get("results") or []):
                     u = str(res.get("url") or "").strip()
-                    if u in seen_urls:
+                    title_chk = str(res.get("title") or "").strip()
+                    if u in seen_urls or _is_banned_research_url(u, title_chk):
                         continue
                     seen_urls.add(u)
                     title = str(res.get("title") or "").strip()
@@ -466,6 +502,8 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
                     data = r.json()
                     for res in (data.get("results") or [])[:4]:
                         u = str(res.get("url") or "").strip()
+                        if _is_banned_research_url(u, str(res.get("title") or "")):
+                            continue
                         if u and u not in seen_urls:
                             seen_urls.add(u)
                             article_urls.append(u)
@@ -496,7 +534,7 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
 
 
 STORYTELLER_PROMPT = """You are India's #1 Documentary Short-Form Director & Storyteller (Think School / Aevy TV / Vox storytelling energy in natural Indian Hinglish).
-Write a gripping, human-sounding 42-50 second Hinglish Short as STRICT JSON.
+Write a deeply explained, gripping 48-58 second Indian Hinglish Documentary Short as STRICT JSON (NEVER write a tiny 20-second summary!).
 
 ABSOLUTE FRESHNESS & FACT RULES:
 1. Check TODAY'S EXACT DATE! Anchor the story in LATEST NEWS happening RIGHT NOW.
@@ -528,7 +566,7 @@ For EVERY beat, think like a senior documentary film editor BEFORE filling visua
   * Example 3 (Products): If narration talks about iPhone -> "must_not_show": ["MacBook", "iPad", "HomePod", "Apple Watch"].
 
 STRICT CONVERSATIONAL HINGLISH & CAPTION PARITY:
-- EXACTLY 10 or 11 beats, 9-12 words per beat (Total: 105 to 132 words).
+- STRICT 48-58 SECOND DEPTH LOCK: Write 10 to 12 beats, 12-15 words per beat (Total: 130 to 160 words). NEVER stop at 6-7 beats! Give COMPLETE context: Hook -> Exact What Happened -> Concrete Numbers/Names -> Hidden Mechanism -> Real Impact on India/Viewers -> Sharp Debate Punchline.
 - EVERY SINGLE beat's "caption_text" MUST be spoken Indian Hinglish (100% ASCII Roman letters + digits — ZERO Devanagari!).
 - "tts_devanagari" MUST BE THE EXACT SAME SPOKEN SENTENCE word-for-word in 100% PURE Devanagari Hindi script (ZERO Roman A-Z!).
 - NEVER mention any YouTuber/channel name in audio.
@@ -621,10 +659,7 @@ def _get_gemini_text_models(g_key: str) -> List[str]:
         return _CACHED_GEMINI_TEXT_MODELS
     found: List[str] = []
     try:
-        r = httpx.get(
-            f"https://generativelanguage.googleapis.com/v1beta/models?key={g_key}",
-            timeout=12.0,
-        )
+        r = httpx.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={g_key}", timeout=12.0)
         if r.status_code == 200:
             cands = []
             for m in (r.json().get("models") or []):
@@ -633,28 +668,28 @@ def _get_gemini_text_models(g_key: str) -> List[str]:
                 low = name.lower()
                 if "generateContent" not in methods or "gemini" not in low:
                     continue
-                if any(b in low for b in ("tts", "audio", "image", "live", "robotics", "computer-use", "embedding", "aqa", "veo", "imagen")):
-                    continue
-                if "2.0-flash" in low or low == "gemini-2.5-flash":
+                if any(b in low for b in ("tts", "audio", "image", "live", "robotics", "computer-use", "embedding", "aqa", "veo", "imagen", "2.0-flash", "2.5-flash-lite")):
                     continue
                 score = 0
                 if "flash" in low:
                     score += 30
-                if "3." in low or "gemini-3" in low:
-                    score += 25
-                if "latest" in low:
-                    score += 15
-                if "lite" in low:
-                    score -= 3
+                if "3.8-flash-lite" in low or "flash-lite" in low:
+                    score += 34
+                elif "3.8" in low or "3.7" in low or "3.6" in low:
+                    score += 28
+                elif "latest" in low:
+                    score += 22
                 cands.append((score, name))
             cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
-            found = [n for _, n in cands[:4]]
+            found = [n for _, n in cands[:6]]
     except Exception:
         pass
-    if not found:
-        found = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-flash-latest"]
-    _CACHED_GEMINI_TEXT_MODELS = found
-    return found
+    for fb in ("gemini-3.8-flash-lite", "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"):
+        if fb not in found:
+            found.append(fb)
+    _CACHED_GEMINI_TEXT_MODELS = found[:6]
+    return _CACHED_GEMINI_TEXT_MODELS
+
 
 
 def _call_gemini_json(
@@ -939,7 +974,19 @@ def _call_sarvam_json(
     except Exception as exc:
         errors.append(str(exc))
 
-    raise RuntimeError("All LLM JSON providers failed: " + " | ".join(errors))
+    if any("429" in str(e) or "quota" in str(e).lower() for e in errors):
+        import random as _rnd
+        import time as _tm
+        wait_s = 22.0 + _rnd.uniform(2.0, 8.0)
+        print(f"[V2-LLM] Parallel burst 429 across providers -> cooling {wait_s:.1f}s & retrying once...")
+        _tm.sleep(wait_s)
+        for _retry_fn in (_call_gemini_json, _call_cloudflare_json, _call_nvidia_json, _call_groq_json):
+            try:
+                return _retry_fn(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens, require_beats=require_beats)
+            except Exception as _rexc:
+                errors.append("retry:" + str(_rexc)[:70])
+
+    raise RuntimeError("All LLM JSON providers failed: " + " | ".join(errors[:8]))
 
 
 
@@ -1059,6 +1106,28 @@ def generate_v2_script(
                 print(f"[V2-Critic WARN] Rejected English-drift audit (Hinglish={int(aud_hr*100)}%); keeping Stage-1 Hinglish draft")
     except Exception as exc:
         print(f"[V2-Critic WARN] Kept Stage-1 draft ({exc})")
+
+    # --- STAGE 2.2: HARD 45-58s STORY DEPTH EXPANDER (KILLS 19-SECOND SHALLOW VIDEOS!) ---
+    cur_beats = draft_plan.get("beats") or []
+    cur_words = _count_plan_words(draft_plan)
+    if len(cur_beats) < 9 or cur_words < 115:
+        print(f"[V2-DepthGate] Script too short ({len(cur_beats)} beats, {cur_words} words -> ~{int(cur_words*0.36)}s) -> expanding to full 48-55s story...")
+        exp_sys = (
+            "You are India's #1 Documentary Shorts Storyteller. The draft script below is TOO SHORT (~20-30s) and fails to fully explain the story. "
+            "Expand it to EXACTLY 10 or 11 beats with 12-15 spoken Hinglish words per beat (TOTAL 130-155 words = ~50 seconds). "
+            "Add real verified details, context, numbers, mechanism, and real-world impact strictly from the VERIFIED RESEARCH — ZERO fluff or fake facts. "
+            "Every beat MUST have 'caption_text' (ASCII Roman Hinglish), 'tts_devanagari' (100% pure Devanagari phonetics matching caption_text word-for-word, ZERO A-Z letters), "
+            "'must_show', 'must_not_show', and 'real_photo_query'. Return ONLY the complete expanded JSON object."
+        )
+        try:
+            exp_in = f"TOPIC: {topic}\n\nVERIFIED RESEARCH:\n{facts}\n\nSHORT DRAFT TO EXPAND:\n{json.dumps(draft_plan, ensure_ascii=False)}"
+            expanded, exp_mod = _call_sarvam_json(exp_sys, exp_in, temperature=0.38, require_beats=True)
+            expanded = _unwrap_script_plan(expanded)
+            if _count_plan_words(expanded) > cur_words and len(expanded.get("beats") or []) >= 9:
+                draft_plan = expanded
+                print(f"[V2-DepthGate] PASSED via {exp_mod} -> Expanded to {len(draft_plan['beats'])} beats ({_count_plan_words(draft_plan)} words)!")
+        except Exception as exc:
+            print(f"[V2-DepthGate WARN] Expansion skipped: {exc}")
 
     # --- STAGE 2.5: Hard Conversational Hinglish Gate ---
     cur_ratio = _hinglish_ratio(draft_plan.get("beats") or [])
@@ -1270,7 +1339,7 @@ def generate_v2_script(
             ],
         })
 
-    while len(cleaned) > 9 and sum(len(x["caption_text"].split()) for x in cleaned) > 145:
+    while len(cleaned) > 11 and sum(len(x["caption_text"].split()) for x in cleaned) > 172:
         drop_cands = [i for i in range(2, len(cleaned) - 2) if cleaned[i]["archetype"] in ("real_photo", "cinematic_scene")]
         cleaned.pop(drop_cands[-1] if drop_cands else (len(cleaned) - 2))
 

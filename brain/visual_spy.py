@@ -91,7 +91,7 @@ def build_youtuber_visual_blueprint(
         "mode": "metadata_heuristic",
     }
 
-    g_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    g_key = ((os.getenv("GEMINI_API_KEY") or (os.getenv("GEMINI_API_KEYS") or "").split(",")[0].strip()) or "").strip()
     yt_dlp = shutil.which("yt-dlp")
     if not (enable_frame_scan and g_key and yt_dlp):
         return blueprint
