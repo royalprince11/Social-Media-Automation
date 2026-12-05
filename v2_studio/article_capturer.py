@@ -1,9 +1,10 @@
 """
-Real News Website Screenshot & Verified Evidence Capturer (V5):
-- Auto-detects pre-installed Chrome / Edge / Chromium / Remotion Chromium (zero Playwright install needed!).
-- Pre-checks target article HTML for paywall/Cloudflare/bot walls so we NEVER screenshot a cookie/captcha screen.
-- Captures crisp 1180x960 top-of-article website screenshots (publisher masthead + headline + lead photo).
-- Fetches real website favicon & builds clean verified attribution metadata for Remotion's Interactive Browser Frame.
+Real News Website Screenshot & Verified Evidence Capturer (V5.2):
+- Zero false 403 pre-blocks (never rejects Akamai/Cloudflare news sites before real browsers try!).
+- Layer 1: Isolated Headless Chrome / Edge / Remotion chrome-headless-shell.
+- Layer 2: Microlink Cloud Chromium Screenshot API (free tier, bypasses local IP/TLS blocks).
+- Layer 3: Thum.io instant screenshot fallback.
+- Captures crisp 1040px top-of-article screenshots (publisher masthead + headline + lead photo) + favicon.
 """
 from __future__ import annotations
 
@@ -11,14 +12,19 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import urllib.parse
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from PIL import Image
 
-UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
+UA = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-IN,en;q=0.9",
+}
 
 _PAYWALL_DOMAINS = (
     "bloomberg.com", "wsj.com", "ft.com", "nytimes.com", "economist.com",
@@ -26,31 +32,41 @@ _PAYWALL_DOMAINS = (
 )
 
 
-def find_browser_bin() -> Optional[str]:
-    env_b = (os.getenv("CHROME_BIN") or os.getenv("CHROMIUM_BIN") or "").strip()
-    if env_b and Path(env_b).is_file():
-        return env_b
+def find_browser_candidates() -> List[str]:
+    found: List[str] = []
+    seen = set()
+
+    def _add(p: Optional[str]) -> None:
+        if p and Path(p).is_file() and p not in seen:
+            seen.add(p)
+            found.append(p)
+
+    _add((os.getenv("CHROME_BIN") or os.getenv("CHROMIUM_BIN") or "").strip())
+
+    # 1. System Chrome / Chromium / Edge (best TLS + font rendering for live news sites)
     for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome", "msedge"):
-        hit = shutil.which(name)
-        if hit:
-            return hit
-    # Check standard Windows locations
+        _add(shutil.which(name))
     for win_p in (
         r"C:\Program Files\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
     ):
-        if Path(win_p).is_file():
-            return win_p
-    # Check Remotion cached headless Chromium
+        _add(win_p)
+
+    # 2. Remotion cached chrome-headless-shell
     rem_cache = Path(__file__).resolve().parents[1] / "engines" / "remotion_studio" / "node_modules" / ".remotion"
     if rem_cache.is_dir():
-        for pat in ("**/chrome-headless-shell*", "**/chrome", "**/chrome.exe"):
+        for pat in ("**/chrome-headless-shell.exe", "**/chrome-headless-shell", "**/chrome.exe", "**/chrome"):
             for cand in rem_cache.glob(pat):
-                if cand.is_file() and os.access(str(cand), os.X_OK):
-                    return str(cand)
-    return None
+                _add(str(cand))
+
+    return found
+
+
+def find_browser_bin() -> Optional[str]:
+    cands = find_browser_candidates()
+    return cands[0] if cands else None
 
 
 def clean_domain(url: str) -> str:
@@ -80,46 +96,32 @@ def fetch_favicon(domain: str, out_dir: Path, rel_prefix: str) -> str:
     return ""
 
 
-def _url_is_screenshot_safe(url: str) -> bool:
+def _url_allowed_for_shot(url: str) -> bool:
+    if not str(url or "").startswith("http"):
+        return False
     dom = clean_domain(url)
     if not dom or any(dom.endswith(pw) for pw in _PAYWALL_DOMAINS):
         return False
-    if url.lower().endswith(".pdf"):
+    if url.lower().split("?")[0].endswith((".pdf", ".mp4", ".jpg", ".png", ".webp")):
         return False
-    try:
-        with httpx.Client(timeout=7.0, headers=UA, follow_redirects=True) as client:
-            r = client.get(url)
-        if r.status_code != 200 or "text/html" not in (r.headers.get("content-type") or "").lower():
-            return False
-        head = r.text[:16000].lower()
-        blocked_cues = (
-            "just a moment", "cf-browser-verification", "attention required", "access denied",
-            "are you a robot", "captcha", "enable javascript and cookies", "subscribe to continue reading",
-        )
-        if any(bc in head for bc in blocked_cues):
-            return False
-        return True
-    except Exception:
-        return False
+    return True
 
 
 def _validate_screenshot_image(png_path: Path) -> bool:
-    if not png_path.is_file() or png_path.stat().st_size < 25000:
+    if not png_path.is_file() or png_path.stat().st_size < 16000:
         return False
     try:
         with Image.open(png_path) as im:
             im = im.convert("RGB")
             w, h = im.size
-            if w < 600 or h < 400:
+            if w < 540 or h < 340:
                 return False
-            # Reject mostly blank white/black error pages
             small = im.resize((40, 40))
             px = list(small.getdata())
             white_f = sum(1 for (r, g, b) in px if r > 246 and g > 246 and b > 246) / float(len(px))
             black_f = sum(1 for (r, g, b) in px if r < 14 and g < 14 and b < 14) / float(len(px))
-            if white_f > 0.88 or black_f > 0.88:
+            if white_f > 0.86 or black_f > 0.86:
                 return False
-            # Crop cleanly to top editorial hero (masthead + headline + lead image) & save crisp JPEG
             crop_h = min(h, int(w * 0.78))
             im = im.crop((0, 0, w, crop_h)).resize((1040, int(1040 * crop_h / w)), Image.Resampling.LANCZOS)
             im.save(png_path, "PNG")
@@ -128,36 +130,99 @@ def _validate_screenshot_image(png_path: Path) -> bool:
         return False
 
 
-def capture_live_article_screenshot(url: str, out_png: Path) -> bool:
-    """Capture a real browser screenshot of a live news article URL via headless Chrome/Edge."""
-    browser = find_browser_bin()
-    if not browser or not url.startswith("http"):
-        return False
-    if not _url_is_screenshot_safe(url):
-        return False
+def _capture_via_browser(url: str, out_png: Path) -> Tuple[bool, str]:
+    cands = find_browser_candidates()
+    for browser in cands[:2]:
+        bname = Path(browser).name.lower()
+        is_shell = "headless-shell" in bname
+        flag_sets = ([],) if is_shell else (["--headless=new"], ["--headless"])
+        with tempfile.TemporaryDirectory(prefix="shot_prof_") as prof_dir:
+            for extra in flag_sets:
+                cmd = [
+                    browser,
+                    *extra,
+                    f"--user-data-dir={prof_dir}",
+                    "--no-sandbox",
+                    "--disable-gpu",
+                    "--disable-dev-shm-usage",
+                    "--disable-extensions",
+                    "--no-first-run",
+                    "--disable-default-apps",
+                    "--disable-blink-features=AutomationControlled",
+                    "--hide-scrollbars",
+                    "--window-size=1200,960",
+                    f"--screenshot={out_png}",
+                    url,
+                ]
+                try:
+                    subprocess.run(cmd, capture_output=True, timeout=20)
+                    if _validate_screenshot_image(out_png):
+                        return True, f"browser:{bname}"
+                except Exception:
+                    pass
+                out_png.unlink(missing_ok=True)
+    return False, "browser_failed"
 
-    out_png.parent.mkdir(parents=True, exist_ok=True)
-    for hl_flag in ("--headless=new", "--headless"):
-        cmd = [
-            browser,
-            hl_flag,
-            "--no-sandbox",
-            "--disable-gpu",
-            "--disable-dev-shm-usage",
-            "--hide-scrollbars",
-            "--window-size=1180,960",
-            "--virtual-time-budget=6500",
-            f"--screenshot={out_png}",
-            url,
-        ]
-        try:
-            r = subprocess.run(cmd, capture_output=True, timeout=18)
-            if r.returncode == 0 and _validate_screenshot_image(out_png):
-                return True
-        except Exception:
-            pass
+
+def _capture_via_microlink(url: str, out_png: Path) -> Tuple[bool, str]:
+    try:
+        api_u = (
+            "https://api.microlink.io/?url="
+            + urllib.parse.quote(url, safe="")
+            + "&screenshot=true&viewport.width=1200&viewport.height=900"
+        )
+        with httpx.Client(timeout=20.0, headers=UA, follow_redirects=True) as client:
+            r = client.get(api_u)
+            if r.status_code == 200:
+                shot_u = ((r.json().get("data") or {}).get("screenshot") or {}).get("url") or ""
+                if shot_u.startswith("http"):
+                    ir = client.get(shot_u)
+                    if ir.status_code == 200 and len(ir.content) > 16000:
+                        out_png.parent.mkdir(parents=True, exist_ok=True)
+                        out_png.write_bytes(ir.content)
+                        if _validate_screenshot_image(out_png):
+                            return True, "microlink"
         out_png.unlink(missing_ok=True)
-    return False
+    except Exception:
+        out_png.unlink(missing_ok=True)
+    return False, "microlink_failed"
+
+
+def _capture_via_thumio(url: str, out_png: Path) -> Tuple[bool, str]:
+    try:
+        api_u = f"https://image.thum.io/get/width/1200/crop/900/noanimate/{url}"
+        with httpx.Client(timeout=20.0, headers=UA, follow_redirects=True) as client:
+            r = client.get(api_u)
+        if r.status_code == 200 and "image/" in (r.headers.get("content-type") or "").lower() and len(r.content) > 16000:
+            out_png.parent.mkdir(parents=True, exist_ok=True)
+            out_png.write_bytes(r.content)
+            if _validate_screenshot_image(out_png):
+                return True, "thumio"
+        out_png.unlink(missing_ok=True)
+    except Exception:
+        out_png.unlink(missing_ok=True)
+    return False, "thumio_failed"
+
+
+def capture_live_article_screenshot(url: str, out_png: Path) -> Tuple[bool, str]:
+    """Capture a real live website screenshot via Browser -> Microlink -> Thum.io."""
+    if not _url_allowed_for_shot(url):
+        return False, "paywall_or_invalid_url"
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+
+    ok, via = _capture_via_browser(url, out_png)
+    if ok:
+        return True, via
+
+    ok, via = _capture_via_microlink(url, out_png)
+    if ok:
+        return True, via
+
+    ok, via = _capture_via_thumio(url, out_png)
+    if ok:
+        return True, via
+
+    return False, "all_layers_failed"
 
 
 def match_best_article(
@@ -198,7 +263,7 @@ def resolve_evidence_for_beat(
     card_headline: str = "",
     allow_live_capture: bool = True,
 ) -> Dict[str, Any]:
-    """Return real browser screenshot (when site allows) + real URL, domain, favicon, date & author."""
+    """Return real browser screenshot + real URL, domain, favicon, date & author."""
     art = match_best_article(articles, publisher_hint, caption_text, card_headline)
     url = str((art or {}).get("url") or "").strip()
     dom = clean_domain(url)
@@ -209,23 +274,23 @@ def resolve_evidence_for_beat(
 
     shot_rel = ""
     if allow_live_capture and url:
-        # Try matched article first, then up to 1 non-paywall backup article if matched is paywalled
         try_urls = [url]
-        if any(dom.endswith(pw) for pw in _PAYWALL_DOMAINS):
-            for alt in articles:
-                au = str(alt.get("url") or "")
-                if au and au != url and not any(clean_domain(au).endswith(pw) for pw in _PAYWALL_DOMAINS):
-                    try_urls.append(au)
+        for alt in articles:
+            au = str(alt.get("url") or "")
+            if au and au not in try_urls and _url_allowed_for_shot(au):
+                try_urls.append(au)
+                if len(try_urls) >= 2:
                     break
         for idx_u, tu in enumerate(try_urls):
             shot_p = out_dir / f"web_shot_{beat_id:02d}.png"
-            if capture_live_article_screenshot(tu, shot_p):
+            ok_s, via = capture_live_article_screenshot(tu, shot_p)
+            if ok_s:
                 shot_rel = f"{rel_prefix}/{shot_p.name}"
                 if idx_u > 0:
                     url = tu
                     dom = clean_domain(tu)
                     fav_rel = fetch_favicon(dom, out_dir, rel_prefix) or fav_rel
-                print(f"  [LiveWebShot OK beat {beat_id}] Captured REAL website screenshot -> {dom}")
+                print(f"  [LiveWebShot OK beat {beat_id}] Captured REAL website screenshot via {via} -> {dom}")
                 break
 
     return {
