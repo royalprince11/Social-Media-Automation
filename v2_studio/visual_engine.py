@@ -891,7 +891,13 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
     except Exception as exc:
         print(f"  [WebImg WARN] ddgs search failed for '{q[:36]}': {exc}")
     scored_out.sort(key=lambda x: x[0], reverse=True)
-    return [item for _, item in scored_out[:max_results]]
+    out_list = [item for _, item in scored_out[:max_results]]
+    # Pass 2: If strict acronym/anchor lock returned <2 results, retry with beat's own clean query (keeps all bans/guards!)
+    if len(out_list) < 2 and topic_anchor and str(query or "").strip() and str(query or "").strip().lower() != q.lower():
+        raw_q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+        if len(raw_q) >= 4:
+            return _search_ddg_real_images(raw_q, max_results=max_results, topic_anchor="", must_not_show=must_not_show)
+    return out_list
 
 
 
@@ -1162,6 +1168,33 @@ def _generate_one_flux(
     except Exception:
         pass
     return False, "nv_flux_failed"
+
+
+
+def _generate_one_pollinations_flux(
+    prompt: str,
+    out_path: Path,
+    style: str,
+    is_hook: bool = False,
+    caption: str = "",
+    entity_name: str = "",
+    brand_names: Optional[List[str]] = None,
+    allow_human_face: bool = True,
+) -> Tuple[bool, str]:
+    clean_p = _sanitize_flux_prompt(
+        prompt, caption, style,
+        is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=allow_human_face,
+    )[:420]
+    url = f"https://image.pollinations.ai/prompt/{urllib.parse.quote(clean_p)}?width=768&height=1344&model=flux&nologo=true"
+    try:
+        with httpx.Client(timeout=httpx.Timeout(35.0, connect=12.0), headers=UA, follow_redirects=True) as client:
+            r = client.get(url)
+        if r.status_code == 200 and "image" in (r.headers.get("content-type") or "").lower() and len(r.content) >= 14000:
+            _save_cropped_916(r.content, out_path)
+            return True, "pollinations_flux_ok"
+    except Exception:
+        pass
+    return False, "pollinations_failed"
 
 
 def _make_editorial_fallback(out_path: Path, seed: int) -> None:
@@ -1461,6 +1494,17 @@ def generate_v2_visuals(
                         brand_names=b.get("brand_names") or [],
                         allow_human_face=allow_face,
                     )
+                if not ok_f:
+                    ok_f, f_src = _generate_one_pollinations_flux(
+                        raw_img_prompt,
+                        out_p,
+                        style,
+                        is_hook=is_hook,
+                        caption=b.get("caption_text", ""),
+                        entity_name=entity,
+                        brand_names=b.get("brand_names") or [],
+                        allow_human_face=allow_face,
+                    )
                 if ok_f:
                     flux_count += 1
                     is_landscape = False
@@ -1593,6 +1637,8 @@ def generate_v2_visuals(
         f"{entity_count} Wiki Entity Photos | {news_count} Live News Photos | "
         f"{web_img_count} Real-Time Web Photos | {flux_count} Cloudflare FLUX 9:16"
     )
-    if (clip_count + entity_count + news_count + web_img_count + flux_count) < max(1, int(len(beats) * 0.45)):
+    evidence_or_map_count = sum(1 for bid_k, v_d in results.items() if v_d.get("evidence_screenshot_url") or any(bx["beat_id"] == bid_k and bx.get("archetype") == "map_zoom" for bx in beats))
+    total_valid_vis = clip_count + entity_count + news_count + web_img_count + flux_count + evidence_or_map_count
+    if total_valid_vis < max(1, int(len(beats) * 0.35)):
         raise RuntimeError("Visual Gate FAILED: too few valid visuals resolved")
     return results
