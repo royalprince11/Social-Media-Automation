@@ -350,6 +350,10 @@ _BANNED_RESEARCH_DOMAINS = (
     "byjus.com", "jagranjosh.com", "gktoday.in", "affairscloud.com", "scribd.com",
     "slideshare.net", "studyiq.com", "nextias.com", "visionias.in", "clearias.com",
     "current-affairs-capsule", "monthly-current-affairs",
+    "linkedin.com", "facebook.com", "fb.com", "m.facebook.com", "instagram.com",
+    "quora.com", "reddit.com", "pinterest.com", "tiktok.com", "threads.net",
+    "zoominfo.com", "rocketreach.co", "crunchbase.com/person", "signalhire.com",
+    "glassdoor.", "ambitionbox.", "naukri.com",
 )
 
 
@@ -360,7 +364,9 @@ def _is_banned_research_url(url: str, title: str = "") -> bool:
         return True
     if any(b in u_low for b in _BANNED_RESEARCH_DOMAINS):
         return True
-    if any(k in t_low for k in ("current affairs capsule", "monthly current affairs", "daily gk quiz", "upsc prelims pdf", "ibps po")):
+    if any(k in t_low for k in ("current affairs capsule", "monthly current affairs", "daily gk quiz", "upsc prelims pdf", "ibps po", "linkedin", "management profile", "view profile", "facebook post")):
+        return True
+    if False:
         return True
     return False
 
@@ -409,7 +415,21 @@ def _fetch_google_news_recent(topic: str, days: int = 7, limit: int = 5) -> List
     return out
 
 
-def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List[str], List[Dict[str, str]]]:
+def fetch_realtime_research(topic: str, niche: str = "") -> Tuple[str, List[Dict[str, str]], List[str], List[Dict[str, str]]]:
+    _niche_kw_map = {
+        "cricket_sports": "cricket BCCI sports",
+        "finance_business": "business economy finance India",
+        "tech_ai": "technology AI gaming",
+        "science_mystery": "science research discovery study",
+        "india_geopolitics": "India geopolitics diplomacy",
+        "history_untold": "history archaeology India",
+        "breaking_news": "India news report",
+    }
+    _niche_hint = _niche_kw_map.get(str(niche or "").strip().lower(), "")
+    if _niche_hint and not any(w.lower() in str(topic or "").lower() for w in _niche_hint.split()[:2]):
+        _search_topic = f"{topic} {_niche_hint.split()[0]}".strip()
+    else:
+        _search_topic = str(topic or "").strip()
     now = _today_ist()
     today_str = now.strftime("%d %B %Y")
     cur_year = now.year
@@ -428,7 +448,7 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
 
     if t_key:
         searches = [
-            {"query": f"{topic} latest news {now.strftime('%B %Y')}", "topic": "news", "time_range": "week", "max_results": 5},
+            {"query": f"{_search_topic} latest news {now.strftime('%B %Y')}", "topic": "news", "time_range": "week", "max_results": 5},
             {"query": f"{topic} {cur_year}", "topic": "news", "time_range": "month", "max_results": 5},
         ]
         got_fresh_tavily = 0
@@ -530,6 +550,7 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
         f"[V2-Freshness] Date={today_str} | FreshNews={len(fresh_blocks)} | Background={len(bg_blocks)} | "
         f"WebImages={len(live_images)} | Articles={len(article_urls)}"
     )
+    articles.sort(key=lambda a: (1 if any(d in str(a.get("url") or "").lower() for d in ("x.com/", "twitter.com/")) else 0))
     return report, live_images, article_urls, articles_meta
 
 
@@ -555,6 +576,12 @@ HUMAN VIRAL STORYTELLING (ZERO BORING NEWS-BULLETIN / ZERO AI CLICHES!):
 - BEATS 6-9 (MECHANISM & PROOF): Explain WHY this actually happens + cite a news outlet AT MOST ONCE on the "web_evidence" beat.
 - FINAL BEAT (MIC-DROP ENDING, 8-10 words): End with a sharp punchline or provocative dilemma — NEVER beg "Comment mein batao"!
 - 100% INDIAN VOICE LOCK (CRITICAL FOR TTS): In "tts_devanagari", write EVERY SINGLE WORD — including English loanwords like "independent", "testing", "illegal", "confirmed", "bowling", "action" — strictly in DEVANAGARI PHONETICS (e.g. "इंडिपेंडेंट टेस्टिंग लैब ने कन्फर्म किया कि उनका एक्शन इल्लीगल था"). ZERO Roman A-Z letters allowed in "tts_devanagari", and "caption_text" MUST be the exact same spoken sentence word-for-word in Roman Hinglish!
+
+ZERO FAKE AI SCREENS OR SIGNS (CRITICAL FOR IMAGE GENERATION):
+- NEVER describe computer monitors, laptops, tablets, smartphones, newspapers, websites, building signs, or brand storefronts inside 'image_prompt' (AI image models garble text and invent rival logos like Nike on Puma!).
+- Use 'web_evidence' or 'headline_cutout' archetypes for articles/reports, and describe ONLY clean physical photography scenes in 'image_prompt'.
+- NEVER write 'lake bed', 'river bed', or 'crater bed' in 'image_prompt' (write 'muddy underwater lake floor sediment' instead so AI never draws a bedroom bed!).
+- NEVER mention LinkedIn profiles, Facebook rumors, or unrelated people sharing the same name.
 
 CRITICAL STANCE & CONTEXT VISUAL LOCK (NEVER SHOW THE WRONG SIDE OR RIVAL BRAND!):
 For EVERY beat, think like a senior documentary film editor BEFORE filling visual fields:
@@ -1025,7 +1052,7 @@ def generate_v2_script(
     prev_script: Optional[Dict[str, Any]] = None,
     visual_blueprint: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    facts, live_images, article_urls, articles_meta = fetch_realtime_research(topic)
+    facts, live_images, article_urls, articles_meta = fetch_realtime_research(topic, niche=niche)
     today_str = _today_ist().strftime("%d %B %Y")
 
     user_msg = (
@@ -1168,7 +1195,7 @@ def generate_v2_script(
 
     for idx, b in enumerate(beats[:12]):
         cap_raw = re.sub(r"^screen\s+par\s+", "", BANNED_CREATOR_RE.sub("Industry", re.sub(r"\s+", " ", str(b.get("caption_text") or "")).strip()), flags=re.I)
-        cap_raw = re.sub(r"\s*(?:comment\s+mein\s+bata(?:o|yein|iye)[.!?]*)$", "", cap_raw, flags=re.I).strip()
+        cap_raw = re.sub(r"\s*(?:(?:humein|hamein|aap)\s+)?(?:comments?\s+(?:mein|me|karke)\s+bata(?:o|yein|iye|na)[.!?]*)$", "", cap_raw, flags=re.I).strip()
         cap = _devanagari_to_roman(cap_raw)
         tts = _clean_caps_in_devanagari(b.get("tts_devanagari") or cap_raw)
         if not cap:

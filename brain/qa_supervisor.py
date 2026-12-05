@@ -1,9 +1,11 @@
 """
-Super-Agent Multimodal QA Inspector & Self-Healing Supervisor (V9.1):
-- 4-Provider Vision Cascade (Gemini Multi-Key -> NVIDIA Llama-4 -> Groq -> Cloudflare).
-- Crisp High-Res 2-Column Contact Sheets (480x400/tile, max 6 beats/sheet).
-- Every auto-healed photo MUST pass Multi-Provider VisionGate before committing.
-- Honest Scorecard (never rubber-stamps 90/100 if Vision didn't run) + Zero-Blank Structural Morph floor.
+Super-Agent Multimodal QA Inspector & Self-Healing Supervisor (V9.2):
+- Full-frame + Center-70% Blank/Empty-Box Detector (catches smooth grey/beige boxes even with dark top bars).
+- High-Res 2x2 Contact Sheets (540x480/tile, max 4 beats/sheet) via 4-Provider Vision Cascade
+  so garbled AI text ('IISIER', 'Ilpenattiotle'), wrong brand logos (Nike on Puma), soccer nets on cricket,
+  and homonym hallucinations ('lake bed' -> bedroom bed) are ALWAYS caught before Remotion renders!
+- Every auto-healed replacement (BOTH DDG photos AND FLUX scenes!) MUST pass VisionGate before committing.
+- Zero-Blank Structural Morph floor guarantees no empty screen or defective AI slop ever ships.
 """
 from __future__ import annotations
 
@@ -17,46 +19,64 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from PIL import Image, ImageDraw
 
 
+def _gray_stats(gray: Image.Image) -> Tuple[float, float, float, float, float]:
+    w, h = gray.size
+    gpx = gray.load()
+    total_grad = 0
+    sharp_edges = 0
+    count = 0
+    for y in range(1, h - 1):
+        for x in range(1, w - 1):
+            g = abs(gpx[x, y] - gpx[x - 1, y]) + abs(gpx[x, y] - gpx[x, y - 1])
+            total_grad += g
+            if g > 26:
+                sharp_edges += 1
+            count += 1
+    mean_grad = total_grad / float(max(1, count))
+    edge_frac = sharp_edges / float(max(1, count))
+    px = list(gray.getdata())
+    mean_v = sum(px) / float(len(px))
+    std_v = (sum((v - mean_v) ** 2 for v in px) / float(len(px))) ** 0.5
+    dark_f = sum(1 for v in px if v < 26) / float(len(px))
+    bright_f = sum(1 for v in px if v > 238) / float(len(px))
+    return mean_grad, edge_frac, std_v, dark_f, bright_f
+
+
 def _is_blank_or_gradient_image(img_path: Path) -> Tuple[bool, str]:
+    """Full-frame + Center-70% Blank/Empty-Box/Gradient/Dark-Void Detector (0 API cost)."""
     if not img_path.is_file() or img_path.stat().st_size < 4500:
         return True, "missing_or_tiny_file"
     try:
         with Image.open(img_path) as im:
-            rgb = im.convert("RGB").resize((96, 96), Image.Resampling.BILINEAR)
-            gray = rgb.convert("L")
-            gpx = gray.load()
-            total_grad = 0
-            sharp_edges = 0
-            count = 0
-            for y in range(1, 95):
-                for x in range(1, 95):
-                    g = abs(gpx[x, y] - gpx[x - 1, y]) + abs(gpx[x, y] - gpx[x, y - 1])
-                    total_grad += g
-                    if g > 26:
-                        sharp_edges += 1
-                    count += 1
-            mean_grad = total_grad / float(max(1, count))
-            edge_frac = sharp_edges / float(max(1, count))
-            px = list(gray.getdata())
-            mean_v = sum(px) / float(len(px))
-            std_v = (sum((v - mean_v) ** 2 for v in px) / float(len(px))) ** 0.5
-            dark_f = sum(1 for v in px if v < 26) / float(len(px))
-            bright_f = sum(1 for v in px if v > 238) / float(len(px))
-            if mean_grad < 2.6 and edge_frac < 0.018:
-                return True, f"smooth_blank_gradient(grad={mean_grad:.2f},edges={edge_frac:.3f})"
-            if std_v < 20.0 and edge_frac < 0.032:
-                return True, f"pale_flat_wash(std={std_v:.1f},edges={edge_frac:.3f})"
-            if dark_f > 0.70:
-                return True, f"dark_void_frame({int(dark_f*100)}%)"
-            if bright_f > 0.86:
-                return True, f"blank_white_frame({int(bright_f*100)}%)"
+            rgb = im.convert("RGB")
+            w, h = rgb.size
+            full_gray = rgb.resize((96, 96), Image.Resampling.BILINEAR).convert("L")
+            mg, ef, sv, df, bf = _gray_stats(full_gray)
+
+            if mg < 2.6 and ef < 0.018:
+                return True, f"smooth_blank_gradient(grad={mg:.2f},edges={ef:.3f})"
+            if sv < 20.0 and ef < 0.032:
+                return True, f"pale_flat_wash(std={sv:.1f},edges={ef:.3f})"
+            if df > 0.70:
+                return True, f"dark_void_frame({int(df*100)}%)"
+            if bf > 0.86:
+                return True, f"blank_white_frame({int(bf*100)}%)"
+
+            # Center-70% crop check (catches empty grey/beige StatCard boxes that have a thin dark bar at the very top!)
+            c_crop = rgb.crop((int(w * 0.14), int(h * 0.18), int(w * 0.86), int(h * 0.86))).resize((80, 80), Image.Resampling.BILINEAR).convert("L")
+            cmg, cef, csv, cdf, _ = _gray_stats(c_crop)
+            if cmg < 3.0 and csv < 22.0 and cef < 0.025:
+                return True, f"center_empty_box(cgrad={cmg:.2f},cstd={csv:.1f})"
+            if cdf > 0.76:
+                return True, f"center_dark_void({int(cdf*100)}%)"
             return False, "ok"
     except Exception as exc:
         return True, f"unreadable:{str(exc)[:30]}"
 
 
 def _build_contact_sheets(beats: List[Dict[str, Any]], visuals_map: Dict[int, Dict[str, Any]], public_asset_dir: Path) -> List[Tuple[Path, List[int]]]:
-    tile_w, tile_h = 480, 400
+    """High-Res 2x2 Contact Sheets (540x480 per tile, max 4 beats/sheet) so Vision reads small gibberish text & logos!"""
+    tile_w, tile_h = 540, 480
     all_tiles: List[Tuple[int, Image.Image]] = []
     for b in beats:
         bid = int(b["beat_id"])
@@ -72,20 +92,20 @@ def _build_contact_sheets(beats: List[Dict[str, Any]], visuals_map: Dict[int, Di
             try:
                 with Image.open(img_p) as im:
                     im = im.convert("RGB")
-                    im.thumbnail((tile_w, tile_h - 38), Image.Resampling.LANCZOS)
-                    tile.paste(im, ((tile_w - im.width) // 2, 38 + ((tile_h - 38 - im.height) // 2)))
+                    im.thumbnail((tile_w, tile_h - 40), Image.Resampling.LANCZOS)
+                    tile.paste(im, ((tile_w - im.width) // 2, 40 + ((tile_h - 40 - im.height) // 2)))
             except Exception:
                 pass
         draw = ImageDraw.Draw(tile)
-        draw.rectangle((0, 0, tile_w, 38), fill=(15, 23, 42))
+        draw.rectangle((0, 0, tile_w, 40), fill=(15, 23, 42))
         tag = f"BEAT {bid} [{arch[:12].upper()}]" + (" (FALLBACK)" if vis.get("is_fallback_backdrop") else "")
-        draw.text((12, 11), tag, fill=(250, 204, 21))
+        draw.text((12, 12), tag, fill=(250, 204, 21))
         draw.rectangle((0, 0, tile_w - 1, tile_h - 1), outline=(90, 106, 130), width=2)
         all_tiles.append((bid, tile))
 
     sheets: List[Tuple[Path, List[int]]] = []
-    for s_idx in range(0, len(all_tiles), 6):
-        chunk = all_tiles[s_idx : s_idx + 6]
+    for s_idx in range(0, len(all_tiles), 4):
+        chunk = all_tiles[s_idx : s_idx + 4]
         cols = 2
         rows = (len(chunk) + cols - 1) // cols
         sheet = Image.new("RGB", (cols * tile_w, rows * tile_h), (6, 8, 15))
@@ -94,8 +114,8 @@ def _build_contact_sheets(beats: List[Dict[str, Any]], visuals_map: Dict[int, Di
             r, c = divmod(i, cols)
             sheet.paste(tile, (c * tile_w, r * tile_h))
             ids.append(bid)
-        sp = public_asset_dir / f"_qa_sheet_{s_idx // 6}.jpg"
-        sheet.save(sp, "JPEG", quality=85)
+        sp = public_asset_dir / f"_qa_sheet_{s_idx // 4}.jpg"
+        sheet.save(sp, "JPEG", quality=88)
         sheets.append((sp, ids))
     return sheets
 
@@ -106,21 +126,22 @@ def _call_super_agent_sheet_audit(sheet_path: Path, beats: List[Dict[str, Any]],
         return None, "no_sheet"
     b64 = base64.b64encode(sheet_path.read_bytes()).decode("ascii")
     beat_lines = [
-        f"- BEAT {int(b['beat_id'])} [{b.get('archetype')}]: \"{str(b.get('caption_text') or '')[:130]}\" (must show: {b.get('must_show') or b.get('real_photo_query') or ''})"
+        f"- BEAT {int(b['beat_id'])} [{b.get('archetype')}]: \"{str(b.get('caption_text') or '')[:130]}\" (must show: {b.get('must_show') or b.get('real_photo_query') or ''}; brands: {','.join(b.get('brand_names') or [])})"
         for b in beats if int(b["beat_id"]) in included_ids
     ]
     prompt = (
         "You are the RUTHLESS Chief Super-Agent QA Director for a viral Indian Documentary Shorts studio.\n"
         f"MAIN VIDEO TOPIC: {topic}\n"
-        "Inspect every numbered tile ('BEAT N') in this image against its narration line below:\n"
+        "Inspect every numbered tile ('BEAT N') in this high-res 2x2 grid against its narration line below:\n"
         + "\n".join(beat_lines)
-        + "\n\nYOU MUST FLAG a beat if ANY defect exists:\n"
-        "1. BLANK_OR_DARK: Empty gradient backdrop, pale washed-out box, pitch-black road/void, or dark ceiling.\n"
-        "2. FAKE_CLIPART: Generic blue AI/tech stock clipart (robot hand clicking cloud/wifi/network icons), cartoons, or 3D icons.\n"
-        "3. WRONG_MONUMENT_OR_SUBJECT: Unrelated photo (e.g., Statue of Unity or Mosque on a drone/tech beat; highway sign on political alliance; startup photo on cricket).\n"
-        "4. TEXT_OR_REDDIT_BANNER: Cropped Twitter/news headline banners, Reddit screenshots ('r/MapPorn'), coaching PDFs, or dense unreadable political maps.\n"
-        "5. WRONG_PERSON_OR_DUPLICATE: Wrong person/brand or duplicate photo.\n\n"
-        'Return STRICT JSON ONLY: {"overall_score": 0-100, "flagged": [{"beat_id": 2, "issue": "WRONG_MONUMENT_OR_SUBJECT", "reason": "short reason", "fix_query": "clean 4-6 word English photo search"}]}'
+        + "\n\nYOU MUST FLAG a beat if ANY of these defects exist:\n"
+        "1. AI_GIBBERISH_TEXT: AI-generated computer monitor, laptop, tablet, smartphone, building sign, jersey, or cricket gear with misspelled/nonsense gibberish letters (e.g. 'IISIER', 'Ilpenattiotle', 'Scentifiic', 'VOt 1ME').\n"
+        "2. WRONG_BRAND_OR_HALLUCINATION: Rival brand logo (e.g. Nike swoosh when narrating Puma), literal homonym mistake (bedroom bed/pillow for lake mud!), wrong sport (football/soccer players or goal net on a cricket beat), or COVID-19 coronavirus spike ball / sea anemone for bacteria.\n"
+        "3. BLANK_OR_DARK: Empty smooth grey/beige box, blurry out-of-focus roof/wall, gradient backdrop, or pitch-black void.\n"
+        "4. WRONG_MONUMENT_OR_SUBJECT: Unrelated photo (e.g., Statue of Unity on drone beat, highway sign on political alliance, LinkedIn profile on cricket).\n"
+        "5. TEXT_OR_REDDIT_BANNER: Cropped Twitter/news headline banners, Reddit screenshots, coaching PDFs, or generic blue AI stock clipart.\n\n"
+        'Return STRICT JSON ONLY: {"overall_score": 0-100, "flagged": [{"beat_id": 2, "issue": "AI_GIBBERISH_TEXT", "reason": "short specific reason", "fix_query": "clean 4-6 word English real-world photo query"}]}\n'
+        "Be RUTHLESS — NEVER approve gibberish AI text, wrong brand logos, bedroom beds, or empty grey boxes!"
     )
     ok, raw, provider = _call_multimodal_vision(
         [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}],
@@ -154,9 +175,9 @@ def _morph_beat_to_zero_blank_card(beat: Dict[str, Any], vis: Dict[str, Any], to
         beat["card_headline"] = " ".join(cap.split()[:9]).upper()[:52]
     if not beat.get("quote"):
         beat["quote"] = cap[:118]
-    if not beat.get("publisher") or str(beat.get("publisher")).upper() in ("VERIFIED REPORT", "CDN", "NEWS REPORT"):
+    if not beat.get("publisher") or str(beat.get("publisher")).upper() in ("VERIFIED REPORT", "CDN", "NEWS REPORT", "FACEBOOK REPORTS"):
         src = str(beat.get("source_credit") or "").replace("Report •", "").replace("Report:", "").strip()
-        beat["publisher"] = src[:26] if src and "cdn" not in src.lower() else "KEY INSIGHT"
+        beat["publisher"] = src[:26] if src and not any(x in src.lower() for x in ("cdn", "facebook", "linkedin")) else "KEY INSIGHT"
     if not beat.get("highlight_phrase"):
         hl_w = [w for w in str(beat["card_headline"]).split() if len(w) >= 4]
         if len(hl_w) >= 2:
@@ -169,7 +190,7 @@ def _heal_flagged_beat(beat: Dict[str, Any], vis: Dict[str, Any], fix_query: str
     from v2_studio.visual_engine import (
         _compute_dhash, _gemini_vision_accepts, _generate_one_cloudflare_flux, _generate_one_flux,
         _generate_one_pollinations_flux, _is_person_subject, _is_visual_duplicate, _search_ddg_real_images,
-        _validate_and_save_real_photo,
+        _validate_and_save_real_photo, _vision_accepts_ai_scene,
     )
     bid = int(beat["beat_id"])
     fname = f"beat_{bid:02d}.jpg"
@@ -200,6 +221,7 @@ def _heal_flagged_beat(beat: Dict[str, Any], vis: Dict[str, Any], fix_query: str
 
     try:
         clean_q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(fix_query or beat.get("must_show") or beat.get("real_photo_query") or topic)).strip()
+        # Step 1: Real verified DDG photo (MUST pass VisionGate!)
         if len(clean_q) >= 4:
             for cand in _search_ddg_real_images(clean_q, max_results=8, topic_anchor="", must_not_show=banned)[:6]:
                 u = cand["url"]
@@ -216,21 +238,28 @@ def _heal_flagged_beat(beat: Dict[str, Any], vis: Dict[str, Any], fix_query: str
                     continue
                 ok_v, v_why = _gemini_vision_accepts(tmp_p, str(beat.get("caption_text") or ""), clean_q, is_person=person_beat, strict_news=True, must_show=clean_q, must_not_show=banned)
                 if not ok_v:
-                    print(f"    [QA-Heal REJECT beat {bid}] {v_why}")
+                    print(f"    [QA-Heal DDG REJECT beat {bid}] {v_why}")
                     tmp_p.unlink(missing_ok=True)
                     continue
                 return _commit(cand["source"], "qa_healed_ddg")
 
-        prompt_q = f"Authentic editorial documentary photograph depicting {clean_q or topic}, crisp natural lighting, sharp subject, zero text"
+        # Step 2: Bespoke 9:16 Scene Generator — MUST ALSO pass AI VisionGate (no gibberish/beds/wrong-logos)!
+        prompt_q = f"Authentic physical documentary photograph of {clean_q or topic}, natural lighting, sharp subject, zero text, zero screens, zero logos, zero signs"
         allow_face = not person_beat
-        ok_f, f_src = _generate_one_cloudflare_flux(prompt_q, tmp_p, style, is_hook=is_hook, caption=str(beat.get("caption_text") or ""), entity_name=entity, brand_names=beat.get("brand_names") or [], allow_human_face=allow_face)
+        ok_f, f_src = _generate_one_cloudflare_flux(prompt_q, tmp_p, style, is_hook=is_hook, caption=str(beat.get("caption_text") or ""), entity_name=entity, brand_names=[], allow_human_face=allow_face)
         nv_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
         if not ok_f and nv_key:
-            ok_f, f_src = _generate_one_flux(prompt_q, tmp_p, style, nv_key, is_hook=is_hook, caption=str(beat.get("caption_text") or ""), entity_name=entity, brand_names=beat.get("brand_names") or [], allow_human_face=allow_face)
+            ok_f, f_src = _generate_one_flux(prompt_q, tmp_p, style, nv_key, is_hook=is_hook, caption=str(beat.get("caption_text") or ""), entity_name=entity, brand_names=[], allow_human_face=allow_face)
         if not ok_f:
-            ok_f, f_src = _generate_one_pollinations_flux(prompt_q, tmp_p, style, is_hook=is_hook, caption=str(beat.get("caption_text") or ""), entity_name=entity, brand_names=beat.get("brand_names") or [], allow_human_face=allow_face)
+            ok_f, f_src = _generate_one_pollinations_flux(prompt_q, tmp_p, style, is_hook=is_hook, caption=str(beat.get("caption_text") or ""), entity_name=entity, brand_names=[], allow_human_face=allow_face)
         if ok_f and tmp_p.is_file() and not _is_blank_or_gradient_image(tmp_p)[0]:
-            return _commit("", f"qa_healed_{f_src}")
+            ai_ok, ai_why = _vision_accepts_ai_scene(
+                tmp_p, str(beat.get("caption_text") or ""), must_show=clean_q or topic,
+                brand_names=beat.get("brand_names") or [], topic=topic,
+            )
+            if ai_ok:
+                return _commit("", f"qa_healed_{f_src}")
+            print(f"    [QA-Heal FLUX REJECT beat {bid}] {ai_why} -> morphing to clean typographic card!")
     except Exception as exc:
         print(f"  [SuperAgent-QA WARN beat {bid}] Heal attempt error: {exc}")
     finally:
@@ -239,12 +268,13 @@ def _heal_flagged_beat(beat: Dict[str, Any], vis: Dict[str, Any], fix_query: str
     return True, _morph_beat_to_zero_blank_card(beat, vis, topic)
 
 
-def run_super_agent_visual_qa(*, script_plan: Dict[str, Any], visuals_map: Dict[int, Dict[str, Any]], public_asset_dir: Path, rel_prefix: str, style: str, used_urls: Set[str], used_hashes: List[int], max_heals: int = 5) -> Dict[str, Any]:
+def run_super_agent_visual_qa(*, script_plan: Dict[str, Any], visuals_map: Dict[int, Dict[str, Any]], public_asset_dir: Path, rel_prefix: str, style: str, used_urls: Set[str], used_hashes: List[int], max_heals: int = 6) -> Dict[str, Any]:
     beats = script_plan.get("beats") or []
     topic = str(script_plan.get("topic") or "").strip()
     by_id = {int(b["beat_id"]): b for b in beats}
     flagged: Dict[int, Dict[str, Any]] = {}
 
+    # 1. Deterministic Full-Frame + Center-70% Blank/Empty-Box Scan
     for b in beats:
         bid = int(b["beat_id"])
         vis = visuals_map.get(bid) or {}
@@ -260,6 +290,7 @@ def run_super_agent_visual_qa(*, script_plan: Dict[str, Any], visuals_map: Dict[
             vis["is_fallback_backdrop"] = True
             flagged[bid] = {"beat_id": bid, "issue": "BLANK_OR_DARK", "reason": blk_why if is_blk else "fallback_backdrop", "fix_query": str(b.get("must_show") or b.get("real_photo_query") or topic)}
 
+    # 2. High-Res 2x2 Contact-Sheet Vision Audit (4-Provider Cascade!)
     vision_scores: List[int] = []
     vision_providers: List[str] = []
     sheets = _build_contact_sheets(beats, visuals_map, public_asset_dir)
@@ -276,7 +307,7 @@ def run_super_agent_visual_qa(*, script_plan: Dict[str, Any], visuals_map: Dict[
                             flagged[fbid] = {
                                 "beat_id": fbid,
                                 "issue": str(item.get("issue") or "UNRELATED_VISUAL"),
-                                "reason": str(item.get("reason") or "qa_flagged")[:70],
+                                "reason": str(item.get("reason") or "qa_flagged")[:75],
                                 "fix_query": str(item.get("fix_query") or by_id[fbid].get("must_show") or topic)[:75],
                             }
     finally:

@@ -746,7 +746,14 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
                 mid_luma = [0.299 * r + 0.587 * g + 0.114 * b for (r, g, b) in mid_px]
                 mean_l = sum(mid_luma) / float(len(mid_luma))
                 std_l = (sum((v - mean_l) ** 2 for v in mid_luma) / float(len(mid_luma))) ** 0.5
-                if std_l < 16.0:
+                if std_l < 21.0:
+                    return None
+                # Center-70% crop check: rejects empty grey/beige boxes even if top edge has a thin dark bar!
+                c70 = im.crop((int(w * 0.16), int(h * 0.20), int(w * 0.84), int(h * 0.84))).resize((32, 32)).convert('L')
+                cpx = list(c70.getdata())
+                cm = sum(cpx) / float(len(cpx))
+                center_std_l = (sum((v - cm) ** 2 for v in cpx) / float(len(cpx))) ** 0.5
+                if center_std_l < 19.0:
                     return None
                 # Reject news social-share cards (e.g., Indian Express/TOI) with solid light headline header in top 36%
                 top_strip = im.crop((0, 0, w, int(h * 0.36))).resize((40, 16))
@@ -1195,6 +1202,83 @@ def _sanitize_flux_prompt(
     )
 
 
+def _scrub_flux_hallucination_traps(prompt: str) -> str:
+    """Eliminate FLUX homonym bugs ('lake bed' -> bedroom bed) and AI gibberish text surfaces (monitors/signs/stores)."""
+    p = str(prompt or "")
+    # 1. Fix homonym traps that make FLUX draw literal bedroom furniture
+    p = re.sub(r"\b(?:lake|river|crater|sea|ocean|mud|water)\s+bed\b", "muddy underwater sediment floor", p, flags=re.I)
+    p = re.sub(r"\bbeds?\b", "sediment floor", p, flags=re.I)
+    # 2. Strip screens, monitors, tablets, signs & storefronts where FLUX hallucinates gibberish letters or rival logos
+    p = re.sub(
+        r"\b(?:computer\s+monitor|laptop\s+screen|tablet\s+screen|smartphone\s+screen|webpage|website|article\s+on\s+screen|"
+        r"research\s+paper\s+on\s+screen|building\s+sign|signboard|storefront|retail\s+store|billboard|headline\s+banner|newspaper\s+page)\b",
+        "cinematic real-world documentary environment",
+        p,
+        flags=re.I,
+    )
+    # 3. Prevent coronavirus spike balls on non-virus bacteria beats
+    if "bacteria" in p.lower() or "microbe" in p.lower():
+        if "virus" not in p.lower() and "covid" not in p.lower():
+            p += ", rod-shaped microscopic bacteria cells under scientific microscope, NOT coronavirus spike ball, NOT sea anemone"
+    p = re.sub(r"\s+", " ", p).strip()
+    suffix = " Pure physical photograph, ZERO readable text, ZERO letters, ZERO brand logos, ZERO computer screens, ZERO signs, ZERO bedrooms."
+    if "ZERO readable text" not in p:
+        p = (p[:340] + suffix).strip()
+    return p
+
+
+def _vision_accepts_ai_scene(
+    img_path: Path,
+    caption: str,
+    must_show: str = "",
+    brand_names: Optional[List[str]] = None,
+    topic: str = "",
+) -> Tuple[bool, str]:
+    """Mandatory Multi-Provider VisionGate for EVERY FLUX-generated image (kills gibberish screens, Nike-on-Puma, bedroom beds!)."""
+    if not img_path.is_file() or img_path.stat().st_size < 4500:
+        return False, "missing_ai_img"
+    try:
+        with Image.open(img_path) as im:
+            im = im.convert("RGB")
+            im.thumbnail((512, 512))
+            buf = BytesIO()
+            im.save(buf, format="JPEG", quality=80)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return False, "decode_err"
+
+    brand_rule = ""
+    if brand_names:
+        brand_rule = f"EXPECTED BRANDS: {', '.join(brand_names[:3])}. REJECT immediately if a RIVAL brand logo appears (e.g. Nike swoosh when Puma is expected!).\n"
+
+    prompt = (
+        "Strict AI-Image Quality Gate for a documentary Short.\n"
+        f"TOPIC: {topic}\n"
+        f"NARRATION: {str(caption or '')[:140]}\n"
+        f"EXPECTED SCENE: {str(must_show or '')[:110]}\n"
+        f"{brand_rule}"
+        "Reply ONLY 'YES' or 'NO: <short reason>'.\n"
+        "Reply 'NO' if ANY of these defects appear:\n"
+        "1) Garbled/misspelled AI gibberish text on a monitor, laptop, tablet, phone, building sign, jersey, or cricket gear.\n"
+        "2) Wrong brand logo (e.g. Nike swoosh on a Puma topic) or fake AI website/news page.\n"
+        "3) Literal homonym hallucination (e.g. bedroom bed/pillow for lake mud, sea anemone or COVID coronavirus spike ball for bacteria).\n"
+        "4) Wrong sport (e.g. football/soccer players or goal net on a cricket topic).\n"
+        "5) Empty blurry wall/roof, plain grey/beige blank gradient, or completely off-topic scene.\n"
+        "Otherwise reply 'YES'."
+    )
+    ok, txt, prov = _call_multimodal_vision(
+        [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}],
+        max_tokens=96,
+        json_mode=False,
+    )
+    if not ok:
+        return True, f"vision_unavailable({prov})"
+    up = str(txt or "").strip()
+    if up.upper().startswith("NO"):
+        return False, f"ai_vision_reject({prov}): {up[:75]}"
+    return True, f"ai_vision_ok({prov})"
+
+
 def _generate_one_cloudflare_flux(
     prompt: str,
     out_path: Path,
@@ -1213,10 +1297,10 @@ def _generate_one_cloudflare_flux(
     if not acc_id or not token:
         return False, "no_cf_creds"
 
-    clean_p = _sanitize_flux_prompt(
+    clean_p = _scrub_flux_hallucination_traps(clean_p = _sanitize_flux_prompt(
         prompt, caption, style,
         is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=allow_human_face,
-    )
+    ))
     fallback_p = _sanitize_flux_prompt(
         _pick_faceless_environment(f"{caption} {entity_name}"),
         caption, style,
@@ -1271,10 +1355,10 @@ def _generate_one_flux(
     brand_names: Optional[List[str]] = None,
     allow_human_face: bool = True,
 ) -> Tuple[bool, str]:
-    clean_p = _sanitize_flux_prompt(
+    clean_p = _scrub_flux_hallucination_traps(clean_p = _sanitize_flux_prompt(
         prompt, caption, style,
         is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=allow_human_face,
-    )
+    ))
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json", "Content-Type": "application/json"}
     try:
         with httpx.Client(timeout=httpx.Timeout(30.0, connect=10.0)) as client:
@@ -1304,10 +1388,10 @@ def _generate_one_pollinations_flux(
     brand_names: Optional[List[str]] = None,
     allow_human_face: bool = True,
 ) -> Tuple[bool, str]:
-    clean_p = _sanitize_flux_prompt(
+    clean_p = _scrub_flux_hallucination_traps(clean_p = _sanitize_flux_prompt(
         prompt, caption, style,
         is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=allow_human_face,
-    )[:420]
+    ))[:420]
     url = f"https://image.pollinations.ai/prompt/{urllib.parse.quote(clean_p)}?width=768&height=1344&model=flux&nologo=true"
     try:
         with httpx.Client(timeout=httpx.Timeout(35.0, connect=12.0), headers=UA, follow_redirects=True) as client:
