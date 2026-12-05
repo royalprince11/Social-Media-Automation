@@ -125,6 +125,7 @@ jobs:
       - name: Run Autonomous Brain (Scan or V2 Zero-Cost Render)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}

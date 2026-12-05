@@ -664,35 +664,47 @@ def _call_gemini_json(
     max_tokens: int = 8192,
     require_beats: bool = True,
 ) -> Tuple[Dict[str, Any], str]:
-    g_key = (os.getenv("GEMINI_API_KEY") or "").strip()
-    if not g_key:
-        raise RuntimeError("GEMINI_API_KEY missing")
+    from v2_studio.gemini_keys import get_gemini_keys, mark_key_exhausted
+    keys = get_gemini_keys("text")
+    if not keys:
+        raise RuntimeError("GEMINI_API_KEY / GEMINI_API_KEYS missing")
     errors = []
-    for model in _get_gemini_text_models(g_key):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={g_key}"
-        payload = {
-            "systemInstruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
-            "generationConfig": {
-                "temperature": temperature,
-                "maxOutputTokens": max(5200, max_tokens),
-                "responseMimeType": "application/json",
-            },
-        }
-        try:
-            with httpx.Client(timeout=95.0) as client:
-                r = client.post(url, json=payload)
-            if r.status_code != 200:
-                errors.append(f"{model} HTTP {r.status_code}: {r.text[:120]}")
-                continue
-            cands = r.json().get("candidates") or []
-            parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-            raw = "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
-            parsed = _extract_json(raw, require_beats=require_beats)
-            return parsed, model
-        except Exception as exc:
-            errors.append(f"{model}: {str(exc)[:90]}")
-    raise RuntimeError("Gemini JSON call failed: " + " | ".join(errors))
+    for k_idx, g_key in enumerate(keys, 1):
+        key_all_429 = True
+        for model in _get_gemini_text_models(g_key):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={g_key}"
+            payload = {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
+                "generationConfig": {
+                    "temperature": temperature,
+                    "maxOutputTokens": max(5200, max_tokens),
+                    "responseMimeType": "application/json",
+                },
+            }
+            try:
+                with httpx.Client(timeout=95.0) as client:
+                    r = client.post(url, json=payload)
+                if r.status_code == 429:
+                    errors.append(f"k{k_idx}/{model} HTTP 429")
+                    continue
+                if r.status_code != 200:
+                    key_all_429 = False
+                    errors.append(f"k{k_idx}/{model} HTTP {r.status_code}: {r.text[:100]}")
+                    continue
+                key_all_429 = False
+                cands = r.json().get("candidates") or []
+                parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                raw = "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
+                parsed = _extract_json(raw, require_beats=require_beats)
+                return parsed, (model if len(keys) == 1 else f"{model}#k{k_idx}")
+            except Exception as exc:
+                key_all_429 = False
+                errors.append(f"k{k_idx}/{model}: {str(exc)[:80]}")
+        if key_all_429 and len(keys) > 1:
+            mark_key_exhausted(g_key, "text")
+    raise RuntimeError("Gemini JSON call failed: " + " | ".join(errors[:8]))
+
 
 
 def _call_cloudflare_json(

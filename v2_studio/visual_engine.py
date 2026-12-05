@@ -168,39 +168,60 @@ def _call_gemini_vision(g_key: str, parts: List[Dict[str, Any]]) -> Tuple[bool, 
     global _VISION_QUOTA_EXHAUSTED
     if _VISION_QUOTA_EXHAUSTED:
         return False, "quota_skip", ""
-    models = _get_active_gemini_vision_models(g_key)
+    from v2_studio.gemini_keys import get_gemini_keys, mark_key_exhausted
+    keys = get_gemini_keys("vision")
+    if not keys and g_key:
+        keys = [g_key]
+    if not keys:
+        return False, "no_key", ""
+
     last_err = "no_model"
-    for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={g_key}"
-        for use_no_think in (True, False):
-            gen_cfg: Dict[str, Any] = {"temperature": 0.0, "maxOutputTokens": 512}
-            if use_no_think:
-                gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
-            payload = {"contents": [{"parts": parts}], "generationConfig": gen_cfg}
-            try:
-                with httpx.Client(timeout=14.0) as client:
-                    r = client.post(url, json=payload)
-                if r.status_code == 200:
-                    cands = r.json().get("candidates") or []
-                    txt = ""
-                    if cands:
-                        p_list = (cands[0].get("content") or {}).get("parts") or []
-                        txt = " ".join(str(p.get("text") or "") for p in p_list if not p.get("thought")).strip()
-                    if txt:
-                        return True, txt, model
-                    last_err = f"{model}:empty"
+    all_keys_429 = True
+    for k_cur in keys:
+        models = _get_active_gemini_vision_models(k_cur)
+        key_429 = True
+        for model in models:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k_cur}"
+            for use_no_think in (True, False):
+                gen_cfg: Dict[str, Any] = {"temperature": 0.0, "maxOutputTokens": 512}
+                if use_no_think:
+                    gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+                payload = {"contents": [{"parts": parts}], "generationConfig": gen_cfg}
+                try:
+                    with httpx.Client(timeout=14.0) as client:
+                        r = client.post(url, json=payload)
+                    if r.status_code == 200:
+                        cands = r.json().get("candidates") or []
+                        txt = ""
+                        if cands:
+                            p_list = (cands[0].get("content") or {}).get("parts") or []
+                            txt = " ".join(str(p.get("text") or "") for p in p_list if not p.get("thought")).strip()
+                        if txt:
+                            return True, txt, model
+                        key_429 = False
+                        all_keys_429 = False
+                        last_err = f"{model}:empty"
+                        break
+                    elif r.status_code == 400 and use_no_think:
+                        continue
+                    elif r.status_code == 429:
+                        last_err = f"{model}:HTTP_429"
+                        break
+                    else:
+                        key_429 = False
+                        all_keys_429 = False
+                        last_err = f"{model}:HTTP_{r.status_code}"
+                        break
+                except Exception as exc:
+                    key_429 = False
+                    all_keys_429 = False
+                    last_err = f"{model}:{str(exc)[:28]}"
                     break
-                elif r.status_code == 400 and use_no_think:
-                    continue
-                elif r.status_code == 429:
-                    _VISION_QUOTA_EXHAUSTED = True
-                    return False, "quota_skip", model
-                else:
-                    last_err = f"{model}:HTTP_{r.status_code}"
-                    break
-            except Exception as exc:
-                last_err = f"{model}:{str(exc)[:28]}"
-                break
+        if key_429:
+            mark_key_exhausted(k_cur, "vision")
+    if all_keys_429:
+        _VISION_QUOTA_EXHAUSTED = True
+        return False, "quota_skip", ""
     return False, last_err, ""
 
 
