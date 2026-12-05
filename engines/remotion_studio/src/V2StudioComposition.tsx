@@ -33,6 +33,16 @@ export interface V2SpecItem {
   value: string;
 }
 
+export interface V2EditProfile {
+  architecture: "vox_editorial" | "apple_bento" | "newsroom_split" | "noir_dossier" | "fullbleed_kinetic" | "modern_creator";
+  palette: "gold_obsidian" | "vox_crimson" | "cyan_indigo" | "saffron_emerald" | "lime_cobalt" | "amber_ruby";
+  caption_engine: "clean_stroke" | "karaoke_bar" | "floating_pill" | "editorial_ribbon";
+  motion_pack: "editorial_snap" | "documentary_drift" | "cyber_pulse" | "brutalist_cut";
+  header_style: "minimal_bar" | "newsroom_ticker" | "dossier_tab" | "none_clean";
+  is_light_surface?: boolean;
+  combo_id?: string;
+}
+
 export interface V2Beat {
   beat_id: number;
   role: string;
@@ -50,6 +60,7 @@ export interface V2Beat {
     | "timeline_reveal"
     | "headline_cutout"
     | "cinematic_scene";
+  stance?: "support" | "oppose" | "neutral" | string;
   caption_text: string;
   image_url: string;
   video_url?: string;
@@ -106,6 +117,7 @@ export interface V2SceneSpec {
   style?: string;
   hook_top: string;
   hook_yellow: string;
+  edit_profile?: V2EditProfile;
   fps: number;
   total_frames: number;
   beats: V2Beat[];
@@ -115,86 +127,72 @@ export interface V2SceneSpec {
 const FONT_DISPLAY = '"Anton", "Poppins", sans-serif';
 const FONT_UI = '"Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 
-interface ThemePalette {
+interface ResolvedTheme {
   accent: string;
   accentSoft: string;
   secondary: string;
   bgBase: string;
-  pillBg: string;
-  pillBorder: string;
   cardBg: string;
   cardBorder: string;
-  surfaceMode: "grid_hud" | "paper_grain" | "cyber_grid" | "scanline_noir" | "broadcast_clean";
-  hookVariant: "editorial_bar" | "magazine_stamp" | "glass_chip" | "noir_dossier" | "kinetic_burst";
-  captionVariant: "dark_gold" | "warm_editorial" | "cyan_glass" | "amber_noir" | "royal_punch";
+  ink: string;
+  inkMuted: string;
+  isLight: boolean;
+  arch: V2EditProfile["architecture"];
+  captionEngine: V2EditProfile["caption_engine"];
+  motionPack: V2EditProfile["motion_pack"];
+  headerStyle: V2EditProfile["header_style"];
 }
 
-const THEMES: Record<string, ThemePalette> = {
-  finance_pro: {
-    accent: "#FACC15",
-    accentSoft: "rgba(250, 204, 21, 0.28)",
-    secondary: "#10B981",
-    bgBase: "#070A12",
-    pillBg: "rgba(8, 12, 20, 0.92)",
-    pillBorder: "rgba(250, 204, 21, 0.36)",
-    cardBg: "rgba(10, 15, 26, 0.93)",
-    cardBorder: "rgba(250, 204, 21, 0.30)",
-    surfaceMode: "grid_hud",
-    hookVariant: "editorial_bar",
-    captionVariant: "dark_gold",
-  },
-  aevy_doc: {
-    accent: "#FDE047",
-    accentSoft: "rgba(253, 224, 71, 0.30)",
-    secondary: "#F97316",
-    bgBase: "#121110",
-    pillBg: "rgba(16, 14, 12, 0.92)",
-    pillBorder: "rgba(249, 115, 22, 0.38)",
-    cardBg: "rgba(18, 16, 15, 0.93)",
-    cardBorder: "rgba(255, 255, 255, 0.18)",
-    surfaceMode: "paper_grain",
-    hookVariant: "magazine_stamp",
-    captionVariant: "warm_editorial",
-  },
-  tech_glass: {
-    accent: "#38BDF8",
-    accentSoft: "rgba(56, 189, 248, 0.32)",
-    secondary: "#818CF8",
-    bgBase: "#030712",
-    pillBg: "rgba(6, 14, 32, 0.90)",
-    pillBorder: "rgba(56, 189, 248, 0.44)",
-    cardBg: "rgba(8, 18, 38, 0.88)",
-    cardBorder: "rgba(56, 189, 248, 0.38)",
-    surfaceMode: "cyber_grid",
-    hookVariant: "glass_chip",
-    captionVariant: "cyan_glass",
-  },
-  mystery_dark: {
-    accent: "#F59E0B",
-    accentSoft: "rgba(245, 158, 11, 0.30)",
-    secondary: "#EF4444",
-    bgBase: "#09080D",
-    pillBg: "rgba(12, 10, 16, 0.93)",
-    pillBorder: "rgba(239, 68, 68, 0.40)",
-    cardBg: "rgba(14, 11, 18, 0.94)",
-    cardBorder: "rgba(245, 158, 11, 0.32)",
-    surfaceMode: "scanline_noir",
-    hookVariant: "noir_dossier",
-    captionVariant: "amber_noir",
-  },
-  viral_fast: {
-    accent: "#BEF264",
-    accentSoft: "rgba(190, 242, 100, 0.32)",
-    secondary: "#2563EB",
-    bgBase: "#040814",
-    pillBg: "rgba(10, 22, 54, 0.92)",
-    pillBorder: "rgba(190, 242, 100, 0.42)",
-    cardBg: "rgba(8, 16, 36, 0.93)",
-    cardBorder: "rgba(56, 189, 248, 0.36)",
-    surfaceMode: "broadcast_clean",
-    hookVariant: "kinetic_burst",
-    captionVariant: "royal_punch",
-  },
+const PALETTE_COLORS: Record<string, { accent: string; accentSoft: string; secondary: string; darkBg: string }> = {
+  gold_obsidian: { accent: "#FACC15", accentSoft: "rgba(250, 204, 21, 0.30)", secondary: "#10B981", darkBg: "#070A12" },
+  vox_crimson: { accent: "#EF4444", accentSoft: "rgba(239, 68, 68, 0.28)", secondary: "#FACC15", darkBg: "#110E0E" },
+  cyan_indigo: { accent: "#38BDF8", accentSoft: "rgba(56, 189, 248, 0.30)", secondary: "#818CF8", darkBg: "#040814" },
+  saffron_emerald: { accent: "#F97316", accentSoft: "rgba(249, 115, 22, 0.30)", secondary: "#22C55E", darkBg: "#0B0D12" },
+  lime_cobalt: { accent: "#A3E635", accentSoft: "rgba(163, 230, 53, 0.30)", secondary: "#3B82F6", darkBg: "#050915" },
+  amber_ruby: { accent: "#F59E0B", accentSoft: "rgba(245, 158, 11, 0.30)", secondary: "#E11D48", darkBg: "#0A080D" },
+};
+
+const buildTheme = (spec: V2SceneSpec): ResolvedTheme => {
+  const ep = spec.edit_profile;
+  const legacyStyle = spec.style || "aevy_doc";
+  const arch: V2EditProfile["architecture"] =
+    ep?.architecture ||
+    (legacyStyle === "tech_glass"
+      ? "apple_bento"
+      : legacyStyle === "mystery_dark"
+        ? "noir_dossier"
+        : legacyStyle === "viral_fast"
+          ? "fullbleed_kinetic"
+          : legacyStyle === "finance_pro"
+            ? "modern_creator"
+            : "vox_editorial");
+  const palKey =
+    ep?.palette ||
+    (legacyStyle === "tech_glass"
+      ? "cyan_indigo"
+      : legacyStyle === "mystery_dark"
+        ? "amber_ruby"
+        : legacyStyle === "viral_fast"
+          ? "lime_cobalt"
+          : "gold_obsidian");
+  const pal = PALETTE_COLORS[palKey] || PALETTE_COLORS.gold_obsidian;
+  const isLight = arch === "vox_editorial";
+
+  return {
+    accent: isLight && palKey === "gold_obsidian" ? "#EAB308" : pal.accent,
+    accentSoft: pal.accentSoft,
+    secondary: pal.secondary,
+    bgBase: isLight ? "#F3EFE6" : pal.darkBg,
+    cardBg: isLight ? "rgba(255, 253, 248, 0.96)" : "rgba(11, 16, 28, 0.92)",
+    cardBorder: isLight ? "rgba(15, 23, 42, 0.22)" : "rgba(255, 255, 255, 0.16)",
+    ink: isLight ? "#0F172A" : "#F8FAFC",
+    inkMuted: isLight ? "#475569" : "#94A3B8",
+    isLight,
+    arch,
+    captionEngine: ep?.caption_engine || "clean_stroke",
+    motionPack: ep?.motion_pack || "editorial_snap",
+    headerStyle: ep?.header_style || "minimal_bar",
+  };
 };
 
 const resolveMedia = (rel?: string): string => {
@@ -203,41 +201,40 @@ const resolveMedia = (rel?: string): string => {
   return staticFile(rel.replace(/^\/+/, ""));
 };
 
-const SurfaceTextureOverlay: React.FC<{ mode: ThemePalette["surfaceMode"] }> = ({ mode }) => {
-  if (mode === "grid_hud" || mode === "cyber_grid") {
+/* Architecture-Specific Background Texture */
+const SurfaceTextureOverlay: React.FC<{ theme: ResolvedTheme }> = ({ theme }) => {
+  if (theme.arch === "vox_editorial") {
     return (
       <AbsoluteFill
         style={{
           pointerEvents: "none",
-          opacity: mode === "cyber_grid" ? 0.16 : 0.10,
+          opacity: 0.24,
           backgroundImage:
-            mode === "cyber_grid"
-              ? "linear-gradient(rgba(56,189,248,0.22) 1px, transparent 1px), linear-gradient(90deg, rgba(56,189,248,0.22) 1px, transparent 1px)"
-              : "linear-gradient(rgba(250,204,21,0.16) 1px, transparent 1px), linear-gradient(90deg, rgba(250,204,21,0.16) 1px, transparent 1px)",
-          backgroundSize: "52px 52px",
+            "radial-gradient(rgba(15,23,42,0.22) 1px, transparent 0), linear-gradient(rgba(15,23,42,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(15,23,42,0.05) 1px, transparent 1px)",
+          backgroundSize: "18px 18px, 64px 64px, 64px 64px",
         }}
       />
     );
   }
-  if (mode === "scanline_noir") {
+  if (theme.arch === "apple_bento") {
     return (
       <AbsoluteFill
         style={{
           pointerEvents: "none",
           opacity: 0.14,
-          backgroundImage: "repeating-linear-gradient(0deg, rgba(0,0,0,0.55) 0px, rgba(0,0,0,0.55) 2px, transparent 2px, transparent 6px)",
+          backgroundImage: `linear-gradient(${theme.accentSoft} 1px, transparent 1px), linear-gradient(90deg, ${theme.accentSoft} 1px, transparent 1px)`,
+          backgroundSize: "56px 56px",
         }}
       />
     );
   }
-  if (mode === "paper_grain") {
+  if (theme.arch === "noir_dossier") {
     return (
       <AbsoluteFill
         style={{
           pointerEvents: "none",
-          opacity: 0.08,
-          backgroundImage: "radial-gradient(rgba(255,244,214,0.55) 1px, transparent 0)",
-          backgroundSize: "16px 16px",
+          opacity: 0.16,
+          backgroundImage: "repeating-linear-gradient(0deg, rgba(0,0,0,0.6) 0px, rgba(0,0,0,0.6) 2px, transparent 2px, transparent 6px)",
         }}
       />
     );
@@ -245,57 +242,92 @@ const SurfaceTextureOverlay: React.FC<{ mode: ThemePalette["surfaceMode"] }> = (
   return null;
 };
 
-/* Persistent Newsroom Story Header (Eliminates top dark void on body beats!) */
-const TopStoryMasthead: React.FC<{ kicker: string; beatIdx: number; totalBeats: number; theme: ThemePalette }> = ({
+/* 4 Distinct Header Styles (Prevents repetitive top bar!) */
+const DynamicTopHeader: React.FC<{ kicker: string; beatIdx: number; totalBeats: number; theme: ResolvedTheme }> = ({
   kicker,
   beatIdx,
   totalBeats,
   theme,
 }) => {
-  if (beatIdx === 0) return null;
+  if (beatIdx === 0 || theme.headerStyle === "none_clean" || theme.headerStyle === "minimal_bar") return null;
+
+  if (theme.headerStyle === "dossier_tab") {
+    return (
+      <div style={{ position: "absolute", top: 76, left: 44, right: 44, display: "flex", justifyContent: "space-between", alignItems: "center", pointerEvents: "none" }}>
+        <div style={{ padding: "8px 18px", borderRadius: 8, backgroundColor: theme.isLight ? "#0F172A" : theme.accent, color: theme.isLight ? "#F8FAFC" : "#09090B", fontFamily: FONT_UI, fontSize: 19, fontWeight: 900, letterSpacing: "0.10em", textTransform: "uppercase" }}>
+          FILE // {kicker.slice(0, 20)}
+        </div>
+        <div style={{ padding: "8px 16px", borderRadius: 8, backgroundColor: theme.isLight ? "rgba(15,23,42,0.10)" : "rgba(255,255,255,0.10)", color: theme.ink, fontFamily: FONT_UI, fontSize: 19, fontWeight: 800 }}>
+          {String(beatIdx + 1).padStart(2, "0")} / {String(totalBeats).padStart(2, "0")}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       style={{
         position: "absolute",
-        top: 86,
+        top: 76,
         left: 44,
         right: 44,
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        padding: "12px 20px",
-        borderRadius: 18,
-        backgroundColor: "rgba(8, 12, 22, 0.78)",
+        padding: "11px 20px",
+        borderRadius: theme.arch === "modern_creator" ? 10 : 18,
+        backgroundColor: theme.isLight ? "rgba(255,255,255,0.92)" : "rgba(8, 12, 22, 0.80)",
         border: `1.5px solid ${theme.cardBorder}`,
-        boxShadow: "0 12px 32px rgba(0,0,0,0.48)",
+        boxShadow: "0 10px 28px rgba(0,0,0,0.32)",
         pointerEvents: "none",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <span style={{ width: 11, height: 11, borderRadius: 99, backgroundColor: "#EF4444", boxShadow: "0 0 12px #EF4444" }} />
-        <span style={{ fontFamily: FONT_UI, fontSize: 21, fontWeight: 800, color: "#F8FAFC", letterSpacing: "0.06em", textTransform: "uppercase" }}>
+        <span style={{ width: 10, height: 10, borderRadius: 99, backgroundColor: "#EF4444" }} />
+        <span style={{ fontFamily: FONT_UI, fontSize: 20, fontWeight: 800, color: theme.ink, letterSpacing: "0.06em", textTransform: "uppercase" }}>
           {kicker}
         </span>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
         {Array.from({ length: Math.min(11, totalBeats) }).map((_, i) => (
-          <span
-            key={i}
-            style={{
-              width: i === beatIdx ? 22 : 8,
-              height: 8,
-              borderRadius: 99,
-              backgroundColor: i === beatIdx ? theme.accent : i < beatIdx ? theme.secondary : "rgba(255,255,255,0.20)",
-            }}
-          />
+          <span key={i} style={{ width: i === beatIdx ? 22 : 7, height: 7, borderRadius: 99, backgroundColor: i === beatIdx ? theme.accent : i < beatIdx ? theme.secondary : theme.isLight ? "rgba(15,23,42,0.18)" : "rgba(255,255,255,0.22)" }} />
         ))}
       </div>
     </div>
   );
 };
 
-/* Interactive Lower-Third Source Attribution Ribbon ("Kisne Kya Bola / Kis News Ka Hai") */
-const SourceAttributionRibbon: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+/* Stance Tag (Paksh vs Vipaksh clarity on political/debate beats) */
+const StanceBadge: React.FC<{ stance?: string }> = ({ stance }) => {
+  const s = String(stance || "").toLowerCase();
+  if (s !== "support" && s !== "oppose") return null;
+  const isSup = s === "support";
+  return (
+    <div
+      style={{
+        position: "absolute",
+        top: 162,
+        left: 46,
+        padding: "7px 18px",
+        borderRadius: 999,
+        backgroundColor: isSup ? "rgba(16, 185, 129, 0.94)" : "rgba(220, 38, 38, 0.94)",
+        color: "#FFFFFF",
+        fontFamily: FONT_UI,
+        fontSize: 19,
+        fontWeight: 900,
+        letterSpacing: "0.09em",
+        textTransform: "uppercase",
+        boxShadow: "0 10px 26px rgba(0,0,0,0.45)",
+        pointerEvents: "none",
+      }}
+    >
+      {isSup ? "✓ IN FAVOUR / SUPPORT" : "✕ OPPOSITION / AGAINST"}
+    </div>
+  );
+};
+
+/* Lower-Third Source Attribution Ribbon */
+const SourceAttributionRibbon: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const label =
@@ -307,159 +339,121 @@ const SourceAttributionRibbon: React.FC<{ beat: V2Beat; theme: ThemePalette }> =
 
   const slide = spring({ frame: Math.max(0, frame - 3), fps, config: { damping: 16, stiffness: 210, mass: 0.6 } });
   return (
-    <div
-      style={{
-        position: "absolute",
-        left: 48,
-        right: 48,
-        bottom: 488,
-        display: "flex",
-        justifyContent: "flex-start",
-        transform: `translateX(${(1 - slide) * -48}px)`,
-        opacity: Math.min(1, frame / 5),
-        pointerEvents: "none",
-      }}
-    >
+    <div style={{ position: "absolute", left: 46, right: 46, bottom: 470, display: "flex", justifyContent: "flex-start", transform: `translateX(${(1 - slide) * -42}px)`, opacity: Math.min(1, frame / 5), pointerEvents: "none" }}>
       <div
         style={{
           display: "inline-flex",
           alignItems: "center",
-          gap: 12,
-          padding: "10px 20px",
-          borderRadius: 14,
-          backgroundColor: "rgba(9, 13, 24, 0.88)",
+          gap: 11,
+          padding: "9px 18px",
+          borderRadius: theme.arch === "modern_creator" ? 8 : 13,
+          backgroundColor: theme.isLight ? "rgba(15, 23, 42, 0.92)" : "rgba(9, 13, 24, 0.88)",
           borderLeft: `5px solid ${theme.accent}`,
-          borderTop: "1px solid rgba(255,255,255,0.14)",
-          borderRight: "1px solid rgba(255,255,255,0.14)",
-          borderBottom: "1px solid rgba(255,255,255,0.14)",
-          boxShadow: "0 14px 36px rgba(0,0,0,0.62)",
+          boxShadow: "0 12px 30px rgba(0,0,0,0.50)",
         }}
       >
-        {beat.favicon_url ? (
-          <Img src={resolveMedia(beat.favicon_url)} style={{ width: 24, height: 24, borderRadius: 6 }} />
-        ) : (
-          <span style={{ width: 10, height: 10, borderRadius: 99, backgroundColor: theme.accent }} />
-        )}
-        <span style={{ fontFamily: FONT_UI, fontSize: 21, fontWeight: 800, color: "#F8FAFC", letterSpacing: "0.05em", textTransform: "uppercase" }}>
-          {label}
-        </span>
+        {beat.favicon_url ? <Img src={resolveMedia(beat.favicon_url)} style={{ width: 22, height: 22, borderRadius: 5 }} /> : <span style={{ width: 9, height: 9, borderRadius: 99, backgroundColor: theme.accent }} />}
+        <span style={{ fontFamily: FONT_UI, fontSize: 19, fontWeight: 800, color: "#F8FAFC", letterSpacing: "0.05em", textTransform: "uppercase" }}>{label}</span>
       </div>
     </div>
   );
 };
 
-/* Kinetic Impact Stamp Overlay (Slams Key Numbers/Phrases Onto Real Photos!) */
-const KineticCalloutStamp: React.FC<{ text: string; theme: ThemePalette; isHook: boolean }> = ({ text, theme, isHook }) => {
+/* Kinetic Impact Stamp Overlay */
+const KineticCalloutStamp: React.FC<{ text: string; theme: ResolvedTheme; isHook: boolean }> = ({ text, theme, isHook }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   if (!text) return null;
   const slam = spring({ frame: Math.max(0, frame - 4), fps, config: { damping: 12, stiffness: 260, mass: 0.55 } });
   return (
-    <div
-      style={{
-        position: "absolute",
-        top: isHook ? 426 : 196,
-        right: 48,
-        transform: `scale(${1.28 - 0.28 * slam}) rotate(${interpolate(slam, [0, 1], [6, 2.2])}deg)`,
-        opacity: Math.min(1, Math.max(0, (frame - 2) / 4)),
-        pointerEvents: "none",
-      }}
-    >
-      <div
-        style={{
-          padding: "12px 24px",
-          borderRadius: 14,
-          backgroundColor: theme.accent,
-          color: "#09090B",
-          fontFamily: FONT_DISPLAY,
-          fontSize: 40,
-          letterSpacing: "0.03em",
-          textTransform: "uppercase",
-          boxShadow: `0 16px 40px rgba(0,0,0,0.75), 0 0 24px ${theme.accentSoft}`,
-          border: "3px solid rgba(255,255,255,0.85)",
-        }}
-      >
+    <div style={{ position: "absolute", top: isHook ? 426 : 184, right: 44, transform: `scale(${1.26 - 0.26 * slam}) rotate(${interpolate(slam, [0, 1], [6, 2.0])}deg)`, opacity: Math.min(1, Math.max(0, (frame - 2) / 4)), pointerEvents: "none" }}>
+      <div style={{ padding: "11px 22px", borderRadius: theme.arch === "modern_creator" ? 8 : 14, backgroundColor: theme.accent, color: "#09090B", fontFamily: FONT_DISPLAY, fontSize: 38, letterSpacing: "0.03em", textTransform: "uppercase", boxShadow: theme.arch === "modern_creator" ? "7px 7px 0px #09090B" : `0 14px 36px rgba(0,0,0,0.68)`, border: "2.5px solid #FFFFFF" }}>
         {text}
       </div>
     </div>
   );
 };
 
-/* Beat-Cut Visual Effects Layer */
-const TransitionFXOverlay: React.FC<{ beatIdx: number; theme: ThemePalette }> = ({ beatIdx, theme }) => {
+/* 4 Distinct Motion-Pack Beat Transitions */
+const TransitionFXOverlay: React.FC<{ beatIdx: number; theme: ResolvedTheme }> = ({ beatIdx, theme }) => {
   const frame = useCurrentFrame();
-  if (beatIdx === 0 || frame > 11) return null;
-  const fxKind = beatIdx % 4;
+  if (beatIdx === 0 || frame > 10) return null;
 
-  if (fxKind === 0) {
-    const op = interpolate(frame, [0, 3, 11], [0, 0.44, 0], { extrapolateRight: "clamp" });
-    const shift = interpolate(frame, [0, 11], [-220, 260], { extrapolateRight: "clamp" });
+  if (theme.motionPack === "documentary_drift") {
+    const op = interpolate(frame, [0, 3, 10], [0, 0.36, 0], { extrapolateRight: "clamp" });
+    const shift = interpolate(frame, [0, 10], [-200, 240], { extrapolateRight: "clamp" });
     return (
-      <AbsoluteFill style={{ pointerEvents: "none", opacity: op, mixBlendMode: "screen" }}>
-        <div style={{ position: "absolute", inset: -140, transform: `translateX(${shift}px) rotate(-14deg)`, background: `radial-gradient(ellipse 45% 75% at 50% 45%, ${theme.accent} 0%, ${theme.secondary} 38%, transparent 72%)` }} />
+      <AbsoluteFill style={{ pointerEvents: "none", opacity: op, mixBlendMode: theme.isLight ? "multiply" : "screen" }}>
+        <div style={{ position: "absolute", inset: -120, transform: `translateX(${shift}px) rotate(-14deg)`, background: `radial-gradient(ellipse 42% 72% at 50% 45%, ${theme.accent} 0%, ${theme.secondary} 36%, transparent 72%)` }} />
       </AbsoluteFill>
     );
   }
-  if (fxKind === 1) {
-    const sweepY = interpolate(frame, [0, 10], [-200, 1920], { extrapolateRight: "clamp" });
-    const op = interpolate(frame, [0, 2, 10], [0, 0.56, 0], { extrapolateRight: "clamp" });
-    return (
-      <AbsoluteFill style={{ pointerEvents: "none", opacity: op }}>
-        <div style={{ position: "absolute", left: 0, right: 0, top: sweepY, height: 170, background: `linear-gradient(180deg, transparent 0%, ${theme.accentSoft} 45%, ${theme.accent} 50%, ${theme.accentSoft} 55%, transparent 100%)` }} />
-      </AbsoluteFill>
-    );
-  }
-  if (fxKind === 2) {
-    // Whip-pan shutter flash
-    const wX = interpolate(frame, [0, 8], [1080, -1080], { extrapolateRight: "clamp" });
-    const op = interpolate(frame, [0, 2, 8], [0, 0.48, 0], { extrapolateRight: "clamp" });
+  if (theme.motionPack === "cyber_pulse") {
+    const sweepY = interpolate(frame, [0, 9], [-180, 1920], { extrapolateRight: "clamp" });
+    const op = interpolate(frame, [0, 2, 9], [0, 0.50, 0], { extrapolateRight: "clamp" });
     return (
       <AbsoluteFill style={{ pointerEvents: "none", opacity: op }}>
-        <div style={{ position: "absolute", top: 0, bottom: 0, left: wX, width: 420, transform: "skewX(-16deg)", background: `linear-gradient(90deg, transparent, ${theme.accent}, transparent)` }} />
+        <div style={{ position: "absolute", left: 0, right: 0, top: sweepY, height: 150, background: `linear-gradient(180deg, transparent 0%, ${theme.accentSoft} 45%, ${theme.accent} 50%, ${theme.accentSoft} 55%, transparent 100%)` }} />
       </AbsoluteFill>
     );
   }
-  const op = interpolate(frame, [0, 6], [0.28, 0], { extrapolateRight: "clamp" });
-  return (
-    <AbsoluteFill style={{ pointerEvents: "none", opacity: op, background: "linear-gradient(135deg, rgba(56,189,248,0.45) 0%, rgba(255,255,255,0.22) 50%, rgba(249,115,22,0.45) 100%)", mixBlendMode: "screen" }} />
-  );
+  if (theme.motionPack === "brutalist_cut") {
+    const wX = interpolate(frame, [0, 7], [1080, -1080], { extrapolateRight: "clamp" });
+    const op = interpolate(frame, [0, 2, 7], [0, 0.52, 0], { extrapolateRight: "clamp" });
+    return (
+      <AbsoluteFill style={{ pointerEvents: "none", opacity: op }}>
+        <div style={{ position: "absolute", top: 0, bottom: 0, left: wX, width: 380, transform: "skewX(-18deg)", backgroundColor: theme.accent }} />
+      </AbsoluteFill>
+    );
+  }
+  // editorial_snap: subtle clean shutter flash
+  const op = interpolate(frame, [0, 5], [0.22, 0], { extrapolateRight: "clamp" });
+  return <AbsoluteFill style={{ pointerEvents: "none", opacity: op, backgroundColor: theme.isLight ? "#0F172A" : "#FFFFFF" }} />;
 };
 
+/* Animated Full-Bleed Backdrop (Face-Safe 50% 20% + Light-Paper Support!) */
 const AnimatedBackdrop: React.FC<{
   imageUrl: string;
   durationFrames: number;
   motion?: string;
   blurred?: boolean;
-  isFirst?: boolean;
-  accentSoft: string;
-}> = ({ imageUrl, durationFrames, motion = "zoom_in", blurred = false, isFirst = false, accentSoft }) => {
+  theme: ResolvedTheme;
+}> = ({ imageUrl, durationFrames, motion = "zoom_in", blurred = false, theme }) => {
   const frame = useCurrentFrame();
   const dur = Math.max(15, durationFrames);
 
-  let scale = 1.06;
-  let tx = 0;
-  let ty = 0;
-  if (motion === "zoom_in") {
-    scale = interpolate(frame, [0, dur], [1.03, 1.17], { extrapolateRight: "clamp" });
-  } else if (motion === "zoom_out") {
-    scale = interpolate(frame, [0, dur], [1.18, 1.04], { extrapolateRight: "clamp" });
-  } else if (motion === "pan_left") {
-    scale = 1.15;
-    tx = interpolate(frame, [0, dur], [34, -34], { extrapolateRight: "clamp" });
-  } else if (motion === "pan_right") {
-    scale = 1.15;
-    tx = interpolate(frame, [0, dur], [-34, 34], { extrapolateRight: "clamp" });
-  } else if (motion === "whip_zoom") {
-    const punch = interpolate(frame, [0, 7], [1.26, 1.06], { extrapolateRight: "clamp" });
-    const drift = interpolate(frame, [7, dur], [1.06, 1.15], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-    scale = frame < 7 ? punch : drift;
-    ty = frame < 7 ? interpolate(frame, [0, 7], [-18, 0], { extrapolateRight: "clamp" }) : 0;
+  // Vox Editorial Light Paper keeps a clean warm editorial desk behind cards/cutaways!
+  if (blurred && theme.isLight) {
+    return (
+      <AbsoluteFill style={{ backgroundColor: "#F3EFE6" }}>
+        {imageUrl ? (
+          <Img src={resolveMedia(imageUrl)} style={{ width: "100%", height: "100%", objectFit: "cover", opacity: 0.10, filter: "grayscale(65%) blur(18px)" }} />
+        ) : null}
+      </AbsoluteFill>
+    );
   }
 
-  const cutGlow = !isFirst ? interpolate(frame, [0, 6], [0.24, 0], { extrapolateRight: "clamp" }) : 0;
+  let scale = 1.05;
+  let tx = 0;
+  let ty = 0;
+  if (theme.motionPack === "editorial_snap" || motion === "whip_zoom") {
+    const punch = interpolate(frame, [0, 6], [1.18, 1.04], { extrapolateRight: "clamp" });
+    const drift = interpolate(frame, [6, dur], [1.04, 1.11], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+    scale = frame < 6 ? punch : drift;
+  } else if (motion === "zoom_out") {
+    scale = interpolate(frame, [0, dur], [1.14, 1.02], { extrapolateRight: "clamp" });
+  } else if (motion === "pan_left") {
+    scale = 1.12;
+    tx = interpolate(frame, [0, dur], [26, -26], { extrapolateRight: "clamp" });
+  } else if (motion === "pan_right") {
+    scale = 1.12;
+    tx = interpolate(frame, [0, dur], [-26, 26], { extrapolateRight: "clamp" });
+  } else {
+    scale = interpolate(frame, [0, dur], [1.02, 1.12], { extrapolateRight: "clamp" });
+  }
 
   return (
-    <AbsoluteFill style={{ overflow: "hidden", backgroundColor: "#06080F" }}>
+    <AbsoluteFill style={{ overflow: "hidden", backgroundColor: theme.bgBase }}>
       {imageUrl ? (
         <Img
           src={resolveMedia(imageUrl)}
@@ -467,36 +461,34 @@ const AnimatedBackdrop: React.FC<{
             width: "100%",
             height: "100%",
             objectFit: "cover",
+            objectPosition: "50% 22%",
             transform: `scale(${scale}) translate(${tx}px, ${ty}px)`,
-            filter: blurred ? "blur(26px) brightness(0.24) saturate(1.20)" : "contrast(1.07) saturate(1.09)",
+            filter: blurred ? "blur(26px) brightness(0.24) saturate(1.18)" : "contrast(1.06) saturate(1.08)",
           }}
         />
       ) : null}
       <AbsoluteFill
         style={{
           background:
-            "linear-gradient(180deg, rgba(5,7,14,0.78) 0%, rgba(5,7,14,0.10) 24%, rgba(5,7,14,0.16) 62%, rgba(5,7,14,0.94) 100%)",
+            "linear-gradient(180deg, rgba(5,7,14,0.72) 0%, rgba(5,7,14,0.08) 24%, rgba(5,7,14,0.14) 64%, rgba(5,7,14,0.92) 100%)",
         }}
       />
-      {cutGlow > 0.01 ? (
-        <AbsoluteFill style={{ background: `radial-gradient(circle at 50% 30%, ${accentSoft} 0%, transparent 72%)`, opacity: cutGlow * 2.2 }} />
-      ) : null}
     </AbsoluteFill>
   );
 };
 
-/* V5 HERO ARCHETYPE: Real News Website Browser Screenshot + Interactive Highlight & Zoom Callout! */
-const WebEvidenceOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+/* V6 ZERO-CLIP WEB EVIDENCE OVERLAY (Full Readable Width + Zero Blind Ad-Bar Highlight!) */
+const WebEvidenceOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const dur = Math.max(20, beat.duration_frames);
-  const enter = spring({ frame, fps, config: { damping: 15, stiffness: 200, mass: 0.65 } });
-  const sweep = interpolate(frame, [9, 30], [0, 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  const shotZoom = interpolate(frame, [0, dur], [1.0, 1.12], { extrapolateRight: "clamp" });
-  const rotY = interpolate(frame, [0, dur], [-2.2, 2.2], { extrapolateRight: "clamp" });
+  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 205, mass: 0.62 } });
+  const sweep = interpolate(frame, [8, 28], [0, 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  // Gentle 1.0 -> 1.03 breathe ONLY (never crops left/right headline letters!)
+  const gentleScale = interpolate(frame, [0, dur], [1.0, 1.03], { extrapolateRight: "clamp" });
 
   const hasLiveShot = Boolean(beat.evidence_screenshot_url);
-  const domain = beat.article_domain || (beat.publisher ? `${beat.publisher.toLowerCase().replace(/\s+/g, "")}.com` : "news-report.com");
+  const domain = beat.article_domain || (beat.publisher ? `${beat.publisher.toLowerCase().replace(/\s+/g, "")}.com` : "verified-report");
   const quote = beat.quote || beat.card_headline || beat.caption_text;
   const hl = beat.highlight_phrase || "";
   let before = quote, match = "", after = "";
@@ -510,162 +502,87 @@ const WebEvidenceOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ b
   }
 
   return (
-    <div
-      style={{
-        position: "absolute",
-        top: 196,
-        left: 38,
-        right: 38,
-        display: "flex",
-        flexDirection: "column",
-        gap: 18,
-        transform: `perspective(1400px) rotateY(${rotY}deg) translateY(${(1 - enter) * 36}px) scale(${0.94 + 0.06 * enter})`,
-        opacity: Math.min(1, frame / 4),
-      }}
-    >
-      {/* Realistic Browser Frame */}
+    <div style={{ position: "absolute", top: 196, left: 36, right: 36, display: "flex", flexDirection: "column", gap: 16, transform: `translateY(${(1 - enter) * 30}px) scale(${0.95 + 0.05 * enter})`, opacity: Math.min(1, frame / 4) }}>
       <div
         style={{
-          borderRadius: 24,
+          borderRadius: theme.arch === "modern_creator" ? 14 : 22,
           overflow: "hidden",
           backgroundColor: "#FFFFFF",
-          border: `2.5px solid ${theme.accent}`,
-          boxShadow: "0 36px 96px rgba(0, 0, 0, 0.86)",
+          border: theme.isLight ? "3px solid #0F172A" : `2.5px solid ${theme.accent}`,
+          boxShadow: theme.arch === "modern_creator" ? `10px 10px 0px ${theme.accent}` : "0 30px 84px rgba(0, 0, 0, 0.56)",
         }}
       >
-        {/* Browser Chrome Address Bar */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            padding: "14px 18px",
-            backgroundColor: "#0F172A",
-            borderBottom: "1px solid rgba(255,255,255,0.12)",
-          }}
-        >
+        {/* Browser Chrome Bar */}
+        <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 18px", backgroundColor: "#0F172A" }}>
           <div style={{ display: "flex", gap: 7 }}>
-            <span style={{ width: 12, height: 12, borderRadius: 99, backgroundColor: "#EF4444" }} />
-            <span style={{ width: 12, height: 12, borderRadius: 99, backgroundColor: "#F59E0B" }} />
-            <span style={{ width: 12, height: 12, borderRadius: 99, backgroundColor: "#10B981" }} />
+            <span style={{ width: 11, height: 11, borderRadius: 99, backgroundColor: "#EF4444" }} />
+            <span style={{ width: 11, height: 11, borderRadius: 99, backgroundColor: "#F59E0B" }} />
+            <span style={{ width: 11, height: 11, borderRadius: 99, backgroundColor: "#10B981" }} />
           </div>
-          <div
-            style={{
-              flex: 1,
-              display: "flex",
-              alignItems: "center",
-              gap: 10,
-              padding: "7px 14px",
-              borderRadius: 999,
-              backgroundColor: "rgba(255,255,255,0.08)",
-              color: "#E2E8F0",
-              fontFamily: FONT_UI,
-              fontSize: 19,
-              fontWeight: 700,
-              overflow: "hidden",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {beat.favicon_url ? (
-              <Img src={resolveMedia(beat.favicon_url)} style={{ width: 20, height: 20, borderRadius: 4 }} />
-            ) : (
-              <span style={{ color: "#10B981" }}>🔒</span>
-            )}
+          <div style={{ flex: 1, display: "flex", alignItems: "center", gap: 9, padding: "6px 14px", borderRadius: 999, backgroundColor: "rgba(255,255,255,0.10)", color: "#F1F5F9", fontFamily: FONT_UI, fontSize: 18, fontWeight: 700, overflow: "hidden", whiteSpace: "nowrap" }}>
+            {beat.favicon_url ? <Img src={resolveMedia(beat.favicon_url)} style={{ width: 19, height: 19, borderRadius: 4 }} /> : <span style={{ color: "#10B981" }}>🔒</span>}
             <span>{domain}</span>
           </div>
-          <span style={{ padding: "4px 11px", borderRadius: 8, backgroundColor: "#DC2626", color: "#fff", fontFamily: FONT_UI, fontSize: 15, fontWeight: 800 }}>
-            {hasLiveShot ? "LIVE PAGE" : "REPORT"}
+          <span style={{ padding: "4px 10px", borderRadius: 7, backgroundColor: "#DC2626", color: "#fff", fontFamily: FONT_UI, fontSize: 14, fontWeight: 800 }}>
+            {hasLiveShot ? "LIVE ARTICLE" : "REPORT"}
           </span>
         </div>
 
-        {/* Body: Either REAL Live Website Screenshot OR Interactive Rich Article Reader */}
+        {/* Body: Full-Width Uncropped Screenshot OR Clean Reader Card */}
         {hasLiveShot ? (
-          <div style={{ position: "relative", width: "100%", height: 640, overflow: "hidden", backgroundColor: "#F8FAFC" }}>
+          <div style={{ width: "100%", height: 610, overflow: "hidden", backgroundColor: "#FFFFFF", padding: 10 }}>
             <Img
               src={resolveMedia(beat.evidence_screenshot_url)}
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "cover",
-                objectPosition: "top center",
-                transform: `scale(${shotZoom})`,
-                transformOrigin: "50% 24%",
-              }}
-            />
-            {/* Translucent Yellow Marker Band sweeping across the top headline zone */}
-            <div
-              style={{
-                position: "absolute",
-                top: 138,
-                left: 36,
-                width: `${sweep * 0.88}%`,
-                height: 54,
-                backgroundColor: "rgba(253, 224, 71, 0.34)",
-                borderLeft: "6px solid #EAB308",
-                borderRadius: 8,
-                pointerEvents: "none",
-              }}
+              style={{ width: "100%", height: "100%", objectFit: "contain", objectPosition: "top center", transform: `scale(${gentleScale})`, transformOrigin: "50% 0%" }}
             />
           </div>
         ) : (
-          <div style={{ padding: "26px 28px 30px", backgroundColor: "#FAF9F5", color: "#0F172A" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: 14, marginBottom: 16, borderBottom: "2.5px solid #0F172A" }}>
-              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 34, letterSpacing: "0.06em", color: "#B91C1C", textTransform: "uppercase" }}>
+          <div style={{ padding: "24px 28px 28px", backgroundColor: "#FAF9F5", color: "#0F172A" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: 12, marginBottom: 14, borderBottom: "2.5px solid #0F172A" }}>
+              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 32, letterSpacing: "0.06em", color: "#B91C1C", textTransform: "uppercase" }}>
                 {beat.publisher || domain}
               </div>
-              <div style={{ fontFamily: FONT_UI, fontSize: 18, fontWeight: 700, color: "#475569" }}>
-                {beat.article_author ? `By ${beat.article_author}` : (beat.article_date || "VERIFIED REPORT")}
+              <div style={{ fontFamily: FONT_UI, fontSize: 17, fontWeight: 700, color: "#475569" }}>
+                {beat.article_author ? `By ${beat.article_author}` : (beat.article_date || "VERIFIED DISPATCH")}
               </div>
             </div>
-
             {beat.card_headline ? (
-              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 48, lineHeight: 1.08, color: "#09090B", textTransform: "uppercase", marginBottom: 18 }}>
+              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 46, lineHeight: 1.08, color: "#09090B", textTransform: "uppercase", marginBottom: 16 }}>
                 {beat.card_headline}
               </div>
             ) : null}
-
-            {/* Embedded Real Article Photo inside the browser page */}
             {beat.image_url ? (
-              <div style={{ width: "100%", height: 290, borderRadius: 14, overflow: "hidden", marginBottom: 18, border: "1px solid #CBD5E1" }}>
-                <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${shotZoom})` }} />
+              <div style={{ width: "100%", height: 280, borderRadius: 12, overflow: "hidden", marginBottom: 16, border: "1px solid #CBD5E1" }}>
+                <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
               </div>
             ) : null}
-
-            <div style={{ fontFamily: FONT_UI, fontSize: 28, fontWeight: 600, color: "#1E293B", lineHeight: 1.44 }}>
+            <div style={{ fontFamily: FONT_UI, fontSize: 27, fontWeight: 600, color: "#1E293B", lineHeight: 1.42 }}>
               {before}
-              {match ? (
-                <span style={{ backgroundImage: `linear-gradient(90deg, #FDE047 ${sweep}%, transparent ${sweep}%)`, padding: "2px 8px", borderRadius: 6, fontWeight: 900, color: "#09090B" }}>
-                  {match}
-                </span>
-              ) : null}
+              {match ? <span style={{ backgroundImage: `linear-gradient(90deg, #FDE047 ${sweep}%, transparent ${sweep}%)`, padding: "2px 8px", borderRadius: 5, fontWeight: 900, color: "#09090B" }}>{match}</span> : null}
               {after}
             </div>
           </div>
         )}
       </div>
 
-      {/* Magnified Highlighted Excerpt Strip below Live Screenshot */}
+      {/* Highlighted Key Takeaway Card Below Live Screenshot (Highlighter lands on EXACT text, never on blank ads!) */}
       {hasLiveShot && quote ? (
         <div
           style={{
-            padding: "22px 26px",
-            borderRadius: 20,
-            backgroundColor: "rgba(10, 15, 26, 0.94)",
-            border: `2px solid ${theme.accent}`,
-            boxShadow: "0 20px 52px rgba(0,0,0,0.78)",
+            padding: "20px 24px",
+            borderRadius: theme.arch === "modern_creator" ? 12 : 18,
+            backgroundColor: theme.isLight ? "#0F172A" : "rgba(10, 15, 26, 0.94)",
+            borderLeft: `6px solid ${theme.accent}`,
+            boxShadow: "0 18px 46px rgba(0,0,0,0.48)",
             fontFamily: FONT_UI,
-            fontSize: 27,
+            fontSize: 26,
             fontWeight: 700,
             color: "#F8FAFC",
             lineHeight: 1.38,
           }}
         >
           “{before}
-          {match ? (
-            <span style={{ backgroundImage: `linear-gradient(90deg, ${theme.accent} ${sweep}%, transparent ${sweep}%)`, color: "#09090B", padding: "1px 8px", borderRadius: 6, fontWeight: 900 }}>
-              {match}
-            </span>
-          ) : null}
+          {match ? <span style={{ backgroundImage: `linear-gradient(90deg, #FDE047 ${sweep}%, transparent ${sweep}%)`, color: "#09090B", padding: "1px 8px", borderRadius: 5, fontWeight: 900 }}>{match}</span> : null}
           {after}”
         </div>
       ) : null}
@@ -673,86 +590,67 @@ const WebEvidenceOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ b
   );
 };
 
-/* Editorial 3D Photo Cutaway Frame (Larger, fuller vertical footprint!) */
-const RealEditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ThemePalette; isHook: boolean }> = ({
-  beat,
-  theme,
-  isHook,
-}) => {
+/* Architecture-Adaptive Photo Frame (Vox Taped Print / Newsroom Split / Apple Glass / Brutalist Creator) */
+const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook: boolean }> = ({ beat, theme, isHook }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const enter = spring({ frame, fps, config: { damping: 15, stiffness: 195, mass: 0.68 } });
-  const innerZoom = interpolate(frame, [0, Math.max(15, beat.duration_frames)], [1.0, 1.12], { extrapolateRight: "clamp" });
+  const dur = Math.max(15, beat.duration_frames);
+  const enter = spring({ frame, fps, config: { damping: 15, stiffness: 200, mass: 0.64 } });
+  const innerZoom = interpolate(frame, [0, dur], [1.0, 1.09], { extrapolateRight: "clamp" });
+
+  const isVox = theme.arch === "vox_editorial";
+  const isBrutal = theme.arch === "modern_creator";
+  const isSplit = theme.arch === "newsroom_split";
+
+  const frameRot = isVox ? -1.4 : isBrutal ? 1.1 : 0;
+  const rotY = theme.arch === "apple_bento" ? interpolate(frame, [0, dur], [-2.2, 2.2], { extrapolateRight: "clamp" }) : 0;
 
   return (
     <div
       style={{
         position: "absolute",
-        top: isHook ? 470 : 210,
-        left: 38,
-        right: 38,
+        top: isHook ? 465 : isSplit ? 186 : 210,
+        left: isSplit ? 0 : 38,
+        right: isSplit ? 0 : 38,
         display: "flex",
         flexDirection: "column",
-        gap: 16,
-        transform: `perspective(1200px) rotateY(${interpolate(frame, [0, Math.max(20, beat.duration_frames)], [-2.4, 2.4], { extrapolateRight: "clamp" })}deg) translateY(${(1 - enter) * 28}px) scale(${0.94 + 0.06 * enter})`,
-        opacity: Math.min(1, frame / 5),
+        gap: 14,
+        transform: `perspective(1200px) rotateY(${rotY}deg) rotate(${frameRot}deg) translateY(${(1 - enter) * 26}px) scale(${0.95 + 0.05 * enter})`,
+        opacity: Math.min(1, frame / 4),
       }}
     >
+      {/* Vox Editorial Masking Tape Accent */}
+      {isVox && !isHook ? (
+        <div style={{ position: "absolute", top: -18, left: "50%", marginLeft: -85, width: 170, height: 34, backgroundColor: "rgba(253, 224, 71, 0.78)", transform: "rotate(-2.5deg)", zIndex: 5, boxShadow: "0 4px 10px rgba(0,0,0,0.16)" }} />
+      ) : null}
+
       <div
         style={{
           width: "100%",
-          height: isHook ? 760 : 880,
-          borderRadius: 26,
+          height: isHook ? 760 : isSplit ? 840 : 860,
+          borderRadius: isSplit ? 0 : isVox ? 8 : isBrutal ? 14 : 26,
           overflow: "hidden",
-          border: `2.5px solid ${theme.cardBorder}`,
-          boxShadow: "0 34px 90px rgba(0, 0, 0, 0.84)",
+          padding: isVox ? 16 : 0,
+          backgroundColor: isVox ? "#FFFFFF" : "#0B0F19",
+          border: isSplit ? "none" : isVox ? "3px solid #0F172A" : isBrutal ? `3px solid ${theme.accent}` : `2px solid ${theme.cardBorder}`,
+          borderTop: isSplit ? `5px solid ${theme.accent}` : undefined,
+          borderBottom: isSplit ? `5px solid ${theme.secondary}` : undefined,
+          boxShadow: isBrutal ? `12px 12px 0px ${theme.secondary}` : "0 28px 80px rgba(0, 0, 0, 0.45)",
           position: "relative",
-          backgroundColor: "#0B0F19",
         }}
       >
-        <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${innerZoom})` }} />
-        {beat.source_badge ? (
-          <div
-            style={{
-              position: "absolute",
-              top: 18,
-              left: 18,
-              padding: "8px 16px",
-              borderRadius: 999,
-              backgroundColor: "rgba(9, 11, 18, 0.86)",
-              border: `1.5px solid ${theme.accentSoft}`,
-              color: "#F8FAFC",
-              fontFamily: FONT_UI,
-              fontSize: 18,
-              fontWeight: 800,
-              letterSpacing: "0.08em",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-            }}
-          >
-            <span style={{ width: 9, height: 9, borderRadius: 99, backgroundColor: theme.secondary }} />
-            {beat.source_badge}
-          </div>
-        ) : null}
+        <div style={{ width: "100%", height: "100%", overflow: "hidden", position: "relative" }}>
+          <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%", transform: `scale(${innerZoom})` }} />
+          {beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? (
+            <div style={{ position: "absolute", top: 16, left: 16, padding: "7px 14px", borderRadius: isBrutal ? 6 : 999, backgroundColor: "rgba(9, 11, 18, 0.86)", border: `1.5px solid ${theme.accent}`, color: "#F8FAFC", fontFamily: FONT_UI, fontSize: 17, fontWeight: 800, letterSpacing: "0.07em" }}>
+              {beat.source_badge}
+            </div>
+          ) : null}
+        </div>
       </div>
 
       {!isHook && beat.photo_caption ? (
-        <div
-          style={{
-            alignSelf: "center",
-            padding: "10px 24px",
-            borderRadius: 999,
-            backgroundColor: theme.cardBg,
-            border: `1.5px solid ${theme.cardBorder}`,
-            color: "#F8FAFC",
-            fontFamily: FONT_UI,
-            fontSize: 22,
-            fontWeight: 800,
-            letterSpacing: "0.06em",
-            textTransform: "uppercase",
-          }}
-        >
+        <div style={{ alignSelf: "center", padding: "9px 22px", borderRadius: isVox || isBrutal ? 6 : 999, backgroundColor: isVox ? "#0F172A" : theme.cardBg, border: `1.5px solid ${theme.cardBorder}`, color: isVox ? "#FFFFFF" : theme.ink, fontFamily: FONT_UI, fontSize: 21, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase" }}>
           {beat.photo_caption}
         </div>
       ) : null}
@@ -760,12 +658,8 @@ const RealEditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ThemePalette; isH
   );
 };
 
-/* Real Moving Video Clip Frame */
-const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ThemePalette; isHook: boolean }> = ({
-  beat,
-  theme,
-  isHook,
-}) => {
+/* Real Moving Video Clip Layer */
+const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook: boolean }> = ({ beat, theme, isHook }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const enter = spring({ frame, fps, config: { damping: 16, stiffness: 200, mass: 0.65 } });
@@ -776,7 +670,7 @@ const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ThemePalette; isHook: 
     return (
       <AbsoluteFill>
         <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", filter: "contrast(1.06) saturate(1.08)" }} />
-        <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.70) 0%, rgba(5,7,14,0.06) 24%, rgba(5,7,14,0.12) 68%, rgba(5,7,14,0.90) 100%)" }} />
+        <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.68) 0%, rgba(5,7,14,0.06) 24%, rgba(5,7,14,0.12) 68%, rgba(5,7,14,0.90) 100%)" }} />
       </AbsoluteFill>
     );
   }
@@ -785,8 +679,8 @@ const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ThemePalette; isHook: 
       <AbsoluteFill style={{ overflow: "hidden" }}>
         <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(24px) brightness(0.28) scale(1.12)" }} />
       </AbsoluteFill>
-      <div style={{ position: "absolute", top: isHook ? 470 : 220, left: 38, right: 38, transform: `translateY(${(1 - enter) * 26}px) scale(${0.95 + 0.05 * enter})` }}>
-        <div style={{ width: "100%", height: 760, borderRadius: 26, overflow: "hidden", border: `2.5px solid ${theme.accent}`, boxShadow: "0 34px 90px rgba(0,0,0,0.84)", position: "relative" }}>
+      <div style={{ position: "absolute", top: isHook ? 470 : 220, left: 38, right: 38, transform: `translateY(${(1 - enter) * 24}px) scale(${0.95 + 0.05 * enter})` }}>
+        <div style={{ width: "100%", height: 760, borderRadius: 24, overflow: "hidden", border: `2.5px solid ${theme.accent}`, boxShadow: "0 30px 84px rgba(0,0,0,0.8)" }}>
           <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         </div>
       </div>
@@ -795,37 +689,34 @@ const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ThemePalette; isHook: 
 };
 
 /* 3D Magazine Real-Photo Collage */
-const NewsCollageOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette; isHook: boolean }> = ({ beat, theme, isHook }) => {
+const NewsCollageOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook: boolean }> = ({ beat, theme, isHook }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const dur = Math.max(20, beat.duration_frames);
   const enter = spring({ frame, fps, config: { damping: 14, stiffness: 205, mass: 0.62 } });
-  const rotY = interpolate(frame, [0, dur], [3.2, -3.2], { extrapolateRight: "clamp" });
-  const innerScale = interpolate(frame, [0, dur], [1.02, 1.14], { extrapolateRight: "clamp" });
-  const scanX = interpolate(frame, [6, 32], [-140, 1080], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const innerScale = interpolate(frame, [0, dur], [1.01, 1.10], { extrapolateRight: "clamp" });
 
   return (
-    <div style={{ position: "absolute", top: isHook ? 465 : 210, left: 42, right: 42, transform: `perspective(1300px) rotateY(${rotY}deg) rotateZ(${interpolate(enter, [0, 1], [-3.2, -0.8])}deg) scale(${0.92 + 0.08 * enter})`, opacity: Math.min(1, frame / 4) }}>
-      <div style={{ position: "absolute", inset: 10, transform: "translate(14px, 16px) rotate(1.8deg)", borderRadius: 24, backgroundColor: theme.accentSoft, border: `2px solid ${theme.accent}`, opacity: 0.55 }} />
-      <div style={{ position: "relative", borderRadius: 24, overflow: "hidden", backgroundColor: "#0B0F1A", border: "3px solid rgba(255,255,255,0.88)", boxShadow: "0 36px 96px rgba(0,0,0,0.86)" }}>
-        <div style={{ width: "100%", height: 780, overflow: "hidden", position: "relative" }}>
-          <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${innerScale})` }} />
-          <div style={{ position: "absolute", top: 0, bottom: 0, left: scanX, width: 110, transform: "skewX(-20deg)", background: "linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent)", pointerEvents: "none" }} />
-          {beat.source_badge ? (
+    <div style={{ position: "absolute", top: isHook ? 465 : 210, left: 40, right: 40, transform: `rotate(${interpolate(enter, [0, 1], [-2.8, -0.7])}deg) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 4) }}>
+      <div style={{ position: "absolute", inset: 8, transform: "translate(12px, 14px) rotate(1.6deg)", borderRadius: 20, backgroundColor: theme.accent, opacity: theme.isLight ? 0.85 : 0.45 }} />
+      <div style={{ position: "relative", borderRadius: 20, overflow: "hidden", backgroundColor: "#0B0F1A", border: theme.isLight ? "3px solid #0F172A" : "3px solid rgba(255,255,255,0.88)", boxShadow: "0 30px 84px rgba(0,0,0,0.52)" }}>
+        <div style={{ width: "100%", height: 770, overflow: "hidden", position: "relative" }}>
+          <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%", transform: `scale(${innerScale})` }} />
+          {beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? (
             <div style={{ position: "absolute", top: 18, left: 18, padding: "8px 16px", borderRadius: 999, backgroundColor: "rgba(9,11,18,0.88)", border: `1.5px solid ${theme.accent}`, color: "#FFFFFF", fontFamily: FONT_UI, fontSize: 18, fontWeight: 800, letterSpacing: "0.08em" }}>
               {beat.source_badge}
             </div>
           ) : null}
           {beat.brand_logos && beat.brand_logos.length > 0 ? (
-            <div style={{ position: "absolute", bottom: 18, right: 18, padding: "10px 16px", borderRadius: 16, backgroundColor: "rgba(248,250,252,0.95)", display: "flex", alignItems: "center", gap: 12, boxShadow: "0 12px 30px rgba(0,0,0,0.55)" }}>
+            <div style={{ position: "absolute", bottom: 18, right: 18, padding: "10px 16px", borderRadius: 16, backgroundColor: "rgba(248,250,252,0.96)", display: "flex", alignItems: "center", gap: 12, boxShadow: "0 12px 28px rgba(0,0,0,0.45)" }}>
               {beat.brand_logos.slice(0, 2).map((lg, i) => (
-                <Img key={i} src={resolveMedia(lg.url)} style={{ height: 34, maxWidth: 96, objectFit: "contain" }} />
+                <Img key={i} src={resolveMedia(lg.url)} style={{ height: 32, maxWidth: 94, objectFit: "contain" }} />
               ))}
             </div>
           ) : null}
         </div>
         {beat.photo_caption ? (
-          <div style={{ padding: "18px 24px", backgroundColor: theme.cardBg, borderTop: `2.5px solid ${theme.accent}`, fontFamily: FONT_DISPLAY, fontSize: 36, color: "#FFFFFF", letterSpacing: "0.03em", textTransform: "uppercase", textAlign: "center" }}>
+          <div style={{ padding: "16px 24px", backgroundColor: theme.isLight ? "#0F172A" : theme.cardBg, borderTop: `3px solid ${theme.accent}`, fontFamily: FONT_DISPLAY, fontSize: 34, color: "#FFFFFF", letterSpacing: "0.03em", textTransform: "uppercase", textAlign: "center" }}>
             {beat.photo_caption}
           </div>
         ) : null}
@@ -834,8 +725,8 @@ const NewsCollageOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette; isHook: 
   );
 };
 
-/* 2x2 Apple Bento Spec Grid */
-const SpecGridOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+/* Balanced Spec Grid (ZERO empty 4th tile! Handles 2, 3, or 4 items cleanly!) */
+const SpecGridOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const items = (beat.spec_items || []).slice(0, 4);
@@ -843,11 +734,11 @@ const SpecGridOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat
   return (
     <div style={{ position: "absolute", top: 230, left: 46, right: 46, display: "flex", flexDirection: "column", gap: 22 }}>
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
-        <div style={{ padding: "7px 20px", borderRadius: 999, backgroundColor: theme.accentSoft, border: `1.5px solid ${theme.accent}`, color: theme.accent, fontFamily: FONT_UI, fontSize: 20, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase" }}>
+        <div style={{ padding: "7px 20px", borderRadius: 999, backgroundColor: theme.isLight ? "#0F172A" : theme.accentSoft, border: `1.5px solid ${theme.accent}`, color: theme.isLight ? "#FFFFFF" : theme.accent, fontFamily: FONT_UI, fontSize: 20, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase" }}>
           {beat.eyebrow || "KEY BREAKDOWN"}
         </div>
         {beat.card_headline ? (
-          <div style={{ fontFamily: FONT_DISPLAY, fontSize: 56, color: "#FFFFFF", textAlign: "center", textTransform: "uppercase", lineHeight: 1.05, textShadow: "0 8px 28px rgba(0,0,0,0.85)" }}>
+          <div style={{ fontFamily: FONT_DISPLAY, fontSize: 56, color: theme.ink, textAlign: "center", textTransform: "uppercase", lineHeight: 1.05 }}>
             {beat.card_headline}
           </div>
         ) : null}
@@ -855,10 +746,26 @@ const SpecGridOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18 }}>
         {items.map((it, idx) => {
           const pop = spring({ frame: Math.max(0, frame - idx * 5), fps, config: { damping: 14, stiffness: 210, mass: 0.6 } });
+          const spanFull = items.length === 3 && idx === 0;
           return (
-            <div key={idx} style={{ padding: "32px 24px", borderRadius: 24, backgroundColor: theme.cardBg, border: idx === 0 ? `2.5px solid ${theme.accent}` : `1.5px solid ${theme.cardBorder}`, boxShadow: "0 24px 64px rgba(0,0,0,0.72)", transform: `perspective(1000px) translateY(${(1 - pop) * 34}px) scale(${0.90 + 0.10 * pop})`, opacity: Math.min(1, Math.max(0, (frame - idx * 4) / 5)), display: "flex", flexDirection: "column", gap: 12 }}>
-              <div style={{ fontFamily: FONT_UI, fontSize: 21, fontWeight: 800, color: "#94A3B8", letterSpacing: "0.08em", textTransform: "uppercase" }}>{it.label}</div>
-              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 54, color: idx % 2 === 0 ? theme.accent : "#FFFFFF", lineHeight: 1.05 }}>{it.value}</div>
+            <div
+              key={idx}
+              style={{
+                gridColumn: spanFull ? "1 / -1" : undefined,
+                padding: "32px 24px",
+                borderRadius: theme.arch === "modern_creator" ? 14 : 24,
+                backgroundColor: theme.cardBg,
+                border: idx === 0 ? `2.5px solid ${theme.accent}` : `1.5px solid ${theme.cardBorder}`,
+                boxShadow: theme.arch === "modern_creator" ? `7px 7px 0px ${theme.accent}` : "0 20px 56px rgba(0,0,0,0.34)",
+                transform: `translateY(${(1 - pop) * 30}px) scale(${0.92 + 0.08 * pop})`,
+                opacity: Math.min(1, Math.max(0, (frame - idx * 4) / 5)),
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+            >
+              <div style={{ fontFamily: FONT_UI, fontSize: 21, fontWeight: 800, color: theme.inkMuted, letterSpacing: "0.08em", textTransform: "uppercase" }}>{it.label}</div>
+              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 54, color: idx % 2 === 0 ? (theme.isLight ? "#B91C1C" : theme.accent) : theme.ink, lineHeight: 1.05 }}>{it.value}</div>
             </div>
           );
         })}
@@ -868,32 +775,30 @@ const SpecGridOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat
 };
 
 /* Chronological Timeline Cascade */
-const TimelineRevealOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+const TimelineRevealOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const items = (beat.timeline_items || []).slice(0, 3);
   const lineH = interpolate(frame, [4, 28], [0, 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
 
   return (
-    <div style={{ position: "absolute", top: 225, left: 48, right: 48, padding: "38px 34px", borderRadius: 28, backgroundColor: theme.cardBg, border: `1.5px solid ${theme.cardBorder}`, boxShadow: "0 32px 88px rgba(0, 0, 0, 0.78)", display: "flex", flexDirection: "column", gap: 24 }}>
+    <div style={{ position: "absolute", top: 220, left: 46, right: 46, padding: "36px 32px", borderRadius: theme.arch === "modern_creator" ? 14 : 26, backgroundColor: theme.cardBg, border: `2px solid ${theme.cardBorder}`, boxShadow: "0 26px 76px rgba(0, 0, 0, 0.42)", display: "flex", flexDirection: "column", gap: 22 }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <div style={{ padding: "6px 16px", borderRadius: 999, backgroundColor: theme.accentSoft, color: theme.accent, fontFamily: FONT_UI, fontSize: 20, fontWeight: 800, letterSpacing: "0.10em", textTransform: "uppercase" }}>
-          {beat.eyebrow || "TIMELINE BREAKDOWN"}
+        <div style={{ padding: "6px 16px", borderRadius: 999, backgroundColor: theme.isLight ? "#0F172A" : theme.accentSoft, color: theme.isLight ? "#FFFFFF" : theme.accent, fontFamily: FONT_UI, fontSize: 19, fontWeight: 800, letterSpacing: "0.10em", textTransform: "uppercase" }}>
+          {beat.eyebrow || "TIMELINE"}
         </div>
-        <div style={{ fontFamily: FONT_UI, fontSize: 18, fontWeight: 700, color: "#94A3B8" }}>CHRONOLOGY</div>
+        <div style={{ fontFamily: FONT_UI, fontSize: 17, fontWeight: 700, color: theme.inkMuted }}>CHRONOLOGY</div>
       </div>
-      {beat.card_headline ? (
-        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 52, color: "#FFFFFF", lineHeight: 1.06, textTransform: "uppercase" }}>{beat.card_headline}</div>
-      ) : null}
-      <div style={{ position: "relative", display: "flex", flexDirection: "column", gap: 24, paddingLeft: 34 }}>
+      {beat.card_headline ? <div style={{ fontFamily: FONT_DISPLAY, fontSize: 50, color: theme.ink, lineHeight: 1.06, textTransform: "uppercase" }}>{beat.card_headline}</div> : null}
+      <div style={{ position: "relative", display: "flex", flexDirection: "column", gap: 20, paddingLeft: 34 }}>
         <div style={{ position: "absolute", left: 10, top: 16, width: 4, height: `${lineH}%`, maxHeight: "calc(100% - 32px)", borderRadius: 99, background: `linear-gradient(180deg, ${theme.accent}, ${theme.secondary})` }} />
         {items.map((it, idx) => {
           const pop = spring({ frame: Math.max(0, frame - idx * 8), fps, config: { damping: 15, stiffness: 200, mass: 0.65 } });
           return (
-            <div key={idx} style={{ position: "relative", padding: "24px 24px", borderRadius: 20, backgroundColor: "rgba(255,255,255,0.05)", border: idx === items.length - 1 ? `2px solid ${theme.accent}` : "1px solid rgba(255,255,255,0.12)", transform: `translateX(${(1 - pop) * 44}px)`, opacity: Math.min(1, Math.max(0, (frame - idx * 7) / 6)) }}>
-              <div style={{ position: "absolute", left: -32, top: "50%", marginTop: -9, width: 18, height: 18, borderRadius: 99, backgroundColor: idx === items.length - 1 ? theme.accent : theme.secondary, boxShadow: `0 0 18px ${theme.accentSoft}` }} />
-              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 38, color: theme.accent, letterSpacing: "0.04em", lineHeight: 1.0, marginBottom: 6 }}>{it.year}</div>
-              <div style={{ fontFamily: FONT_UI, fontSize: 28, fontWeight: 700, color: "#F8FAFC", lineHeight: 1.25 }}>{it.label}</div>
+            <div key={idx} style={{ position: "relative", padding: "22px 22px", borderRadius: 18, backgroundColor: theme.isLight ? "rgba(15,23,42,0.05)" : "rgba(255,255,255,0.05)", border: idx === items.length - 1 ? `2px solid ${theme.accent}` : `1px solid ${theme.cardBorder}`, transform: `translateX(${(1 - pop) * 40}px)`, opacity: Math.min(1, Math.max(0, (frame - idx * 7) / 6)) }}>
+              <div style={{ position: "absolute", left: -32, top: "50%", marginTop: -9, width: 18, height: 18, borderRadius: 99, backgroundColor: idx === items.length - 1 ? theme.accent : theme.secondary }} />
+              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 36, color: theme.isLight ? "#B91C1C" : theme.accent, lineHeight: 1.0, marginBottom: 5 }}>{it.year}</div>
+              <div style={{ fontFamily: FONT_UI, fontSize: 27, fontWeight: 700, color: theme.ink, lineHeight: 1.25 }}>{it.label}</div>
             </div>
           );
         })}
@@ -902,14 +807,14 @@ const TimelineRevealOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = (
   );
 };
 
-/* Press Newspaper Headline Cutout with Highlighter Sweep */
-const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+/* Press Newspaper Headline Cutout */
+const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const enter = spring({ frame, fps, config: { damping: 14, stiffness: 210, mass: 0.62 } });
   const sweep = interpolate(frame, [9, 28], [0, 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
 
-  const hlText = beat.card_headline || beat.quote || "BREAKING INVESTIGATION";
+  const hlText = beat.card_headline || beat.quote || "BREAKING REPORT";
   const phrase = beat.highlight_phrase || "";
   let before = hlText, match = "", after = "";
   if (phrase) {
@@ -922,41 +827,32 @@ const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = (
   }
 
   return (
-    <div style={{ position: "absolute", top: 235, left: 44, right: 44, transform: `translateY(${(1 - enter) * 42}px) rotate(${interpolate(enter, [0, 1], [-4.2, -1.0])}deg) scale(${0.92 + 0.08 * enter})`, opacity: Math.min(1, frame / 4) }}>
-      <div style={{ padding: "36px 36px 40px", borderRadius: 16, backgroundColor: "#F5F1E6", color: "#111827", borderTop: `12px solid ${theme.secondary}`, boxShadow: "0 34px 90px rgba(0,0,0,0.84)" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: 14, marginBottom: 20, borderBottom: "3px double #1F2937" }}>
+    <div style={{ position: "absolute", top: 230, left: 42, right: 42, transform: `translateY(${(1 - enter) * 38}px) rotate(${interpolate(enter, [0, 1], [-3.8, -0.8])}deg) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 4) }}>
+      <div style={{ padding: "34px 34px 36px", borderRadius: 14, backgroundColor: "#FBF8F1", color: "#111827", border: "2.5px solid #111827", borderTop: `12px solid ${theme.secondary}`, boxShadow: "0 28px 80px rgba(0,0,0,0.48)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: 12, marginBottom: 18, borderBottom: "3px double #1F2937" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {beat.favicon_url ? <Img src={resolveMedia(beat.favicon_url)} style={{ width: 26, height: 26, borderRadius: 4 }} /> : null}
-            <div style={{ fontFamily: FONT_DISPLAY, fontSize: 32, letterSpacing: "0.08em", color: "#B91C1C" }}>
-              {(beat.publisher || "SPECIAL REPORT").toUpperCase()}
-            </div>
+            {beat.favicon_url ? <Img src={resolveMedia(beat.favicon_url)} style={{ width: 24, height: 24, borderRadius: 4 }} /> : null}
+            <div style={{ fontFamily: FONT_DISPLAY, fontSize: 30, letterSpacing: "0.08em", color: "#B91C1C" }}>{(beat.publisher || "SPECIAL REPORT").toUpperCase()}</div>
           </div>
-          <div style={{ padding: "5px 12px", backgroundColor: "#111827", color: "#FEF08A", fontFamily: FONT_UI, fontSize: 17, fontWeight: 800, letterSpacing: "0.08em" }}>
-            {beat.article_date || "VERIFIED DISPATCH"}
-          </div>
+          <div style={{ padding: "5px 12px", backgroundColor: "#111827", color: "#FEF08A", fontFamily: FONT_UI, fontSize: 16, fontWeight: 800 }}>{beat.article_date || "DISPATCH"}</div>
         </div>
-        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 60, lineHeight: 1.08, textTransform: "uppercase", color: "#09090B" }}>
+        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 56, lineHeight: 1.08, textTransform: "uppercase", color: "#09090B" }}>
           {before}
-          {match ? (
-            <span style={{ backgroundImage: `linear-gradient(90deg, #FDE047 ${sweep}%, transparent ${sweep}%)`, padding: "0 10px" }}>{match}</span>
-          ) : null}
+          {match ? <span style={{ backgroundImage: `linear-gradient(90deg, #FDE047 ${sweep}%, transparent ${sweep}%)`, padding: "0 8px" }}>{match}</span> : null}
           {after}
         </div>
         {beat.image_url ? (
-          <div style={{ marginTop: 22, width: "100%", height: 320, borderRadius: 12, overflow: "hidden", border: "1.5px solid #CBD5E1" }}>
-            <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          <div style={{ marginTop: 20, width: "100%", height: 310, borderRadius: 10, overflow: "hidden", border: "1.5px solid #CBD5E1" }}>
+            <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
           </div>
-        ) : null}
-        {beat.quote && beat.quote !== hlText ? (
-          <div style={{ marginTop: 18, paddingTop: 16, borderTop: "1px solid #CBD5E1", fontFamily: FONT_UI, fontSize: 25, fontWeight: 600, color: "#334155", lineHeight: 1.4 }}>{beat.quote}</div>
         ) : null}
       </div>
     </div>
   );
 };
 
-/* Dual-Brand VS Showcase (Always >= 2 brands!) */
-const BrandCollageOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+/* Dual-Brand VS Showcase */
+const BrandCollageOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const enter = spring({ frame, fps, config: { damping: 15, stiffness: 195, mass: 0.65 } });
@@ -965,20 +861,15 @@ const BrandCollageOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ 
   const items = logos.length >= 2 ? logos : names.map((n) => ({ name: n, url: "" }));
 
   return (
-    <div style={{ position: "absolute", top: 290, left: 48, right: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 28, transform: `translateY(${(1 - enter) * 32}px) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 5) }}>
-      {beat.card_headline ? (
-        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 56, color: "#FFFFFF", textAlign: "center", textTransform: "uppercase", textShadow: "0 8px 28px rgba(0,0,0,0.85)" }}>{beat.card_headline}</div>
-      ) : null}
-      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 24, width: "100%" }}>
-        {items.slice(0, 2).map((item, idx) => {
-          const cardPop = spring({ frame: Math.max(0, frame - idx * 6), fps, config: { damping: 15, stiffness: 200, mass: 0.6 } });
-          return (
-            <div key={idx} style={{ flex: 1, height: 340, borderRadius: 28, backgroundColor: "rgba(248, 250, 252, 0.96)", border: `3px solid ${idx === 0 ? theme.accent : theme.secondary}`, boxShadow: "0 28px 70px rgba(0,0,0,0.72)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 20, padding: 28, transform: `scale(${0.90 + 0.10 * cardPop})` }}>
-              {item.url ? <Img src={resolveMedia(item.url)} style={{ maxWidth: 260, maxHeight: 140, objectFit: "contain" }} /> : <div style={{ fontFamily: FONT_DISPLAY, fontSize: 60, color: "#0F172A" }}>{item.name.toUpperCase()}</div>}
-              <div style={{ fontFamily: FONT_UI, fontSize: 22, fontWeight: 800, color: "#475569", letterSpacing: "0.08em", textTransform: "uppercase" }}>{item.name}</div>
-            </div>
-          );
-        })}
+    <div style={{ position: "absolute", top: 280, left: 46, right: 46, display: "flex", flexDirection: "column", alignItems: "center", gap: 26, transform: `translateY(${(1 - enter) * 30}px) scale(${0.94 + 0.06 * enter})`, opacity: Math.min(1, frame / 5) }}>
+      {beat.card_headline ? <div style={{ fontFamily: FONT_DISPLAY, fontSize: 54, color: theme.ink, textAlign: "center", textTransform: "uppercase" }}>{beat.card_headline}</div> : null}
+      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: 22, width: "100%" }}>
+        {items.slice(0, 2).map((item, idx) => (
+          <div key={idx} style={{ flex: 1, height: 330, borderRadius: 24, backgroundColor: "#FFFFFF", border: `3px solid ${idx === 0 ? theme.accent : theme.secondary}`, boxShadow: "0 24px 60px rgba(0,0,0,0.38)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18, padding: 24 }}>
+            {item.url ? <Img src={resolveMedia(item.url)} style={{ maxWidth: 240, maxHeight: 130, objectFit: "contain" }} /> : <div style={{ fontFamily: FONT_DISPLAY, fontSize: 56, color: "#0F172A" }}>{item.name.toUpperCase()}</div>}
+            <div style={{ fontFamily: FONT_UI, fontSize: 22, fontWeight: 800, color: "#475569", textTransform: "uppercase" }}>{item.name}</div>
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -995,7 +886,6 @@ const projectMiller = (lon: number, lat: number): [number, number] => {
   const y = ((myMax - my) / (myMax - myMin)) * 480;
   return [x, y];
 };
-
 const GEO_HUBS: Record<string, [number, number]> = {
   INDIA: [78.9, 22.5], MUMBAI: [72.87, 19.07], DELHI: [77.2, 28.6], GUJARAT: [71.2, 22.3],
   LADAKH: [77.6, 34.15], BENGALURU: [77.59, 12.97], TAIWAN: [121.0, 23.7], CHINA: [104.2, 35.8],
@@ -1010,7 +900,7 @@ const pickLatLon = (label: string, fallback: [number, number]): [number, number]
   return fallback;
 };
 
-const MapZoomOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+const MapZoomOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const dur = Math.max(20, beat.duration_frames);
@@ -1033,14 +923,12 @@ const MapZoomOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat,
 
   return (
     <div style={{ position: "absolute", top: 225, left: 42, right: 42, display: "flex", flexDirection: "column", alignItems: "center", gap: 18, transform: `scale(${0.97 + 0.03 * enter})` }}>
-      <div style={{ fontFamily: FONT_DISPLAY, fontSize: 50, color: "#FFFFFF", textAlign: "center", textTransform: "uppercase", textShadow: "0 6px 24px rgba(0,0,0,0.8)" }}>
+      <div style={{ fontFamily: FONT_DISPLAY, fontSize: 50, color: theme.ink, textAlign: "center", textTransform: "uppercase" }}>
         {beat.card_headline || `${beat.map_from || "INDIA"} TO ${beat.map_to || "GLOBAL"}`}
       </div>
-      <div style={{ width: "100%", height: 720, borderRadius: 28, overflow: "hidden", background: "radial-gradient(circle at 50% 45%, #0D1B30 0%, #050A14 100%)", border: "2px solid rgba(56, 189, 248, 0.38)", boxShadow: "0 30px 84px rgba(0,0,0,0.78)" }}>
+      <div style={{ width: "100%", height: 710, borderRadius: 26, overflow: "hidden", background: "radial-gradient(circle at 50% 45%, #0D1B30 0%, #050A14 100%)", border: `2.5px solid ${theme.accent}`, boxShadow: "0 28px 78px rgba(0,0,0,0.52)" }}>
         <svg viewBox="0 0 900 480" preserveAspectRatio="xMidYMid slice" style={{ width: "100%", height: "100%" }}>
           <g transform={`translate(${camTx}, ${camTy}) scale(${curScale})`}>
-            {[80, 160, 240, 320, 400].map((gy) => (<line key={gy} x1={0} y1={gy} x2={900} y2={gy} stroke="rgba(148,163,184,0.10)" strokeWidth={0.7} />))}
-            {[150, 300, 450, 600, 750].map((gx) => (<line key={gx} x1={gx} y1={0} x2={gx} y2={480} stroke="rgba(148,163,184,0.10)" strokeWidth={0.7} />))}
             {(Array.isArray(WORLD_COUNTRY_PATHS) ? WORLD_COUNTRY_PATHS : []).map((c, idx) => (
               <path key={c?.id || idx} d={c?.d || ""} fill="#152742" stroke="#2A4A73" strokeWidth={0.8 / curScale} strokeLinejoin="round" />
             ))}
@@ -1050,10 +938,9 @@ const MapZoomOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat,
             <path d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`} fill="none" stroke={theme.accent} strokeWidth={4.2 / curScale} strokeLinecap="round" strokeDasharray={approxLen} strokeDashoffset={approxLen * (1 - arcProgress)} />
             <circle cx={x1} cy={y1} r={pulseR / curScale} fill="none" stroke={theme.accent} strokeWidth={2.2 / curScale} opacity={pulseOp} />
             <circle cx={x1} cy={y1} r={6.5 / curScale} fill={theme.accent} />
-            <text x={x1} y={y1 + 22 / curScale} fill="#FFFFFF" fontSize={18 / curScale} fontWeight={900} textAnchor="middle" fontFamily={FONT_UI} style={{ paintOrder: "stroke", stroke: "#050A14", strokeWidth: `${4 / curScale}px` }}>{beat.map_from || "INDIA"}</text>
-            <circle cx={x2} cy={y2} r={pulseR / curScale} fill="none" stroke="#38BDF8" strokeWidth={2.2 / curScale} opacity={pulseOp * arcProgress} />
+            <text x={x1} y={y1 + 22 / curScale} fill="#FFFFFF" fontSize={18 / curScale} fontWeight={900} textAnchor="middle" fontFamily={FONT_UI}>{beat.map_from || "INDIA"}</text>
             <circle cx={x2} cy={y2} r={6.5 / curScale} fill="#38BDF8" opacity={Math.max(0.35, arcProgress)} />
-            <text x={x2} y={y2 - 14 / curScale} fill="#7DD3FC" fontSize={18 / curScale} fontWeight={900} textAnchor="middle" fontFamily={FONT_UI} style={{ paintOrder: "stroke", stroke: "#050A14", strokeWidth: `${4 / curScale}px` }}>{beat.map_to || "GLOBAL"}</text>
+            <text x={x2} y={y2 - 14 / curScale} fill="#7DD3FC" fontSize={18 / curScale} fontWeight={900} textAnchor="middle" fontFamily={FONT_UI}>{beat.map_to || "GLOBAL"}</text>
           </g>
         </svg>
       </div>
@@ -1061,46 +948,46 @@ const MapZoomOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat,
   );
 };
 
-/* Style-Distinct Hook Banners */
-const HookBanner: React.FC<{ topLine: string; yellowLine: string; theme: ThemePalette }> = ({ topLine, yellowLine, theme }) => {
+/* Architecture-Specific Hook Banners */
+const HookBanner: React.FC<{ topLine: string; yellowLine: string; theme: ResolvedTheme }> = ({ topLine, yellowLine, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const pop = spring({ frame, fps, config: { damping: 13, stiffness: 215, mass: 0.62 } });
 
-  if (theme.hookVariant === "glass_chip") {
+  if (theme.arch === "vox_editorial") {
     return (
-      <div style={{ position: "absolute", top: 175, left: 48, right: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 14, transform: `translateY(${(1 - pop) * -28}px) scale(${0.92 + 0.08 * pop})`, opacity: Math.min(1, frame / 5) }}>
-        <div style={{ padding: "10px 26px", borderRadius: 999, backgroundColor: "rgba(6, 18, 38, 0.88)", border: `1.5px solid ${theme.accent}`, color: "#E0F2FE", fontFamily: FONT_UI, fontSize: 32, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", boxShadow: `0 12px 34px ${theme.accentSoft}` }}>{topLine}</div>
-        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 78, color: "#FFFFFF", textAlign: "center", lineHeight: 1.0, letterSpacing: "0.02em", textTransform: "uppercase", textShadow: `0 10px 34px ${theme.accentSoft}, 0 6px 24px rgba(0,0,0,0.95)` }}>{yellowLine}</div>
+      <div style={{ position: "absolute", top: 155, left: 46, right: 46, display: "flex", flexDirection: "column", alignItems: "center", gap: 10, transform: `scale(${0.92 + 0.08 * pop}) rotate(-1deg)`, opacity: Math.min(1, frame / 5) }}>
+        <div style={{ padding: "6px 20px", backgroundColor: "#0F172A", color: "#FFFFFF", fontFamily: FONT_UI, fontSize: 28, fontWeight: 900, letterSpacing: "0.08em", textTransform: "uppercase" }}>{topLine}</div>
+        <div style={{ padding: "10px 28px", backgroundColor: "#FDE047", color: "#0F172A", border: "3px solid #0F172A", fontFamily: FONT_DISPLAY, fontSize: 64, lineHeight: 1.04, textTransform: "uppercase", boxShadow: "8px 8px 0px #0F172A" }}>{yellowLine}</div>
       </div>
     );
   }
-  if (theme.hookVariant === "noir_dossier") {
+  if (theme.arch === "newsroom_split") {
     return (
-      <div style={{ position: "absolute", top: 175, left: 48, right: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 10, transform: `translateY(${(1 - pop) * -28}px)`, opacity: Math.min(1, frame / 5) }}>
-        <div style={{ padding: "6px 20px", backgroundColor: "#DC2626", color: "#FFFFFF", fontFamily: FONT_UI, fontSize: 22, fontWeight: 900, letterSpacing: "0.14em", textTransform: "uppercase" }}>{topLine}</div>
-        <div style={{ padding: "12px 28px", backgroundColor: "rgba(9, 8, 13, 0.92)", borderLeft: `6px solid ${theme.accent}`, borderRight: `6px solid ${theme.accent}`, fontFamily: FONT_DISPLAY, fontSize: 66, color: theme.accent, textAlign: "center", lineHeight: 1.04, textTransform: "uppercase", boxShadow: "0 18px 46px rgba(0,0,0,0.88)" }}>{yellowLine}</div>
+      <div style={{ position: "absolute", top: 155, left: 0, right: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 0, transform: `translateY(${(1 - pop) * -32}px)`, opacity: Math.min(1, frame / 4) }}>
+        <div style={{ width: "100%", padding: "10px 36px", backgroundColor: "#DC2626", color: "#FFFFFF", fontFamily: FONT_UI, fontSize: 24, fontWeight: 900, letterSpacing: "0.14em", textTransform: "uppercase", textAlign: "center" }}>● BREAKING • {topLine}</div>
+        <div style={{ width: "100%", padding: "16px 36px", backgroundColor: "rgba(9, 13, 24, 0.94)", borderBottom: `5px solid ${theme.accent}`, fontFamily: FONT_DISPLAY, fontSize: 64, color: "#FFFFFF", textAlign: "center", lineHeight: 1.04, textTransform: "uppercase" }}>{yellowLine}</div>
       </div>
     );
   }
-  if (theme.hookVariant === "magazine_stamp") {
+  if (theme.arch === "fullbleed_kinetic") {
     return (
-      <div style={{ position: "absolute", top: 175, left: 48, right: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 10, transform: `scale(${0.90 + 0.10 * pop}) rotate(-1.2deg)`, opacity: Math.min(1, frame / 5) }}>
-        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 68, color: "#FFFFFF", textAlign: "center", lineHeight: 1.02, textTransform: "uppercase", textShadow: "0 8px 28px rgba(0,0,0,0.94)" }}>{topLine}</div>
-        <div style={{ padding: "10px 30px", borderRadius: 8, backgroundColor: theme.accent, color: "#111827", fontFamily: FONT_DISPLAY, fontSize: 58, lineHeight: 1.05, textTransform: "uppercase", boxShadow: "8px 8px 0px #F97316" }}>{yellowLine}</div>
+      <div style={{ position: "absolute", top: 170, left: 44, right: 44, display: "flex", flexDirection: "column", alignItems: "center", gap: 6, transform: `scale(${1.15 - 0.15 * pop})`, opacity: Math.min(1, frame / 4) }}>
+        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 78, color: "#FFFFFF", textAlign: "center", lineHeight: 0.98, textTransform: "uppercase", WebkitTextStroke: "3px #09090B", textShadow: "0 10px 34px rgba(0,0,0,0.95)" }}>{topLine}</div>
+        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 82, color: theme.accent, textAlign: "center", lineHeight: 0.98, textTransform: "uppercase", WebkitTextStroke: "3px #09090B", textShadow: "0 10px 34px rgba(0,0,0,0.95)" }}>{yellowLine}</div>
       </div>
     );
   }
   return (
-    <div style={{ position: "absolute", top: 180, left: 52, right: 52, display: "flex", flexDirection: "column", alignItems: "center", gap: 12, transform: `translateY(${(1 - pop) * -30}px) scale(${0.90 + 0.10 * pop})`, opacity: Math.min(1, frame / 5) }}>
-      <div style={{ fontFamily: FONT_DISPLAY, fontSize: 66, color: "#FFFFFF", textAlign: "center", lineHeight: 1.04, textTransform: "uppercase", textShadow: "0 8px 30px rgba(0,0,0,0.92)" }}>{topLine}</div>
-      <div style={{ padding: "10px 28px", borderRadius: 14, backgroundColor: theme.accent, color: "#09090B", fontFamily: FONT_DISPLAY, fontSize: 56, textAlign: "center", lineHeight: 1.06, textTransform: "uppercase", boxShadow: `0 16px 40px ${theme.accentSoft}` }}>{yellowLine}</div>
+    <div style={{ position: "absolute", top: 170, left: 48, right: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 12, transform: `translateY(${(1 - pop) * -28}px) scale(${0.92 + 0.08 * pop})`, opacity: Math.min(1, frame / 5) }}>
+      <div style={{ fontFamily: FONT_DISPLAY, fontSize: 66, color: "#FFFFFF", textAlign: "center", lineHeight: 1.03, textTransform: "uppercase", textShadow: "0 8px 30px rgba(0,0,0,0.92)" }}>{topLine}</div>
+      <div style={{ padding: "10px 28px", borderRadius: theme.arch === "modern_creator" ? 8 : 14, backgroundColor: theme.accent, color: "#09090B", fontFamily: FONT_DISPLAY, fontSize: 56, textAlign: "center", lineHeight: 1.05, textTransform: "uppercase", boxShadow: theme.arch === "modern_creator" ? "8px 8px 0px #FFFFFF" : `0 14px 38px ${theme.accentSoft}` }}>{yellowLine}</div>
     </div>
   );
 };
 
-/* Upgraded Stat Card (Zero fake upward stock graph on crisis/prices! Animated counter + impact gauge!) */
-const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+/* Upgraded Stat Card */
+const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const enter = spring({ frame, fps, config: { damping: 15, stiffness: 195, mass: 0.68 } });
@@ -1108,29 +995,25 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat
   const gaugeFill = interpolate(frame, [4, 28], [0, 88], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
 
   return (
-    <div style={{ position: "absolute", top: 245, left: 48, right: 48, padding: "44px 38px", borderRadius: 30, backgroundColor: theme.cardBg, border: `2px solid ${theme.cardBorder}`, boxShadow: "0 34px 90px rgba(0, 0, 0, 0.82)", transform: `perspective(1200px) translateY(${(1 - enter) * 34}px) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 5), display: "flex", flexDirection: "column", alignItems: "center", gap: 20 }}>
-      <div style={{ padding: "8px 20px", borderRadius: 999, backgroundColor: theme.accentSoft, border: `1.5px solid ${theme.accent}`, color: theme.accent, fontFamily: FONT_UI, fontSize: 21, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase" }}>
-        {beat.eyebrow || "VERIFIED DATA"}
+    <div style={{ position: "absolute", top: 240, left: 46, right: 46, padding: "42px 36px", borderRadius: theme.arch === "modern_creator" ? 14 : 28, backgroundColor: theme.cardBg, border: `2.5px solid ${theme.cardBorder}`, boxShadow: theme.arch === "modern_creator" ? `10px 10px 0px ${theme.accent}` : "0 30px 84px rgba(0, 0, 0, 0.45)", transform: `translateY(${(1 - enter) * 32}px) scale(${0.94 + 0.06 * enter})`, opacity: Math.min(1, frame / 5), display: "flex", flexDirection: "column", alignItems: "center", gap: 18 }}>
+      <div style={{ padding: "7px 20px", borderRadius: 999, backgroundColor: theme.isLight ? "#0F172A" : theme.accentSoft, color: theme.isLight ? "#FFFFFF" : theme.accent, fontFamily: FONT_UI, fontSize: 20, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase" }}>
+        {beat.eyebrow || "KEY STATISTIC"}
       </div>
-      <div style={{ fontFamily: FONT_DISPLAY, fontSize: 138, color: theme.accent, lineHeight: 0.98, textAlign: "center", textShadow: `0 12px 36px ${theme.accentSoft}` }}>
-        {beat.stat_value}
-      </div>
-      <div style={{ fontFamily: FONT_UI, fontSize: 32, fontWeight: 800, color: "#F8FAFC", textAlign: "center", lineHeight: 1.25, textTransform: "uppercase", letterSpacing: "0.03em" }}>
-        {beat.stat_label}
-      </div>
+      <div style={{ fontFamily: FONT_DISPLAY, fontSize: 136, color: theme.isLight ? "#B91C1C" : theme.accent, lineHeight: 0.98, textAlign: "center" }}>{beat.stat_value}</div>
+      <div style={{ fontFamily: FONT_UI, fontSize: 31, fontWeight: 800, color: theme.ink, textAlign: "center", lineHeight: 1.24, textTransform: "uppercase" }}>{beat.stat_label}</div>
 
       {bars.length >= 2 ? (
-        <div style={{ width: "100%", marginTop: 14, display: "flex", flexDirection: "column", gap: 20 }}>
+        <div style={{ width: "100%", marginTop: 12, display: "flex", flexDirection: "column", gap: 18 }}>
           {bars.map((bar, idx) => {
             const pct = Math.max(10, Math.min(100, Number(bar.pct || 50)));
             const fillW = interpolate(frame, [4, 24], [0, pct], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
             return (
               <div key={idx} style={{ width: "100%" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontFamily: FONT_UI, fontSize: 25, fontWeight: 800, color: idx === 0 ? theme.accent : "#CBD5E1", marginBottom: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontFamily: FONT_UI, fontSize: 24, fontWeight: 800, color: idx === 0 ? (theme.isLight ? "#B91C1C" : theme.accent) : theme.inkMuted, marginBottom: 7 }}>
                   <span>{bar.label}</span>
                   <span>{bar.value || `${pct}%`}</span>
                 </div>
-                <div style={{ width: "100%", height: 22, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.09)", overflow: "hidden" }}>
+                <div style={{ width: "100%", height: 22, borderRadius: 999, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)", overflow: "hidden" }}>
                   <div style={{ width: `${fillW}%`, height: "100%", borderRadius: 999, background: idx === 0 ? `linear-gradient(90deg, ${theme.accent}, ${theme.secondary})` : "linear-gradient(90deg, #64748B, #94A3B8)" }} />
                 </div>
               </div>
@@ -1139,12 +1022,12 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat
         </div>
       ) : (
         <div style={{ width: "100%", marginTop: 10, display: "flex", flexDirection: "column", gap: 14 }}>
-          <div style={{ width: "100%", height: 18, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.10)", overflow: "hidden" }}>
+          <div style={{ width: "100%", height: 16, borderRadius: 999, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)", overflow: "hidden" }}>
             <div style={{ width: `${gaugeFill}%`, height: "100%", borderRadius: 999, background: `linear-gradient(90deg, ${theme.secondary}, ${theme.accent})` }} />
           </div>
           {beat.image_url ? (
-            <div style={{ width: "100%", height: 280, borderRadius: 20, overflow: "hidden", border: "1.5px solid rgba(255,255,255,0.16)", marginTop: 6 }}>
-              <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            <div style={{ width: "100%", height: 280, borderRadius: 18, overflow: "hidden", border: `1.5px solid ${theme.cardBorder}`, marginTop: 4 }}>
+              <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
             </div>
           ) : null}
         </div>
@@ -1153,49 +1036,99 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat
   );
 };
 
-const SplitCompareOverlay: React.FC<{ beat: V2Beat; theme: ThemePalette }> = ({ beat, theme }) => {
+/* Split Compare (Paksh vs Vipaksh / Side A vs Side B) */
+const SplitCompareOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const enterL = spring({ frame, fps, config: { damping: 16, stiffness: 190, mass: 0.7 } });
   const enterR = spring({ frame: Math.max(0, frame - 6), fps, config: { damping: 16, stiffness: 190, mass: 0.7 } });
-  let topTitle = beat.split_left_title || "OLD SYSTEM", topVal = beat.split_left_val || "";
-  let botTitle = beat.split_right_title || "NEW REALITY", botVal = beat.split_right_val || "";
-  const topLooksWinner = /\b(winner|modern|new|dominant|leader|zero\s*cost)\b/i.test(`${topTitle} ${topVal}`);
-  const botLooksCostly = /\b(old|legacy|slow|outdated|traditional|costly)\b/i.test(`${botTitle} ${botVal}`);
-  if (topLooksWinner && botLooksCostly) { [topTitle, botTitle] = [botTitle, topTitle]; [topVal, botVal] = [botVal, topVal]; }
+  const topTitle = beat.split_left_title || "SIDE A", topVal = beat.split_left_val || "";
+  const botTitle = beat.split_right_title || "SIDE B", botVal = beat.split_right_val || "";
 
   return (
-    <div style={{ position: "absolute", top: 265, left: 52, right: 52, display: "flex", flexDirection: "column", gap: 24 }}>
-      <div style={{ padding: "36px 34px", borderRadius: 26, backgroundColor: "rgba(30, 14, 22, 0.93)", border: "2px solid rgba(248, 113, 113, 0.52)", boxShadow: "0 24px 60px rgba(0,0,0,0.68)", transform: `translateX(${(1 - enterL) * -56}px)`, opacity: Math.min(1, frame / 5) }}>
+    <div style={{ position: "absolute", top: 260, left: 48, right: 48, display: "flex", flexDirection: "column", gap: 22 }}>
+      <div style={{ padding: "36px 34px", borderRadius: 24, backgroundColor: "rgba(30, 14, 22, 0.94)", border: "2.5px solid rgba(248, 113, 113, 0.65)", boxShadow: "0 22px 54px rgba(0,0,0,0.48)", transform: `translateX(${(1 - enterL) * -52}px)`, opacity: Math.min(1, frame / 5) }}>
         <div style={{ fontFamily: FONT_UI, fontSize: 22, fontWeight: 800, color: "#FCA5A5", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 10 }}>{topTitle}</div>
-        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 56, color: "#FFFFFF", lineHeight: 1.08, textTransform: "uppercase" }}>{topVal}</div>
+        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 54, color: "#FFFFFF", lineHeight: 1.08, textTransform: "uppercase" }}>{topVal}</div>
       </div>
-      <div style={{ display: "flex", justifyContent: "center", margin: "-14px 0" }}>
-        <div style={{ width: 78, height: 78, borderRadius: 999, backgroundColor: theme.accent, color: "#09090B", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: FONT_DISPLAY, fontSize: 36, boxShadow: `0 10px 30px ${theme.accentSoft}` }}>VS</div>
+      <div style={{ display: "flex", justifyContent: "center", margin: "-12px 0" }}>
+        <div style={{ width: 76, height: 76, borderRadius: 999, backgroundColor: theme.accent, color: "#09090B", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: FONT_DISPLAY, fontSize: 36, boxShadow: "0 10px 28px rgba(0,0,0,0.45)" }}>VS</div>
       </div>
-      <div style={{ padding: "36px 34px", borderRadius: 26, backgroundColor: "rgba(10, 26, 22, 0.93)", border: `2.5px solid ${theme.secondary}`, boxShadow: "0 24px 60px rgba(0,0,0,0.68)", transform: `translateX(${(1 - enterR) * 56}px)`, opacity: Math.min(1, Math.max(0, (frame - 4) / 6)) }}>
-        <div style={{ fontFamily: FONT_UI, fontSize: 22, fontWeight: 800, color: theme.accent, letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 10 }}>{botTitle}</div>
-        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 56, color: "#FFFFFF", lineHeight: 1.08, textTransform: "uppercase" }}>{botVal}</div>
+      <div style={{ padding: "36px 34px", borderRadius: 24, backgroundColor: "rgba(10, 26, 22, 0.94)", border: `2.5px solid ${theme.secondary}`, boxShadow: "0 22px 54px rgba(0,0,0,0.48)", transform: `translateX(${(1 - enterR) * 52}px)`, opacity: Math.min(1, Math.max(0, (frame - 4) / 6)) }}>
+        <div style={{ fontFamily: FONT_UI, fontSize: 22, fontWeight: 800, color: "#6EE7B7", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 10 }}>{botTitle}</div>
+        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 54, color: "#FFFFFF", lineHeight: 1.08, textTransform: "uppercase" }}>{botVal}</div>
       </div>
     </div>
   );
 };
 
-const V2Captions: React.FC<{ segments: V2CaptionSegment[]; theme: ThemePalette }> = ({ segments, theme }) => {
+/* 4 Distinct Caption Engines (Breaks repetitive bottom pill fingerprint!) */
+const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedTheme }> = ({ segments, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const seg = segments.find((s) => frame >= s.startFrame && frame <= s.endFrame);
   if (!seg || !seg.words?.length) return null;
   const segPop = spring({ frame: Math.max(0, frame - seg.startFrame), fps, config: { damping: 15, stiffness: 250, mass: 0.48 } });
 
+  if (theme.captionEngine === "clean_stroke") {
+    return (
+      <div style={{ position: "absolute", left: 42, right: 42, bottom: 295, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+        <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 16px", transform: `scale(${0.92 + 0.08 * segPop})` }}>
+          {seg.words.map((w, idx) => {
+            const active = frame >= w.startFrame && frame <= w.endFrame;
+            return (
+              <span key={`${idx}_${w.text}`} style={{ fontFamily: FONT_DISPLAY, fontSize: 58, letterSpacing: "0.02em", lineHeight: 1.08, textTransform: "uppercase", color: active ? theme.accent : "#FFFFFF", WebkitTextStroke: "3px #09090B", textShadow: "0 6px 20px rgba(0,0,0,0.95)", transform: active ? "scale(1.08)" : "scale(1)", display: "inline-block" }}>
+                {w.text}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  if (theme.captionEngine === "karaoke_bar") {
+    return (
+      <div style={{ position: "absolute", left: 42, right: 42, bottom: 295, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+        <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 12px", padding: "14px 24px", borderRadius: 16, backgroundColor: "rgba(9, 13, 24, 0.90)", boxShadow: "0 16px 42px rgba(0,0,0,0.65)", transform: `scale(${0.94 + 0.06 * segPop})` }}>
+          {seg.words.map((w, idx) => {
+            const active = frame >= w.startFrame && frame <= w.endFrame;
+            return (
+              <span key={`${idx}_${w.text}`} style={{ fontFamily: FONT_UI, fontSize: 42, fontWeight: 900, textTransform: "uppercase", padding: "4px 12px", borderRadius: 10, backgroundColor: active ? theme.accent : "transparent", color: active ? "#09090B" : "#FFFFFF", display: "inline-block" }}>
+                {w.text}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  if (theme.captionEngine === "editorial_ribbon") {
+    return (
+      <div style={{ position: "absolute", left: 42, right: 42, bottom: 295, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+        <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 15px", padding: "15px 28px", borderRadius: 8, backgroundColor: "#0F172A", borderLeft: `8px solid ${theme.accent}`, boxShadow: "0 16px 42px rgba(0,0,0,0.62)", transform: `translateY(${(1 - segPop) * 14}px)` }}>
+          {seg.words.map((w, idx) => {
+            const active = frame >= w.startFrame && frame <= w.endFrame;
+            return (
+              <span key={`${idx}_${w.text}`} style={{ fontFamily: FONT_UI, fontSize: 42, fontWeight: 900, textTransform: "uppercase", color: active ? "#FDE047" : "#F8FAFC", display: "inline-block" }}>
+                {w.text}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  // floating_pill
   return (
-    <div style={{ position: "absolute", left: 44, right: 44, bottom: 300, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
-      <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 16px", padding: "16px 30px", borderRadius: theme.captionVariant === "royal_punch" ? 999 : 20, backgroundColor: theme.pillBg, border: `1.5px solid ${theme.pillBorder}`, boxShadow: "0 18px 48px rgba(0, 0, 0, 0.74)", transform: `scale(${0.92 + 0.08 * segPop})` }}>
+    <div style={{ position: "absolute", left: 44, right: 44, bottom: 295, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+      <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 16px", padding: "16px 30px", borderRadius: 999, backgroundColor: "rgba(8, 12, 22, 0.90)", border: `1.5px solid ${theme.accent}`, boxShadow: "0 18px 46px rgba(0, 0, 0, 0.72)", transform: `scale(${0.92 + 0.08 * segPop})` }}>
         {seg.words.map((w, idx) => {
           const active = frame >= w.startFrame && frame <= w.endFrame;
-          const wPop = active ? spring({ frame: Math.max(0, frame - w.startFrame), fps, config: { damping: 14, stiffness: 290, mass: 0.4 } }) : 0;
           return (
-            <span key={`${idx}_${w.text}`} style={{ fontFamily: FONT_UI, fontSize: 44, fontWeight: 900, letterSpacing: "0.01em", lineHeight: 1.15, textTransform: "uppercase", color: active ? theme.accent : "#FFFFFF", textShadow: active ? `0 0 18px ${theme.accentSoft}` : "0 2px 8px rgba(0,0,0,0.65)", transform: active ? `scale(${1 + 0.07 * wPop})` : "scale(1)", display: "inline-block", whiteSpace: "nowrap" }}>
+            <span key={`${idx}_${w.text}`} style={{ fontFamily: FONT_UI, fontSize: 43, fontWeight: 900, textTransform: "uppercase", color: active ? theme.accent : "#FFFFFF", transform: active ? "scale(1.06)" : "scale(1)", display: "inline-block" }}>
               {w.text}
             </span>
           );
@@ -1210,12 +1143,12 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
   if (!spec || !Array.isArray(spec.beats) || spec.beats.length === 0) {
     return (
       <AbsoluteFill style={{ backgroundColor: "#06080F", justifyContent: "center", alignItems: "center", color: "#fff", fontFamily: FONT_UI }}>
-        V5 Interactive Documentary Studio Ready
+        V6 Anti-Copycat Modular Documentary Engine Ready
       </AbsoluteFill>
     );
   }
 
-  const theme = THEMES[spec.style || "finance_pro"] || THEMES.finance_pro;
+  const theme = buildTheme(spec);
   const progressPct = Math.min(100, (frame / Math.max(1, spec.total_frames)) * 100);
   const mastKicker = (spec.hook_top || spec.title || "LIVE REPORT").slice(0, 28);
 
@@ -1223,13 +1156,13 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
     <AbsoluteFill style={{ backgroundColor: theme.bgBase }}>
       {spec.beats.map((beat, idx) => {
         const hasRealVideo = Boolean(beat.video_url);
-        // Alternate full-bleed cinematic photos vs 3D editorial cutaway so it NEVER feels like the same box every beat!
+        // Full-bleed kinetic NEVER uses floating boxes on real photos; other architectures alternate cleanly!
         const useEditorialFrame =
           !hasRealVideo &&
+          theme.arch !== "fullbleed_kinetic" &&
           beat.archetype === "real_photo" &&
           Boolean(beat.is_real_photo) &&
-          Boolean(beat.is_landscape) &&
-          (idx === 0 || idx % 2 === 1);
+          (theme.arch === "vox_editorial" || (Boolean(beat.is_landscape) && (idx === 0 || idx % 2 === 1)));
         const isEvidenceCard = beat.archetype === "web_evidence" || beat.archetype === "proof_card";
         const blurredBg =
           useEditorialFrame ||
@@ -1248,22 +1181,16 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
             {hasRealVideo ? (
               <RealVideoClipLayer beat={beat} theme={theme} isHook={idx === 0} />
             ) : (
-              <AnimatedBackdrop
-                imageUrl={beat.image_url}
-                durationFrames={beat.duration_frames}
-                motion={beat.motion}
-                blurred={blurredBg}
-                isFirst={idx === 0}
-                accentSoft={theme.accentSoft}
-              />
+              <AnimatedBackdrop imageUrl={beat.image_url} durationFrames={beat.duration_frames} motion={beat.motion} blurred={blurredBg} theme={theme} />
             )}
 
-            <SurfaceTextureOverlay mode={theme.surfaceMode} />
+            <SurfaceTextureOverlay theme={theme} />
             <TransitionFXOverlay beatIdx={idx} theme={theme} />
-            <TopStoryMasthead kicker={mastKicker} beatIdx={idx} totalBeats={spec.beats.length} theme={theme} />
+            <DynamicTopHeader kicker={mastKicker} beatIdx={idx} totalBeats={spec.beats.length} theme={theme} />
+            <StanceBadge stance={beat.stance} />
 
             {idx === 0 && <HookBanner topLine={spec.hook_top} yellowLine={spec.hook_yellow} theme={theme} />}
-            {useEditorialFrame && <RealEditorialPhotoFrame beat={beat} theme={theme} isHook={idx === 0} />}
+            {useEditorialFrame && <EditorialPhotoFrame beat={beat} theme={theme} isHook={idx === 0} />}
 
             {isEvidenceCard && <WebEvidenceOverlay beat={beat} theme={theme} />}
             {beat.archetype === "brand_collage" && <BrandCollageOverlay beat={beat} theme={theme} />}
@@ -1275,24 +1202,22 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
             {beat.archetype === "news_collage" && <NewsCollageOverlay beat={beat} theme={theme} isHook={idx === 0} />}
             {beat.archetype === "spec_grid" && <SpecGridOverlay beat={beat} theme={theme} />}
 
-            {/* Kinetic Impact Callout Stamp on photo/cinematic beats */}
             {beat.kinetic_callout && (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene" || beat.archetype === "news_collage") ? (
               <KineticCalloutStamp text={beat.kinetic_callout} theme={theme} isHook={idx === 0} />
             ) : null}
 
-            {/* Interactive Lower-Third Source Attribution Ribbon */}
             <SourceAttributionRibbon beat={beat} theme={theme} />
           </Sequence>
         );
       })}
 
       {/* Retention Top Progress Bar */}
-      <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 6, backgroundColor: "rgba(255,255,255,0.10)" }}>
+      <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 6, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)" }}>
         <div style={{ width: `${progressPct}%`, height: "100%", background: `linear-gradient(90deg, ${theme.secondary}, ${theme.accent})` }} />
       </div>
 
-      {/* Exact Script-Locked 3-Word Captions */}
-      <V2Captions segments={spec.captions || []} theme={theme} />
+      {/* Modular Anti-Copycat Captions */}
+      <ModularCaptions segments={spec.captions || []} theme={theme} />
     </AbsoluteFill>
   );
 };

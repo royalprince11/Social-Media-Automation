@@ -167,6 +167,8 @@ def render_v2_short(
     _emit("research", f"Researching verified facts for: {topic}", topic=topic, style=style)
     _emit("script_critic", "Writing Hinglish documentary script & running Stage-2 Critic audit...", topic=topic, style=style)
     script_plan = generate_v2_script(topic=topic, style=style, niche=niche, user_feedback=user_feedback, prev_script=prev_script, visual_blueprint=visual_blueprint)
+    from v2_studio.editing_matrix import select_anti_repeat_edit_profile
+    edit_profile = select_anti_repeat_edit_profile(topic=topic, niche=niche, style=style, persist=True)
     llm_mod = str(script_plan.get("model") or "")
     llm_fb = f"Script LLM fallback -> {llm_mod}" if (llm_mod and "sarvam" not in llm_mod.lower()) else ""
     _emit(
@@ -224,6 +226,9 @@ def render_v2_short(
             "article_date": vis.get("article_date", ""),
             "article_author": vis.get("article_author", ""),
             "favicon_url": vis.get("favicon_url", ""),
+            "source_credit": b.get("source_credit", ""),
+            "kinetic_callout": b.get("kinetic_callout", ""),
+            "stance": b.get("stance", "neutral"),
             "start_frame": tm["start_frame"],
             "end_frame": tm["end_frame"],
             "duration_frames": tm["duration_frames"],
@@ -234,6 +239,7 @@ def render_v2_short(
         "style": style,
         "hook_top": script_plan["hook_top"],
         "hook_yellow": script_plan["hook_yellow"],
+        "edit_profile": edit_profile,
         "fps": 30,
         "total_frames": audio_info["total_frames"],
         "beats": merged_beats,
