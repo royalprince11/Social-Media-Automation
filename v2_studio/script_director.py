@@ -164,6 +164,16 @@ def _is_hinglish_sentence(text: str) -> bool:
     return hits >= 2
 
 
+def _tts_has_roman_leak(beats: List[Dict[str, Any]]) -> bool:
+    for b in beats:
+        tts = str(b.get("tts_devanagari") or "")
+        # Any beat with >=3 Roman words (length >=3) in tts_devanagari causes jarring American-accent TTS drift!
+        roman_words = re.findall(r"\b[A-Za-z]{3,}\b", tts)
+        if len(roman_words) >= 3 or not _has_devanagari(tts):
+            return True
+    return False
+
+
 def _hinglish_ratio(beats: List[Dict[str, Any]]) -> float:
     if not beats:
         return 0.0
@@ -400,12 +410,16 @@ ABSOLUTE FRESHNESS & FACT RULES:
 6. UNIVERSAL OFFICEHOLDER & ENTITY FRESHNESS: Use ONLY person names explicitly present in the VERIFIED RESEARCH — NEVER guess outdated names from memory.
 7. ZERO TEXT-INDUCING PROPS IN IMAGE_PROMPT: NEVER put currency notes, signboards, newspapers, scoreboards, charts, brand logos, or human faces/portraits inside "image_prompt".
 
-HUMAN DOCUMENTARY STORYTELLING (ZERO ROBOTIC NEWS-READING!):
-- NEVER repeat "report ke mutabiq", "ke anusar", "sources ke hisaab se" on every beat! Cite a publication name in voiceover AT MOST ONCE or TWICE across the entire Short (ONLY on your "web_evidence" or "proof_card" beat, using the EXACT publisher name present in VERIFIED RESEARCH).
-- BEAT 1 (HOOK, 8-11 words): Drop straight into conflict, irony, or high stakes ("Ek hi vote ne India ka political map hila diya!" / "Unacademy ka purana formula ab khel se bahar hai!"). NEVER start with "Kya aapko pata hai", "Did you know", or a dull news headline.
-- BEATS 2-5 (TENSION & MECHANISM): Connect every beat like a gripping conversation ("Par asli khel yahan shuru hota hai...", "Iske peeche ek bada catch hai...").
-- BEATS 6-9 (EVIDENCE & TWIST): Drop the concrete verified number, real news proof, or hidden side of the story.
-- FINAL BEAT (SHARP DEBATE PUNCHLINE): End with a razor-sharp 8-11 word Hinglish question or verdict that sparks real debate in comments.
+HUMAN VIRAL STORYTELLING (ZERO BORING NEWS-BULLETIN / ZERO AI CLICHES!):
+- Write like India's smartest storyteller explaining a wild plot twist to a friend — NOT a stiff Doordarshan/press-release reader!
+- STRICTLY BANNED PHRASES (NEVER USE): "Khabar yeh hai ki", "Rules ke mutabiq", "Report ke anusar", "Sources ke hisaab se", "Kya aapko pata hai", "Comment mein batao", "Comment mein batayein", "Aapka kya vichar hai".
+- BEAT 1 (PATTERN-INTERRUPT HOOK, 8-11 words): Open on the CRAZY IRONY, SHOCKING RULE, OR HIGH STAKES — NEVER a flat headline!
+  * BAD: "Ek aur mystery spinner ka international career shuru hote hi ruk gaya."
+  * GOOD: "Sirf 15 degree ki ek galti — aur ek bowler ka poora career freeze ho gaya!"
+- BEATS 2-5 (TENSION & TWIST): Build momentum with natural spoken connectors ("Par asli jhatka match ke 24 ghante baad laga...", "Aur sabse crazy baat pata hai kya hai?").
+- BEATS 6-9 (MECHANISM & PROOF): Explain WHY this actually happens + cite a news outlet AT MOST ONCE on the "web_evidence" beat.
+- FINAL BEAT (MIC-DROP ENDING, 8-10 words): End with a sharp punchline or provocative dilemma — NEVER beg "Comment mein batao"!
+- 100% INDIAN VOICE LOCK (CRITICAL FOR TTS): In "tts_devanagari", write EVERY SINGLE WORD — including English loanwords like "independent", "testing", "illegal", "confirmed", "bowling", "action" — strictly in DEVANAGARI PHONETICS (e.g. "इंडिपेंडेंट टेस्टिंग लैब ने कन्फर्म किया कि उनका एक्शन इल्लीगल था"). ZERO Roman A-Z letters allowed in "tts_devanagari", and "caption_text" MUST be the exact same spoken sentence word-for-word in Roman Hinglish!
 
 CRITICAL STANCE & CONTEXT VISUAL LOCK (NEVER SHOW THE WRONG SIDE OR RIVAL BRAND!):
 For EVERY beat, think like a senior documentary film editor BEFORE filling visual fields:
@@ -889,20 +903,21 @@ def generate_v2_script(
 
     # --- STAGE 2.5: Hard Conversational Hinglish Gate ---
     cur_ratio = _hinglish_ratio(draft_plan.get("beats") or [])
-    if cur_ratio < 0.75:
-        print(f"[V2-HinglishGate] Script drifted to English ({int(cur_ratio*100)}% Hinglish) -> forcing conversational Hinglish rewrite...")
+    roman_leak = _tts_has_roman_leak(draft_plan.get("beats") or [])
+    if cur_ratio < 0.80 or roman_leak:
+        print(f"[V2-HinglishGate] Fixing voice/language parity (Hinglish={int(cur_ratio*100)}%, roman_tts_leak={roman_leak})...")
         hl_sys = " ".join([
-            "You are an Indian Hinglish YouTube Shorts dialogue writer.",
-            "Rewrite ONLY 'caption_text' (100% ASCII Roman Hinglish using natural Hindi grammar & verbs like ne, hai, kiya, par, aapke, padega)",
-            "and 'tts_devanagari' (100% pure Devanagari Hindi matching caption_text word-for-word, ZERO Roman A-Z letters) for EVERY beat.",
-            "Keep ALL facts, numbers, dates, and English visual card fields intact.",
-            "Final beat MUST end with a Hinglish comment question. Return ONLY the complete valid JSON object.",
+            "You are an elite Indian Hinglish YouTube Shorts dialogue writer.",
+            "Rewrite ONLY 'caption_text' (100% ASCII Roman Hinglish, natural conversational Indian speech — ZERO pure English sentences, ZERO 'Comment mein batao')",
+            "and 'tts_devanagari' (100% PURE DEVANAGARI script matching caption_text WORD-FOR-WORD — transliterate ALL English words like 'testing', 'illegal', 'confirmed' into Devanagari phonetics so there are ZERO A-Z letters!).",
+            "Keep ALL facts, numbers, dates, and visual fields untouched. Return ONLY the complete valid JSON object.",
         ])
         try:
-            rewritten, _ = _call_sarvam_json(hl_sys, json.dumps(draft_plan, ensure_ascii=False), temperature=0.35)
-            if isinstance(rewritten.get("beats"), list) and _hinglish_ratio(rewritten["beats"]) > cur_ratio:
-                draft_plan = rewritten
-                print(f"[V2-HinglishGate] PASSED -> Hinglish coverage now {int(_hinglish_ratio(draft_plan['beats'])*100)}%!")
+            rewritten, _ = _call_sarvam_json(hl_sys, json.dumps(draft_plan, ensure_ascii=False), temperature=0.32)
+            if isinstance(rewritten.get("beats"), list) and len(rewritten["beats"]) >= 6:
+                if _hinglish_ratio(rewritten["beats"]) >= cur_ratio and not _tts_has_roman_leak(rewritten["beats"]):
+                    draft_plan = rewritten
+                    print(f"[V2-HinglishGate] PASSED -> Hinglish={int(_hinglish_ratio(draft_plan['beats'])*100)}%, Zero Roman TTS leak!")
         except Exception as exc:
             print(f"[V2-HinglishGate WARN] Rewrite failed: {exc}")
 
@@ -923,6 +938,7 @@ def generate_v2_script(
 
     for idx, b in enumerate(beats[:12]):
         cap_raw = re.sub(r"^screen\s+par\s+", "", BANNED_CREATOR_RE.sub("Industry", re.sub(r"\s+", " ", str(b.get("caption_text") or "")).strip()), flags=re.I)
+        cap_raw = re.sub(r"\s*(?:comment\s+mein\s+bata(?:o|yein|iye)[.!?]*)$", "", cap_raw, flags=re.I).strip()
         cap = _devanagari_to_roman(cap_raw)
         tts = _clean_caps_in_devanagari(b.get("tts_devanagari") or cap_raw)
         if not cap:
@@ -1135,6 +1151,7 @@ def generate_v2_script(
 
     return {
         "topic": topic,
+        "niche": niche,
         "style": style,
         "title": _sanitize_english(draft_plan.get("title"), topic, 76),
         "hook_top": _clean_hook_line(draft_plan.get("hook_top"), topic, 18),

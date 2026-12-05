@@ -37,7 +37,7 @@ BAD_NEWS_IMG_TERMS = (
     "ytimg.com", "i.ytimg", "hqdefault", "maxresdefault", "mqdefault", "sddefault",
     "youtube.com", "thumbnail", "thumb_", "livestream", "live-stream", "sketch",
     "caricature", "cartoon", "watercolor", "drawing", "clipart", "infographic",
-    "default-ie", "vip-powered", "button", "screenshot", "slide", "presentation", "chart", "graph", "marketbeat", "constellationr", "revenue", "airhelp", "fractal", "mandelbrot", "abstract-blue", "3d-icon", "vector-art", "illustration", "promo-banner", "news18-debate", "exclusive-tv",
+    "default-ie", "vip-powered", "button", "screenshot", "slide", "presentation", "chart", "graph", "marketbeat", "constellationr", "revenue", "airhelp", "fractal", "mandelbrot", "abstract-blue", "3d-icon", "vector-art", "illustration", "promo-banner", "news18-debate", "exclusive-tv", "shortnews", "gujaratshortnews", "ai-image", "ai_image", "ai-generated", "razorpay",
 )
 
 SIMPLE_ICON_OVERRIDES = {
@@ -551,7 +551,13 @@ def _extract_article_og_images(urls: List[str], limit: int = 5) -> List[Dict[str
 
 
 def _score_news_match(desc: str, query: str, entity_name: str = "") -> int:
-    stop = {"the", "and", "for", "with", "from", "that", "this", "india", "indian", "news", "photo", "portrait", "official", "exterior"}
+    stop = {
+        "the", "and", "for", "with", "from", "that", "this", "india", "indian", "news", "photo",
+        "portrait", "official", "exterior", "international", "action", "suspended", "report",
+        "illegal", "rules", "rule", "test", "testing", "match", "global", "world", "latest",
+        "breaking", "crisis", "ban", "banned", "company", "market", "record", "historic",
+        "due", "over", "after", "under", "strict", "past", "debut",
+    }
     d_toks = {t for t in re.findall(r"[a-z0-9]{3,}", str(desc or "").lower()) if t not in stop}
     q_toks = {t for t in re.findall(r"[a-z0-9]{3,}", str(query or "").lower()) if t not in stop}
     score = len(d_toks & q_toks)
@@ -559,10 +565,24 @@ def _score_news_match(desc: str, query: str, entity_name: str = "") -> int:
     if ent_toks:
         ent_hits = sum(1 for t in ent_toks if t in d_toks)
         if ent_hits >= len(ent_toks):
-            score += 3
+            score += 4
         elif ent_hits >= 1:
             score += 1
     return score
+
+
+def _person_name_in_candidate(entity_name: str, cand_text: str) -> bool:
+    """When a beat asks for a specific real person, verify their distinctive name is in candidate metadata."""
+    ent = str(entity_name or "").strip()
+    if not ent:
+        return True
+    ignore = {"the", "of", "al", "el", "bin", "pm", "cm", "dr", "mr", "ms", "shri", "sir", "khan", "singh", "kumar", "sharma", "islam", "ali"}
+    toks = [t for t in re.findall(r"[a-z]{3,}", ent.lower()) if t not in ignore]
+    if not toks:
+        toks = re.findall(r"[a-z]{3,}", ent.lower())
+    low = f" {re.sub(r'[^a-z0-9]+', ' ', str(cand_text or '').lower())} "
+    return any(f" {t} " in low for t in toks)
+
 
 
 def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrait: bool = True) -> Optional[Tuple[int, int]]:
@@ -828,7 +848,7 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
                 continue
             if iphone_only and any(w in comb for w in ("macbook", "homepod", "apple-tv", "apple tv", "ipad pro", "ipad air", "imac")) and "iphone" not in title.lower():
                 continue
-            if is_cricket and any(w in comb for w in ("parliament", "lok sabha", "modi", "minister", "navy", "warship", "excavator", "bulldozer", "construction")):
+            if is_cricket and any(w in comb for w in ("parliament", "lok sabha", "modi", "minister", "navy", "warship", "excavator", "bulldozer", "construction", "inc42", "razorpay", "startup", "fintech", "funding", "shortnews", "ai image")):
                 continue
 
             w = int(r.get("width") or 0)
@@ -1192,7 +1212,7 @@ def generate_v2_visuals(
             news_pool.append(item)
     try:
         from brain.hourly_scout import query_cached_intel_images
-        for item in query_cached_intel_images(topic_str, limit=10):
+        for item in query_cached_intel_images(topic_str, limit=10, niche=str(script_plan.get("niche") or "")):
             u = item["url"]
             if u not in seen_news and not any(bad in u.lower() for bad in BAD_NEWS_IMG_TERMS):
                 seen_news.add(u)
@@ -1314,7 +1334,7 @@ def generate_v2_visuals(
                 and not _matches_banned_terms(c.get("description", "") + " " + c["url"], beat_banned)
                 and not re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|then\s*vs\s*now)\b", (c.get("description", "") + " " + c["url"]), re.I)
             ]
-            scored_news = [(sc, c) for sc, c in scored_news if sc >= 1]
+            scored_news = [(sc, c) for sc, c in scored_news if sc >= 2 and (not (person_beat and entity) or _person_name_in_candidate(entity, c.get('description', '') + ' ' + c['url']))]
             scored_news.sort(key=lambda x: x[0], reverse=True)
             for sc, cand in scored_news[:4]:
                 dims = _validate_and_save_real_photo(cand["url"], out_p)
@@ -1347,9 +1367,11 @@ def generate_v2_visuals(
         # --- LAYER 1C: REAL-TIME WEB IMAGE SEARCH (DuckDuckGo Live Internet Photos!) ---
         if not got_visual and allow_photo_lookup and web_img_count < 10:
             ddg_q = " ".join(x for x in (entity, beat_must_show or q) if x).strip() or topic_str
-            for cand in _search_ddg_real_images(ddg_q, max_results=8, topic_anchor=topic_str, must_not_show=beat_banned)[:5]:
+            for cand in _search_ddg_real_images(ddg_q, max_results=8, topic_anchor=topic_str, must_not_show=beat_banned)[:6]:
                 u = cand["url"]
                 if u in used_urls:
+                    continue
+                if person_beat and entity and not _person_name_in_candidate(entity, cand.get("description", "") + " " + u):
                     continue
                 dims = _validate_and_save_real_photo(u, out_p)
                 if dims:
@@ -1448,7 +1470,10 @@ def generate_v2_visuals(
                     if not got_visual and news_pool:
                         for np_cand in news_pool:
                             nu = np_cand["url"]
-                            if nu in used_urls or _matches_banned_terms(np_cand.get("description", "") + " " + nu, beat_banned):
+                            n_meta = np_cand.get("description", "") + " " + nu
+                            if nu in used_urls or _matches_banned_terms(n_meta, beat_banned):
+                                continue
+                            if _score_news_match(n_meta, f"{entity} {q} {topic_str}", entity_name=entity) < 2:
                                 continue
                             r_dims = _validate_and_save_real_photo(nu, out_p)
                             if r_dims:

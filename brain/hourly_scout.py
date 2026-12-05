@@ -395,31 +395,57 @@ def save_intel_everywhere(clusters: List[Dict[str, Any]], stats: Dict[str, Any])
     return out_status
 
 
-def query_cached_intel_images(topic: str, limit: int = 8) -> List[Dict[str, str]]:
-    """Retrieve pre-scraped real web/news photos from intel_feed matching a Short's topic."""
-    toks = _title_tokens(topic)
+_GENERIC_CROSS_NICHE = {
+    "international", "national", "global", "world", "action", "suspended", "suspension",
+    "banned", "ban", "illegal", "legal", "rules", "rule", "test", "testing", "report",
+    "reported", "confirmed", "official", "crisis", "shock", "big", "major", "massive",
+    "change", "changes", "forced", "forces", "relief", "cut", "cuts", "launch", "launched",
+    "startup", "company", "market", "record", "historic", "first", "second", "third",
+    "past", "future", "years", "month", "week", "today", "overnight", "against", "under",
+    "strict", "review", "update", "breaking", "alert", "exclusive", "inside", "truth",
+}
+
+
+def query_cached_intel_images(topic: str, limit: int = 8, niche: str = "") -> List[Dict[str, str]]:
+    """Retrieve pre-scraped real photos strictly from the SAME niche with >=2 distinctive topic tokens."""
+    toks = {t for t in _title_tokens(topic) if t not in _GENERIC_CROSS_NICHE}
+    if len(toks) < 2:
+        toks = _title_tokens(topic)
     if not toks:
         return []
+    niche_clean = str(niche or "").strip().lower()
+    min_ov = 2 if len(toks) >= 2 else 1
+
     candidates: List[Tuple[int, Dict[str, str]]] = []
     seen_u: Set[str] = set()
+
+    def _consider(row_niche: str, title: str, srcs: List[str], imgs: List[str]) -> None:
+        if niche_clean and row_niche and str(row_niche).strip().lower() != niche_clean:
+            return
+        t_toks = {t for t in _title_tokens(title) if t not in _GENERIC_CROSS_NICHE}
+        ov = len(toks & t_toks)
+        if ov < min_ov:
+            return
+        src_lbl = str(srcs[0] if srcs else "INTEL NEWS").upper()[:18]
+        for u in imgs:
+            if u and u not in seen_u:
+                seen_u.add(u)
+                candidates.append((ov, {"url": u, "description": title, "source": f"LIVE \u2022 {src_lbl}"}))
 
     if DB_PATH.is_file():
         try:
             with sqlite3.connect(str(DB_PATH)) as con:
-                rows = con.execute(
-                    "SELECT title, sources_json, image_urls_json FROM intel_feed ORDER BY scraped_at DESC LIMIT 260"
-                ).fetchall()
-            for title, srcs_j, imgs_j in rows:
-                ov = len(toks & _title_tokens(title))
-                if ov < 1:
-                    continue
-                imgs = json.loads(imgs_j or "[]")
-                srcs = json.loads(srcs_j or "[]")
-                src_lbl = str(srcs[0] if srcs else "INTEL NEWS").upper()[:18]
-                for u in imgs:
-                    if u not in seen_u:
-                        seen_u.add(u)
-                        candidates.append((ov, {"url": u, "description": title, "source": f"LIVE \u2022 {src_lbl}"}))
+                if niche_clean:
+                    rows = con.execute(
+                        "SELECT niche, title, sources_json, image_urls_json FROM intel_feed WHERE niche=? ORDER BY scraped_at DESC LIMIT 160",
+                        (niche_clean,),
+                    ).fetchall()
+                else:
+                    rows = con.execute(
+                        "SELECT niche, title, sources_json, image_urls_json FROM intel_feed ORDER BY scraped_at DESC LIMIT 200"
+                    ).fetchall()
+            for r_niche, title, srcs_j, imgs_j in rows:
+                _consider(r_niche, title, json.loads(srcs_j or "[]"), json.loads(imgs_j or "[]"))
         except Exception:
             pass
 
@@ -430,21 +456,13 @@ def query_cached_intel_images(topic: str, limit: int = 8) -> List[Dict[str, str]
                 r = httpx.get(f"{sb_url}/storage/v1/object/public/shorts-vault/_state/intel_feed.json", timeout=8.0)
                 if r.status_code == 200:
                     for it in (r.json().get("items") or []):
-                        title = str(it.get("title") or "")
-                        ov = len(toks & _title_tokens(title))
-                        if ov < 1:
-                            continue
-                        srcs = it.get("sources") or []
-                        src_lbl = str(srcs[0] if srcs else "INTEL NEWS").upper()[:18]
-                        for u in (it.get("image_urls") or []):
-                            if u not in seen_u:
-                                seen_u.add(u)
-                                candidates.append((ov, {"url": u, "description": title, "source": f"LIVE \u2022 {src_lbl}"}))
+                        _consider(str(it.get("niche") or ""), str(it.get("title") or ""), it.get("sources") or [], it.get("image_urls") or [])
             except Exception:
                 pass
 
     candidates.sort(key=lambda x: x[0], reverse=True)
     return [c for _, c in candidates[:limit]]
+
 
 
 def run_hourly_scout(limit_per_niche: int = 0) -> Dict[str, Any]:
