@@ -382,12 +382,26 @@ def get_db_channel_credential(platform: str, niche: str = "", force_refresh: boo
     return None
 
 
+
+def get_youtube_oauth_app(force_refresh: bool = False) -> Tuple[str, str]:
+    """Return (client_id, client_secret) from env OR UI-saved Supabase youtube_app:global row."""
+    cid = (os.getenv("YT_CLIENT_ID") or "").strip()
+    csec = (os.getenv("YT_CLIENT_SECRET") or "").strip()
+    if cid and csec:
+        return cid, csec
+    if force_refresh or not _CRED_CACHE["loaded"]:
+        get_db_channel_credential("youtube", "", force_refresh=True)
+    row = _CRED_CACHE["rows"].get("youtube_app:global")
+    if isinstance(row, dict) and row.get("account_id") and row.get("access_token"):
+        return str(row["account_id"]).strip(), str(row["access_token"]).strip()
+    return cid, csec
+
+
 def check_platform_credentials(niche: str = "") -> Dict[str, Any]:
     """Honestly evaluate real DB channel_credentials + env tokens (NEVER fakes Connected)."""
     sfx = re.sub(r"[^A-Z0-9_]+", "_", str(niche or "").upper()).strip("_")
 
-    yt_cid = (os.getenv("YT_CLIENT_ID") or "").strip()
-    yt_sec = (os.getenv("YT_CLIENT_SECRET") or "").strip()
+    yt_cid, yt_sec = get_youtube_oauth_app()
     yt_db = get_db_channel_credential("youtube", niche)
     yt_cat_tok = (os.getenv(f"YT_REFRESH_TOKEN_{sfx}") or "").strip() if sfx else ""
     yt_uni_tok = (os.getenv("YT_REFRESH_TOKEN") or "").strip()

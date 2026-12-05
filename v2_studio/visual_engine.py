@@ -228,6 +228,9 @@ def _gemini_vision_accepts(
     visual_query: str,
     is_person: bool = False,
     strict_news: bool = False,
+    stance: str = "neutral",
+    must_show: str = "",
+    must_not_show: Optional[List[str]] = None,
 ) -> Tuple[bool, str]:
     g_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     if not g_key or not image_path.is_file():
@@ -240,21 +243,27 @@ def _gemini_vision_accepts(
             im.save(buf, format="JPEG", quality=78)
             b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
+        banned_s = ", ".join(str(x) for x in (must_not_show or []) if str(x).strip())
         person_guard = (
-            f" STRICT PERSON LOCK: Expected person/subject is '{visual_query}'. Reply NO if the person shown is clearly someone else or a generic stock model."
+            f" STRICT PERSON LOCK: Expected subject is '{must_show or visual_query}'. Reply NO if the person shown is someone else or a generic model."
             if is_person
             else ""
         )
+        stance_guard = (
+            f" STANCE LOCK ({stance.upper()}): Must depict '{must_show}'. STRICTLY FORBIDDEN (Reply NO immediately if shown): {banned_s}."
+            if (banned_s or must_show)
+            else ""
+        )
         prompt = (
-            "You are a documentary video editor checking a real web/news photo. "
-            f"Narration: {beat_caption}. Expected visual: {visual_query}. "
+            "You are a ruthless documentary film editor checking a candidate photo. "
+            f"Narration: {beat_caption}. Expected visual: {must_show or visual_query}. "
             "Reply ONLY 'YES' or 'NO' followed by 3 words. "
-            "Reply NO if the image has: "
-            "1) Giant overlaid clickbait/comparison text like '2016 vs 2026', YouTube thumbnail headlines, or memes; "
-            "2) PowerPoint slide, chart screenshot, watermarked stock photo, or cartoon/sketch; "
-            "3) Completely unrelated subject or wrong person."
-            f"{person_guard} "
-            "Reply YES if it is a clean, authentic real-world photo or official product/press image matching the topic."
+            "Reply NO immediately if the image has: "
+            "1) Cropped article paragraphs, yellow/white text slides, quote graphics, PowerPoint slides, financial tables, or YouTube clickbait thumbnails ('543 -> 850?', '2016 vs 2026'); "
+            "2) Watermarked stock photos, product catalog PNGs on flat white backgrounds, or cartoons/sketches; "
+            "3) Wrong political camp, rival company/brand, or unrelated person/statue."
+            f"{person_guard}{stance_guard} "
+            "Reply YES ONLY if it is a clean, authentic real-world photograph matching this exact beat."
         )
         parts = [
             {"text": prompt},
@@ -262,7 +271,6 @@ def _gemini_vision_accepts(
         ]
         ok, txt, _ = _call_gemini_vision(g_key, parts)
         if not ok:
-            # If Vision API hits temporary quota/network hiccup, allow pre-filtered non-person photos instead of dropping to 0 real images!
             if is_person and txt != "quota_skip":
                 return False, f"person_unverified:{txt}"
             return True, f"api_fallback_pass:{txt}"
@@ -612,6 +620,23 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
                         return None
                     if same_border >= 9 and (c0[0] + c0[1] + c0[2]) > 360:
                         return None
+                # Reject cropped article text-paragraphs & yellow/cream/solid quote-slide images (0 API cost!)
+                gs = im.convert("L").resize((96, 72))
+                gpx = gs.load()
+                hist = gs.histogram()
+                top_bins = sum(sorted(hist, reverse=True)[:18]) / float(96 * 72)
+                # Uniform flat background (e.g. yellow/cream/white text slide) with dense horizontal letter strokes
+                if top_bins > 0.62:
+                    text_rows = 0
+                    for yy in range(4, 68):
+                        trans = 0
+                        for xx in range(2, 94):
+                            if abs(gpx[xx, yy] - gpx[xx - 1, yy]) > 34:
+                                trans += 1
+                        if trans >= 16:
+                            text_rows += 1
+                    if text_rows >= 14:
+                        return None
                 if force_916_if_portrait and h >= w:
                     target = 9.0 / 16.0
                     if (w / h) > target:
@@ -666,7 +691,25 @@ def _clean_source_domain_badge(url: str, fallback_dom: str = "") -> str:
     return fb if fb and fb != "WEBARCHIVE" else "PRESS PHOTO"
 
 
-def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str = "") -> List[Dict[str, str]]:
+def _matches_banned_terms(text: str, banned_list: Optional[List[str]]) -> bool:
+    if not banned_list:
+        return False
+    low = f" {re.sub(r'[^a-z0-9]+', ' ', str(text or '').lower())} "
+    for term in banned_list:
+        toks = [t for t in re.findall(r"[a-z0-9]{3,}", str(term or "").lower()) if t not in ("the", "and", "for", "with", "protest", "leader", "brand", "slide", "text")]
+        if not toks:
+            continue
+        if len(toks) == 1:
+            if f" {toks[0]} " in low:
+                return True
+        else:
+            # Match distinctive surname/brand or full phrase
+            if all(f" {t} " in low for t in toks) or (len(toks[-1]) >= 5 and f" {toks[-1]} " in low):
+                return True
+    return False
+
+
+def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str = "", must_not_show: Optional[List[str]] = None) -> List[Dict[str, str]]:
     """Fetch & STRICTLY relevance-filter real-time web photos (zero catalog PNGs, zero financial tables, real domain names!)."""
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
     anchor = _extract_topic_anchor(topic_anchor)
@@ -730,6 +773,8 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
             src_dom = str(r.get("source") or "").strip()
             comb = f"{title} {low_u} {src_dom}".lower()
             if any(bt in comb for bt in BAD_NEWS_IMG_TERMS):
+                continue
+            if _matches_banned_terms(comb, must_not_show):
                 continue
             skip_dom = False
             for bd in banned_domains:
@@ -1147,11 +1192,24 @@ def generate_v2_visuals(
         arch = b.get("archetype") or "real_photo"
         q = str(b.get("real_photo_query") or "").strip()
         entity = str(b.get("entity_name") or "").strip()
+        beat_stance = str(b.get("stance") or "neutral").strip().lower()
+        beat_must_show = str(b.get("must_show") or "").strip()
+        beat_banned = list(b.get("must_not_show") or [])
+        # Auto-add rival edtech/political guards if mentioned nowhere in beat caption
+        cap_only_low = f" {str(b.get('caption_text') or '').lower()} "
+        if "unacademy" in topic_str.lower() or "magic" in topic_str.lower():
+            for rv_b in ("byju", "vedantu", "physicswallah"):
+                if rv_b not in cap_only_low and rv_b not in topic_str.lower():
+                    beat_banned.append(rv_b)
+        if entity and _matches_banned_terms(entity, beat_banned):
+            entity = ""
+        # Strict no-bleed: ONLY inherit known entity if its name is literally spoken in THIS beat's caption AND not banned!
         if not entity and known_script_entities:
-            cap_low = f" {str(b.get('caption_text') or '').lower()} {q.lower()} "
             for ke in known_script_entities:
+                if _matches_banned_terms(ke, beat_banned):
+                    continue
                 ke_toks = [t for t in re.findall(r"[a-z0-9]{4,}", ke.lower()) if t not in _ORG_ENTITY_HINTS]
-                if any(f" {t} " in cap_low for t in ke_toks):
+                if ke_toks and all(f" {t} " in cap_only_low for t in ke_toks):
                     entity = ke
                     break
         clip_q = str(b.get("video_clip_query") or "").strip()
@@ -1195,7 +1253,7 @@ def generate_v2_visuals(
                         used_urls.add(u)
                         out_p.unlink(missing_ok=True)
                         continue
-                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity, is_person=person_beat)
+                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity, is_person=person_beat, stance=beat_stance, must_show=beat_must_show, must_not_show=beat_banned)
                     used_urls.add(u)
                     if not ok_vis:
                         print(f"  [VisionGate REJECT Wiki beat {bid}] {reason}")
@@ -1221,6 +1279,7 @@ def generate_v2_visuals(
                 for c in news_pool
                 if c["url"] not in used_urls
                 and not any(bt in (c.get("description", "") + " " + c["url"]).lower() for bt in BAD_NEWS_IMG_TERMS)
+                and not _matches_banned_terms(c.get("description", "") + " " + c["url"], beat_banned)
                 and not re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|then\s*vs\s*now)\b", (c.get("description", "") + " " + c["url"]), re.I)
             ]
             scored_news = [(sc, c) for sc, c in scored_news if sc >= 1]
@@ -1233,7 +1292,7 @@ def generate_v2_visuals(
                         used_urls.add(cand["url"])
                         out_p.unlink(missing_ok=True)
                         continue
-                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity or q or topic_str, is_person=person_beat, strict_news=True)
+                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), entity or q or topic_str, is_person=person_beat, strict_news=True, stance=beat_stance, must_show=beat_must_show, must_not_show=beat_banned)
                     used_urls.add(cand["url"])
                     if not ok_vis:
                         print(f"  [VisionGate REJECT News beat {bid}] {reason}")
@@ -1255,8 +1314,8 @@ def generate_v2_visuals(
 
         # --- LAYER 1C: REAL-TIME WEB IMAGE SEARCH (DuckDuckGo Live Internet Photos!) ---
         if not got_visual and allow_photo_lookup and web_img_count < 10:
-            ddg_q = " ".join(x for x in (entity, q) if x).strip() or topic_str
-            for cand in _search_ddg_real_images(ddg_q, max_results=8, topic_anchor=topic_str)[:5]:
+            ddg_q = " ".join(x for x in (entity, beat_must_show or q) if x).strip() or topic_str
+            for cand in _search_ddg_real_images(ddg_q, max_results=8, topic_anchor=topic_str, must_not_show=beat_banned)[:5]:
                 u = cand["url"]
                 if u in used_urls:
                     continue
@@ -1267,7 +1326,7 @@ def generate_v2_visuals(
                         used_urls.add(u)
                         out_p.unlink(missing_ok=True)
                         continue
-                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), ddg_q, is_person=person_beat, strict_news=True)
+                    ok_vis, reason = _gemini_vision_accepts(out_p, b.get("caption_text", ""), ddg_q, is_person=person_beat, strict_news=True, stance=beat_stance, must_show=beat_must_show, must_not_show=beat_banned)
                     used_urls.add(u)
                     if not ok_vis:
                         print(f"  [VisionGate REJECT WebImg beat {bid}] {reason}")
@@ -1334,8 +1393,8 @@ def generate_v2_visuals(
                     got_visual = True
                     print(f"  [Cloudflare FLUX OK beat {bid}] clean 9:16 bespoke scene ({f_src})")
                 else:
-                    rescue_q = " ".join(x for x in (entity, q) if x).strip() or topic_str
-                    for r_cand in _search_ddg_real_images(rescue_q, max_results=7, topic_anchor=topic_str)[:5]:
+                    rescue_q = " ".join(x for x in (entity, beat_must_show or q) if x).strip() or topic_str
+                    for r_cand in _search_ddg_real_images(rescue_q, max_results=7, topic_anchor=topic_str, must_not_show=beat_banned)[:5]:
                         ru = r_cand["url"]
                         if ru in used_urls:
                             continue
@@ -1357,7 +1416,7 @@ def generate_v2_visuals(
                     if not got_visual and news_pool:
                         for np_cand in news_pool:
                             nu = np_cand["url"]
-                            if nu in used_urls:
+                            if nu in used_urls or _matches_banned_terms(np_cand.get("description", "") + " " + nu, beat_banned):
                                 continue
                             r_dims = _validate_and_save_real_photo(nu, out_p)
                             if r_dims:
@@ -1404,6 +1463,8 @@ def generate_v2_visuals(
                     card_headline=str(b.get("card_headline") or ""),
                     allow_live_capture=(arch == "web_evidence"),
                 )
+                if ev_meta.get("source_locked") and ev_meta.get("article_publisher"):
+                    b["publisher"] = ev_meta["article_publisher"]
             except Exception as ev_exc:
                 print(f"  [WebEvidence WARN beat {bid}] {ev_exc}")
 

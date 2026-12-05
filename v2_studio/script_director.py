@@ -370,60 +370,68 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
     return report, live_images, article_urls, articles_meta
 
 
-STORYTELLER_PROMPT = """You are India's #1 Documentary Short-Form Scriptwriter (sharp Indian Hinglish storytelling).
-Write a gripping, tight, 42-50 second Hinglish Short as STRICT JSON.
+STORYTELLER_PROMPT = """You are India's #1 Documentary Short-Form Director & Storyteller (Think School / Aevy TV / Vox storytelling energy in natural Indian Hinglish).
+Write a gripping, human-sounding 42-50 second Hinglish Short as STRICT JSON.
 
 ABSOLUTE FRESHNESS & FACT RULES:
 1. Check TODAY'S EXACT DATE! Anchor the story in LATEST NEWS happening RIGHT NOW.
 2. NEVER call an old 2024/2025 event "aaj" or "today"! State exact year if citing older context.
-3. ZERO MATH OR LOGIC ERRORS: Verify every comparison logically.
-4. SINGLE FOCUSED STORY THREAD & ZERO HALLUCINATIONS: Stick strictly to ONE connected story about the main TOPIC! Ignore unrelated side-articles or random PDF stats from the research. Every number, person, and quote MUST come from the VERIFIED RESEARCH.
-5. ZERO VISUAL STAGE DIRECTIONS IN AUDIO: NEVER write "Screen par...", "Is photo mein...", or "Glowing algorithms..." in caption_text/tts_devanagari — write natural spoken Hinglish storytelling ONLY!
-6. UNIVERSAL ENTITY & OFFICEHOLDER FRESHNESS: For ANY person name (CEO, Governor, Minister, President, Captain, Coach, Chairman, Cricketer, Athlete) in "entity_name", "real_photo_query", or script, use ONLY names explicitly present in the VERIFIED RESEARCH below — NEVER guess former/outdated officeholders from memory! If no person is named in the research, leave "entity_name" empty.
-7. ZERO TEXT-INDUCING PROPS OR FAKE BRANDS IN IMAGE_PROMPT: NEVER write "currency notes", "banknotes", "official insignia", "emblem", "building sign", "newspaper", "chart/graph", "scoreboard", brand names/logos on shoes/jerseys/products (e.g. "Puma sneaker logo", "branded shirt"), OR "close-up face/portrait of [Real Person]" in "image_prompt" — describe clean, text-free physical scenes, stadiums, equipment, or environments without faces/logos.
+3. ZERO MATH OR LOGIC ERRORS: Verify every number and comparison logically.
+4. SINGLE FOCUSED STORY THREAD & ZERO HALLUCINATIONS: Stick strictly to ONE connected story about the main TOPIC! Every number, person, and quote MUST come from the VERIFIED RESEARCH.
+5. ZERO VISUAL STAGE DIRECTIONS IN AUDIO: NEVER write "Screen par...", "Is photo mein...", or "Yahan dekhiye..." in caption_text/tts_devanagari.
+6. UNIVERSAL OFFICEHOLDER & ENTITY FRESHNESS: Use ONLY person names explicitly present in the VERIFIED RESEARCH — NEVER guess outdated names from memory.
+7. ZERO TEXT-INDUCING PROPS IN IMAGE_PROMPT: NEVER put currency notes, signboards, newspapers, scoreboards, charts, brand logos, or human faces/portraits inside "image_prompt".
 
-CINEMATIC STORYTELLING FLOW:
-- BEAT 1 (HOOK, 8-11 words): Drop directly into the highest-stakes tension of TODAY'S news. NEVER start with "Kya aapko pata hai", "Did you know", or a flat boring headline.
-- BEATS 2-5 (ESCALATION): Every sentence flows out of the previous beat ("Par asli jhatka tab laga jab...", "Iske peeche ka asli reason...").
-- BEATS 6-9 (REVEAL / PROOF): Explain the real hidden mechanism with 1 concrete verified stat or real source proof.
-- FINAL BEAT (SHARP ENDING — ZERO TEXTBOOK FILLER): End with a razor-sharp 8-11 word Hinglish punchline or cliffhanger question that sparks instant debate (NEVER write generic textbook endings like "Kya India ko... comment mein batayein").
+HUMAN DOCUMENTARY STORYTELLING (ZERO ROBOTIC NEWS-READING!):
+- NEVER repeat "report ke mutabiq", "ke anusar", "sources ke hisaab se" on every beat! Cite a publication name in voiceover AT MOST ONCE or TWICE across the entire Short (ONLY on your "web_evidence" or "proof_card" beat, using the EXACT publisher name present in VERIFIED RESEARCH).
+- BEAT 1 (HOOK, 8-11 words): Drop straight into conflict, irony, or high stakes ("Ek hi vote ne India ka political map hila diya!" / "Unacademy ka purana formula ab khel se bahar hai!"). NEVER start with "Kya aapko pata hai", "Did you know", or a dull news headline.
+- BEATS 2-5 (TENSION & MECHANISM): Connect every beat like a gripping conversation ("Par asli khel yahan shuru hota hai...", "Iske peeche ek bada catch hai...").
+- BEATS 6-9 (EVIDENCE & TWIST): Drop the concrete verified number, real news proof, or hidden side of the story.
+- FINAL BEAT (SHARP DEBATE PUNCHLINE): End with a razor-sharp 8-11 word Hinglish question or verdict that sparks real debate in comments.
 
-STRICT CONVERSATIONAL HINGLISH & CAPTION PARITY (NON-NEGOTIABLE):
+CRITICAL STANCE & CONTEXT VISUAL LOCK (NEVER SHOW THE WRONG SIDE OR RIVAL BRAND!):
+For EVERY beat, think like a senior documentary film editor BEFORE filling visual fields:
+- "stance": set "support" (paksh / in favour), "oppose" (vipaksh / against), or "neutral".
+- "must_show": exact 3-6 word description of WHO or WHAT MUST appear in the visual for THIS exact sentence (e.g. if narration says "177 MPs ne bill ke paksh mein vote kiya", must_show="Lok Sabha NDA MPs parliament hall", NOT opposition leaders!).
+- "must_not_show": list of 2-5 specific opposing people, rival brands, or wrong objects strictly BANNED on THIS beat!
+  * Example 1 (Politics): If narration talks about ruling coalition / bill supporters -> "must_not_show": ["Rahul Gandhi", "Akhilesh Yadav", "Asaduddin Owaisi", "opposition protest"]. If narration talks about Women's Reservation -> "must_show": "Indian women parliamentarians Lok Sabha", "must_not_show": ["Asaduddin Owaisi", "male opposition"].
+  * Example 2 (Startups/Tech): If narration talks about Magic Inc / Unacademy -> "must_not_show": ["BYJU'S", "Vedantu", "PhysicsWallah", "text slide"].
+  * Example 3 (Products): If narration talks about iPhone -> "must_not_show": ["MacBook", "iPad", "HomePod", "Apple Watch"].
+
+STRICT CONVERSATIONAL HINGLISH & CAPTION PARITY:
 - EXACTLY 10 or 11 beats, 9-12 words per beat (Total: 105 to 132 words).
-- EVERY SINGLE beat's "caption_text" MUST be natural spoken Indian Hinglish using Hindi grammar & verbs (e.g. "RBI ne achanak repo rate 50 bps badha diya hai"). NEVER write pure English sentences!
-- "caption_text" and "tts_devanagari" MUST BE THE EXACT SAME SPOKEN SENTENCE word-for-word!
-- "caption_text": 100% ASCII Roman Hinglish (A-Z + digits like "90%", "2026" — ZERO Devanagari!).
-- "tts_devanagari": 100% PURE Devanagari Hindi script (ZERO Roman A-Z letters!).
-- NEVER mention any YouTuber/channel name.
+- EVERY SINGLE beat's "caption_text" MUST be spoken Indian Hinglish (100% ASCII Roman letters + digits — ZERO Devanagari!).
+- "tts_devanagari" MUST BE THE EXACT SAME SPOKEN SENTENCE word-for-word in 100% PURE Devanagari Hindi script (ZERO Roman A-Z!).
+- NEVER mention any YouTuber/channel name in audio.
 
-STORY-DRIVEN VISUAL ARCHETYPES:
-ALL card text fields MUST BE CRISP ENGLISH ONLY (ZERO Devanagari!).
-Keep "hook_top" <= 18 chars (2-3 COMPLETE English words, e.g. "FLIPKART AI SHIFT") and "hook_yellow" <= 20 chars (2-3 COMPLETE English words, e.g. "NEW CEO PLAN") — STRICTLY ENGLISH ONLY, NEVER cut off mid-phrase!
-- "real_video" (1-2 beats ONLY for genuine official/action footage): 4-6 word YouTube query in "video_clip_query".
-- "real_photo" (3-4 beats, INCLUDING Hook Beat #1): EVERY real_photo beat MUST show a DIFFERENT visual angle/subject (NEVER search the same airplane or phone 4 times! e.g. Beat 1: grounded jet, Beat 5: frustrated Indian airport passengers crowd, Beat 7: DGCA aviation headquarters). Set "kinetic_callout" (optional 2-3 word impact stamp like "70% FLIGHT CUT", "₹1.70 LAKH", "NO REPLACEMENT") and "source_credit" (who said it / which news report, e.g. "Report: Economic Times", "Mark Gurman • Bloomberg").
-- "news_collage" (1-2 beats — GREAT for real news/product/press photos with magazine framing + source ribbon): requires specific "real_photo_query" and crisp 2-4 word "photo_caption".
-- "spec_grid" (OPTIONAL, max 1 beat — GREAT for tech specs, prices, multi-number reveals like Battery/Charging/Price): 2 to 4 crisp tiles in "spec_items": [{"label": "BATTERY", "value": "5,250 mAh"}].
-- "stat_card" (1 beat ONLY on real scale/money/percentage number — NEVER a bare year): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit (never equal bars!).
-- "web_evidence" (MANDATORY 1-2 beats! Shows a REAL live browser screenshot / interactive news article from the exact source cited in narration): set exact "publisher" (e.g. "Bloomberg", "The Economic Times", "Livemint"), crisp English "card_headline" (<= 54 chars), "quote" (<= 115 chars), "highlight_phrase" (exact 2-4 word substring), and "source_credit" (e.g. "Mark Gurman • Bloomberg" or "DGCA Order • Economic Times").
-- "proof_card" (OPTIONAL, max 1 beat): "publisher" matches voiceover source, "quote" <= 105 chars, "highlight_phrase" exact 2-4 word substring.
-- "timeline_reveal" (OPTIONAL, max 1 beat — GREAT for history, evolution, deals, records): 3 short chronological milestones in "timeline_items": [{"year": "1750", "label": "Short 3-5 word English milestone"}].
-- "headline_cutout" (OPTIONAL, max 1 beat — GREAT for breaking news, shocks, discoveries): crisp press clipping with "publisher", punchy English "card_headline" (<= 48 chars), and "highlight_phrase" (exact 2-3 word substring inside card_headline).
-- VISUAL VARIETY RULE (REAL PHOTOS FIRST + PRO TEMPLATES!): At least 5-6 beats MUST be real-world visuals ("real_photo", "news_collage", "real_video", "brand_collage"). Pick ONLY 2-3 graphic cards total rotating between "spec_grid", "timeline_reveal", "headline_cutout", "stat_card", "proof_card", "split_compare", "map_zoom" — NEVER repeat the same combo!
-- "split_compare" (1 beat ONLY if real Side A vs Side B contrast): concrete short facts in "split_left_val" & "split_right_val".
-- "brand_collage" (ONLY when 2 DIFFERENT famous companies are compared side-by-side, e.g. ["Apple", "Samsung"] — NEVER use brand_collage for a single company!).
-- "map_zoom" (OPTIONAL — ONLY if countries/borders/trade routes are literally discussed).
-- "cinematic_scene" (2-4 beats): Concrete, hyper-specific physical location/object from THIS beat (e.g. "Underwater seabed of Visakhapatnam coast with corroded antique brass coins in sand", NOT generic dark corridors or hooded silhouettes!). ZERO people/silhouettes/faces, ZERO text/signboards/logos/brand names!
+STORY-DRIVEN VISUAL ARCHETYPES (ALL CARD TEXT IN CRISP ENGLISH ONLY):
+Keep "hook_top" <= 18 chars (2-3 COMPLETE English words) and "hook_yellow" <= 20 chars (2-3 COMPLETE English words).
+- "real_photo" (3-4 beats, INCLUDING Hook Beat #1): EVERY real_photo beat MUST show a DIFFERENT visual subject/angle. Fill "entity_name" ONLY when that exact person/org should be shown on THIS beat (leave empty on general scenes!). Set optional "kinetic_callout" (2-3 word stamp like "70% FLIGHT CUT", "₹1.70 LAKH") and "source_credit" (exact verified source).
+- "news_collage" (1-2 beats): Real news/product/press photo with crisp 2-4 word "photo_caption".
+- "web_evidence" (MANDATORY 1-2 beats!): Shows a REAL live browser screenshot / interactive article from an EXACT publisher listed in VERIFIED RESEARCH. Set exact "publisher" (must match a source in VERIFIED RESEARCH!), crisp English "card_headline" (<= 54 chars), "quote" (<= 115 chars), "highlight_phrase" (exact 2-4 word substring), and "source_credit".
+- "spec_grid" (OPTIONAL, max 1 beat): MUST have EVEN count — EXACTLY 2 or EXACTLY 4 crisp tiles in "spec_items": [{"label": "FUNDING", "value": "$10M"}] (NEVER 3 tiles!).
+- "stat_card" (1 beat ONLY on real scale/money/percentage number): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit.
+- "split_compare" (1 beat ONLY for real Side A vs Side B / Paksh vs Vipaksh contrast): crisp "split_left_title", "split_left_val", "split_right_title", "split_right_val".
+- "timeline_reveal" (OPTIONAL, max 1 beat): 3 short chronological milestones in "timeline_items".
+- "headline_cutout" (OPTIONAL, max 1 beat): press clipping with exact "publisher", punchy "card_headline" (<= 50 chars), and "highlight_phrase".
+- "brand_collage" (ONLY when 2 DIFFERENT famous companies are compared side-by-side — NEVER 1 brand!).
+- "map_zoom" (OPTIONAL — ONLY if countries/borders/regions/seats geography is literally discussed).
+- "real_video" (1-2 beats ONLY for genuine official/action footage): 4-6 word query in "video_clip_query".
+- "cinematic_scene" (1-3 beats): Concrete, text-free physical environment/object matching THIS beat (ZERO faces/text/logos).
 
 RETURN ONLY VALID JSON:
 {
   "title": "Crisp viral title",
-  "hook_top": "MAX 20 CHARS",
-  "hook_yellow": "MAX 22 CHARS",
+  "hook_top": "MAX 18 CHARS",
+  "hook_yellow": "MAX 20 CHARS",
   "beats": [
     {
       "beat_id": 1,
       "role": "hook",
       "archetype": "real_photo",
+      "stance": "neutral",
+      "must_show": "exact physical subject for this beat",
+      "must_not_show": ["banned person or rival brand 1", "banned object 2"],
       "caption_text": "...",
       "tts_devanagari": "...",
       "entity_name": "",
@@ -794,14 +802,20 @@ def generate_v2_script(
         from brain.memory import BrainMemory
         _mem = BrainMemory()
         _pb = _mem.get_playbook(niche) if niche else None
+        _outliers = _mem.get_top_outliers(niche=niche, limit=4) if niche else []
         if _pb and (_pb.get("winning_hooks") or _pb.get("viral_angles")):
             hooks_s = " | ".join(_pb.get("winning_hooks", [])[:3])
             angles_s = " | ".join(_pb.get("viral_angles", [])[:3])
             user_msg += (
-                "\nLEARNED VIRAL STORYTELLING PATTERNS (adapt style only, keep facts 100% fresh to TODAY):\n"
-                f"Hook Patterns: {hooks_s}\nViral Angles: {angles_s}\n"
+                "\nLEARNED CREATOR STORYTELLING PATTERNS (adapt pacing/curiosity style ONLY, NEVER mention creator names):\n"
+                f"Winning Hook Formulas: {hooks_s}\nViral Angles: {angles_s}\n"
             )
             print(f"[V2-Script] Loaded Brain Playbook (niche={_pb['niche']})")
+        if _outliers:
+            out_lines = [f"- {o.get('title', '')} ({o.get('outlier_score', '')}x viral)" for o in _outliers if o.get("title")]
+            if out_lines:
+                user_msg += "TOP PERFORMING CREATOR HEADLINE RHYTHM IN THIS NICHE:\n" + "\n".join(out_lines[:3]) + "\n"
+                print(f"[V2-Script] Injected {len(out_lines[:3])} stored YouTuber viral outlier patterns!")
     except Exception:
         pass
 
@@ -1006,6 +1020,8 @@ def generate_v2_script(
                 sv = _sanitize_english(sp_it.get("value"), "", 22)
                 if sl and sv:
                     clean_specs.append({"label": sl.upper(), "value": sv})
+        if len(clean_specs) == 3:
+            clean_specs = clean_specs[:2]
         if arch == "spec_grid" and len(clean_specs) < 2:
             arch = "real_photo"
 
@@ -1050,6 +1066,13 @@ def generate_v2_script(
             "spec_items": clean_specs,
             "source_credit": _sanitize_english(b.get("source_credit"), "", 44),
             "kinetic_callout": _sanitize_english(b.get("kinetic_callout"), "", 24).upper(),
+            "stance": str(b.get("stance") or "neutral").strip().lower()[:16],
+            "must_show": _sanitize_english(b.get("must_show"), "", 80),
+            "must_not_show": [
+                _sanitize_english(x, "", 32)
+                for x in (b.get("must_not_show") if isinstance(b.get("must_not_show"), list) else [])[:6]
+                if _sanitize_english(x, "", 32)
+            ],
         })
 
     while len(cleaned) > 9 and sum(len(x["caption_text"].split()) for x in cleaned) > 145:
