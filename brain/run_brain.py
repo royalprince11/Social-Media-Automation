@@ -379,7 +379,7 @@ def main() -> None:
         try:
             custom_topic = str(args.topic or run_cfg.get("topic") or "").strip()
             rev_draft_id = int(args.draft_id or run_cfg.get("draft_id") or 0)
-            rev_feedback = str(run_cfg.get("feedback") or "").strip()
+            rev_feedback = str(run_cfg.get("user_feedback") or run_cfg.get("feedback") or "").strip()
             prev_script = None
             if rev_draft_id > 0:
                 d_row = mem.get_scheduled_post(rev_draft_id)
@@ -437,7 +437,7 @@ def main() -> None:
                     auto_bp["agent_name"] = prof.get("agent_name", "")
                     auto_bp["editing_brief"] = prof.get("editing_brief", "")
                     auto_bp["preferred_archetypes"] = prof.get("preferred_archetypes", [])
-                cached_imgs = [x["url"] for x in query_cached_intel_images(chosen_topic, limit=5) if x.get("url")]
+                cached_imgs = [x["url"] for x in query_cached_intel_images(chosen_topic, limit=5, niche=target_niche) if x.get("url")]
                 if cached_imgs:
                     auto_bp["intel_image_urls"] = cached_imgs
             except Exception as bp_exc:
@@ -564,7 +564,7 @@ def main() -> None:
             mem.sync_local_to_cloud()
             if tg.enabled:
                 if approval_mode == "approval_required":
-                    tg.send_approval_video(mem, draft_id)
+                    tg.send_approval_video(mem, draft_id, local_mp4=mp4)
                 else:
                     cap = f"[{target_niche.upper()} | {approval_mode}] {chosen_topic}" + (f"\nVault: {video_url}" if video_url else "")
                     tg.send_video(mp4, caption=cap)

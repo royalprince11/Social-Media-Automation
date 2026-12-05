@@ -113,27 +113,52 @@ class TelegramHQ:
 
     def send_video(
         self,
-        video_path: Path,
+        video_path: Any,
         caption: str = "",
         chat_id: Optional[str] = None,
         reply_markup: Optional[Dict[str, Any]] = None,
     ) -> int:
         cid = chat_id or self.chat_id
-        if not self.token or not cid or not video_path.is_file():
+        if not self.token or not cid or not video_path:
             return 0
-        size_mb = video_path.stat().st_size / (1024 * 1024)
+
+        raw_str = str(video_path).strip()
+        # Case A: Remote HTTPS URL (e.g. Supabase Vault URL)
+        if raw_str.startswith(("http://", "https://")):
+            payload: Dict[str, Any] = {
+                "chat_id": cid,
+                "video": raw_str,
+                "caption": caption[:980],
+                "supports_streaming": True,
+            }
+            if reply_markup:
+                payload["reply_markup"] = reply_markup
+            try:
+                with httpx.Client(timeout=45.0) as client:
+                    r = client.post(f"{self.base_url}/sendVideo", json=payload)
+                if r.status_code == 200:
+                    return int((r.json().get("result") or {}).get("message_id") or 0)
+            except Exception as exc:
+                print(f"[Telegram WARN] sendVideo(URL) failed: {exc}")
+            return self.send_text(f"{caption[:900]}\n\nMP4: {raw_str}", cid, reply_markup=reply_markup)
+
+        # Case B: Local MP4 file
+        vp = Path(raw_str)
+        if not vp.is_file():
+            return 0
+        size_mb = vp.stat().st_size / (1024 * 1024)
         if size_mb > 49.0:
-            self.send_text(f"Video rendered ({size_mb:.1f} MB > 50MB Telegram limit): {video_path.name}", cid)
+            self.send_text(f"Video rendered ({size_mb:.1f} MB > 50MB Telegram limit): {vp.name}", cid, reply_markup=reply_markup)
             return 0
         data: Dict[str, Any] = {"chat_id": cid, "caption": caption[:980], "supports_streaming": "true"}
         if reply_markup:
             data["reply_markup"] = json.dumps(reply_markup)
         try:
-            with video_path.open("rb") as f, httpx.Client(timeout=180.0) as client:
+            with vp.open("rb") as f, httpx.Client(timeout=180.0) as client:
                 r = client.post(
                     f"{self.base_url}/sendVideo",
                     data=data,
-                    files={"video": (video_path.name, f, "video/mp4")},
+                    files={"video": (vp.name, f, "video/mp4")},
                 )
             if r.status_code == 200:
                 return int((r.json().get("result") or {}).get("message_id") or 0)
@@ -142,37 +167,56 @@ class TelegramHQ:
             print(f"[Telegram WARN] sendVideo failed: {exc}")
         return 0
 
+
     def _approval_keyboard(self, draft_id: int) -> Dict[str, Any]:
         return {
             "inline_keyboard": [
                 [
-                    {"text": f"Approve & Lock (#{draft_id})", "callback_data": f"approve:{draft_id}"},
-                    {"text": f"Fresh New Idea (#{draft_id})", "callback_data": f"newidea:{draft_id}"},
+                    {"text": f"✅ Approve & Lock (#{draft_id})", "callback_data": f"approve:{draft_id}"},
+                    {"text": f"🔧 Auto-Fix Visuals (#{draft_id})", "callback_data": f"autofix:{draft_id}"},
                 ],
                 [
-                    {"text": f"Cancel Post (#{draft_id})", "callback_data": f"cancel:{draft_id}"},
+                    {"text": f"💡 Fresh New Idea (#{draft_id})", "callback_data": f"newidea:{draft_id}"},
+                    {"text": f"🗑️ Cancel (#{draft_id})", "callback_data": f"cancel:{draft_id}"},
                 ],
             ]
         }
 
-    def send_approval_video(self, mem: BrainMemory, draft_id: int, cid: Optional[str] = None) -> None:
+    def send_approval_video(
+        self,
+        mem: BrainMemory,
+        draft_id: int,
+        cid: Optional[str] = None,
+        local_mp4: Optional[Path] = None,
+    ) -> None:
         draft = mem.get_scheduled_post(draft_id)
         if not draft:
             return
-        vp = Path(draft["video_path"])
-        badge = "URGENT BREAKING TREND (30-MIN POST)" if draft["mode"] == "breaking" else "ADVANCE SCHEDULED REVIEW"
+        sp = draft.get("script_plan") or {}
+        qa = sp.get("qa_report") or {}
+        qa_line = ""
+        if isinstance(qa, dict) and qa.get("qa_score"):
+            qa_line = (
+                f"Super-Agent QA: {qa.get('qa_score')}/100 ({qa.get('verdict', 'APPROVED')}) | "
+                f"Blanks: {qa.get('blank_frames', 0)} | Auto-Healed: {qa.get('healed_count', 0)}\n"
+            )
+
+        media_target: Any = local_mp4 if (local_mp4 and Path(local_mp4).is_file()) else draft.get("video_path")
+        badge = "URGENT BREAKING TREND (30-MIN POST)" if draft["mode"] == "breaking" else "SUPER-AGENT QA PASSED • READY FOR REVIEW"
         cap = (
             f"[{badge}] Draft #{draft_id} (v{draft['version']})\n"
             f"Niche: {draft['niche'].upper()} | Style: {draft['style']}\n"
             f"Topic: {draft['topic']}\n"
-            f"Scheduled Post Time: {fmt_ist(draft['scheduled_for_ist'])}\n\n"
-            "Koi bhi change chahiye? Bas is video par REPLY karo ya seedha Hinglish mein likho "
-            "(jaise: 'hook aur tez karo', 'map hatao', 'ye achha nahi naya topic laao') — main turant fix karke v"
-            f"{draft['version'] + 1} bhej dunga!"
+            f"{qa_line}"
+            f"Post Slot: {fmt_ist(draft['scheduled_for_ist'])}\n\n"
+            "Koi bhi change chahiye? Bas is video par REPLY karo ya Hinglish mein likho "
+            "(jaise: 'beat 4 ki photo badlo', 'hook aur tez karo') — turant v"
+            f"{draft['version'] + 1} ban kar aa jayega!"
         )
-        mid = self.send_video(vp, caption=cap, chat_id=cid, reply_markup=self._approval_keyboard(draft_id))
+        mid = self.send_video(media_target, caption=cap, chat_id=cid, reply_markup=self._approval_keyboard(draft_id))
         if mid:
             mem.update_scheduled_post(draft_id, tg_message_id=mid)
+
 
     def format_brief(self, mem: BrainMemory) -> str:
         pbs = mem.get_all_playbooks()
@@ -623,6 +667,13 @@ class TelegramHQ:
                                 mem.update_scheduled_post(did, status="cancelled")
                                 self.answer_callback(cb_id, f"Draft #{did} Cancelled")
                                 self.send_text(f"Draft #{did} cancel kar diya gaya.", cid)
+                            elif act == "autofix" and draft:
+                                self.answer_callback(cb_id, "Super-Agent visuals & pacing fix kar raha hai...")
+                                threading.Thread(
+                                    target=self.revise_existing_draft,
+                                    args=(mem, did, "Replace any weak or mismatched visuals with cleaner real-world photos, sharpen hook, keep zero blank frames.", cid),
+                                    daemon=True,
+                                ).start()
                             elif act == "newidea" and draft:
                                 self.answer_callback(cb_id, "Naya fresh topic bana raha hun...")
                                 threading.Thread(

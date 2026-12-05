@@ -662,7 +662,7 @@ def _call_gemini_json(
     user_msg: str,
     temperature: float = 0.42,
     max_tokens: int = 8192,
-    require_beats: bool = True,
+    require_beats: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     from v2_studio.gemini_keys import get_gemini_keys, mark_key_exhausted
     keys = get_gemini_keys("text")
@@ -712,7 +712,7 @@ def _call_cloudflare_json(
     user_msg: str,
     temperature: float = 0.42,
     max_tokens: int = 5600,
-    require_beats: bool = True,
+    require_beats: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     acc_id = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
     token = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
@@ -811,7 +811,7 @@ def _call_nvidia_json(
     user_msg: str,
     temperature: float = 0.42,
     max_tokens: int = 6000,
-    require_beats: bool = True,
+    require_beats: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     nv_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if not nv_key:
@@ -848,7 +848,7 @@ def _call_groq_json(
     user_msg: str,
     temperature: float = 0.42,
     max_tokens: int = 6000,
-    require_beats: bool = True,
+    require_beats: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     gk = (os.getenv("GROQ_API_KEY") or "").strip()
     if not gk:
@@ -880,7 +880,7 @@ def _call_sarvam_json(
     user_msg: str,
     temperature: float = 0.42,
     max_tokens: int = 5600,
-    require_beats: bool = True,
+    require_beats: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     global _SARVAM_OUT_OF_CREDITS
     api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
@@ -1035,7 +1035,7 @@ def generate_v2_script(
     user_msg += "\nWrite the Stage-1 gripping Indian Hinglish documentary JSON script now."
 
     # --- STAGE 1: Storyteller Draft ---
-    draft_plan, model_used = _call_sarvam_json(STORYTELLER_PROMPT, user_msg, temperature=0.45)
+    draft_plan, model_used = _call_sarvam_json(STORYTELLER_PROMPT, user_msg, temperature=0.45, require_beats=True)
 
     # --- STAGE 2: Ruthless Fact, Math, Date & Flow Critic Audit ---
     try:
@@ -1047,7 +1047,7 @@ def generate_v2_script(
             "Audit ruthlessly for stale dates, math/logic bugs, unsupported claims, disconnected filler beats, and weak endings. "
             "KEEP EVERY BEAT IN CONVERSATIONAL INDIAN HINGLISH! Return ONLY the improved JSON."
         )
-        audited_plan, critic_model = _call_sarvam_json(CRITIC_AUDITOR_PROMPT, critic_in, temperature=0.22)
+        audited_plan, critic_model = _call_sarvam_json(CRITIC_AUDITOR_PROMPT, critic_in, temperature=0.22, require_beats=True)
         audited_plan = _unwrap_script_plan(audited_plan)
         if _is_valid_script_plan(audited_plan, min_beats=7):
             aud_hr = _hinglish_ratio(audited_plan["beats"])
@@ -1072,7 +1072,7 @@ def generate_v2_script(
             "Keep ALL facts, numbers, dates, and visual fields untouched. Return ONLY the complete valid JSON object.",
         ])
         try:
-            rewritten, _ = _call_sarvam_json(hl_sys, json.dumps(draft_plan, ensure_ascii=False), temperature=0.32)
+            rewritten, _ = _call_sarvam_json(hl_sys, json.dumps(draft_plan, ensure_ascii=False), temperature=0.32, require_beats=True)
             rewritten = _unwrap_script_plan(rewritten)
             if _is_valid_script_plan(rewritten, min_beats=6):
                 if _hinglish_ratio(rewritten["beats"]) >= cur_ratio and not _tts_has_roman_leak(rewritten["beats"]):

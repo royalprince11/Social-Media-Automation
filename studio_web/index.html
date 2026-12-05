@@ -972,6 +972,7 @@
       selectedGhRunId: '',
       selectedRunId: '',
       lastLiveData: null,
+      chatHistory: [],
       chat: [
         {
           role: "bot",
@@ -1757,7 +1758,15 @@
       state.chat.push({ role: "bot", text: "Thinking..." });
       renderChat();
       try {
-        const res = await api("/api/chat", { method: "POST", body: { message: msg } });
+        const _histSnap = (state.chatHistory || []).slice(-8);
+        state.chatHistory.push({ role: "user", text: msg });
+        const res = await api("/api/chat", { method: "POST", body: { message: msg, history: _histSnap } });
+        if (res.ok && res.reply) {
+          state.chatHistory.push({ role: "assistant", text: String(res.reply).slice(0, 900) });
+          if (state.chatHistory.length > 16) state.chatHistory = state.chatHistory.slice(-16);
+          const _metaTag = res.provider ? `\n\n_⚡ ${res.provider}${res.tool_used ? " • Tool: " + res.tool_used : ""}_` : "";
+          res.reply = res.reply + _metaTag;
+        }
         state.chat.pop();
         state.chat.push({ role: "bot", text: res.reply || res.error || "No response" });
         renderChat();
