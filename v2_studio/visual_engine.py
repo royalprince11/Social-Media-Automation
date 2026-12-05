@@ -1297,7 +1297,7 @@ def _generate_one_cloudflare_flux(
     if not acc_id or not token:
         return False, "no_cf_creds"
 
-    clean_p = _scrub_flux_hallucination_traps(clean_p = _sanitize_flux_prompt(
+    clean_p = _scrub_flux_hallucination_traps(_sanitize_flux_prompt(
         prompt, caption, style,
         is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=allow_human_face,
     ))
@@ -1355,7 +1355,7 @@ def _generate_one_flux(
     brand_names: Optional[List[str]] = None,
     allow_human_face: bool = True,
 ) -> Tuple[bool, str]:
-    clean_p = _scrub_flux_hallucination_traps(clean_p = _sanitize_flux_prompt(
+    clean_p = _scrub_flux_hallucination_traps(_sanitize_flux_prompt(
         prompt, caption, style,
         is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=allow_human_face,
     ))
@@ -1388,7 +1388,7 @@ def _generate_one_pollinations_flux(
     brand_names: Optional[List[str]] = None,
     allow_human_face: bool = True,
 ) -> Tuple[bool, str]:
-    clean_p = _scrub_flux_hallucination_traps(clean_p = _sanitize_flux_prompt(
+    clean_p = _scrub_flux_hallucination_traps(_sanitize_flux_prompt(
         prompt, caption, style,
         is_hook=is_hook, entity_name=entity_name, brand_names=brand_names, allow_human_face=allow_human_face,
     ))[:420]
