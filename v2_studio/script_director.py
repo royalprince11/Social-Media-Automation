@@ -113,8 +113,26 @@ def _word_trim(text: str, limit: int) -> str:
     return cut if len(cut) >= max(4, limit // 2) else t[:limit].strip()
 
 
+def _safe_int_pct(val: Any, default: int = 50) -> int:
+    if isinstance(val, (int, float)):
+        return max(10, min(100, int(round(float(val)))))
+    m = re.search(r"(\d+(?:\.\d+)?)", str(val or ""))
+    if m:
+        return max(10, min(100, int(round(float(m.group(1))))))
+    return default
+
+
+def _strip_markdown(text: str) -> str:
+    s = str(text or "")
+    s = re.sub(r"!\[[^\]]*\]\([^)]+\)", " ", s)
+    s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
+    s = re.sub(r"(?:^|\s)#{1,6}\s*", " ", s)
+    s = re.sub(r"[*_`~>|]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
 def _sanitize_english(s: str, fallback: str = "", limit: int = 48) -> str:
-    txt = BANNED_CREATOR_RE.sub("Industry", str(s or "")).strip()
+    txt = BANNED_CREATOR_RE.sub("Industry", _strip_markdown(str(s or ""))).strip()
     if not txt or _has_devanagari(txt):
         return _word_trim(fallback, limit)
     return _word_trim(txt, limit)
@@ -301,7 +319,7 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
                     seen_urls.add(u)
                     title = str(res.get("title") or "").strip()
                     pub = str(res.get("published_date") or "").strip()[:16] or "RECENT"
-                    content = re.sub(r"\s+", " ", str(res.get("content") or "")).strip()[:280]
+                    content = _strip_markdown(str(res.get("content") or ""))[:280]
                     if u:
                         article_urls.append(u)
                     if title and content:
@@ -346,7 +364,7 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
                             article_urls.append(u)
                         title = str(res.get("title") or "").strip()
                         pub = str(res.get("published_date") or "OLDER/UNDATED").strip()[:16]
-                        content = re.sub(r"\s+", " ", str(res.get("content") or "")).strip()[:240]
+                        content = _strip_markdown(str(res.get("content") or ""))[:240]
                         if title and content:
                             bg_blocks.append(f"- [BACKGROUND | DATE: {pub}] {title}: {content}")
                     for img in (data.get("images") or []):
@@ -969,8 +987,8 @@ def generate_v2_script(
                 if bl:
                     clean_bars.append({
                         "label": bl,
-                        "value": bv or f"{int(bar.get('pct') or 50)}%",
-                        "pct": max(10, min(100, int(bar.get("pct") or 50))),
+                        "value": bv or f"{_safe_int_pct(bar.get('pct'), 50)}%",
+                        "pct": _safe_int_pct(bar.get("pct"), 50),
                     })
         if len(clean_bars) == 2:
             v0, v1 = clean_bars[0]["value"].strip().lower(), clean_bars[1]["value"].strip().lower()
@@ -1103,7 +1121,10 @@ def generate_v2_script(
             tgt["archetype"] = "web_evidence"
             tgt["publisher"] = a0.get("publisher") or "News Report"
             tgt["card_headline"] = _sanitize_english(a0.get("title"), topic, 54)
-            tgt["quote"] = _sanitize_english(a0.get("snippet"), tgt["caption_text"], 115)
+            snip_c = _strip_markdown(a0.get("snippet") or "")
+            if re.search(r"\b(check if|owes you|click here|subscribe|sign up|claim now|get compensation)\b", snip_c, re.I):
+                snip_c = _strip_markdown(a0.get("title") or "")
+            tgt["quote"] = _sanitize_english(snip_c, tgt["caption_text"], 115)
             tgt["source_credit"] = f"Report • {tgt['publisher']}"
 
     total_words = sum(len(b["caption_text"].split()) for b in cleaned)

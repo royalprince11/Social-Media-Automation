@@ -37,7 +37,7 @@ BAD_NEWS_IMG_TERMS = (
     "ytimg.com", "i.ytimg", "hqdefault", "maxresdefault", "mqdefault", "sddefault",
     "youtube.com", "thumbnail", "thumb_", "livestream", "live-stream", "sketch",
     "caricature", "cartoon", "watercolor", "drawing", "clipart", "infographic",
-    "default-ie", "vip-powered", "button", "screenshot", "slide", "presentation", "chart", "graph", "marketbeat", "constellationr", "revenue",
+    "default-ie", "vip-powered", "button", "screenshot", "slide", "presentation", "chart", "graph", "marketbeat", "constellationr", "revenue", "airhelp", "fractal", "mandelbrot", "abstract-blue", "3d-icon", "vector-art", "illustration", "promo-banner", "news18-debate", "exclusive-tv",
 )
 
 SIMPLE_ICON_OVERRIDES = {
@@ -113,7 +113,7 @@ def _compute_dhash(image_path: Path) -> Optional[int]:
         return None
 
 
-def _is_visual_duplicate(new_hash: Optional[int], existing_hashes: List[int], max_dist: int = 10) -> bool:
+def _is_visual_duplicate(new_hash: Optional[int], existing_hashes: List[int], max_dist: int = 15) -> bool:
     if new_hash is None:
         return False
     return any((new_hash ^ eh).bit_count() <= max_dist for eh in existing_hashes)
@@ -588,7 +588,12 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
                 px = list(small.getdata())
                 white_frac = sum(1 for (rr, gg, bb) in px if rr > 236 and gg > 236 and bb > 236) / float(len(px))
                 dark_frac = sum(1 for (rr, gg, bb) in px if rr < 20 and gg < 20 and bb < 20) / float(len(px))
-                if white_frac > 0.56 or dark_frac > 0.80:
+                if white_frac > 0.56 or dark_frac > 0.72:
+                    return None
+                mid_crop = im.crop((int(w * 0.15), int(h * 0.12), int(w * 0.85), int(h * 0.78))).resize((36, 36))
+                mid_px = list(mid_crop.getdata())
+                mid_dark_frac = sum(1 for (rr, gg, bb) in mid_px if rr < 24 and gg < 24 and bb < 24) / float(len(mid_px))
+                if mid_dark_frac > 0.66:
                     return None
                 # Reject news social-share cards (e.g., Indian Express/TOI) with solid light headline header in top 36%
                 top_strip = im.crop((0, 0, w, int(h * 0.36))).resize((40, 16))
@@ -672,9 +677,28 @@ def _extract_topic_anchor(topic_str: str) -> str:
         "the", "and", "for", "with", "from", "that", "this", "into", "over", "after", "why", "how",
         "what", "when", "who", "now", "see", "sees", "new", "live", "news", "latest", "historic",
         "turnout", "record", "big", "major", "breaking", "report", "says", "will", "are", "was",
+        "repeating", "historical", "mistakes", "cuts", "overnight", "changes", "forever", "issue",
+        "visit", "years", "thousand", "lakh", "crore", "project", "story", "behind", "truth",
     }
-    toks = [t for t in re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", str(topic_str or "")) if t.lower() not in stop]
-    return " ".join(toks[:3])
+    raw_toks = re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", str(topic_str or ""))
+    proper = [t for t in raw_toks if t[0].isupper() and t.lower() not in stop]
+    general = [t for t in raw_toks if t.lower() not in stop and t not in proper]
+    return " ".join((proper[:3] + general[:2])[:3])
+
+
+def _infer_domain_context_word(topic_str: str) -> str:
+    low = str(topic_str or "").lower()
+    if any(k in low for k in ("gambhir", "chappell", "kohli", "rohit", "bcci", "ipl", "cricket", "bowling", "batting", "stadium", "coach")):
+        return "cricket"
+    if any(k in low for k in ("spicejet", "indigo", "air india", "dgca", "flight", "airline", "aviation", "airport")):
+        return "airline"
+    if any(k in low for k in ("tardigrade", "mars", "nasa", "isro", "space", "planet", "galaxy", "astronaut")):
+        return "space"
+    if any(k in low for k in ("temple", "murugan", "madurai", "ayodhya", "shrine", "modi")):
+        return "temple"
+    if any(k in low for k in ("iphone", "samsung", "galaxy", "apple", "nvidia", "openai", "chip", "ai")):
+        return "technology"
+    return ""
 
 
 def _clean_source_domain_badge(url: str, fallback_dom: str = "") -> str:
@@ -703,16 +727,18 @@ def _matches_banned_terms(text: str, banned_list: Optional[List[str]]) -> bool:
             if f" {toks[0]} " in low:
                 return True
         else:
-            # Match distinctive surname/brand or full phrase
             if all(f" {t} " in low for t in toks) or (len(toks[-1]) >= 5 and f" {toks[-1]} " in low):
                 return True
     return False
 
 
 def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str = "", must_not_show: Optional[List[str]] = None) -> List[Dict[str, str]]:
-    """Fetch & STRICTLY relevance-filter real-time web photos (zero catalog PNGs, zero financial tables, real domain names!)."""
+    """Fetch & STRICTLY subject-lock real-time web photos (zero excavators/warships/fractals/TV-debate cards!)."""
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
     anchor = _extract_topic_anchor(topic_anchor)
+    dom_ctx = _infer_domain_context_word(topic_anchor)
+    if dom_ctx and dom_ctx not in q.lower():
+        q = f"{dom_ctx} {q}".strip()
     if anchor:
         anc_first = anchor.split()[0].lower()
         if anc_first not in q.lower():
@@ -744,26 +770,30 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
         "autograph", "imdb.", "fandom.", "wattpad", "deviantart", "goodreads",
         "shopify", "walmart.", "target.", "aliexpress", "temu.",
         "screener.", "trendlyne", "tickertape", "tradingview", "investing.com",
+        "airhelp.com", "fractal", "clipart", "pngitem", "pngwing",
     )
     q_low = q.lower()
     topic_low = str(topic_anchor or "").lower()
     food_ok = any(w in q_low for w in ("food", "restaurant", "zomato", "swiggy", "farming", "agriculture", "wheat", "rice", "cuisine"))
     real_estate_ok = any(w in q_low for w in ("real estate", "housing", "property", "apartment", "builder"))
     iphone_only = ("iphone" in topic_low or "smartphone" in topic_low or "galaxy" in topic_low) and not any(w in topic_low for w in ("macbook", "ipad", "homepod", "apple tv"))
+    is_cricket = dom_ctx == "cricket"
 
     stop_w = {
         "the", "and", "for", "with", "from", "that", "this", "photo", "image", "news",
         "latest", "india", "indian", "people", "public", "crowd", "modern", "scene",
         "ahead", "lies", "future", "results", "winter", "cold", "status", "rights",
+        "collapse", "crisis", "history", "historical", "repeating", "mistakes", "debate",
+        "special", "report", "drama", "clash", "tension", "controversy", "pressure",
     }
     q_toks = {t for t in re.findall(r"[a-z0-9]{3,}", q_low) if t not in stop_w}
-    anchor_toks = {t for t in re.findall(r"[a-z0-9]{3,}", anchor.lower()) if t not in stop_w}
+    anchor_toks = {t for t in re.findall(r"[a-z0-9]{3,}", f"{anchor} {dom_ctx}".lower()) if t not in stop_w}
 
     scored_out: List[Tuple[int, Dict[str, str]]] = []
     seen: Set[str] = set()
     try:
         with DDGS() as ddgs:
-            rows = list(ddgs.images(f"{q}", max_results=max_results + 8, safesearch="moderate") or [])
+            rows = list(ddgs.images(f"{q}", max_results=max_results + 10, safesearch="moderate") or [])
         for r in rows:
             u = str(r.get("image") or "").strip()
             if not u.startswith("http") or u in seen:
@@ -790,13 +820,15 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
             if re.search(
                 r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|thumbnail|meme|clipart|template|autograph|signed\s+photo|meatball|sweater|hoodie|crochet|"
                 r"balance\s*sheet|quarterly\s*results|net\s*profit|profit\s*loss|earnings\s*table|financial\s*table|share\s*price\s*chart|"
-                r"product\s*lineup|apple\s*ecosystem|all\s*apple\s*devices|wallpaper|stock\s*vector|pngtree|cleanpng)\b",
+                r"product\s*lineup|apple\s*ecosystem|all\s*apple\s*devices|wallpaper|stock\s*vector|pngtree|cleanpng|"
+                r"excavator|bulldozer|jcb|warship|battleship|navy\s+ship|fractal|mandelbrot|cnn[- ]?news18|exclusive\s+debate|prime\s+time\s+debate)\b",
                 comb,
                 re.I,
             ):
                 continue
-            # Prevent MacBook/iPad/HomePod catalog shots when topic is specifically an iPhone/Smartphone!
             if iphone_only and any(w in comb for w in ("macbook", "homepod", "apple-tv", "apple tv", "ipad pro", "ipad air", "imac")) and "iphone" not in title.lower():
+                continue
+            if is_cricket and any(w in comb for w in ("parliament", "lok sabha", "modi", "minister", "navy", "warship", "excavator", "bulldozer", "construction")):
                 continue
 
             w = int(r.get("width") or 0)
@@ -809,12 +841,12 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
             anc_hits = len(anchor_toks & t_toks)
             if rel_score < 1:
                 continue
-            if anchor_toks and anc_hits < 1 and rel_score < 2:
+            if anchor_toks and anc_hits < 1:
                 continue
 
             seen.add(u)
             dom_badge = _clean_source_domain_badge(u, src_dom)
-            scored_out.append((rel_score + anc_hits * 2, {"url": u, "description": (title or q)[:100], "source": f"PHOTO • {dom_badge}"}))
+            scored_out.append((rel_score + anc_hits * 3, {"url": u, "description": (title or q)[:100], "source": f"PHOTO • {dom_badge}"}))
     except Exception as exc:
         print(f"  [WebImg WARN] ddgs search failed for '{q[:36]}': {exc}")
     scored_out.sort(key=lambda x: x[0], reverse=True)
@@ -1420,6 +1452,11 @@ def generate_v2_visuals(
                                 continue
                             r_dims = _validate_and_save_real_photo(nu, out_p)
                             if r_dims:
+                                nr_dh = _compute_dhash(out_p)
+                                if _is_visual_duplicate(nr_dh, used_hashes):
+                                    used_urls.add(nu)
+                                    out_p.unlink(missing_ok=True)
+                                    continue
                                 used_urls.add(nu)
                                 rw, rh = r_dims
                                 is_landscape = (rw / float(max(1, rh))) > 1.08
@@ -1468,16 +1505,29 @@ def generate_v2_visuals(
             except Exception as ev_exc:
                 print(f"  [WebEvidence WARN beat {bid}] {ev_exc}")
 
+        img_w, img_h, img_aspect = 1080, 1920, 0.5625
+        if out_p.is_file():
+            try:
+                with Image.open(out_p) as _dim_im:
+                    img_w, img_h = _dim_im.size
+                    img_aspect = round(img_w / float(max(1, img_h)), 3)
+                    is_landscape = img_aspect > 1.05
+            except Exception:
+                pass
+
         results[bid] = {
             "image_url": f"{rel_prefix}/{fname}",
             "video_url": video_rel,
+            "image_width": img_w,
+            "image_height": img_h,
+            "image_aspect": img_aspect,
             "evidence_screenshot_url": ev_meta.get("evidence_screenshot_url", ""),
             "article_url": ev_meta.get("article_url", ""),
             "article_domain": ev_meta.get("article_domain", ""),
             "article_date": ev_meta.get("article_date", ""),
             "article_author": ev_meta.get("article_author", ""),
             "favicon_url": ev_meta.get("favicon_url", ""),
-            "is_real_photo": bool(got_visual and not video_rel and src_badge != ""),
+            "is_real_photo": bool(got_visual and not video_rel and (src_badge != "" or img_aspect > 0.88)),
             "is_landscape": is_landscape,
             "source_badge": src_badge,
             "brand_logos": resolved_logos,

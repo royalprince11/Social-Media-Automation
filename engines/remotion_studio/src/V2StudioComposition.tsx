@@ -66,6 +66,9 @@ export interface V2Beat {
   video_url?: string;
   is_real_photo?: boolean;
   is_landscape?: boolean;
+  image_aspect?: number;
+  image_width?: number;
+  image_height?: number;
   source_badge?: string;
   source_credit?: string;
   kinetic_callout?: string;
@@ -298,9 +301,11 @@ const DynamicTopHeader: React.FC<{ kicker: string; beatIdx: number; totalBeats: 
 };
 
 /* Stance Tag (Paksh vs Vipaksh clarity on political/debate beats) */
-const StanceBadge: React.FC<{ stance?: string }> = ({ stance }) => {
+const StanceBadge: React.FC<{ stance?: string; topicTitle?: string }> = ({ stance, topicTitle }) => {
   const s = String(stance || "").toLowerCase();
   if (s !== "support" && s !== "oppose") return null;
+  const isPoliticalVote = /\b(bill|parliament|lok\s*sabha|rajya\s*sabha|delimitation|election|polls|voting|reservation|constitution|bjp|congress|dmk|opposition|siyasat)\b/i.test(String(topicTitle || ""));
+  if (!isPoliticalVote) return null;
   const isSup = s === "support";
   return (
     <div
@@ -552,7 +557,7 @@ const WebEvidenceOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ 
               </div>
             ) : null}
             {beat.image_url ? (
-              <div style={{ width: "100%", height: 280, borderRadius: 12, overflow: "hidden", marginBottom: 16, border: "1px solid #CBD5E1" }}>
+              <div style={{ width: "100%", height: 430, borderRadius: 12, overflow: "hidden", marginBottom: 16, border: "1px solid #CBD5E1", backgroundColor: "#0F172A" }}>
                 <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
               </div>
             ) : null}
@@ -590,67 +595,113 @@ const WebEvidenceOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ 
   );
 };
 
-/* Architecture-Adaptive Photo Frame (Vox Taped Print / Newsroom Split / Apple Glass / Brutalist Creator) */
+/* V6.2 ZERO-CROP ASPECT-RATIO ADAPTIVE PHOTO FRAME (4 Distinct Pro Templates — Zero Cut-Off Faces/Planes!) */
+const getBeatAspect = (beat: V2Beat): number => {
+  if (typeof beat.image_aspect === "number" && beat.image_aspect > 0.35 && beat.image_aspect < 3.5) {
+    return beat.image_aspect;
+  }
+  return beat.is_landscape ? 1.72 : 0.5625;
+};
+
 const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook: boolean }> = ({ beat, theme, isHook }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const dur = Math.max(15, beat.duration_frames);
-  const enter = spring({ frame, fps, config: { damping: 15, stiffness: 200, mass: 0.64 } });
-  const innerZoom = interpolate(frame, [0, dur], [1.0, 1.09], { extrapolateRight: "clamp" });
+  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 205, mass: 0.62 } });
+  // Gentle 1.00 -> 1.035 breathe ONLY so subjects near photo edges NEVER get pushed outside the frame!
+  const innerZoom = interpolate(frame, [0, dur], [1.0, 1.035], { extrapolateRight: "clamp" });
 
+  const aspect = getBeatAspect(beat);
+  const clampedRatio = Math.max(1.0, Math.min(1.92, aspect));
+  const isCinemaStrip = theme.arch === "fullbleed_kinetic" || theme.arch === "newsroom_split";
   const isVox = theme.arch === "vox_editorial";
   const isBrutal = theme.arch === "modern_creator";
-  const isSplit = theme.arch === "newsroom_split";
+  const isGlassViewport = theme.arch === "apple_bento" || theme.arch === "noir_dossier";
 
-  const frameRot = isVox ? -1.4 : isBrutal ? 1.1 : 0;
-  const rotY = theme.arch === "apple_bento" ? interpolate(frame, [0, dur], [-2.2, 2.2], { extrapolateRight: "clamp" }) : 0;
+  const sidePad = isCinemaStrip ? 0 : 38;
+  const innerW = 1080 - sidePad * 2 - (isVox ? 32 : 0);
+  // Exact aspect-matched height -> 16:9 gets ~564px (0% horizontal loss!), 4:3 gets ~735px, 1:1 gets ~760px!
+  const rawPhotoH = Math.round(innerW / clampedRatio);
+  const maxPhotoH = isHook ? 660 : 780;
+  const photoH = Math.max(480, Math.min(maxPhotoH, rawPhotoH));
+  const hasCap = !isHook && Boolean(beat.photo_caption);
+  const totalH = photoH + (isGlassViewport ? 48 : 0) + (hasCap ? 74 : 0);
+
+  // Vertically balance inside safe visual stage [210..1330] so zero awkward voids & zero caption overlap!
+  const frameTop = isHook ? 450 : Math.max(225, Math.round(215 + (1110 - totalH) * 0.42));
+  const frameRot = isVox ? -1.1 : isBrutal ? 0.9 : 0;
+  const fitMode: "contain" | "cover" = aspect > 1.95 ? "contain" : "cover";
 
   return (
     <div
       style={{
         position: "absolute",
-        top: isHook ? 465 : isSplit ? 186 : 210,
-        left: isSplit ? 0 : 38,
-        right: isSplit ? 0 : 38,
+        top: frameTop,
+        left: sidePad,
+        right: sidePad,
         display: "flex",
         flexDirection: "column",
         gap: 14,
-        transform: `perspective(1200px) rotateY(${rotY}deg) rotate(${frameRot}deg) translateY(${(1 - enter) * 26}px) scale(${0.95 + 0.05 * enter})`,
+        transform: `rotate(${frameRot}deg) translateY(${(1 - enter) * 24}px) scale(${0.96 + 0.04 * enter})`,
         opacity: Math.min(1, frame / 4),
       }}
     >
-      {/* Vox Editorial Masking Tape Accent */}
+      {/* Vox Editorial Masking Tape */}
       {isVox && !isHook ? (
-        <div style={{ position: "absolute", top: -18, left: "50%", marginLeft: -85, width: 170, height: 34, backgroundColor: "rgba(253, 224, 71, 0.78)", transform: "rotate(-2.5deg)", zIndex: 5, boxShadow: "0 4px 10px rgba(0,0,0,0.16)" }} />
+        <div style={{ position: "absolute", top: -16, left: "50%", marginLeft: -82, width: 164, height: 32, backgroundColor: "rgba(253, 224, 71, 0.82)", transform: "rotate(-2.2deg)", zIndex: 6, boxShadow: "0 4px 10px rgba(0,0,0,0.16)" }} />
       ) : null}
 
+      {/* Frame Container */}
       <div
         style={{
           width: "100%",
-          height: isHook ? 760 : isSplit ? 840 : 860,
-          borderRadius: isSplit ? 0 : isVox ? 8 : isBrutal ? 14 : 26,
+          borderRadius: isCinemaStrip ? 0 : isVox ? 8 : isBrutal ? 14 : 24,
           overflow: "hidden",
           padding: isVox ? 16 : 0,
-          backgroundColor: isVox ? "#FFFFFF" : "#0B0F19",
-          border: isSplit ? "none" : isVox ? "3px solid #0F172A" : isBrutal ? `3px solid ${theme.accent}` : `2px solid ${theme.cardBorder}`,
-          borderTop: isSplit ? `5px solid ${theme.accent}` : undefined,
-          borderBottom: isSplit ? `5px solid ${theme.secondary}` : undefined,
-          boxShadow: isBrutal ? `12px 12px 0px ${theme.secondary}` : "0 28px 80px rgba(0, 0, 0, 0.45)",
+          backgroundColor: isVox ? "#FFFFFF" : "#080C16",
+          border: isCinemaStrip ? "none" : isVox ? "3px solid #0F172A" : isBrutal ? `3px solid ${theme.accent}` : `2px solid ${theme.cardBorder}`,
+          borderTop: isCinemaStrip ? `4px solid ${theme.accent}` : undefined,
+          borderBottom: isCinemaStrip ? `4px solid ${theme.secondary}` : undefined,
+          boxShadow: isBrutal ? `11px 11px 0px ${theme.secondary}` : "0 28px 80px rgba(0, 0, 0, 0.56)",
           position: "relative",
         }}
       >
-        <div style={{ width: "100%", height: "100%", overflow: "hidden", position: "relative" }}>
-          <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%", transform: `scale(${innerZoom})` }} />
-          {beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? (
-            <div style={{ position: "absolute", top: 16, left: 16, padding: "7px 14px", borderRadius: isBrutal ? 6 : 999, backgroundColor: "rgba(9, 11, 18, 0.86)", border: `1.5px solid ${theme.accent}`, color: "#F8FAFC", fontFamily: FONT_UI, fontSize: 17, fontWeight: 800, letterSpacing: "0.07em" }}>
+        {/* Apple Bento / Noir Dossier Viewport Top Strip */}
+        {isGlassViewport ? (
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "11px 18px", backgroundColor: "rgba(15, 23, 42, 0.96)", borderBottom: `1px solid ${theme.cardBorder}` }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span style={{ width: 9, height: 9, borderRadius: 99, backgroundColor: theme.accent }} />
+              <span style={{ fontFamily: FONT_UI, fontSize: 16, fontWeight: 800, color: "#E2E8F0", letterSpacing: "0.08em", textTransform: "uppercase" }}>
+                {(beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? beat.source_badge : "VISUAL ARCHIVE")}
+              </span>
+            </div>
+            <span style={{ fontFamily: FONT_UI, fontSize: 15, fontWeight: 700, color: "#94A3B8" }}>16:9 FRAME</span>
+          </div>
+        ) : null}
+
+        {/* Exact Aspect-Matched Image Viewport */}
+        <div style={{ width: "100%", height: photoH, overflow: "hidden", position: "relative", backgroundColor: "#060912" }}>
+          <Img
+            src={resolveMedia(beat.image_url)}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: fitMode,
+              objectPosition: "50% 24%",
+              transform: `scale(${innerZoom})`,
+            }}
+          />
+          {!isGlassViewport && beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? (
+            <div style={{ position: "absolute", top: 14, left: 16, padding: "6px 14px", borderRadius: isBrutal ? 6 : 999, backgroundColor: "rgba(9, 11, 18, 0.86)", border: `1.5px solid ${theme.accent}`, color: "#F8FAFC", fontFamily: FONT_UI, fontSize: 16, fontWeight: 800, letterSpacing: "0.07em" }}>
               {beat.source_badge}
             </div>
           ) : null}
         </div>
       </div>
 
-      {!isHook && beat.photo_caption ? (
-        <div style={{ alignSelf: "center", padding: "9px 22px", borderRadius: isVox || isBrutal ? 6 : 999, backgroundColor: isVox ? "#0F172A" : theme.cardBg, border: `1.5px solid ${theme.cardBorder}`, color: isVox ? "#FFFFFF" : theme.ink, fontFamily: FONT_UI, fontSize: 21, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase" }}>
+      {/* Balanced Caption / Context Plaque Below Frame */}
+      {hasCap ? (
+        <div style={{ alignSelf: "center", padding: "10px 24px", borderRadius: isVox || isBrutal ? 8 : 999, backgroundColor: isVox ? "#0F172A" : theme.cardBg, border: `1.5px solid ${theme.cardBorder}`, color: isVox ? "#FFFFFF" : theme.ink, fontFamily: FONT_UI, fontSize: 22, fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", boxShadow: "0 10px 28px rgba(0,0,0,0.34)" }}>
           {beat.photo_caption}
         </div>
       ) : null}
@@ -679,8 +730,8 @@ const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook:
       <AbsoluteFill style={{ overflow: "hidden" }}>
         <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(24px) brightness(0.28) scale(1.12)" }} />
       </AbsoluteFill>
-      <div style={{ position: "absolute", top: isHook ? 470 : 220, left: 38, right: 38, transform: `translateY(${(1 - enter) * 24}px) scale(${0.95 + 0.05 * enter})` }}>
-        <div style={{ width: "100%", height: 760, borderRadius: 24, overflow: "hidden", border: `2.5px solid ${theme.accent}`, boxShadow: "0 30px 84px rgba(0,0,0,0.8)" }}>
+      <div style={{ position: "absolute", top: isHook ? 450 : 380, left: 38, right: 38, transform: `translateY(${(1 - enter) * 24}px) scale(${0.95 + 0.05 * enter})` }}>
+        <div style={{ width: "100%", height: 565, borderRadius: 24, overflow: "hidden", border: `2.5px solid ${theme.accent}`, boxShadow: "0 30px 84px rgba(0,0,0,0.8)" }}>
           <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         </div>
       </div>
@@ -694,13 +745,13 @@ const NewsCollageOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook:
   const { fps } = useVideoConfig();
   const dur = Math.max(20, beat.duration_frames);
   const enter = spring({ frame, fps, config: { damping: 14, stiffness: 205, mass: 0.62 } });
-  const innerScale = interpolate(frame, [0, dur], [1.01, 1.10], { extrapolateRight: "clamp" });
+  const innerScale = interpolate(frame, [0, dur], [1.0, 1.04], { extrapolateRight: "clamp" });
 
   return (
     <div style={{ position: "absolute", top: isHook ? 465 : 210, left: 40, right: 40, transform: `rotate(${interpolate(enter, [0, 1], [-2.8, -0.7])}deg) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 4) }}>
       <div style={{ position: "absolute", inset: 8, transform: "translate(12px, 14px) rotate(1.6deg)", borderRadius: 20, backgroundColor: theme.accent, opacity: theme.isLight ? 0.85 : 0.45 }} />
       <div style={{ position: "relative", borderRadius: 20, overflow: "hidden", backgroundColor: "#0B0F1A", border: theme.isLight ? "3px solid #0F172A" : "3px solid rgba(255,255,255,0.88)", boxShadow: "0 30px 84px rgba(0,0,0,0.52)" }}>
-        <div style={{ width: "100%", height: 770, overflow: "hidden", position: "relative" }}>
+        <div style={{ width: "100%", height: Math.max(490, Math.min(720, Math.round(994 / Math.max(1.15, Math.min(1.9, getBeatAspect(beat)))))), overflow: "hidden", position: "relative" }}>
           <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%", transform: `scale(${innerScale})` }} />
           {beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? (
             <div style={{ position: "absolute", top: 18, left: 18, padding: "8px 16px", borderRadius: 999, backgroundColor: "rgba(9,11,18,0.88)", border: `1.5px solid ${theme.accent}`, color: "#FFFFFF", fontFamily: FONT_UI, fontSize: 18, fontWeight: 800, letterSpacing: "0.08em" }}>
@@ -842,7 +893,7 @@ const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = 
           {after}
         </div>
         {beat.image_url ? (
-          <div style={{ marginTop: 20, width: "100%", height: 310, borderRadius: 10, overflow: "hidden", border: "1.5px solid #CBD5E1" }}>
+          <div style={{ marginTop: 20, width: "100%", height: 410, borderRadius: 10, overflow: "hidden", border: "1.5px solid #CBD5E1", backgroundColor: "#0F172A" }}>
             <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
           </div>
         ) : null}
@@ -1026,7 +1077,7 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ bea
             <div style={{ width: `${gaugeFill}%`, height: "100%", borderRadius: 999, background: `linear-gradient(90deg, ${theme.secondary}, ${theme.accent})` }} />
           </div>
           {beat.image_url ? (
-            <div style={{ width: "100%", height: 280, borderRadius: 18, overflow: "hidden", border: `1.5px solid ${theme.cardBorder}`, marginTop: 4 }}>
+            <div style={{ width: "100%", height: 370, borderRadius: 18, overflow: "hidden", border: `1.5px solid ${theme.cardBorder}`, marginTop: 4, backgroundColor: "#0F172A" }}>
               <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
             </div>
           ) : null}
@@ -1156,13 +1207,13 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
     <AbsoluteFill style={{ backgroundColor: theme.bgBase }}>
       {spec.beats.map((beat, idx) => {
         const hasRealVideo = Boolean(beat.video_url);
-        // Full-bleed kinetic NEVER uses floating boxes on real photos; other architectures alternate cleanly!
+        // V6.2 ZERO-CROP GOLDEN RULE: ANY non-vertical photo (aspect > 0.88) ALWAYS uses an exact aspect-matched frame template!
+        // True vertical 9:16 photos (aspect <= 0.88) render full-bleed edge-to-edge with zero cutoff!
+        const beatAspect = getBeatAspect(beat);
         const useEditorialFrame =
           !hasRealVideo &&
-          theme.arch !== "fullbleed_kinetic" &&
-          beat.archetype === "real_photo" &&
-          Boolean(beat.is_real_photo) &&
-          (theme.arch === "vox_editorial" || (Boolean(beat.is_landscape) && (idx === 0 || idx % 2 === 1)));
+          beatAspect > 0.88 &&
+          (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene");
         const isEvidenceCard = beat.archetype === "web_evidence" || beat.archetype === "proof_card";
         const blurredBg =
           useEditorialFrame ||
@@ -1187,7 +1238,7 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
             <SurfaceTextureOverlay theme={theme} />
             <TransitionFXOverlay beatIdx={idx} theme={theme} />
             <DynamicTopHeader kicker={mastKicker} beatIdx={idx} totalBeats={spec.beats.length} theme={theme} />
-            <StanceBadge stance={beat.stance} />
+            <StanceBadge stance={beat.stance} topicTitle={`${spec.title || ''} ${spec.hook_top || ''}`} />
 
             {idx === 0 && <HookBanner topLine={spec.hook_top} yellowLine={spec.hook_yellow} theme={theme} />}
             {useEditorialFrame && <EditorialPhotoFrame beat={beat} theme={theme} isHook={idx === 0} />}
