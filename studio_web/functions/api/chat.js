@@ -53,18 +53,32 @@ function extractAgentJson(rawText) {
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
+  if (!s) return null;
   const a = s.indexOf("{");
   const b = s.lastIndexOf("}");
   if (a !== -1 && b > a) {
     try {
       const obj = JSON.parse(s.slice(a, b + 1));
-      if (obj && typeof obj === "object" && typeof obj.reply === "string") {
+      if (obj && typeof obj === "object" && typeof obj.reply === "string" && obj.reply.trim()) {
         return obj;
       }
     } catch {}
   }
-  return s ? { reply: s, tool_call: null } : null;
+  // Recover truncated JSON reply string cleanly if model stopped early
+  const mRep = s.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/);
+  if (mRep && mRep[1]) {
+    try {
+      const recovered = JSON.parse(`"${mRep[1]}"`);
+      if (recovered.trim()) return { reply: recovered.trim(), tool_call: null };
+    } catch {
+      return { reply: mRep[1].replace(/\\n/g, "\n").replace(/\\"/g, '"').trim(), tool_call: null };
+    }
+  }
+  if (!s.startsWith("{")) return { reply: s, tool_call: null };
+  return null;
 }
+
+const sleepMs = (ms) => new Promise((res) => setTimeout(res, ms));
 
 async function callAgentLlm(env, systemPrompt, historyMsgs, userMessage) {
   const safeHist = Array.isArray(historyMsgs)
@@ -73,59 +87,102 @@ async function callAgentLlm(env, systemPrompt, historyMsgs, userMessage) {
         .slice(-8)
     : [];
 
-  // 1. Gemini Multi-Key + Multi-Model Cascade (Primary Brain)
   const gemKeys = getGeminiKeys(env);
-  const gemModels = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-2.5-flash"];
-  for (let ki = 0; ki < gemKeys.length; ki++) {
-    const key = gemKeys[ki];
-    const contents = [
-      ...safeHist.map((m) => ({
-        role: m.role === "assistant" ? "model" : "user",
-        parts: [{ text: String(m.text).slice(0, 900) }],
-      })),
-      { role: "user", parts: [{ text: userMessage }] },
-    ];
-    for (const model of gemModels) {
-      try {
-        const r = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents,
-              generationConfig: {
-                temperature: 0.35,
-                maxOutputTokens: 1100,
-                responseMimeType: "application/json",
-              },
-            }),
+  const cfAcc = String(env.CLOUDFLARE_ACCOUNT_ID || "").trim();
+  const cfTok = String(env.CLOUDFLARE_API_TOKEN || "").trim();
+  const nvKey = String(env.NVIDIA_API_KEY || "").trim();
+  const groqKey = String(env.GROQ_API_KEY || "").trim();
+  const sarvamKey = String(env.SARVAM_API_KEY || "").trim();
+  const hasAnyKey = Boolean(gemKeys.length || (cfAcc && cfTok) || nvKey || groqKey || sarvamKey);
+  const errors = [];
+
+  // 1. Gemini Multi-Key + High-Quota Fast Models First (thinkingBudget=0 prevents empty responses!)
+  const gemModels = [
+    "gemini-2.5-flash-lite",
+    "gemini-flash-latest",
+    "gemini-2.5-flash",
+    "gemini-3.6-flash",
+    "gemini-3.8-flash",
+  ];
+
+  for (let pass = 0; pass < 2; pass++) {
+    let saw429 = false;
+    for (let ki = 0; ki < gemKeys.length; ki++) {
+      const key = gemKeys[ki];
+      const contents = [
+        ...safeHist.map((m) => ({
+          role: m.role === "assistant" ? "model" : "user",
+          parts: [{ text: String(m.text).slice(0, 800) }],
+        })),
+        { role: "user", parts: [{ text: userMessage }] },
+      ];
+      for (const model of gemModels) {
+        for (const disableThinking of [true, false]) {
+          const genCfg = {
+            temperature: 0.35,
+            maxOutputTokens: 2048,
+            responseMimeType: "application/json",
+          };
+          if (disableThinking) {
+            genCfg.thinkingConfig = { thinkingBudget: 0 };
           }
-        );
-        if (r.ok) {
-          const d = await r.json();
-          const parts = d?.candidates?.[0]?.content?.parts || [];
-          const txt = parts.filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
-          const parsed = extractAgentJson(txt);
-          if (parsed?.reply) {
-            return { provider: gemKeys.length > 1 ? `gemini:${model}#k${ki + 1}` : `gemini:${model}`, ...parsed };
+          try {
+            const r = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  systemInstruction: { parts: [{ text: systemPrompt }] },
+                  contents,
+                  generationConfig: genCfg,
+                }),
+              }
+            );
+            if (r.ok) {
+              const d = await r.json();
+              const parts = d?.candidates?.[0]?.content?.parts || [];
+              const txt = parts.filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
+              const parsed = extractAgentJson(txt);
+              if (parsed?.reply) {
+                return {
+                  ok: true,
+                  hasAnyKey,
+                  provider: gemKeys.length > 1 ? `gemini:${model}#k${ki + 1}` : `gemini:${model}`,
+                  ...parsed,
+                };
+              }
+              errors.push(`${model}:empty_output`);
+              break;
+            }
+            if (r.status === 400 && disableThinking) {
+              continue; // retry same model without thinkingConfig
+            }
+            if (r.status === 429) {
+              saw429 = true;
+              errors.push(`${model}:HTTP_429`);
+              break;
+            }
+            errors.push(`${model}:HTTP_${r.status}`);
+            break;
+          } catch (e) {
+            errors.push(`${model}:net_err`);
+            break;
           }
         }
-        if (r.status === 429) continue;
-      } catch {}
+      }
     }
+    if (!saw429 || pass === 1) break;
+    await sleepMs(1500); // short breather on transient RPM 429 when a video run is active
   }
 
   const oaMsgs = [
     { role: "system", content: systemPrompt },
-    ...safeHist.map((m) => ({ role: m.role, content: String(m.text).slice(0, 900) })),
+    ...safeHist.map((m) => ({ role: m.role, content: String(m.text).slice(0, 800) })),
     { role: "user", content: userMessage },
   ];
 
   // 2. Cloudflare Workers AI Llama 3.3 70B
-  const cfAcc = String(env.CLOUDFLARE_ACCOUNT_ID || "").trim();
-  const cfTok = String(env.CLOUDFLARE_API_TOKEN || "").trim();
   if (cfAcc && cfTok) {
     try {
       const r = await fetch(
@@ -133,39 +190,41 @@ async function callAgentLlm(env, systemPrompt, historyMsgs, userMessage) {
         {
           method: "POST",
           headers: { Authorization: `Bearer ${cfTok}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: oaMsgs, temperature: 0.35, max_tokens: 950 }),
+          body: JSON.stringify({ messages: oaMsgs, temperature: 0.35, max_tokens: 1200 }),
         }
       );
       if (r.ok) {
         const d = await r.json();
         const raw = d?.result?.response;
         const parsed = typeof raw === "object" && raw?.reply ? raw : extractAgentJson(String(raw || ""));
-        if (parsed?.reply) return { provider: "cloudflare:llama-3.3-70b", ...parsed };
+        if (parsed?.reply) return { ok: true, hasAnyKey, provider: "cloudflare:llama-3.3-70b", ...parsed };
+      } else {
+        errors.push(`cf:HTTP_${r.status}`);
       }
-    } catch {}
+    } catch { errors.push("cf:net_err"); }
   }
 
   // 3. NVIDIA NIM Free Tier
-  const nvKey = String(env.NVIDIA_API_KEY || "").trim();
   if (nvKey) {
     for (const model of ["meta/llama-4-maverick-17b-128e-instruct", "meta/llama-3.3-70b-instruct"]) {
       try {
         const r = await fetch("https://integrate.api.nvidia.com/v1/chat/completions", {
           method: "POST",
           headers: { Authorization: `Bearer ${nvKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model, messages: oaMsgs, temperature: 0.35, max_tokens: 950 }),
+          body: JSON.stringify({ model, messages: oaMsgs, temperature: 0.35, max_tokens: 1200 }),
         });
         if (r.ok) {
           const d = await r.json();
           const parsed = extractAgentJson(d?.choices?.[0]?.message?.content || "");
-          if (parsed?.reply) return { provider: `nvidia:${model.split("/").pop()}`, ...parsed };
+          if (parsed?.reply) return { ok: true, hasAnyKey, provider: `nvidia:${model.split("/").pop()}`, ...parsed };
+        } else {
+          errors.push(`nvidia:HTTP_${r.status}`);
         }
-      } catch {}
+      } catch { errors.push("nvidia:net_err"); }
     }
   }
 
   // 4. Groq Free Tier
-  const groqKey = String(env.GROQ_API_KEY || "").trim();
   if (groqKey) {
     try {
       const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -175,37 +234,41 @@ async function callAgentLlm(env, systemPrompt, historyMsgs, userMessage) {
           model: "llama-3.3-70b-versatile",
           messages: oaMsgs,
           temperature: 0.35,
-          max_tokens: 950,
+          max_tokens: 1200,
           response_format: { type: "json_object" },
         }),
       });
       if (r.ok) {
         const d = await r.json();
         const parsed = extractAgentJson(d?.choices?.[0]?.message?.content || "");
-        if (parsed?.reply) return { provider: "groq:llama-3.3-70b", ...parsed };
+        if (parsed?.reply) return { ok: true, hasAnyKey, provider: "groq:llama-3.3-70b", ...parsed };
+      } else {
+        errors.push(`groq:HTTP_${r.status}`);
       }
-    } catch {}
+    } catch { errors.push("groq:net_err"); }
   }
 
   // 5. Sarvam Fallback
-  const sarvamKey = String(env.SARVAM_API_KEY || "").trim();
   if (sarvamKey) {
     try {
       const r = await fetch("https://api.sarvam.ai/v1/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", "api-subscription-key": sarvamKey },
-        body: JSON.stringify({ model: "sarvam-105b-conversations", messages: oaMsgs, temperature: 0.35, max_tokens: 900 }),
+        body: JSON.stringify({ model: "sarvam-105b-conversations", messages: oaMsgs, temperature: 0.35, max_tokens: 1000 }),
       });
       if (r.ok) {
         const d = await r.json();
         const parsed = extractAgentJson(d?.choices?.[0]?.message?.content || "");
-        if (parsed?.reply) return { provider: "sarvam-105b", ...parsed };
+        if (parsed?.reply) return { ok: true, hasAnyKey, provider: "sarvam-105b", ...parsed };
+      } else {
+        errors.push(`sarvam:HTTP_${r.status}`);
       }
-    } catch {}
+    } catch { errors.push("sarvam:net_err"); }
   }
 
-  return null;
+  return { ok: false, hasAnyKey, errors: errors.slice(0, 6), provider: "offline_guard", reply: "" };
 }
+
 
 async function executeStudioTool(toolCall, ctx) {
   const { env, ghCfg, settings, readiness, queue, activeDraft, ghRuns, runsHistory } = ctx;
@@ -583,7 +646,7 @@ RULES:
 
     const llmRes = await callAgentLlm(env, systemPrompt, history, message);
 
-    if (llmRes) {
+    if (llmRes?.ok && llmRes.reply) {
       let finalReply = llmRes.reply;
       let toolResult = null;
       if (llmRes.tool_call && llmRes.tool_call.name && llmRes.tool_call.name !== "none") {
@@ -604,16 +667,50 @@ RULES:
       });
     }
 
-    // Honest natural fallback ONLY when no LLM API key is configured on Cloudflare Pages yet
+    // Honest Smart Fallback: NEVER falsely claim "API key missing" when GEMINI_API_KEY IS configured!
     const isGreeting = /^(hi+|hello+|hey+|hlo|namaste|yo|sup|kaise ho|kya haal)[!?. ]*$/i.test(message);
-    const fallbackReply = isGreeting
-      ? `Hey! 👋 Main Shorts Empire Co-Pilot hoon. Abhi studio mein **${pastVideos.length} videos** synced hain aur **${pendingDrafts.length} drafts** approval ke liye ready hain.\n\n⚠️ *Note:* Full conversational Gemini AI mode chalu karne ke liye Cloudflare Pages → **Settings → Environment Variables** mein \`GEMINI_API_KEY\` (ya \`GEMINI_API_KEYS\`) add kar do — phir hum bilkul natural chat + beat-level edits kar payenge!`
-      : `⚠️ Cloudflare Pages par abhi koi LLM API key (\`GEMINI_API_KEY\` / \`CLOUDFLARE_API_TOKEN\` / \`NVIDIA_API_KEY\`) active nahi mili, isliye main smart mode mein jawab nahi de pa raha.\n\nLive Snapshot (${istNow().display}): **${pastVideos.length} videos** Vault mein | Latest Run: **#${ghRuns[0]?.run_number || "-"} (${ghRuns[0]?.conclusion || ghRuns[0]?.status || "idle"})** | YT: **${readiness.youtube.status}**.\n\nCloudflare Pages Env mein \`GEMINI_API_KEY\` add karke redeploy karte hi full Gemini Co-Pilot + Tool Calling live ho jayega!`;
+    const isChannelQ = /\b(channel|connect|youtube|instagram|oauth|token|link|jod)\b/i.test(message);
+    const isErrQ = /\b(fail|error|kyun|issue|problem|status|run)\b/i.test(message);
+    const errSummary = (llmRes?.errors || []).join(", ") || "temporary_timeout";
+    const activeRunNote = (telLoaded.active_runs || []).length
+      ? ` (Run #${telLoaded.active_runs[0].github_run_number || telLoaded.active_runs[0].github_run_id} abhi background mein chal raha hai)`
+      : "";
+
+    let fallbackReply = "";
+    if (!llmRes?.hasAnyKey) {
+      fallbackReply = `⚠️ Cloudflare Pages Env mein abhi koi LLM key (\`GEMINI_API_KEY\`) configure nahi hui hai. Add karke redeploy karo.`;
+    } else if (isChannelQ) {
+      fallbackReply =
+        `**YouTube & Instagram Channel Connect Guide (100% In-UI):**\n` +
+        `1. Left sidebar mein **Channels & Queue** tab kholo.\n` +
+        `2. **YouTube:** Kisi bhi category card (ya Universal Default) par **Connect YouTube** click karo → popup mein Google Cloud ka **OAuth Client ID & Client Secret** daal kar **Save & Continue with Google** dabao (ya Direct Refresh Token paste kar do).\n` +
+        `3. **Instagram:** **Connect Instagram** click karo → apna **IG Business Account ID** aur **Meta Access Token** daal kar Verify & Connect karo.\n\n` +
+        `• Current Status: YT **${readiness.youtube.status}** | IG **${readiness.instagram.status}**\n` +
+        `*(Gemini temporarily busy${activeRunNote}: \`${errSummary}\` — 10 sec baad dobara puch sakte ho)*`;
+    } else if (isErrQ) {
+      const latestGh = ghRuns[0];
+      const latestTel = runsHistory[0];
+      fallbackReply =
+        `**Live Studio Status (${istNow().display}):**\n` +
+        `• Latest Cloud Run: **#${latestGh?.run_number || "-"}** (${latestGh?.conclusion || latestGh?.status || "idle"})\n` +
+        `• Current/Last Step: ${latestTel?.current_step || "Idle"}\n` +
+        (latestTel?.error_message ? `• Last Error: \`${String(latestTel.error_message).slice(0, 180)}\`\n` : "") +
+        `• Vault: **${pastVideos.length} videos** | Pending Drafts: **${pendingDrafts.length}**\n\n` +
+        `*(Gemini temporarily rate-limited${activeRunNote}: \`${errSummary}\` — extra keys \`GEMINI_API_KEYS\` mein add karne par zero busy error aayega)*`;
+    } else if (isGreeting) {
+      fallbackReply =
+        `Hey! 👋 Studio active hai — **${pastVideos.length} videos** Vault mein aur **${pendingDrafts.length} drafts** queue mein hain.${activeRunNote}\n` +
+        `*(Gemini abhi busy tha: \`${errSummary}\` — 5-10 sec mein normal smart mode wapas aa jayega!)*`;
+    } else {
+      fallbackReply =
+        `⏳ **Gemini API abhi temporarily busy / rate-limited hai**${activeRunNote} (\`${errSummary}\`).\n\n` +
+        `Tumhari \`GEMINI_API_KEY\` connected hai, bas active video run ke saath free-tier RPM clash hua hai. 10 second baad wahi message dobara bhejo — ya Cloudflare Pages Env mein \`GEMINI_API_KEYS\` (2–3 extra free keys) add kar do taaki kabhi busy na ho!`;
+    }
 
     return jsonResp({
       ok: true,
-      intent: "FALLBACK_NO_KEY",
-      provider: "offline_guard",
+      intent: llmRes?.hasAnyKey ? "TEMP_BUSY_FALLBACK" : "FALLBACK_NO_KEY",
+      provider: llmRes?.hasAnyKey ? "gemini_busy_guard" : "offline_guard",
       reply: fallbackReply,
     });
   } catch (err) {
