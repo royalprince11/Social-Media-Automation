@@ -351,24 +351,65 @@ _BANNED_RESEARCH_DOMAINS = (
     "slideshare.net", "studyiq.com", "nextias.com", "visionias.in", "clearias.com",
     "current-affairs-capsule", "monthly-current-affairs",
     "linkedin.com", "facebook.com", "fb.com", "m.facebook.com", "instagram.com",
-    "quora.com", "reddit.com", "pinterest.com", "tiktok.com", "threads.net",
+    "quora.com", "pinterest.com", "tiktok.com", "threads.net",
     "zoominfo.com", "rocketreach.co", "crunchbase.com/person", "signalhire.com",
     "glassdoor.", "ambitionbox.", "naukri.com",
 )
 
 
-def _is_banned_research_url(url: str, title: str = "") -> bool:
+_TECH_GAMING_TOPIC_HINTS = (
+    "gta", "rockstar", "playstation", "ps5", "ps6", "xbox", "nintendo", "steam",
+    "gaming", "gamer", "video game", "esports", "valorant", "bgmi", "pubg",
+    "minecraft", "cyberpunk", "fortnite", "nvidia", "rtx", "gpu", "cpu",
+    "openai", "chatgpt", "claude", "gemini", "deepseek", "llm", "ai ",
+    "iphone", "android", "apple", "macbook", "samsung", "software", "cyber",
+    "leak", "benchmark", "console", "pc build",
+)
+
+_BANNED_REDDIT_SUBS = (
+    "/r/memes", "/r/dankmemes", "/r/funny", "/r/mapporn", "/r/shitposting",
+    "/r/indianmemes", "/r/indiandankmemes", "i.redd.it", "v.redd.it",
+)
+
+
+def _is_tech_or_gaming_context(niche: str = "", topic: str = "") -> bool:
+    n_low = str(niche or "").strip().lower()
+    t_low = f" {str(topic or '').strip().lower()} "
+    if n_low in ("tech_ai", "gaming", "tech") or "tech" in n_low or "gaming" in n_low:
+        return True
+    return any(k in t_low for k in _TECH_GAMING_TOPIC_HINTS)
+
+
+def _article_source_rank(url: str) -> int:
+    """Rank journalism first (0), X/Twitter second (1), Reddit community buzz last (2)."""
+    u = str(url or "").lower()
+    if "reddit.com/" in u:
+        return 2
+    if "x.com/" in u or "twitter.com/" in u:
+        return 1
+    return 0
+
+
+def _is_banned_research_url(url: str, title: str = "", niche: str = "", topic: str = "") -> bool:
     u_low = str(url or "").lower().strip()
     t_low = str(title or "").lower().strip()
     if u_low.split("?")[0].endswith(".pdf"):
         return True
+    # Conditional Reddit rule: allow ONLY as secondary community source for tech_ai / gaming
+    if "reddit.com" in u_low or "redd.it" in u_low:
+        if any(bad_sub in u_low for bad_sub in _BANNED_REDDIT_SUBS):
+            return True
+        return not _is_tech_or_gaming_context(niche, topic)
     if any(b in u_low for b in _BANNED_RESEARCH_DOMAINS):
         return True
-    if any(k in t_low for k in ("current affairs capsule", "monthly current affairs", "daily gk quiz", "upsc prelims pdf", "ibps po", "linkedin", "management profile", "view profile", "facebook post")):
-        return True
-    if False:
+    if any(k in t_low for k in (
+        "current affairs capsule", "monthly current affairs", "daily gk quiz",
+        "upsc prelims pdf", "ibps po", "linkedin", "management profile",
+        "view profile", "facebook post",
+    )):
         return True
     return False
+
 
 
 def _publisher_from_url(url: str) -> str:
@@ -477,7 +518,7 @@ def fetch_realtime_research(topic: str, niche: str = "") -> Tuple[str, List[Dict
                 for res in (data.get("results") or []):
                     u = str(res.get("url") or "").strip()
                     title_chk = str(res.get("title") or "").strip()
-                    if u in seen_urls or _is_banned_research_url(u, title_chk):
+                    if u in seen_urls or _is_banned_research_url(u, title_chk, niche=niche, topic=topic):
                         continue
                     seen_urls.add(u)
                     title = str(res.get("title") or "").strip()
@@ -522,7 +563,7 @@ def fetch_realtime_research(topic: str, niche: str = "") -> Tuple[str, List[Dict
                     data = r.json()
                     for res in (data.get("results") or [])[:4]:
                         u = str(res.get("url") or "").strip()
-                        if _is_banned_research_url(u, str(res.get("title") or "")):
+                        if _is_banned_research_url(u, str(res.get("title") or ""), niche=niche, topic=topic):
                             continue
                         if u and u not in seen_urls:
                             seen_urls.add(u)
@@ -550,7 +591,7 @@ def fetch_realtime_research(topic: str, niche: str = "") -> Tuple[str, List[Dict
         f"[V2-Freshness] Date={today_str} | FreshNews={len(fresh_blocks)} | Background={len(bg_blocks)} | "
         f"WebImages={len(live_images)} | Articles={len(article_urls)}"
     )
-    articles.sort(key=lambda a: (1 if any(d in str(a.get("url") or "").lower() for d in ("x.com/", "twitter.com/")) else 0))
+    articles.sort(key=lambda a: _article_source_rank(a.get("url", "")))
     return report, live_images, article_urls, articles_meta
 
 
@@ -582,6 +623,7 @@ ZERO FAKE AI SCREENS OR SIGNS (CRITICAL FOR IMAGE GENERATION):
 - Use 'web_evidence' or 'headline_cutout' archetypes for articles/reports, and describe ONLY clean physical photography scenes in 'image_prompt'.
 - NEVER write 'lake bed', 'river bed', or 'crater bed' in 'image_prompt' (write 'muddy underwater lake floor sediment' instead so AI never draws a bedroom bed!).
 - NEVER mention LinkedIn profiles, Facebook rumors, or unrelated people sharing the same name.
+- If a reddit.com discussion appears in tech_ai or gaming research, treat it STRICTLY as secondary 'community reaction / gamer buzz' (e.g. 'Reddit par gamers bol rahe hain...'), NEVER as official confirmation or the primary news source.
 
 CRITICAL STANCE & CONTEXT VISUAL LOCK (NEVER SHOW THE WRONG SIDE OR RIVAL BRAND!):
 For EVERY beat, think like a senior documentary film editor BEFORE filling visual fields:
