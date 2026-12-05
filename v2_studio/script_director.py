@@ -249,7 +249,7 @@ def _fetch_google_news_recent(topic: str, days: int = 7, limit: int = 5) -> List
     return out
 
 
-def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List[str]]:
+def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List[str], List[Dict[str, str]]]:
     now = _today_ist()
     today_str = now.strftime("%d %B %Y")
     cur_year = now.year
@@ -259,6 +259,7 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
     bg_blocks: List[str] = []
     live_images: List[Dict[str, str]] = []
     article_urls: List[str] = []
+    articles_meta: List[Dict[str, str]] = []
     seen_urls = set()
 
     gn_hits = _fetch_google_news_recent(topic, days=7, limit=5) or _fetch_google_news_recent(topic, days=30, limit=5)
@@ -306,6 +307,7 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
                     if title and content:
                         src_pub = _publisher_from_url(u)
                         fresh_blocks.append(f"- [{src_pub} | DATE: {pub}] {title}: {content}")
+                        articles_meta.append({"url": u, "publisher": src_pub, "title": title[:140], "published": pub, "snippet": content[:220]})
                         got_fresh_tavily += 1
                     for rim in (res.get("images") or []):
                         if isinstance(rim, dict) and rim.get("url"):
@@ -365,7 +367,7 @@ def fetch_realtime_research(topic: str) -> Tuple[str, List[Dict[str, str]], List
         f"[V2-Freshness] Date={today_str} | FreshNews={len(fresh_blocks)} | Background={len(bg_blocks)} | "
         f"WebImages={len(live_images)} | Articles={len(article_urls)}"
     )
-    return report, live_images, article_urls
+    return report, live_images, article_urls, articles_meta
 
 
 STORYTELLER_PROMPT = """You are India's #1 Documentary Short-Form Scriptwriter (sharp Indian Hinglish storytelling).
@@ -398,16 +400,17 @@ STORY-DRIVEN VISUAL ARCHETYPES:
 ALL card text fields MUST BE CRISP ENGLISH ONLY (ZERO Devanagari!).
 Keep "hook_top" <= 18 chars (2-3 COMPLETE English words, e.g. "FLIPKART AI SHIFT") and "hook_yellow" <= 20 chars (2-3 COMPLETE English words, e.g. "NEW CEO PLAN") — STRICTLY ENGLISH ONLY, NEVER cut off mid-phrase!
 - "real_video" (1-2 beats ONLY for genuine official/action footage): 4-6 word YouTube query in "video_clip_query".
-- "real_photo" (4-5 beats, INCLUDING Hook Beat #1): Put exact Wikipedia name in "entity_name" if a famous person/org/product/landmark is shown, plus a super-specific 3-6 word English web search query in "real_photo_query" (e.g. "Samsung Galaxy S26 Ultra smartphone", "Google Apple Microsoft headquarters").
+- "real_photo" (3-4 beats, INCLUDING Hook Beat #1): EVERY real_photo beat MUST show a DIFFERENT visual angle/subject (NEVER search the same airplane or phone 4 times! e.g. Beat 1: grounded jet, Beat 5: frustrated Indian airport passengers crowd, Beat 7: DGCA aviation headquarters). Set "kinetic_callout" (optional 2-3 word impact stamp like "70% FLIGHT CUT", "₹1.70 LAKH", "NO REPLACEMENT") and "source_credit" (who said it / which news report, e.g. "Report: Economic Times", "Mark Gurman • Bloomberg").
 - "news_collage" (1-2 beats — GREAT for real news/product/press photos with magazine framing + source ribbon): requires specific "real_photo_query" and crisp 2-4 word "photo_caption".
 - "spec_grid" (OPTIONAL, max 1 beat — GREAT for tech specs, prices, multi-number reveals like Battery/Charging/Price): 2 to 4 crisp tiles in "spec_items": [{"label": "BATTERY", "value": "5,250 mAh"}].
 - "stat_card" (1 beat ONLY on real scale/money/percentage number — NEVER a bare year): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit (never equal bars!).
+- "web_evidence" (MANDATORY 1-2 beats! Shows a REAL live browser screenshot / interactive news article from the exact source cited in narration): set exact "publisher" (e.g. "Bloomberg", "The Economic Times", "Livemint"), crisp English "card_headline" (<= 54 chars), "quote" (<= 115 chars), "highlight_phrase" (exact 2-4 word substring), and "source_credit" (e.g. "Mark Gurman • Bloomberg" or "DGCA Order • Economic Times").
 - "proof_card" (OPTIONAL, max 1 beat): "publisher" matches voiceover source, "quote" <= 105 chars, "highlight_phrase" exact 2-4 word substring.
 - "timeline_reveal" (OPTIONAL, max 1 beat — GREAT for history, evolution, deals, records): 3 short chronological milestones in "timeline_items": [{"year": "1750", "label": "Short 3-5 word English milestone"}].
 - "headline_cutout" (OPTIONAL, max 1 beat — GREAT for breaking news, shocks, discoveries): crisp press clipping with "publisher", punchy English "card_headline" (<= 48 chars), and "highlight_phrase" (exact 2-3 word substring inside card_headline).
 - VISUAL VARIETY RULE (REAL PHOTOS FIRST + PRO TEMPLATES!): At least 5-6 beats MUST be real-world visuals ("real_photo", "news_collage", "real_video", "brand_collage"). Pick ONLY 2-3 graphic cards total rotating between "spec_grid", "timeline_reveal", "headline_cutout", "stat_card", "proof_card", "split_compare", "map_zoom" — NEVER repeat the same combo!
 - "split_compare" (1 beat ONLY if real Side A vs Side B contrast): concrete short facts in "split_left_val" & "split_right_val".
-- "brand_collage" (USE THIS whenever 2+ famous companies/brands like Google, Apple, Microsoft, Samsung, Nvidia, OpenAI, Puma are central! Put exact names in "brand_names").
+- "brand_collage" (ONLY when 2 DIFFERENT famous companies are compared side-by-side, e.g. ["Apple", "Samsung"] — NEVER use brand_collage for a single company!).
 - "map_zoom" (OPTIONAL — ONLY if countries/borders/trade routes are literally discussed).
 - "cinematic_scene" (2-4 beats): Concrete, hyper-specific physical location/object from THIS beat (e.g. "Underwater seabed of Visakhapatnam coast with corroded antique brass coins in sand", NOT generic dark corridors or hooded silhouettes!). ZERO people/silhouettes/faces, ZERO text/signboards/logos/brand names!
 
@@ -445,7 +448,9 @@ RETURN ONLY VALID JSON:
       "split_right_title": "",
       "split_right_val": "",
       "timeline_items": [],
-      "spec_items": []
+      "spec_items": [],
+      "source_credit": "",
+      "kinetic_callout": ""
     }
   ]
 }
@@ -775,7 +780,7 @@ def generate_v2_script(
     prev_script: Optional[Dict[str, Any]] = None,
     visual_blueprint: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    facts, live_images, article_urls = fetch_realtime_research(topic)
+    facts, live_images, article_urls, articles_meta = fetch_realtime_research(topic)
     today_str = _today_ist().strftime("%d %B %Y")
 
     user_msg = (
@@ -874,7 +879,7 @@ def generate_v2_script(
     if len(beats) < 6:
         raise RuntimeError(f"Script returned too few beats ({len(beats)})")
 
-    valid_arches = ("real_video", "real_photo", "news_collage", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "spec_grid", "cinematic_scene")
+    valid_arches = ("real_video", "real_photo", "news_collage", "web_evidence", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "spec_grid", "cinematic_scene")
     motions = ("zoom_in", "pan_right", "zoom_out", "pan_left", "whip_zoom")
     bad_split_vals = {"red", "green", "blue", "yellow", "old", "new"}
 
@@ -909,7 +914,7 @@ def generate_v2_script(
         if arch == "map_zoom" and used_map:
             arch = "real_photo"
 
-        is_heavy = arch in ("stat_card", "proof_card", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout", "spec_grid")
+        is_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout", "spec_grid")
         if is_heavy and prev_heavy and arch not in ("proof_card", "map_zoom"):
             arch = "real_photo"
             is_heavy = False
@@ -968,7 +973,9 @@ def generate_v2_script(
             or sp_rv.lower() in bad_split_vals
         ):
             arch = "real_photo"
-        elif arch == "brand_collage" and not brands:
+        elif arch == "brand_collage" and len(brands) < 2:
+            arch = "real_photo"
+        elif arch == "web_evidence" and len(quote) < 12 and len(card_hl) < 10:
             arch = "real_photo"
         elif arch == "map_zoom":
             geo_text = f"{cap} {card_hl} {m_from} {m_to}".lower()
@@ -1006,7 +1013,7 @@ def generate_v2_script(
             used_brand = True
         if arch == "map_zoom":
             used_map = True
-        prev_heavy = arch in ("stat_card", "proof_card", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout", "spec_grid")
+        prev_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout", "spec_grid")
 
         img_prompt = str(b.get("image_prompt") or "").strip()
         if len(img_prompt) < 18 or _has_devanagari(img_prompt):
@@ -1041,6 +1048,8 @@ def generate_v2_script(
             "split_right_val": sp_rv,
             "timeline_items": clean_tl,
             "spec_items": clean_specs,
+            "source_credit": _sanitize_english(b.get("source_credit"), "", 44),
+            "kinetic_callout": _sanitize_english(b.get("kinetic_callout"), "", 24).upper(),
         })
 
     while len(cleaned) > 9 and sum(len(x["caption_text"].split()) for x in cleaned) > 145:
@@ -1058,6 +1067,22 @@ def generate_v2_script(
                     rf"^{re.escape(banned)}[\s,:\-]*", "", cleaned[0]["caption_text"], flags=re.I
                 ).strip().capitalize()
 
+    if cleaned and not any(b["archetype"] == "web_evidence" for b in cleaned):
+        upgraded = False
+        for b in cleaned[1:-1]:
+            if b["archetype"] in ("proof_card", "headline_cutout"):
+                b["archetype"] = "web_evidence"
+                upgraded = True
+                break
+        if not upgraded and len(cleaned) >= 4 and articles_meta:
+            tgt = cleaned[3]
+            a0 = articles_meta[0]
+            tgt["archetype"] = "web_evidence"
+            tgt["publisher"] = a0.get("publisher") or "News Report"
+            tgt["card_headline"] = _sanitize_english(a0.get("title"), topic, 54)
+            tgt["quote"] = _sanitize_english(a0.get("snippet"), tgt["caption_text"], 115)
+            tgt["source_credit"] = f"Report • {tgt['publisher']}"
+
     total_words = sum(len(b["caption_text"].split()) for b in cleaned)
     arch_counts: Dict[str, int] = {}
     for b in cleaned:
@@ -1074,6 +1099,7 @@ def generate_v2_script(
         "total_words": total_words,
         "tavily_images": live_images,
         "article_urls": article_urls,
+        "articles_meta": articles_meta,
         "visual_blueprint": visual_blueprint or {},
         "beats": _prune_ungrounded_entities(cleaned, user_msg),
     }

@@ -207,7 +207,7 @@ def render_v2_short(
             vis = {"image_url": vis}
         # downgrade_empty_brand: never render ugly text-only white brand boxes when official logos are missing!
         eff_arch = b.get("archetype", "real_photo")
-        if eff_arch == "brand_collage" and len(vis.get("brand_logos") or []) == 0:
+        if eff_arch == "brand_collage" and len(vis.get("brand_logos") or []) < 2:
             eff_arch = "real_photo"
         merged_beats.append({
             **b,
@@ -218,6 +218,12 @@ def render_v2_short(
             "is_landscape": bool(vis.get("is_landscape", False)),
             "source_badge": vis.get("source_badge", ""),
             "brand_logos": vis.get("brand_logos", []),
+            "evidence_screenshot_url": vis.get("evidence_screenshot_url", ""),
+            "article_url": vis.get("article_url", ""),
+            "article_domain": vis.get("article_domain", ""),
+            "article_date": vis.get("article_date", ""),
+            "article_author": vis.get("article_author", ""),
+            "favicon_url": vis.get("favicon_url", ""),
             "start_frame": tm["start_frame"],
             "end_frame": tm["end_frame"],
             "duration_frames": tm["duration_frames"],

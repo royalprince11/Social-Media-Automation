@@ -591,6 +591,27 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
                 bot_light_frac = sum(1 for (rr, gg, bb) in bot_px if rr > 205 and gg > 205 and bb > 205) / float(len(bot_px))
                 if top_light_frac > 0.58 and bot_light_frac < 0.30:
                     return None
+                # Reject white/solid-pastel product catalog PNGs (e.g. Apple lineup graphics on flat white/mint backdrop)
+                corners = [
+                    im.getpixel((6, 6)),
+                    im.getpixel((w - 7, 6)),
+                    im.getpixel((6, h - 7)),
+                    im.getpixel((w - 7, h - 7)),
+                ]
+                def _col_close(c1, c2, tol=16):
+                    return abs(c1[0] - c2[0]) <= tol and abs(c1[1] - c2[1]) <= tol and abs(c1[2] - c2[2]) <= tol
+                if all(_col_close(corners[0], c, tol=14) for c in corners[1:]):
+                    c0 = corners[0]
+                    is_flat_white = (c0[0] > 235 and c0[1] > 235 and c0[2] > 235)
+                    # Check edge uniformity across top & bottom border pixels
+                    border_pts = [im.getpixel((int(w * f), 5)) for f in (0.15, 0.35, 0.5, 0.7, 0.85)] + [
+                        im.getpixel((int(w * f), h - 6)) for f in (0.15, 0.35, 0.5, 0.7, 0.85)
+                    ]
+                    same_border = sum(1 for pt in border_pts if _col_close(c0, pt, tol=16))
+                    if is_flat_white and same_border >= 7:
+                        return None
+                    if same_border >= 9 and (c0[0] + c0[1] + c0[2]) > 360:
+                        return None
                 if force_916_if_portrait and h >= w:
                     target = 9.0 / 16.0
                     if (w / h) > target:
@@ -631,8 +652,22 @@ def _extract_topic_anchor(topic_str: str) -> str:
     return " ".join(toks[:3])
 
 
+def _clean_source_domain_badge(url: str, fallback_dom: str = "") -> str:
+    try:
+        host = urllib.parse.urlparse(str(url or "")).netloc.lower()
+        host = re.sub(r"^(?:www|m|amp|static|images|img|cdn|media|assets|i\d*)\.", "", host)
+        parts = [p for p in host.split(".") if p]
+        dom = ".".join(parts[-2:]) if len(parts) >= 2 else (parts[0] if parts else "")
+        if dom and not any(g in dom for g in ("googleusercontent", "cloudfront", "wp.com", "akamaized", "fastly", "imgur", "wikimedia")):
+            return dom.upper()[:20]
+    except Exception:
+        pass
+    fb = re.sub(r"[^A-Za-z0-9.]", "", str(fallback_dom or "")).strip().upper()[:20]
+    return fb if fb and fb != "WEBARCHIVE" else "PRESS PHOTO"
+
+
 def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str = "") -> List[Dict[str, str]]:
-    """Fetch & STRICTLY relevance-filter real-time web photos (zero meatballs/crochet/unrelated blogs!)."""
+    """Fetch & STRICTLY relevance-filter real-time web photos (zero catalog PNGs, zero financial tables, real domain names!)."""
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
     anchor = _extract_topic_anchor(topic_anchor)
     if anchor:
@@ -665,10 +700,14 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
         "crochet", "knit", "craft", "sewing", "pattern", "etsy.", "ebay.", "amazon.",
         "autograph", "imdb.", "fandom.", "wattpad", "deviantart", "goodreads",
         "shopify", "walmart.", "target.", "aliexpress", "temu.",
+        "screener.", "trendlyne", "tickertape", "tradingview", "investing.com",
     )
     q_low = q.lower()
+    topic_low = str(topic_anchor or "").lower()
     food_ok = any(w in q_low for w in ("food", "restaurant", "zomato", "swiggy", "farming", "agriculture", "wheat", "rice", "cuisine"))
     real_estate_ok = any(w in q_low for w in ("real estate", "housing", "property", "apartment", "builder"))
+    iphone_only = ("iphone" in topic_low or "smartphone" in topic_low or "galaxy" in topic_low) and not any(w in topic_low for w in ("macbook", "ipad", "homepod", "apple tv"))
+
     stop_w = {
         "the", "and", "for", "with", "from", "that", "this", "photo", "image", "news",
         "latest", "india", "indian", "people", "public", "crowd", "modern", "scene",
@@ -681,7 +720,7 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
     seen: Set[str] = set()
     try:
         with DDGS() as ddgs:
-            rows = list(ddgs.images(f"{q}", max_results=max_results + 6, safesearch="moderate") or [])
+            rows = list(ddgs.images(f"{q}", max_results=max_results + 8, safesearch="moderate") or [])
         for r in rows:
             u = str(r.get("image") or "").strip()
             if not u.startswith("http") or u in seen:
@@ -703,8 +742,18 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
                     break
             if skip_dom:
                 continue
-            if re.search(r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|thumbnail|meme|clipart|template|autograph|signed\s+photo|meatball|sweater|hoodie|crochet)\b", comb, re.I):
+            if re.search(
+                r"\b(?:20\d{2}\s*vs\s*20\d{2}|before\s*vs\s*after|thumbnail|meme|clipart|template|autograph|signed\s+photo|meatball|sweater|hoodie|crochet|"
+                r"balance\s*sheet|quarterly\s*results|net\s*profit|profit\s*loss|earnings\s*table|financial\s*table|share\s*price\s*chart|"
+                r"product\s*lineup|apple\s*ecosystem|all\s*apple\s*devices|wallpaper|stock\s*vector|pngtree|cleanpng)\b",
+                comb,
+                re.I,
+            ):
                 continue
+            # Prevent MacBook/iPad/HomePod catalog shots when topic is specifically an iPhone/Smartphone!
+            if iphone_only and any(w in comb for w in ("macbook", "homepod", "apple-tv", "apple tv", "ipad pro", "ipad air", "imac")) and "iphone" not in title.lower():
+                continue
+
             w = int(r.get("width") or 0)
             h = int(r.get("height") or 0)
             if (w and w < 420) or (h and h < 320):
@@ -719,8 +768,8 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
                 continue
 
             seen.add(u)
-            badge_src = re.sub(r"[^A-Za-z0-9\s]", "", src_dom or "WEB ARCHIVE").strip().upper()[:16] or "WEB PHOTO"
-            scored_out.append((rel_score + anc_hits * 2, {"url": u, "description": (title or q)[:100], "source": f"WEB • {badge_src}"}))
+            dom_badge = _clean_source_domain_badge(u, src_dom)
+            scored_out.append((rel_score + anc_hits * 2, {"url": u, "description": (title or q)[:100], "source": f"PHOTO • {dom_badge}"}))
     except Exception as exc:
         print(f"  [WebImg WARN] ddgs search failed for '{q[:36]}': {exc}")
     scored_out.sort(key=lambda x: x[0], reverse=True)
@@ -1108,7 +1157,7 @@ def generate_v2_visuals(
         clip_q = str(b.get("video_clip_query") or "").strip()
         raw_img_prompt = str(b.get("image_prompt") or f"{q} {b.get('caption_text', '')}")
         person_beat = _is_person_subject(entity, q, raw_img_prompt, b.get("caption_text", ""))
-        allow_photo_lookup = arch in ("real_photo", "news_collage", "headline_cutout") or is_hook or (bool(entity) and arch in ("stat_card", "proof_card", "split_compare", "spec_grid"))
+        allow_photo_lookup = arch in ("real_photo", "news_collage", "headline_cutout", "web_evidence", "proof_card") or is_hook or (bool(entity) and arch in ("stat_card", "split_compare", "spec_grid"))
 
         resolved_logos = [
             {"name": str(bn).strip(), "url": logo_cache.get(str(bn).strip().lower(), "")}
@@ -1192,7 +1241,7 @@ def generate_v2_visuals(
                         continue
                     w, h = dims
                     is_landscape = (w / float(max(1, h))) > 1.08
-                    src_badge = "LIVE NEWS ARCHIVE"
+                    src_badge = f"NEWS • {_clean_source_domain_badge(cand['url'])}"
                     got_visual = True
                     news_count += 1
                     if entity and entity.lower() not in verified_entity_cache:
@@ -1337,9 +1386,36 @@ def generate_v2_visuals(
         elif src_badge.startswith("ARCHIVE • "):
             b["photo_caption"] = entity.upper() if entity else ""
 
+        ev_meta: Dict[str, Any] = {}
+        if arch in ("web_evidence", "proof_card", "headline_cutout"):
+            try:
+                from v2_studio.article_capturer import resolve_evidence_for_beat
+                arts_m = script_plan.get("articles_meta") or [
+                    {"url": u, "publisher": _clean_source_domain_badge(u).title(), "title": topic_str}
+                    for u in (script_plan.get("article_urls") or [])
+                ]
+                ev_meta = resolve_evidence_for_beat(
+                    arts_m,
+                    public_asset_dir,
+                    rel_prefix,
+                    bid,
+                    publisher_hint=str(b.get("publisher") or ""),
+                    caption_text=str(b.get("caption_text") or ""),
+                    card_headline=str(b.get("card_headline") or ""),
+                    allow_live_capture=(arch == "web_evidence"),
+                )
+            except Exception as ev_exc:
+                print(f"  [WebEvidence WARN beat {bid}] {ev_exc}")
+
         results[bid] = {
             "image_url": f"{rel_prefix}/{fname}",
             "video_url": video_rel,
+            "evidence_screenshot_url": ev_meta.get("evidence_screenshot_url", ""),
+            "article_url": ev_meta.get("article_url", ""),
+            "article_domain": ev_meta.get("article_domain", ""),
+            "article_date": ev_meta.get("article_date", ""),
+            "article_author": ev_meta.get("article_author", ""),
+            "favicon_url": ev_meta.get("favicon_url", ""),
             "is_real_photo": bool(got_visual and not video_rel and src_badge != ""),
             "is_landscape": is_landscape,
             "source_badge": src_badge,
