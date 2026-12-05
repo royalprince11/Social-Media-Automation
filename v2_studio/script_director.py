@@ -76,28 +76,125 @@ def _devanagari_to_roman(text: str) -> str:
     return re.sub(r"\s+", " ", "".join(out)).strip()
 
 
-def _extract_json(raw: str) -> Dict[str, Any]:
+def _unwrap_script_plan(obj: Any) -> Dict[str, Any]:
+    """Normalize alternate LLM JSON wrappers (script/data/result, scenes/segments, narration->caption_text)."""
+    if not isinstance(obj, dict):
+        return {}
+    cur: Dict[str, Any] = obj
+    for _ in range(3):
+        if isinstance(cur.get("beats"), list) and len(cur["beats"]) > 0:
+            break
+        unwrapped = False
+        for wk in ("script", "data", "result", "plan", "output", "response", "video", "short"):
+            sub = cur.get(wk)
+            if isinstance(sub, dict):
+                cur = sub
+                unwrapped = True
+                break
+        if not unwrapped:
+            break
+
+    if not isinstance(cur.get("beats"), list) or len(cur.get("beats") or []) == 0:
+        for lk in ("scenes", "segments", "slides", "shots", "items", "script_beats"):
+            val = cur.get(lk)
+            if isinstance(val, list) and len(val) > 0 and isinstance(val[0], dict):
+                cur = dict(cur)
+                cur["beats"] = val
+                break
+
+    if isinstance(cur.get("beats"), list):
+        norm_beats = []
+        for idx, b in enumerate(cur["beats"]):
+            if not isinstance(b, dict):
+                continue
+            nb = dict(b)
+            if not nb.get("caption_text"):
+                for tk in ("caption", "narration", "text", "dialogue", "voiceover", "spoken_text", "line"):
+                    if str(nb.get(tk) or "").strip():
+                        nb["caption_text"] = str(nb[tk]).strip()
+                        break
+            if not nb.get("tts_devanagari"):
+                for dk in ("tts_text", "hindi_text", "devanagari", "voiceover_hindi"):
+                    if str(nb.get(dk) or "").strip():
+                        nb["tts_devanagari"] = str(nb[dk]).strip()
+                        break
+            if not nb.get("beat_id"):
+                nb["beat_id"] = idx + 1
+            norm_beats.append(nb)
+        cur = dict(cur)
+        cur["beats"] = norm_beats
+    return cur
+
+
+def _is_valid_script_plan(obj: Any, min_beats: int = 6) -> bool:
+    if not isinstance(obj, dict):
+        return False
+    beats = obj.get("beats")
+    if not isinstance(beats, list) or len(beats) < min_beats:
+        return False
+    valid_text = sum(
+        1 for b in beats
+        if isinstance(b, dict) and len(str(b.get("caption_text") or b.get("tts_devanagari") or "").strip()) >= 8
+    )
+    return valid_text >= min_beats
+
+
+def _extract_json(raw: str, require_beats: bool = False) -> Dict[str, Any]:
     s = str(raw or "").strip()
     s = re.sub(r"<think>[\s\S]*?</think>", "", s, flags=re.I).strip()
+    if "<think>" in s.lower():
+        after_think = re.split(r"</think>", s, flags=re.I)[-1]
+        if "{" in after_think:
+            s = after_think.strip()
     s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I)
-    s = re.sub(r"\s*```$", "", s)
+    s = re.sub(r"\s*```$", "", s).strip()
+
     dec = json.JSONDecoder()
-    pos = s.find("{")
-    while pos != -1:
-        chunk = re.sub(r",\s*([}\]])", r"\1", s[pos:])
-        try:
-            obj, _ = dec.raw_decode(chunk)
-            if isinstance(obj, dict):
-                return obj
-        except Exception:
-            pass
-        pos = s.find("{", pos + 1)
+    candidates: List[Dict[str, Any]] = []
+
+    # 1. Try whole-span {...} first (outermost JSON object)
     start = s.find("{")
     end = s.rfind("}")
     if start != -1 and end > start:
         blob = re.sub(r",\s*([}\]])", r"\1", s[start : end + 1])
-        return json.loads(blob)
-    raise ValueError(f"No valid JSON object found: {s[:200]!r}")
+        try:
+            whole = json.loads(blob)
+            if isinstance(whole, dict):
+                candidates.append(_unwrap_script_plan(whole))
+        except Exception:
+            pass
+
+    # 2. Scan top-level JSON objects via raw_decode (handles Extra Data trailing text safely)
+    pos = s.find("{")
+    scanned = 0
+    while pos != -1 and scanned < 16:
+        scanned += 1
+        chunk = re.sub(r",\s*([}\]])", r"\1", s[pos:])
+        try:
+            obj, consumed = dec.raw_decode(chunk)
+            if isinstance(obj, dict):
+                candidates.append(_unwrap_script_plan(obj))
+                pos = s.find("{", pos + max(1, consumed))
+                continue
+        except Exception:
+            pass
+        pos = s.find("{", pos + 1)
+
+    if not candidates:
+        raise ValueError(f"No valid JSON object found: {s[:200]!r}")
+
+    # Prefer valid full script plan whenever present
+    for cand in candidates:
+        if _is_valid_script_plan(cand):
+            return cand
+
+    if require_beats:
+        best_cnt = max((len(c.get("beats") or []) if isinstance(c.get("beats"), list) else 0) for c in candidates)
+        raise ValueError(f"LLM returned JSON with invalid/too few beats ({best_cnt})")
+
+    # Otherwise pick the richest top-level dict (never a tiny inner fragment)
+    candidates.sort(key=lambda c: (len(c.get("beats") or []) if isinstance(c.get("beats"), list) else 0, len(c)), reverse=True)
+    return candidates[0]
 
 
 
@@ -560,7 +657,13 @@ def _get_gemini_text_models(g_key: str) -> List[str]:
     return found
 
 
-def _call_gemini_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 8192) -> Tuple[Dict[str, Any], str]:
+def _call_gemini_json(
+    system_prompt: str,
+    user_msg: str,
+    temperature: float = 0.42,
+    max_tokens: int = 8192,
+    require_beats: bool = True,
+) -> Tuple[Dict[str, Any], str]:
     g_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     if not g_key:
         raise RuntimeError("GEMINI_API_KEY missing")
@@ -572,7 +675,7 @@ def _call_gemini_json(system_prompt: str, user_msg: str, temperature: float = 0.
             "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
             "generationConfig": {
                 "temperature": temperature,
-                "maxOutputTokens": max(4096, max_tokens),
+                "maxOutputTokens": max(5200, max_tokens),
                 "responseMimeType": "application/json",
             },
         }
@@ -580,18 +683,25 @@ def _call_gemini_json(system_prompt: str, user_msg: str, temperature: float = 0.
             with httpx.Client(timeout=95.0) as client:
                 r = client.post(url, json=payload)
             if r.status_code != 200:
-                errors.append(f"{model} HTTP {r.status_code}: {r.text[:140]}")
+                errors.append(f"{model} HTTP {r.status_code}: {r.text[:120]}")
                 continue
             cands = r.json().get("candidates") or []
             parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
             raw = "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
-            return _extract_json(raw), model
+            parsed = _extract_json(raw, require_beats=require_beats)
+            return parsed, model
         except Exception as exc:
-            errors.append(f"{model}: {exc}")
+            errors.append(f"{model}: {str(exc)[:90]}")
     raise RuntimeError("Gemini JSON call failed: " + " | ".join(errors))
 
 
-def _call_cloudflare_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
+def _call_cloudflare_json(
+    system_prompt: str,
+    user_msg: str,
+    temperature: float = 0.42,
+    max_tokens: int = 5600,
+    require_beats: bool = True,
+) -> Tuple[Dict[str, Any], str]:
     acc_id = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
     token = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
     if not acc_id or not token:
@@ -608,17 +718,19 @@ def _call_cloudflare_json(system_prompt: str, user_msg: str, temperature: float 
                     {"role": "user", "content": user_msg},
                 ],
                 "temperature": temperature,
-                "max_tokens": max_tokens,
+                "max_tokens": max(4800, max_tokens),
             },
         )
     if r.status_code != 200:
-        raise RuntimeError(f"Cloudflare LLM HTTP {r.status_code}: {r.text[:160]}")
+        raise RuntimeError(f"Cloudflare LLM HTTP {r.status_code}: {r.text[:140]}")
     res = r.json().get("result") or {}
     raw = res.get("response") if isinstance(res, dict) else str(res)
     if isinstance(raw, dict):
-        return raw, model
-    return _extract_json(str(raw or "")), model
-
+        parsed = _unwrap_script_plan(raw)
+        if require_beats and not _is_valid_script_plan(parsed):
+            raise ValueError(f"Cloudflare returned dict with too few beats ({len(parsed.get('beats') or [])})")
+        return parsed, model
+    return _extract_json(str(raw or ""), require_beats=require_beats), model
 
 
 _CACHED_NVIDIA_MODELS: Optional[List[str]] = None
@@ -642,36 +754,53 @@ def _get_active_nvidia_models(nv_key: str) -> List[str]:
                 low = mid.lower()
                 if not mid:
                     continue
-                if any(b in low for b in ("embed", "rerank", "reward", "guard", "shield", "parse", "ocr", "flux", "sdxl", "diffusion", "tts", "asr", "whisper", "parakeet", "riva", "vision", "vlm", "cosmos", "bionemo", "3.3-70b")):
+                if any(
+                    b in low
+                    for b in (
+                        "embed", "rerank", "reward", "guard", "shield", "parse", "ocr",
+                        "flux", "sdxl", "diffusion", "tts", "asr", "whisper", "parakeet",
+                        "riva", "vision", "vlm", "cosmos", "bionemo", "3.3-70b",
+                        "thinking", "qwq", "deepseek-r1", "reasoner",
+                    )
+                ):
                     continue
                 if not any(k in low for k in ("llama", "qwen", "deepseek", "mistral", "gemma", "nemotron")):
                     continue
                 score = 0
                 if "instruct" in low or "chat" in low:
-                    score += 20
-                if any(x in low for x in ("llama-4", "qwen3", "deepseek-v3", "nemotron-ultra", "nemotron-super")):
+                    score += 24
+                if any(x in low for x in ("llama-4", "deepseek-v3", "nemotron-super", "nemotron-ultra", "mistral-large", "qwen2.5-72b")):
                     score += 30
-                elif any(x in low for x in ("70b", "72b", "235b", "120b", "49b", "32b", "27b")):
+                elif any(x in low for x in ("70b", "72b", "120b", "49b", "32b", "27b")):
                     score += 18
-                if "8b" in low or "7b" in low or "mini" in low:
-                    score -= 10
+                if "qwen3" in low:
+                    score -= 6  # avoid long hidden thinking chains truncating JSON
+                if "8b" in low or "7b" in low or "mini" in low or "3b" in low:
+                    score -= 12
                 cands.append((score, mid))
             cands.sort(key=lambda x: (x[0], x[1]), reverse=True)
-            found = [mid for _, mid in cands[:5]]
+            found = [mid for _, mid in cands[:6]]
     except Exception:
         pass
     if not found:
         found = [
             "meta/llama-4-maverick-17b-128e-instruct",
             "meta/llama-4-scout-17b-16e-instruct",
-            "qwen/qwen3-235b-a22b",
             "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+            "deepseek-ai/deepseek-v3.1",
+            "mistralai/mistral-large-2-instruct",
         ]
     _CACHED_NVIDIA_MODELS = found
     return found
 
 
-def _call_nvidia_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
+def _call_nvidia_json(
+    system_prompt: str,
+    user_msg: str,
+    temperature: float = 0.42,
+    max_tokens: int = 6000,
+    require_beats: bool = True,
+) -> Tuple[Dict[str, Any], str]:
     nv_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if not nv_key:
         raise RuntimeError("NVIDIA_API_KEY missing")
@@ -685,22 +814,30 @@ def _call_nvidia_json(system_prompt: str, user_msg: str, temperature: float = 0.
                     json={
                         "model": model,
                         "temperature": temperature,
-                        "max_tokens": max_tokens,
-                        "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_msg}],
+                        "max_tokens": max(5600, max_tokens),
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_msg},
+                        ],
                     },
                 )
             if r.status_code != 200:
                 errors.append(f"{model} HTTP {r.status_code}")
                 continue
             raw = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-            return _extract_json(raw), f"nvidia:{model}"
+            return _extract_json(raw, require_beats=require_beats), f"nvidia:{model}"
         except Exception as exc:
-            errors.append(f"{model}:{str(exc)[:45]}")
-    raise RuntimeError("NVIDIA NIM failed: " + " | ".join(errors[:4]))
+            errors.append(f"{model}:{str(exc)[:60]}")
+    raise RuntimeError("NVIDIA NIM failed: " + " | ".join(errors[:5]))
 
 
-
-def _call_groq_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
+def _call_groq_json(
+    system_prompt: str,
+    user_msg: str,
+    temperature: float = 0.42,
+    max_tokens: int = 6000,
+    require_beats: bool = True,
+) -> Tuple[Dict[str, Any], str]:
     gk = (os.getenv("GROQ_API_KEY") or "").strip()
     if not gk:
         raise RuntimeError("GROQ_API_KEY missing")
@@ -712,17 +849,27 @@ def _call_groq_json(system_prompt: str, user_msg: str, temperature: float = 0.42
             json={
                 "model": model,
                 "temperature": temperature,
-                "max_tokens": max_tokens,
-                "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_msg}],
+                "max_tokens": max(5200, max_tokens),
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_msg},
+                ],
             },
         )
     if r.status_code != 200:
-        raise RuntimeError(f"Groq LLM HTTP {r.status_code}: {r.text[:160]}")
+        raise RuntimeError(f"Groq LLM HTTP {r.status_code}: {r.text[:140]}")
     raw = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-    return _extract_json(raw), f"groq:{model}"
+    return _extract_json(raw, require_beats=require_beats), f"groq:{model}"
 
 
-def _call_sarvam_json(system_prompt: str, user_msg: str, temperature: float = 0.42, max_tokens: int = 3800) -> Tuple[Dict[str, Any], str]:
+def _call_sarvam_json(
+    system_prompt: str,
+    user_msg: str,
+    temperature: float = 0.42,
+    max_tokens: int = 5600,
+    require_beats: bool = True,
+) -> Tuple[Dict[str, Any], str]:
     global _SARVAM_OUT_OF_CREDITS
     api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
     errors = []
@@ -737,7 +884,7 @@ def _call_sarvam_json(system_prompt: str, user_msg: str, temperature: float = 0.
                         json={
                             "model": model,
                             "temperature": temperature,
-                            "max_tokens": max_tokens,
+                            "max_tokens": max(4800, max_tokens),
                             "messages": [
                                 {"role": "system", "content": system_prompt},
                                 {"role": "user", "content": user_msg},
@@ -746,42 +893,41 @@ def _call_sarvam_json(system_prompt: str, user_msg: str, temperature: float = 0.
                     )
                 if r.status_code == 402:
                     _SARVAM_OUT_OF_CREDITS = True
-                    errors.append(f"{model} HTTP 402 (no credits -> switching to free fallback)")
+                    errors.append(f"{model} HTTP 402 (no credits -> free fallback)")
                     break
                 if r.status_code != 200:
-                    errors.append(f"{model} HTTP {r.status_code}: {r.text[:140]}")
+                    errors.append(f"{model} HTTP {r.status_code}: {r.text[:120]}")
                     continue
                 raw = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-                return _extract_json(raw), model
+                return _extract_json(raw, require_beats=require_beats), model
             except Exception as exc:
-                errors.append(f"{model}: {exc}")
+                errors.append(f"{model}: {str(exc)[:80]}")
 
-    # Free Fallback 1: Active Gemini Flash (e.g. gemini-3.8-flash)
+    # Free Fallback 1: Active Gemini Flash
     try:
-        return _call_gemini_json(system_prompt, user_msg, temperature=temperature, max_tokens=8192)
+        return _call_gemini_json(system_prompt, user_msg, temperature=temperature, max_tokens=8192, require_beats=require_beats)
     except Exception as exc:
         errors.append(str(exc))
 
     # Free Fallback 2: Cloudflare Workers AI Llama 3.3 70B
     try:
-        return _call_cloudflare_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens)
+        return _call_cloudflare_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens, require_beats=require_beats)
     except Exception as exc:
         errors.append(str(exc))
 
-    # Free Fallback 3: NVIDIA NIM Llama 3.3 70B
+    # Free Fallback 3: NVIDIA NIM (dynamic active instruct models)
     try:
-        return _call_nvidia_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens)
+        return _call_nvidia_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens, require_beats=require_beats)
     except Exception as exc:
         errors.append(str(exc))
 
-    # Free Fallback 4: Groq Llama 3.3 70B (optional)
+    # Free Fallback 4: Groq Llama 3.3 70B
     try:
-        return _call_groq_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens)
+        return _call_groq_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens, require_beats=require_beats)
     except Exception as exc:
         errors.append(str(exc))
 
     raise RuntimeError("All LLM JSON providers failed: " + " | ".join(errors))
-
 
 
 
@@ -890,7 +1036,8 @@ def generate_v2_script(
             "KEEP EVERY BEAT IN CONVERSATIONAL INDIAN HINGLISH! Return ONLY the improved JSON."
         )
         audited_plan, critic_model = _call_sarvam_json(CRITIC_AUDITOR_PROMPT, critic_in, temperature=0.22)
-        if isinstance(audited_plan.get("beats"), list) and len(audited_plan["beats"]) >= 8:
+        audited_plan = _unwrap_script_plan(audited_plan)
+        if _is_valid_script_plan(audited_plan, min_beats=7):
             aud_hr = _hinglish_ratio(audited_plan["beats"])
             cur_hr = _hinglish_ratio(draft_plan.get("beats") or [])
             if aud_hr >= 0.70 or aud_hr >= cur_hr:
@@ -914,7 +1061,8 @@ def generate_v2_script(
         ])
         try:
             rewritten, _ = _call_sarvam_json(hl_sys, json.dumps(draft_plan, ensure_ascii=False), temperature=0.32)
-            if isinstance(rewritten.get("beats"), list) and len(rewritten["beats"]) >= 6:
+            rewritten = _unwrap_script_plan(rewritten)
+            if _is_valid_script_plan(rewritten, min_beats=6):
                 if _hinglish_ratio(rewritten["beats"]) >= cur_ratio and not _tts_has_roman_leak(rewritten["beats"]):
                     draft_plan = rewritten
                     print(f"[V2-HinglishGate] PASSED -> Hinglish={int(_hinglish_ratio(draft_plan['beats'])*100)}%, Zero Roman TTS leak!")
@@ -922,9 +1070,10 @@ def generate_v2_script(
             print(f"[V2-HinglishGate WARN] Rewrite failed: {exc}")
 
     # --- Post-Processing & Hard Structural Guards ---
+    draft_plan = _unwrap_script_plan(draft_plan)
     beats = draft_plan.get("beats") or []
     if len(beats) < 6:
-        raise RuntimeError(f"Script returned too few beats ({len(beats)})")
+        raise RuntimeError(f"Script returned too few beats ({len(beats)}) via {model_used}")
 
     valid_arches = ("real_video", "real_photo", "news_collage", "web_evidence", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "spec_grid", "cinematic_scene")
     motions = ("zoom_in", "pan_right", "zoom_out", "pan_left", "whip_zoom")

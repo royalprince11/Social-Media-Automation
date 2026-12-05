@@ -182,7 +182,23 @@ def render_v2_short(
 
     # 2. Voiceover + Exact Beat Timings + Exact Script-Locked Captions + 110 BPM BGM & Micro-SFX
     _emit("voice_tts", f"Synthesizing voiceover ({speaker}) & mixing BGM/SFX...")
-    audio_info = synthesize_v2_audio(script_plan, work_dir, fps=30, speaker=speaker, pace=pace)
+    from v2_studio.tts_queue import tts_queue_slot as _tts_queue_slot
+    import time as _tts_time
+    with _tts_queue_slot(run_label=topic, telemetry_cb=telemetry_cb, cooldown_sec=22.0):
+        for _tts_try in range(3):
+            try:
+                audio_info = synthesize_v2_audio(script_plan, work_dir, fps=30, speaker=speaker, pace=pace)
+                break
+            except Exception as _tts_exc:
+                _err_low = str(_tts_exc).lower()
+                if _tts_try < 2 and ('429' in _err_low or 'quota' in _err_low or 'resource_exhausted' in _err_low):
+                    _wait_s = 35.0 if _tts_try == 0 else 55.0
+                    if telemetry_cb:
+                        telemetry_cb('voice_tts', f'Gemini TTS RPM breather ({int(_wait_s)}s) -> retry #{_tts_try + 1} inside queue...')
+                    print(f'[TTS-Queue] Transient 429 inside slot -> sleeping {int(_wait_s)}s (retry {_tts_try + 1}/2)...')
+                    _tts_time.sleep(_wait_s)
+                else:
+                    raise
     tts_prov = str(audio_info.get("tts_provider") or "Sarvam Bulbul v3")
     tts_fb = f"Sarvam TTS 402 -> {tts_prov}" if audio_info.get("sarvam_fallback_triggered") else ""
     _emit(
