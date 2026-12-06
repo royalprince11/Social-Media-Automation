@@ -353,7 +353,7 @@ _BANNED_RESEARCH_DOMAINS = (
     "linkedin.com", "facebook.com", "fb.com", "m.facebook.com", "instagram.com",
     "quora.com", "pinterest.com", "tiktok.com", "threads.net",
     "zoominfo.com", "rocketreach.co", "crunchbase.com/person", "signalhire.com",
-    "glassdoor.", "ambitionbox.", "naukri.com",
+    "glassdoor.", "ambitionbox.", "naukri.com", "utkarsh.com", "utkarshclasses.com", "threads.com",
 )
 
 
@@ -410,6 +410,15 @@ def _is_banned_research_url(url: str, title: str = "", niche: str = "", topic: s
         return True
     return False
 
+
+
+def _scrub_scraped_ui_noise(text: str) -> str:
+    """Remove webpage chrome/menu leaks like '+ Text Size Small Medium Large Print' from quotes & snippets."""
+    t = str(text or "")
+    t = re.sub(r"\+?\s*Text\s+Size\s+Small\s+Medium\s+Large(?:\s+Print)?", "", t, flags=re.I)
+    t = re.sub(r"\b(?:Share\s+on\s+WhatsApp|Follow\s+us\s+on\s+Google\s+News|Subscribe\s+now|Read\s+More\s*:?)\b", "", t, flags=re.I)
+    t = re.sub(r"\s{2,}", " ", t).strip(" |•-")
+    return t
 
 
 def _publisher_from_url(url: str) -> str:
@@ -618,6 +627,9 @@ HUMAN VIRAL STORYTELLING (ZERO BORING NEWS-BULLETIN / ZERO AI CLICHES!):
 - BEATS 6-9 (MECHANISM & PROOF): Explain WHY this actually happens + cite a news outlet AT MOST ONCE on the "web_evidence" beat.
 - FINAL BEAT (MIC-DROP ENDING, 8-10 words): End with a sharp punchline or provocative dilemma — NEVER beg "Comment mein batao"!
 - 100% INDIAN VOICE LOCK (CRITICAL FOR TTS): In "tts_devanagari", write EVERY SINGLE WORD — including English loanwords like "independent", "testing", "illegal", "confirmed", "bowling", "action" — strictly in DEVANAGARI PHONETICS (e.g. "इंडिपेंडेंट टेस्टिंग लैब ने कन्फर्म किया कि उनका एक्शन इल्लीगल था"). ZERO Roman A-Z letters allowed in "tts_devanagari", and "caption_text" MUST be the exact same spoken sentence word-for-word in Roman Hinglish!
+
+CONCRETE PHOTOGRAPHABLE SCENES FOR ABSTRACT TOPICS (RELATIONSHIPS / PSYCHOLOGY / FINANCE / TECH):
+- Even on abstract or psychological topics, EVERY beat MUST have a vivid, real-world physical scene in 'must_show' and 'image_prompt' (e.g., 'person sitting alone by rainy window holding glowing smartphone at night', 'two coffee cups on wooden cafe table one untouched', 'silhouette walking away on empty dusk street'). NEVER write vague abstract words like 'emotional detachment' or 'mixed signals' as the visual query!
 
 ZERO FAKE AI SCREENS OR SIGNS (CRITICAL FOR IMAGE GENERATION):
 - NEVER describe computer monitors, laptops, tablets, smartphones, newspapers, websites, building signs, or brand storefronts inside 'image_prompt' (AI image models garble text and invent rival logos like Nike on Puma!).
@@ -1369,6 +1381,9 @@ def generate_v2_script(
         if len(img_prompt) < 18 or _has_devanagari(img_prompt):
             img_prompt = f"Authentic editorial documentary scene depicting {rq or topic}, dramatic natural lighting, no text"
 
+        if isinstance(b, dict):
+            if b.get("quote"): b["quote"] = _scrub_scraped_ui_noise(str(b["quote"]))
+            if b.get("card_headline"): b["card_headline"] = _scrub_scraped_ui_noise(str(b["card_headline"]))
         cleaned.append({
             "beat_id": len(cleaned) + 1,
             "role": "hook" if idx == 0 else ("outro" if idx == len(beats) - 1 else str(b.get("role") or "body")),

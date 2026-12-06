@@ -866,7 +866,10 @@ const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = 
   const enter = spring({ frame, fps, config: { damping: 14, stiffness: 210, mass: 0.62 } });
   const sweep = interpolate(frame, [9, 28], [0, 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
 
-  const hlText = beat.card_headline || beat.quote || "BREAKING REPORT";
+  const hasPhoto = Boolean(beat.image_url && !beat.is_fallback_backdrop);
+  const hlText = (beat.card_headline || beat.quote || "BREAKING REPORT").trim();
+  const rawDeck = (beat.quote || beat.caption_text || "").trim();
+  const deckText = rawDeck && rawDeck.toLowerCase() !== hlText.toLowerCase() ? rawDeck : "";
   const phrase = beat.highlight_phrase || "";
   let before = hlText, match = "", after = "";
   if (phrase) {
@@ -879,25 +882,31 @@ const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = 
   }
 
   return (
-    <div style={{ position: "absolute", top: 230, left: 42, right: 42, transform: `translateY(${(1 - enter) * 38}px) rotate(${interpolate(enter, [0, 1], [-3.8, -0.8])}deg) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 4) }}>
-      <div style={{ padding: "34px 34px 36px", borderRadius: 14, backgroundColor: "#FBF8F1", color: "#111827", border: "2.5px solid #111827", borderTop: `12px solid ${theme.secondary}`, boxShadow: "0 28px 80px rgba(0,0,0,0.48)" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: 12, marginBottom: 18, borderBottom: "3px double #1F2937" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            {beat.favicon_url ? <Img src={resolveMedia(beat.favicon_url)} style={{ width: 24, height: 24, borderRadius: 4 }} /> : null}
-            <div style={{ fontFamily: FONT_DISPLAY, fontSize: 30, letterSpacing: "0.08em", color: "#B91C1C" }}>{(beat.publisher || "SPECIAL REPORT").toUpperCase()}</div>
+    <div style={{ position: "absolute", top: 195, bottom: 420, left: 42, right: 42, display: "flex", flexDirection: "column", justifyContent: "center" }}>
+      <div style={{ transform: `translateY(${(1 - enter) * 38}px) rotate(${interpolate(enter, [0, 1], [-3.2, hasPhoto ? -0.6 : -0.4])}deg) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 4) }}>
+        <div style={{ padding: hasPhoto ? "30px 32px 32px" : "44px 38px 46px", borderRadius: 16, backgroundColor: "#FBF8F1", color: "#111827", border: "2.5px solid #111827", borderTop: `12px solid ${theme.secondary}`, boxShadow: "0 28px 80px rgba(0,0,0,0.50)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: 14, marginBottom: 20, borderBottom: "3px double #1F2937" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {beat.favicon_url ? <Img src={resolveMedia(beat.favicon_url)} style={{ width: 26, height: 26, borderRadius: 4 }} /> : null}
+              <div style={{ fontFamily: FONT_DISPLAY, fontSize: 30, letterSpacing: "0.08em", color: "#B91C1C" }}>{(beat.publisher || "SPECIAL BRIEF").toUpperCase()}</div>
+            </div>
+            <div style={{ padding: "5px 14px", backgroundColor: "#111827", color: "#FEF08A", fontFamily: FONT_UI, fontSize: 16, fontWeight: 800 }}>{beat.article_date || "DISPATCH"}</div>
           </div>
-          <div style={{ padding: "5px 12px", backgroundColor: "#111827", color: "#FEF08A", fontFamily: FONT_UI, fontSize: 16, fontWeight: 800 }}>{beat.article_date || "DISPATCH"}</div>
-        </div>
-        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 56, lineHeight: 1.08, textTransform: "uppercase", color: "#09090B" }}>
-          {before}
-          {match ? <span style={{ backgroundImage: `linear-gradient(90deg, #FDE047 ${sweep}%, transparent ${sweep}%)`, padding: "0 8px" }}>{match}</span> : null}
-          {after}
-        </div>
-        {beat.image_url && !beat.is_fallback_backdrop ? (
-          <div style={{ marginTop: 20, width: "100%", height: 410, borderRadius: 10, overflow: "hidden", border: "1.5px solid #CBD5E1", backgroundColor: "#0F172A" }}>
-            <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
+          <div style={{ fontFamily: FONT_DISPLAY, fontSize: hasPhoto ? 52 : 64, lineHeight: 1.09, textTransform: "uppercase", color: "#09090B" }}>
+            {before}
+            {match ? <span style={{ backgroundImage: `linear-gradient(90deg, #FDE047 ${sweep}%, transparent ${sweep}%)`, padding: "0 8px" }}>{match}</span> : null}
+            {after}
           </div>
-        ) : null}
+          {hasPhoto ? (
+            <div style={{ marginTop: 22, width: "100%", height: 470, borderRadius: 12, overflow: "hidden", border: "1.5px solid #CBD5E1", backgroundColor: "#0F172A" }}>
+              <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
+            </div>
+          ) : deckText ? (
+            <div style={{ marginTop: 26, paddingLeft: 20, borderLeft: `6px solid ${theme.secondary}`, fontFamily: FONT_UI, fontSize: 31, fontWeight: 700, lineHeight: 1.38, color: "#1F2937" }}>
+              {deckText}
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
   );
@@ -1045,45 +1054,58 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ bea
   const enter = spring({ frame, fps, config: { damping: 15, stiffness: 195, mass: 0.68 } });
   const bars = Array.isArray(beat.compare_bars) ? beat.compare_bars.slice(0, 2) : [];
   const gaugeFill = interpolate(frame, [4, 28], [0, 88], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const hasPhoto = Boolean(beat.image_url && !beat.is_fallback_backdrop);
+  const contextLine = (beat.quote || beat.caption_text || "").trim();
 
   return (
-    <div style={{ position: "absolute", top: 240, left: 46, right: 46, padding: "42px 36px", borderRadius: theme.arch === "modern_creator" ? 14 : 28, backgroundColor: theme.cardBg, border: `2.5px solid ${theme.cardBorder}`, boxShadow: theme.arch === "modern_creator" ? `10px 10px 0px ${theme.accent}` : "0 30px 84px rgba(0, 0, 0, 0.45)", transform: `translateY(${(1 - enter) * 32}px) scale(${0.94 + 0.06 * enter})`, opacity: Math.min(1, frame / 5), display: "flex", flexDirection: "column", alignItems: "center", gap: 18 }}>
-      <div style={{ padding: "7px 20px", borderRadius: 999, backgroundColor: theme.isLight ? "#0F172A" : theme.accentSoft, color: theme.isLight ? "#FFFFFF" : theme.accent, fontFamily: FONT_UI, fontSize: 20, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase" }}>
-        {beat.eyebrow || "KEY STATISTIC"}
-      </div>
-      <div style={{ fontFamily: FONT_DISPLAY, fontSize: 136, color: theme.isLight ? "#B91C1C" : theme.accent, lineHeight: 0.98, textAlign: "center" }}>{beat.stat_value}</div>
-      <div style={{ fontFamily: FONT_UI, fontSize: 31, fontWeight: 800, color: theme.ink, textAlign: "center", lineHeight: 1.24, textTransform: "uppercase" }}>{beat.stat_label}</div>
+    <div style={{ position: "absolute", top: 195, bottom: 420, left: 46, right: 46, display: "flex", flexDirection: "column", justifyContent: "center" }}>
+      <div style={{ padding: "40px 36px", borderRadius: theme.arch === "modern_creator" ? 14 : 28, backgroundColor: theme.cardBg, border: `2.5px solid ${theme.cardBorder}`, boxShadow: theme.arch === "modern_creator" ? `10px 10px 0px ${theme.accent}` : "0 30px 84px rgba(0, 0, 0, 0.45)", transform: `translateY(${(1 - enter) * 32}px) scale(${0.94 + 0.06 * enter})`, opacity: Math.min(1, frame / 5), display: "flex", flexDirection: "column", alignItems: "center", gap: 18 }}>
+        <div style={{ padding: "7px 20px", borderRadius: 999, backgroundColor: theme.isLight ? "#0F172A" : theme.accentSoft, color: theme.isLight ? "#FFFFFF" : theme.accent, fontFamily: FONT_UI, fontSize: 20, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase" }}>
+          {beat.eyebrow || "KEY STATISTIC"}
+        </div>
+        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 132, color: theme.isLight ? "#B91C1C" : theme.accent, lineHeight: 0.98, textAlign: "center" }}>{beat.stat_value}</div>
+        <div style={{ fontFamily: FONT_UI, fontSize: 31, fontWeight: 800, color: theme.ink, textAlign: "center", lineHeight: 1.24, textTransform: "uppercase" }}>{beat.stat_label}</div>
 
-      {bars.length >= 2 ? (
-        <div style={{ width: "100%", marginTop: 12, display: "flex", flexDirection: "column", gap: 18 }}>
-          {bars.map((bar, idx) => {
-            const pct = Math.max(10, Math.min(100, Number(bar.pct || 50)));
-            const fillW = interpolate(frame, [4, 24], [0, pct], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-            return (
-              <div key={idx} style={{ width: "100%" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontFamily: FONT_UI, fontSize: 24, fontWeight: 800, color: idx === 0 ? (theme.isLight ? "#B91C1C" : theme.accent) : theme.inkMuted, marginBottom: 7 }}>
-                  <span>{bar.label}</span>
-                  <span>{bar.value || `${pct}%`}</span>
+        {bars.length >= 2 ? (
+          <div style={{ width: "100%", marginTop: 12, display: "flex", flexDirection: "column", gap: 18 }}>
+            {bars.map((bar, idx) => {
+              const pct = Math.max(10, Math.min(100, Number(bar.pct || 50)));
+              const fillW = interpolate(frame, [4, 24], [0, pct], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+              return (
+                <div key={idx} style={{ width: "100%" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", fontFamily: FONT_UI, fontSize: 24, fontWeight: 800, color: idx === 0 ? (theme.isLight ? "#B91C1C" : theme.accent) : theme.inkMuted, marginBottom: 7 }}>
+                    <span>{bar.label}</span>
+                    <span>{bar.value || `${pct}%`}</span>
+                  </div>
+                  <div style={{ width: "100%", height: 22, borderRadius: 999, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)", overflow: "hidden" }}>
+                    <div style={{ width: `${fillW}%`, height: "100%", borderRadius: 999, background: idx === 0 ? `linear-gradient(90deg, ${theme.accent}, ${theme.secondary})` : "linear-gradient(90deg, #64748B, #94A3B8)" }} />
+                  </div>
                 </div>
-                <div style={{ width: "100%", height: 22, borderRadius: 999, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)", overflow: "hidden" }}>
-                  <div style={{ width: `${fillW}%`, height: "100%", borderRadius: 999, background: idx === 0 ? `linear-gradient(90deg, ${theme.accent}, ${theme.secondary})` : "linear-gradient(90deg, #64748B, #94A3B8)" }} />
-                </div>
+              );
+            })}
+            {hasPhoto ? (
+              <div style={{ width: "100%", height: 270, borderRadius: 16, overflow: "hidden", border: `1.5px solid ${theme.cardBorder}`, marginTop: 6, backgroundColor: "#0F172A" }}>
+                <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 22%" }} />
               </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div style={{ width: "100%", marginTop: 10, display: "flex", flexDirection: "column", gap: 14 }}>
-          <div style={{ width: "100%", height: 16, borderRadius: 999, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)", overflow: "hidden" }}>
-            <div style={{ width: `${gaugeFill}%`, height: "100%", borderRadius: 999, background: `linear-gradient(90deg, ${theme.secondary}, ${theme.accent})` }} />
+            ) : null}
           </div>
-          {beat.image_url && !beat.is_fallback_backdrop ? (
-            <div style={{ width: "100%", height: 370, borderRadius: 18, overflow: "hidden", border: `1.5px solid ${theme.cardBorder}`, marginTop: 4, backgroundColor: "#0F172A" }}>
-              <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%" }} />
+        ) : (
+          <div style={{ width: "100%", marginTop: 10, display: "flex", flexDirection: "column", gap: 16 }}>
+            <div style={{ width: "100%", height: 16, borderRadius: 999, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)", overflow: "hidden" }}>
+              <div style={{ width: `${gaugeFill}%`, height: "100%", borderRadius: 999, background: `linear-gradient(90deg, ${theme.secondary}, ${theme.accent})` }} />
             </div>
-          ) : null}
-        </div>
-      )}
+            {hasPhoto ? (
+              <div style={{ width: "100%", height: 420, borderRadius: 18, overflow: "hidden", border: `1.5px solid ${theme.cardBorder}`, marginTop: 4, backgroundColor: "#0F172A" }}>
+                <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 22%" }} />
+              </div>
+            ) : contextLine ? (
+              <div style={{ width: "100%", marginTop: 8, padding: "22px 24px", borderRadius: 16, backgroundColor: theme.isLight ? "rgba(15,23,42,0.06)" : "rgba(255,255,255,0.06)", borderLeft: `5px solid ${theme.secondary}`, fontFamily: FONT_UI, fontSize: 27, fontWeight: 700, lineHeight: 1.36, color: theme.ink, textAlign: "left" }}>
+                {contextLine}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
     </div>
   );
 };
@@ -1096,20 +1118,26 @@ const SplitCompareOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({
   const enterR = spring({ frame: Math.max(0, frame - 6), fps, config: { damping: 16, stiffness: 190, mass: 0.7 } });
   const topTitle = beat.split_left_title || "SIDE A", topVal = beat.split_left_val || "";
   const botTitle = beat.split_right_title || "SIDE B", botVal = beat.split_right_val || "";
+  const hasPhoto = Boolean(beat.image_url && !beat.is_fallback_backdrop);
 
   return (
-    <div style={{ position: "absolute", top: 260, left: 48, right: 48, display: "flex", flexDirection: "column", gap: 22 }}>
-      <div style={{ padding: "36px 34px", borderRadius: 24, backgroundColor: "rgba(30, 14, 22, 0.94)", border: "2.5px solid rgba(248, 113, 113, 0.65)", boxShadow: "0 22px 54px rgba(0,0,0,0.48)", transform: `translateX(${(1 - enterL) * -52}px)`, opacity: Math.min(1, frame / 5) }}>
+    <div style={{ position: "absolute", top: 195, bottom: 420, left: 48, right: 48, display: "flex", flexDirection: "column", justifyContent: "center", gap: 22 }}>
+      <div style={{ padding: hasPhoto ? "32px 32px" : "44px 36px", borderRadius: 24, backgroundColor: "rgba(30, 14, 22, 0.94)", border: "2.5px solid rgba(248, 113, 113, 0.65)", boxShadow: "0 22px 54px rgba(0,0,0,0.48)", transform: `translateX(${(1 - enterL) * -52}px)`, opacity: Math.min(1, frame / 5) }}>
         <div style={{ fontFamily: FONT_UI, fontSize: 22, fontWeight: 800, color: "#FCA5A5", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 10 }}>{topTitle}</div>
         <div style={{ fontFamily: FONT_DISPLAY, fontSize: 54, color: "#FFFFFF", lineHeight: 1.08, textTransform: "uppercase" }}>{topVal}</div>
       </div>
       <div style={{ display: "flex", justifyContent: "center", margin: "-12px 0" }}>
         <div style={{ width: 76, height: 76, borderRadius: 999, backgroundColor: theme.accent, color: "#09090B", display: "flex", alignItems: "center", justifyContent: "center", fontFamily: FONT_DISPLAY, fontSize: 36, boxShadow: "0 10px 28px rgba(0,0,0,0.45)" }}>VS</div>
       </div>
-      <div style={{ padding: "36px 34px", borderRadius: 24, backgroundColor: "rgba(10, 26, 22, 0.94)", border: `2.5px solid ${theme.secondary}`, boxShadow: "0 22px 54px rgba(0,0,0,0.48)", transform: `translateX(${(1 - enterR) * 52}px)`, opacity: Math.min(1, Math.max(0, (frame - 4) / 6)) }}>
+      <div style={{ padding: hasPhoto ? "32px 32px" : "44px 36px", borderRadius: 24, backgroundColor: "rgba(10, 26, 22, 0.94)", border: `2.5px solid ${theme.secondary}`, boxShadow: "0 22px 54px rgba(0,0,0,0.48)", transform: `translateX(${(1 - enterR) * 52}px)`, opacity: Math.min(1, Math.max(0, (frame - 4) / 6)) }}>
         <div style={{ fontFamily: FONT_UI, fontSize: 22, fontWeight: 800, color: "#6EE7B7", letterSpacing: "0.08em", textTransform: "uppercase", marginBottom: 10 }}>{botTitle}</div>
         <div style={{ fontFamily: FONT_DISPLAY, fontSize: 54, color: "#FFFFFF", lineHeight: 1.08, textTransform: "uppercase" }}>{botVal}</div>
       </div>
+      {hasPhoto ? (
+        <div style={{ width: "100%", height: 280, borderRadius: 20, overflow: "hidden", border: `2px solid ${theme.cardBorder}`, boxShadow: "0 18px 46px rgba(0,0,0,0.45)", backgroundColor: "#0F172A", marginTop: 4 }}>
+          <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 22%" }} />
+        </div>
+      ) : null}
     </div>
   );
 };

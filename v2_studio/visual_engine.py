@@ -37,7 +37,7 @@ BAD_NEWS_IMG_TERMS = (
     "ytimg.com", "i.ytimg", "hqdefault", "maxresdefault", "mqdefault", "sddefault",
     "youtube.com", "thumbnail", "thumb_", "livestream", "live-stream", "sketch",
     "caricature", "cartoon", "watercolor", "drawing", "clipart", "infographic",
-    "default-ie", "vip-powered", "button", "screenshot", "slide", "presentation", "chart", "graph", "marketbeat", "constellationr", "revenue", "airhelp", "fractal", "mandelbrot", "abstract-blue", "3d-icon", "vector-art", "illustration", "promo-banner", "news18-debate", "exclusive-tv", "shortnews", "gujaratshortnews", "ai-image", "ai_image", "ai-generated", "razorpay", "redd.it", "reddit.com", "twimg.com", "mapsofindia", "myvistage", "fashionnewsera", "guidely", "adda247", "testbook", "drishtiias", "oliveboard", "flaticon", "iconscout",
+    "default-ie", "vip-powered", "button", "screenshot", "slide", "presentation", "chart", "graph", "marketbeat", "constellationr", "revenue", "airhelp", "fractal", "mandelbrot", "abstract-blue", "3d-icon", "vector-art", "illustration", "promo-banner", "news18-debate", "exclusive-tv", "shortnews", "gujaratshortnews", "ai-image", "ai_image", "ai-generated", "razorpay", "redd.it", "reddit.com", "twimg.com", "mapsofindia", "myvistage", "fashionnewsera", "guidely", "adda247", "testbook", "drishtiias", "oliveboard", "flaticon", "iconscout", "craiyon.com", "craiyon", "fineartamerica.com", "etsystatic.com", "etsy.com", "diysprout.com", "shotkit.com", "utkarshclasses", "utkarsh.com", "threads.com", "dreamstime", "123rf", "vecteezy", "shutterstock",
 )
 
 SIMPLE_ICON_OVERRIDES = {
@@ -996,6 +996,10 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
             if (w and w < 420) or (h and h < 320):
                 continue
 
+            # Block foreign US .gov buildings (e.g., wa.gov Capitol) on Indian topics!
+            is_indian_topic = any(k in f"{query} {topic_anchor}".lower() for k in ("india", "indian", "delhi", "parliament", "lok sabha", "rajya sabha", "bihar", "mumbai", "rbi", "bcci", "isro"))
+            if is_indian_topic and re.search(r"\.gov(?:/|\b)", comb) and ".gov.in" not in comb and ".nic.in" not in comb:
+                continue
             t_toks = set(re.findall(r"[a-z0-9]{3,}", comb))
             rel_score = len(q_toks & t_toks)
             anc_hits = len(anchor_toks & t_toks)
@@ -1528,7 +1532,7 @@ def generate_v2_visuals(
         clip_q = str(b.get("video_clip_query") or "").strip()
         raw_img_prompt = str(b.get("image_prompt") or f"{q} {b.get('caption_text', '')}")
         person_beat = _is_person_subject(entity, q, raw_img_prompt, b.get("caption_text", ""))
-        allow_photo_lookup = arch in ("real_photo", "news_collage", "headline_cutout", "web_evidence", "proof_card") or is_hook or (bool(entity) and arch in ("stat_card", "split_compare", "spec_grid"))
+        allow_photo_lookup = arch in ("real_photo", "news_collage", "headline_cutout", "web_evidence", "proof_card", "stat_card", "split_compare") or is_hook or (bool(entity) and arch == "spec_grid")
 
         resolved_logos = [
             {"name": str(bn).strip(), "url": logo_cache.get(str(bn).strip().lower(), "")}
@@ -1762,6 +1766,65 @@ def generate_v2_visuals(
                                 news_count += 1
                                 print(f"  [NewsRescue OK beat {bid}] Replaced empty FLUX slot -> {np_cand['description'][:54]}")
                                 break
+                    # LAYER 2B: Clean Simplified FLUX Retry (recovers transient rate-limit/timeout on body beats!)
+                    if not got_visual:
+                        import time as _v93_tm
+                        _v93_tm.sleep(1.2)
+                        simple_scene = f"Editorial documentary photograph of {beat_must_show or q or topic_str}, cinematic natural lighting, sharp focal subject, zero text, zero signs, zero logos"
+                        ok_r2, r2_src = _generate_one_cloudflare_flux(
+                            simple_scene, out_p, style, is_hook=is_hook, caption=b.get("caption_text", ""),
+                            entity_name="", brand_names=[], allow_human_face=(not person_beat),
+                        )
+                        if not ok_r2:
+                            ok_r2, r2_src = _generate_one_pollinations_flux(
+                                simple_scene, out_p, style, is_hook=is_hook, caption=b.get("caption_text", ""),
+                                entity_name="", brand_names=[], allow_human_face=(not person_beat),
+                            )
+                        if ok_r2 and out_p.is_file():
+                            flux_count += 1
+                            is_landscape = False
+                            src_badge = ""
+                            got_visual = True
+                            print(f"  [FLUX-Retry OK beat {bid}] Recovered body visual via {r2_src}")
+
+                    # LAYER 2C: Conceptual Editorial Photo Rescue (for abstract/psychology/tech beats when narrow topic search is empty!)
+                    if not got_visual:
+                        concept_q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(beat_must_show or q or "")).strip()
+                        if len(concept_q.split()) < 2:
+                            concept_q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(raw_img_prompt or topic_str)).strip()
+                        concept_q = " ".join(concept_q.split()[:6])
+                        if len(concept_q) >= 4:
+                            for c_cand in _search_ddg_real_images(concept_q, max_results=8, topic_anchor="", must_not_show=beat_banned)[:6]:
+                                cu = c_cand["url"]
+                                if cu in used_urls:
+                                    continue
+                                if person_beat and entity and not _person_name_in_candidate(entity, c_cand.get("description", "") + " " + cu):
+                                    continue
+                                c_dims = _validate_and_save_real_photo(cu, out_p)
+                                if not c_dims:
+                                    continue
+                                c_dh = _compute_dhash(out_p)
+                                if _is_visual_duplicate(c_dh, used_hashes):
+                                    used_urls.add(cu)
+                                    out_p.unlink(missing_ok=True)
+                                    continue
+                                ok_cv, cv_why = _gemini_vision_accepts(
+                                    out_p, b.get("caption_text", ""), concept_q,
+                                    is_person=person_beat, strict_news=False,
+                                    must_show=concept_q, must_not_show=beat_banned,
+                                )
+                                used_urls.add(cu)
+                                if not ok_cv:
+                                    out_p.unlink(missing_ok=True)
+                                    continue
+                                cw, ch = c_dims
+                                is_landscape = (cw / float(max(1, ch))) > 1.08
+                                src_badge = "" if arch in ("cinematic_scene", "stat_card", "proof_card", "split_compare", "spec_grid", "timeline_reveal", "headline_cutout") else c_cand["source"]
+                                got_visual = True
+                                web_img_count += 1
+                                print(f"  [ConceptualRescue OK beat {bid}] Mood visual -> {c_cand['description'][:52]} ({cv_why})")
+                                break
+
                     if not got_visual:
                         _make_editorial_fallback(out_p, bid)
 
@@ -1777,7 +1840,8 @@ def generate_v2_visuals(
             if not b.get("photo_caption"):
                 b["photo_caption"] = ""
         elif src_badge.startswith("ARCHIVE • "):
-            b["photo_caption"] = entity.upper() if entity else ""
+            _arc_ent = src_badge.replace("ARCHIVE • ", "").strip()
+            b["photo_caption"] = _arc_ent if _arc_ent else (entity.upper() if entity else "")
 
         ev_meta: Dict[str, Any] = {}
         if arch in ("web_evidence", "proof_card", "headline_cutout"):

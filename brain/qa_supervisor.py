@@ -139,7 +139,7 @@ def _call_super_agent_sheet_audit(sheet_path: Path, beats: List[Dict[str, Any]],
         "2. WRONG_BRAND_OR_HALLUCINATION: Rival brand logo (e.g. Nike swoosh when narrating Puma), literal homonym mistake (bedroom bed/pillow for lake mud!), wrong sport (football/soccer players or goal net on a cricket beat), or COVID-19 coronavirus spike ball / sea anemone for bacteria.\n"
         "3. BLANK_OR_DARK: Empty smooth grey/beige box, blurry out-of-focus roof/wall, gradient backdrop, or pitch-black void.\n"
         "4. WRONG_MONUMENT_OR_SUBJECT: Unrelated photo (e.g., Statue of Unity on drone beat, highway sign on political alliance, LinkedIn profile on cricket).\n"
-        "5. TEXT_OR_REDDIT_BANNER: Cropped Twitter/news headline banners, Reddit screenshots, coaching PDFs, or generic blue AI stock clipart.\n\n"
+        "5. TEXT_OR_REDDIT_BANNER: Cropped Twitter/news headline banners, Reddit screenshots, coaching PDFs, watermarks (FineArtAmerica/Craiyon orange pencil icon), US Capitol/foreign flag on an Indian topic, or generic blue AI stock clipart.\n\n"
         'Return STRICT JSON ONLY: {"overall_score": 0-100, "flagged": [{"beat_id": 2, "issue": "AI_GIBBERISH_TEXT", "reason": "short specific reason", "fix_query": "clean 4-6 word English real-world photo query"}]}\n'
         "Be RUTHLESS — NEVER approve gibberish AI text, wrong brand logos, bedroom beds, or empty grey boxes!"
     )
@@ -163,27 +163,47 @@ def _call_super_agent_sheet_audit(sheet_path: Path, beats: List[Dict[str, Any]],
     return None, f"{provider}:parse_err"
 
 
+def _trim_words(text: str, max_chars: int = 58) -> str:
+    """Trim cleanly on word boundaries — NEVER chop a word in half like 'CHHOD D' or 'CULTURA'."""
+    words = str(text or "").strip().split()
+    out: List[str] = []
+    cur_len = 0
+    for w in words:
+        add = len(w) + (1 if out else 0)
+        if out and cur_len + add > max_chars:
+            break
+        out.append(w)
+        cur_len += add
+    return " ".join(out).rstrip(",.;:-")
+
+
 def _morph_beat_to_zero_blank_card(beat: Dict[str, Any], vis: Dict[str, Any], topic: str) -> str:
     arch = str(beat.get("archetype") or "real_photo")
     vis["is_fallback_backdrop"] = True
     vis["is_real_photo"] = False
     if arch in ("web_evidence", "proof_card", "headline_cutout", "stat_card", "spec_grid", "split_compare", "timeline_reveal", "map_zoom", "brand_collage"):
+        if not beat.get("quote"):
+            beat["quote"] = str(beat.get("caption_text") or topic).strip()[:160]
         return f"hid_blank_slot({arch})"
     beat["archetype"] = "headline_cutout"
     cap = str(beat.get("caption_text") or topic).strip()
-    if not beat.get("card_headline") or len(str(beat.get("card_headline"))) < 10:
-        beat["card_headline"] = " ".join(cap.split()[:9]).upper()[:52]
-    if not beat.get("quote"):
-        beat["quote"] = cap[:118]
-    if not beat.get("publisher") or str(beat.get("publisher")).upper() in ("VERIFIED REPORT", "CDN", "NEWS REPORT", "FACEBOOK REPORTS"):
+    cur_hl = str(beat.get("card_headline") or "").strip()
+    if len(cur_hl) < 10:
+        beat["card_headline"] = _trim_words(cap, max_chars=56).upper()
+    else:
+        beat["card_headline"] = _trim_words(cur_hl, max_chars=60).upper()
+    beat["quote"] = cap[:165]
+    pub = str(beat.get("publisher") or "").strip()
+    if not pub or pub.upper() in ("VERIFIED REPORT", "CDN", "NEWS REPORT", "FACEBOOK REPORTS", "KEY INSIGHT"):
         src = str(beat.get("source_credit") or "").replace("Report •", "").replace("Report:", "").strip()
-        beat["publisher"] = src[:26] if src and not any(x in src.lower() for x in ("cdn", "facebook", "linkedin")) else "KEY INSIGHT"
+        beat["publisher"] = _trim_words(src, max_chars=26).upper() if src and not any(x in src.lower() for x in ("cdn", "facebook", "linkedin", "utkarsh")) else "SPECIAL BRIEF"
     if not beat.get("highlight_phrase"):
         hl_w = [w for w in str(beat["card_headline"]).split() if len(w) >= 4]
         if len(hl_w) >= 2:
             beat["highlight_phrase"] = " ".join(hl_w[:2])
     vis["provider_tier"] = "qa_morphed_card"
     return "morphed_to_headline_cutout"
+
 
 
 def _heal_flagged_beat(beat: Dict[str, Any], vis: Dict[str, Any], fix_query: str, topic: str, style: str, public_asset_dir: Path, rel_prefix: str, used_urls: Set[str], used_hashes: List[int]) -> Tuple[bool, str]:
@@ -259,7 +279,16 @@ def _heal_flagged_beat(beat: Dict[str, Any], vis: Dict[str, Any], fix_query: str
             )
             if ai_ok:
                 return _commit("", f"qa_healed_{f_src}")
-            print(f"    [QA-Heal FLUX REJECT beat {bid}] {ai_why} -> morphing to clean typographic card!")
+            print(f"    [QA-Heal FLUX REJECT beat {bid}] {ai_why} -> retrying simplified visual scene...")
+            tmp_p.unlink(missing_ok=True)
+            retry_q = f"Clean editorial documentary photograph representing {clean_q or topic}, moody natural lighting, human scale, zero text, zero screens, zero logos, zero signs"
+            ok_f2, f_src2 = _generate_one_cloudflare_flux(retry_q, tmp_p, style, is_hook=is_hook, caption=str(beat.get("caption_text") or ""), entity_name="", brand_names=[], allow_human_face=allow_face)
+            if not ok_f2:
+                ok_f2, f_src2 = _generate_one_pollinations_flux(retry_q, tmp_p, style, is_hook=is_hook, caption=str(beat.get("caption_text") or ""), entity_name="", brand_names=[], allow_human_face=allow_face)
+            if ok_f2 and tmp_p.is_file() and not _is_blank_or_gradient_image(tmp_p)[0]:
+                ai_ok2, _ = _vision_accepts_ai_scene(tmp_p, str(beat.get("caption_text") or ""), must_show=clean_q or topic, brand_names=beat.get("brand_names") or [], topic=topic)
+                if ai_ok2:
+                    return _commit("", f"qa_healed_retry_{f_src2}")
     except Exception as exc:
         print(f"  [SuperAgent-QA WARN beat {bid}] Heal attempt error: {exc}")
     finally:
@@ -268,7 +297,7 @@ def _heal_flagged_beat(beat: Dict[str, Any], vis: Dict[str, Any], fix_query: str
     return True, _morph_beat_to_zero_blank_card(beat, vis, topic)
 
 
-def run_super_agent_visual_qa(*, script_plan: Dict[str, Any], visuals_map: Dict[int, Dict[str, Any]], public_asset_dir: Path, rel_prefix: str, style: str, used_urls: Set[str], used_hashes: List[int], max_heals: int = 6) -> Dict[str, Any]:
+def run_super_agent_visual_qa(*, script_plan: Dict[str, Any], visuals_map: Dict[int, Dict[str, Any]], public_asset_dir: Path, rel_prefix: str, style: str, used_urls: Set[str], used_hashes: List[int], max_heals: int = 8) -> Dict[str, Any]:
     beats = script_plan.get("beats") or []
     topic = str(script_plan.get("topic") or "").strip()
     by_id = {int(b["beat_id"]): b for b in beats}
