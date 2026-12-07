@@ -228,13 +228,10 @@ class TelegramHQ:
             for idx, idea in enumerate((pb.get("top_ideas") or [])[:2], 1):
                 lines.append(f"  {idx}. [{idea.get('viral_score', 85)}/100] {idea['topic']}")
         lines.append(
-            "\nCommands:\n"
-            "/schedule cricket_sports 09:00  -> Advance schedule + review\n"
-            "/breaking                       -> Instant breaking trend (30m slot)\n"
-            "/queue                          -> Pending & approved posts\n"
-            "/niches                         -> All 7 niches\n"
-            "/make <topic>                   -> Custom topic draft\n"
-            "Ya seedha Hinglish mein likho (e.g. 'Cricket pe video banao' ya draft par reply karo)!"
+            "\nReply naturally in Hinglish:\n"
+            "- 'In sab pe video bnao' ya 'Top 3 banao' -> Alag-alag sequential videos\n"
+            "- Kisi ek topic ka naam bhejo -> Instant HD Short\n"
+            "- 'Status batao' -> Live rendering + batch queue check"
         )
         return "\n".join(lines)
 

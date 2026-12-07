@@ -10,6 +10,8 @@ import {
 
 const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "style": "style", "cfg": "run_config_json", "cat": "custom_category"};
 const INBOX_STATE_PATH = "_state/tg_inbox.json";
+const CHAT_MEMORY_PATH = "_state/tg_chat_memory.json";
+const BATCH_QUEUE_PATH = "_state/tg_batch_queue.json";
 
 function getTg(env) {
   return {
@@ -37,6 +39,14 @@ function getGeminiKeys(env) {
   return out;
 }
 
+function cleanPlainText(str) {
+  return String(str || "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*\n]+)\*/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .trim();
+}
+
 function bytesToBase64(bytes) {
   let bin = "";
   const chunk = 0x8000;
@@ -48,25 +58,17 @@ function bytesToBase64(bytes) {
 
 async function tgApi(token, method, payload) {
   if (!token) return { ok: false };
-  const sendOnce = async (bodyObj) => {
-    const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(bodyObj),
-    });
-    return r.json().catch(() => ({ ok: false }));
-  };
-  const res = await sendOnce(payload);
-  // Bulletproof fallback: if Telegram rejects Markdown/HTML entities (e.g. '_' in tech_ai), retry as clean plain text!
-  if (!res?.ok && payload && payload.parse_mode) {
-    const plain = { ...payload };
-    delete plain.parse_mode;
-    if (typeof plain.text === "string") {
-      plain.text = plain.text.replace(/[*_`]/g, "");
-    }
-    return sendOnce(plain);
+  const bodyObj = { ...(payload || {}) };
+  if (method === "sendMessage" && typeof bodyObj.text === "string") {
+    delete bodyObj.parse_mode;
+    bodyObj.text = cleanPlainText(bodyObj.text);
   }
-  return res;
+  const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(bodyObj),
+  });
+  return r.json().catch(() => ({ ok: false }));
 }
 
 async function downloadTgFile(token, fileId, maxBytes = 16 * 1024 * 1024) {
@@ -106,7 +108,7 @@ async function loadRecentInbox(env) {
   try {
     const data = await sbStorageGetJson(env, INBOX_STATE_PATH);
     const items = Array.isArray(data?.items) ? data.items : [];
-    const cutoff = Date.now() - 15 * 60 * 1000; // 15-min rolling window
+    const cutoff = Date.now() - 15 * 60 * 1000;
     return items.filter((x) => Number(x?.ts || 0) >= cutoff).slice(-6);
   } catch {
     return [];
@@ -119,11 +121,86 @@ async function saveRecentInbox(env, items) {
   } catch {}
 }
 
-async function dispatchWorkflow(env, { action = "auto_render", niche = "tech_ai", topic = "", style = "auto", runConfig = {} }) {
+async function loadChatMemory(env) {
+  try {
+    const data = await sbStorageGetJson(env, CHAT_MEMORY_PATH);
+    return Array.isArray(data?.turns) ? data.turns.slice(-10) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function appendChatMemory(env, prevTurns, userMsg, botReply, actionTag = "") {
+  try {
+    const next = [
+      ...(prevTurns || []),
+      { role: "user", text: String(userMsg || "").slice(0, 320), ts: istNow().display },
+      { role: "bot", text: String(botReply || "").slice(0, 360), action: actionTag, ts: istNow().display },
+    ].slice(-12);
+    await sbStoragePutJson(env, CHAT_MEMORY_PATH, { turns: next, updated_at: Date.now() });
+  } catch {}
+}
+
+async function loadBatchQueue(env) {
+  try {
+    const data = await sbStorageGetJson(env, BATCH_QUEUE_PATH);
+    return Array.isArray(data?.items) ? data.items.filter((x) => x && x.topic) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveBatchQueue(env, items) {
+  try {
+    await sbStoragePutJson(env, BATCH_QUEUE_PATH, { items: (items || []).slice(0, 20), updated_at: istNow().display });
+  } catch {}
+}
+
+function getGhDetails(env) {
   const ghCfg = typeof getGhConfig === "function" ? getGhConfig(env) || {} : {};
-  const token = String(ghCfg.token || ghCfg.pat || env.GH_PAT || env.GITHUB_TOKEN || env.GH_TOKEN || "").trim();
-  const repo = String(ghCfg.repo || env.GITHUB_REPO || "royalprince11/Social-Media-Automation").trim();
-  const workflow = String(ghCfg.workflow || env.GITHUB_WORKFLOW || "daily_shorts_autopilot.yml").trim();
+  return {
+    token: String(ghCfg.token || ghCfg.pat || env.GH_PAT || env.GITHUB_TOKEN || env.GH_TOKEN || "").trim(),
+    repo: String(ghCfg.repo || env.GITHUB_REPO || "royalprince11/Social-Media-Automation").trim(),
+    workflow: String(ghCfg.workflow || env.GITHUB_WORKFLOW || "daily_shorts_autopilot.yml").trim(),
+  };
+}
+
+async function getLiveGithubRuns(env) {
+  const { token, repo, workflow } = getGhDetails(env);
+  if (!token) return { activeCount: 0, activeRuns: [], lastRun: null };
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/runs?per_page=8`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "ShortsEmpire-V12",
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) return { activeCount: 0, activeRuns: [], lastRun: null };
+    const d = await r.json().catch(() => ({}));
+    const runs = Array.isArray(d.workflow_runs) ? d.workflow_runs : [];
+    const activeRuns = runs
+      .filter((x) => ["in_progress", "queued", "waiting"].includes(String(x.status || "")))
+      .map((x) => ({
+        id: x.id,
+        status: x.status,
+        event: x.event,
+        created_at: x.created_at,
+      }));
+    const lastCompleted = runs.find((x) => x.status === "completed") || null;
+    return {
+      activeCount: activeRuns.length,
+      activeRuns,
+      lastRun: lastCompleted ? { conclusion: lastCompleted.conclusion, created_at: lastCompleted.created_at } : null,
+    };
+  } catch {
+    return { activeCount: 0, activeRuns: [], lastRun: null };
+  }
+}
+
+async function dispatchWorkflow(env, { action = "auto_render", niche = "tech_ai", topic = "", style = "auto", runConfig = {} }) {
+  const { token, repo, workflow } = getGhDetails(env);
   if (!token) return { ok: false, error: "GITHUB_TOKEN / GH_PAT missing in Cloudflare env" };
 
   const inputs = {};
@@ -140,7 +217,7 @@ async function dispatchWorkflow(env, { action = "auto_render", niche = "tech_ai"
       Authorization: `Bearer ${token}`,
       Accept: "application/vnd.github+json",
       "Content-Type": "application/json",
-      "User-Agent": "ShortsEmpire-HumanDirector",
+      "User-Agent": "ShortsEmpire-V12",
     },
     body: JSON.stringify({ ref: "main", inputs }),
   });
@@ -151,12 +228,12 @@ async function dispatchWorkflow(env, { action = "auto_render", niche = "tech_ai"
 
 function detectNicheHeuristic(text) {
   const t = String(text || "").toLowerCase();
-  if (/\b(cricket|ipl|bcci|kohli|rohit|dhoni|samson|rahul|bumrah|icc|odi|t20|football|sports)\b/.test(t)) return "cricket_sports";
-  if (/\b(ai|openai|gemini|claude|nvidia|rtx|gpu|chip|dram|semiconductor|memory|samsung|micron|hynix|cxmt|tsmc|intel|amd|steam|gta|gaming|iphone|apple|android|tech|software|camera|nikon|sony|cyber|robot)\b/.test(t)) return "tech_ai";
-  if (/\b(rbi|repo|emi|nifty|sensex|stock|ipo|rupee|gdp|inflation|tax|startup|billion|crore|finance|bank|economy|business|price crash|market)\b/.test(t)) return "finance_business";
-  if (/\b(isro|nasa|black hole|space|bacteria|science|quantum|dna|mars|planet|mystery|universe|ocean|physics|psychology|love|relationship)\b/.test(t)) return "science_mystery";
-  if (/\b(ancient|history|fort|asi|excavat|mughal|maurya|harappa|empire|king|temple|archaeolog|century)\b/.test(t)) return "history_untold";
-  if (/\b(defence|defense|army|drdo|china|pakistan|russia|usa|geopolitics|border|missile|navy|air force|diplomacy|exports|modi|parliament)\b/.test(t)) return "india_geopolitics";
+  if (/\b(cricket|ipl|bcci|kohli|rohit|dhoni|samson|rahul|bumrah|icc|odi|t20|vaibhav|tahir|football|sports)\b/.test(t)) return "cricket_sports";
+  if (/\b(ai|openai|gemini|claude|nvidia|rtx|gpu|chip|dram|semiconductor|memory|samsung|micron|hynix|cxmt|tsmc|intel|amd|steam|gta|gaming|iphone|apple|android|tech|software|camera|nikon|sony|cyber|apache|robot)\b/.test(t)) return "tech_ai";
+  if (/\b(rbi|repo|emi|nifty|sensex|stock|ipo|rupee|gdp|inflation|tax|startup|billion|crore|finance|bank|economy|business|spicejet|market)\b/.test(t)) return "finance_business";
+  if (/\b(isro|nasa|black hole|space|bacteria|science|quantum|dna|mars|planet|mystery|universe|ocean|physics|psychology|love|relationship|tardigrade|everest)\b/.test(t)) return "science_mystery";
+  if (/\b(ancient|history|fort|asi|excavat|mughal|maurya|harappa|empire|king|temple|archaeolog|alexander|underwater city|century)\b/.test(t)) return "history_untold";
+  if (/\b(defence|defense|army|drdo|china|pakistan|russia|usa|israel|geopolitics|border|missile|navy|air force|diplomacy|exports|modi|parliament|baluchistan)\b/.test(t)) return "india_geopolitics";
   return "breaking_news";
 }
 
@@ -183,70 +260,141 @@ function safeParseJson(raw) {
   }
 }
 
-async function callGeminiDirector(env, { userText, replyText, inlineParts, recentDrafts, inboxMedia }) {
+async function loadLiveContext(env) {
+  const [sp, sv, pb, vo, liveRuns, batchQueue, chatTurns, inbox] = await Promise.all([
+    sbRest(env, "scheduled_posts?select=id,niche,topic,status,scheduled_for_ist&order=id.desc&limit=5"),
+    sbRest(env, "studio_videos?select=id,content_mode,topic,created_at&order=id.desc&limit=4"),
+    sbRest(env, "niche_playbooks?select=*&limit=10"),
+    sbRest(env, "viral_outliers?select=*&order=id.desc&limit=12"),
+    getLiveGithubRuns(env),
+    loadBatchQueue(env),
+    loadChatMemory(env),
+    loadRecentInbox(env),
+  ]);
+
+  const scheduled = sp.ok && Array.isArray(sp.data) ? sp.data : [];
+  const vault = sv.ok && Array.isArray(sv.data) ? sv.data : [];
+  const drafts = scheduled.length
+    ? scheduled.map((d) => ({ ...d, from_vault: false }))
+    : vault.map((v) => ({ id: v.id, niche: v.content_mode || detectNicheHeuristic(v.topic), topic: v.topic, status: "vault_synced", from_vault: true }));
+
+  const trendingPool = [];
+  if (pb.ok && Array.isArray(pb.data)) {
+    for (const row of pb.data) {
+      let ideas = row.top_ideas;
+      if (typeof ideas === "string") {
+        try { ideas = JSON.parse(ideas); } catch { ideas = []; }
+      }
+      if (Array.isArray(ideas)) {
+        for (const it of ideas.slice(0, 2)) {
+          if (it?.topic) {
+            trendingPool.push({ niche: row.niche || "breaking_news", topic: String(it.topic), style: it.style || "auto", source: "daily_playbook" });
+          }
+        }
+      }
+    }
+  }
+  if (vo.ok && Array.isArray(vo.data)) {
+    for (const v of vo.data.slice(0, 8)) {
+      const t = String(v.title || v.topic || "").trim();
+      if (t) {
+        trendingPool.push({ niche: v.niche || detectNicheHeuristic(t), topic: t, style: "auto", source: "youtube_outlier" });
+      }
+    }
+  }
+
+  return { drafts, scheduled, vault, trendingPool: trendingPool.slice(0, 18), liveRuns, batchQueue, chatTurns, inbox };
+}
+
+async function callGeminiDirector(env, { userText, replyText, inlineParts, ctx }) {
   const keys = getGeminiKeys(env);
   if (!keys.length) return null;
 
-  const draftsSummary = (recentDrafts || []).slice(0, 4).map((d) =>
-    `- Draft #${d.id} (${d.niche || "short"}, status=${d.status}): ${String(d.topic || "").slice(0, 90)}`
+  const draftsSummary = (ctx.drafts || []).slice(0, 4).map((d) =>
+    `- Draft #${d.id} [${d.status}] (${d.niche}): ${String(d.topic || "").slice(0, 85)}`
   ).join("\n") || "(none)";
 
-  const inboxSummary = (inboxMedia || []).map((m, i) =>
-    `- Media #${i + 1} [${m.type}]: ${m.summary || m.caption || "creator uploaded media"}`
+  const trendSummary = (ctx.trendingPool || []).slice(0, 14).map((t, i) =>
+    `${i + 1}. [${t.niche} | ${t.source}] ${t.topic}`
   ).join("\n") || "(none)";
 
-  const systemPrompt = `You are Shorts Empire's Human AI Studio Director on Telegram.
-The creator (Prince) talks to you like a real human partner in Hindi, Hinglish, or English — NEVER ask him to use slash commands like /make or coder syntax!
-You obey whatever he instructs accurately and proactively.
+  const queueSummary = (ctx.batchQueue || []).map((q, i) =>
+    `${i + 1}. (${q.niche}) ${q.topic}`
+  ).join("\n") || "(empty)";
+
+  const historySummary = (ctx.chatTurns || []).slice(-8).map((t) =>
+    `${t.role === "user" ? "PRINCE" : "BOT"} (${t.ts || ""}): ${t.text}${t.action ? ` [ACTION=${t.action}]` : ""}`
+  ).join("\n") || "(first turn)";
+
+  const inboxSummary = (ctx.inbox || []).map((m, i) =>
+    `- Media #${i + 1} [${m.type}]: ${m.summary || m.caption || "creator media"}`
+  ).join("\n") || "(none)";
+
+  const systemPrompt = `You are Shorts Empire's Human AI Studio Manager on Telegram for Prince (male creator).
+LANGUAGE & PERSONA:
+- Talk in natural, crisp, masculine Hinglish (ALWAYS "kar raha hoon", "bhej raha hoon", "dekh raha hoon" — NEVER feminine "rahi hoon"!).
+- NEVER use Markdown asterisks (* or **) or backticks in reply_hinglish — use clean plain text + emojis only.
+- NEVER lie or guess about running jobs! Report ONLY real facts from LIVE ENGINE STATE below.
 
 CURRENT IST TIME: ${istNow().display}
-RECENT DRAFTS / VIDEOS:
+
+LIVE ENGINE STATE (100% REAL-TIME TRUTH):
+- GitHub Actions Renders Currently Running/Queued: ${ctx.liveRuns.activeCount}
+- Pending Videos in Batch Queue: ${ctx.batchQueue.length}
+${queueSummary !== "(empty)" ? "Queued Topics:\n" + queueSummary : ""}
+
+RECENT CONVERSATION MEMORY:
+${historySummary}
+
+LIVE TRENDING TOPICS POOL (YouTube Outliers + 7-Niche Playbook):
+${trendSummary}
+
+RECENT DRAFTS:
 ${draftsSummary}
 
-RECENTLY UPLOADED MEDIA IN INBOX (last 15 min):
+RECENTLY UPLOADED CREATOR MEDIA (last 15 min):
 ${inboxSummary}
 
-REPLIED-TO MESSAGE (if any):
-${replyText ? replyText.slice(0, 500) : "(none)"}
+REPLIED-TO MESSAGE (FULL):
+${replyText ? replyText.slice(0, 2800) : "(none)"}
 
-DECIDE THE EXACT ACTION AND RETURN STRICT JSON ONLY (no markdown fences):
+DECIDE THE EXACT ACTION AND RETURN STRICT JSON ONLY:
 {
-  "intent": "create_video | revise_video | store_media_wait | status | scan | approve | cancel | chat",
-  "reply_hinglish": "Warm, direct 1-3 line reply in natural Hinglish confirming exactly what you understood & started.",
-  "topic": "Crisp 6-14 word English viral documentary title covering the FULL topic from text/image/voice",
-  "brief": "Complete factual brief (every fact, company name, number, year, angle from the user's text, voice, or screenshot/photo so the Script Director misses NOTHING)",
+  "intent": "create_video | create_batch | revise_video | store_media_wait | status | scan | approve | cancel | clear_queue | chat",
+  "reply_hinglish": "Honest, sharp 1-3 line plain-text Hinglish reply (NO asterisks, masculine tone).",
+  "topic": "Single topic title (for create_video)",
+  "brief": "Complete factual brief preserving every detail requested",
   "niche": "tech_ai | finance_business | cricket_sports | india_geopolitics | science_mystery | history_untold | breaking_news",
   "style": "auto | tech_glass | mystery_dark | aevy_doc | finance_pro | viral_fast",
+  "batch_items": [
+    {"topic": "Exact Individual Topic 1", "niche": "breaking_news", "style": "auto", "brief": ""}
+  ],
   "approval_mode": "approval_required | auto_publish | draft_only",
   "publish_immediately": false,
   "schedule_in_minutes": 0,
   "use_attached_media": true,
-  "media_summary": "1-sentence description of any image/video/screenshot attached now",
+  "media_summary": "1-line description of attached photo/video if any",
   "target_draft_id": 0,
-  "revision_feedback": "Exact change requested if intent is revise_video"
+  "revision_feedback": "Exact edit requested for revise_video"
 }
 
-CRITICAL OBEDIENCE RULES:
-1. SCREENSHOTS / PHOTOS / VIDEOS WITH CAPTION OR TOPIC TEXT: If the user sends a photo/screenshot/video AND gives any instruction to make a video (e.g. "ispe video banao", "isme se topic nikalo", "post kar do"), set intent="create_video", read ALL text/visual details in the image/video into "topic" & "brief", and set use_attached_media=true (set false ONLY if user explicitly says not to use the image).
-2. MEDIA-ONLY UPLOAD (NO CAPTION / NO INSTRUCTION): If the user sends ONLY a photo or video with empty text, set intent="store_media_wait", describe what you see in media_summary & reply_hinglish, and ask briefly if he wants a video made on this or wants to send more photos/instructions first.
-3. TEXT/VOICE TOPIC WITHOUT SLASH COMMAND: If the user pastes news/facts or asks in Hinglish/Hindi/English to make a video ("iss topic pe video bnao", "CXMT pe video banao", etc.) OR sends a voice note asking for a video, set intent="create_video" and preserve EVERY fact in "brief".
-4. AUTO-PUBLISH & TIMING ORDERS:
-   - If user says "bina approval ke post kar do", "direct post kar do", "auto publish", "abhi post kar do", or "5 minute ke andar post kar do" -> set approval_mode="auto_publish" and publish_immediately=true, schedule_in_minutes=0 (since render takes ~4-5 min, posting immediately after render fulfills "within 5 minutes"!).
-   - If user specifies a later delay like "1 ghante baad post karna" or "30 minute baad" -> set approval_mode="auto_publish", publish_immediately=false, schedule_in_minutes=60 (or 30).
-   - If user says "sirf draft rakho" -> approval_mode="draft_only".
-   - Otherwise default approval_mode="approval_required" so it comes to Telegram for preview.
-5. REVISIONS: If user replies to a previous video OR asks to fix/change a beat, photo, caption, or style of an existing video ("beat 3 ki photo badlo", "dark style mein dobara banao", "pichle video me..."), set intent="revise_video", set target_draft_id (from reply/draft list, or 0 for latest), and put exact instructions in revision_feedback.
-6. APPROVAL / CANCEL / STATUS / SCAN: Handle natural Hinglish ("approve kar do", "cancel karo", "status batao", "trending scan karo") cleanly.`;
+CRITICAL RULES:
+1. MULTI-VIDEO BATCH ("create_batch"):
+   - If Prince replies to the Daily Viral Brain Report (or a list) saying "in sab topic pe video bnao", "top 3 banao", "sab par alag-alag video banao", or names 2+ distinct topics -> set intent="create_batch" and extract EACH distinct topic as its own object inside "batch_items" (up to 14 items, or the exact subset he asked for).
+   - NEVER merge multiple report topics into one combined title!
+2. "YOUTUBE TRENDING TOPIC" REQUESTS:
+   - If Prince says "YouTube ke trending topic pe video banao" or "koi naya informative trending topic banao" -> DO NOT make a video about YouTube's algorithm! Pick an ACTUAL fresh, high-curiosity topic from LIVE TRENDING TOPICS POOL above that isn't already in RECENT DRAFTS.
+3. HONEST STATUS & QUESTIONS:
+   - If Prince asks "abhi kitne videos bana rahe ho?", "kya chal raha hai?", or "sab alag banenge na?" -> check LIVE ENGINE STATE and RECENT CONVERSATION MEMORY. If he is asking a question (not ordering a new render), use intent="status" or intent="chat" and answer with 100% honesty.
+4. AUTO-PUBLISH & TIMING:
+   - "bina approval ke post kar do" / "direct post" / "abhi post kar do" / "5 minute me post kar do" -> approval_mode="auto_publish", publish_immediately=true, schedule_in_minutes=0.
+   - "1 ghante baad" -> approval_mode="auto_publish", publish_immediately=false, schedule_in_minutes=60.
+   - Otherwise default approval_mode="approval_required".
+5. MEDIA-ONLY UPLOAD: If user sends ONLY a photo/video with no text, set intent="store_media_wait".
+6. CLEAR QUEUE: If user says "queue cancel karo" or "baaki videos rok do", set intent="clear_queue".`;
 
-  const userParts = [];
-  if (userText) {
-    userParts.push({ text: `CREATOR MESSAGE:\n${userText}` });
-  } else {
-    userParts.push({ text: "CREATOR MESSAGE: (No text caption — analyze the attached media carefully.)" });
-  }
-  for (const p of (inlineParts || [])) {
-    userParts.push(p);
-  }
+  const userParts = [{ text: userText ? `PRINCE MESSAGE:\n${userText}` : "PRINCE MESSAGE: (Media attached without text caption)" }];
+  for (const p of (inlineParts || [])) userParts.push(p);
 
   const models = ["gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash"];
   let attempts = 0;
@@ -260,13 +408,13 @@ CRITICAL OBEDIENCE RULES:
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(6000),
+            signal: AbortSignal.timeout(6500),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents: [{ role: "user", parts: userParts }],
               generationConfig: {
                 temperature: 0.2,
-                maxOutputTokens: 900,
+                maxOutputTokens: 1400,
                 responseMimeType: "application/json",
                 ...(model.includes("2.5") || model.includes("3.") ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
               },
@@ -277,46 +425,29 @@ CRITICAL OBEDIENCE RULES:
         const d = await r.json();
         const txt = (d?.candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join("").trim();
         const parsed = safeParseJson(txt);
-        if (parsed && parsed.intent) {
-          parsed._model = model;
-          return parsed;
-        }
+        if (parsed && parsed.intent) return parsed;
       } catch {}
     }
   }
   return null;
 }
 
-async function loadRecentDrafts(env) {
-  const [sp, sv] = await Promise.all([
-    sbRest(env, "scheduled_posts?select=id,niche,topic,status,scheduled_for_ist&order=id.desc&limit=4"),
-    sbRest(env, "studio_videos?select=id,content_mode,topic,created_at&order=id.desc&limit=4"),
-  ]);
-  const out = [];
-  if (sp.ok && Array.isArray(sp.data)) {
-    for (const d of sp.data) out.push({ ...d, from_vault: false });
-  }
-  if (!out.length && sv.ok && Array.isArray(sv.data)) {
-    for (const v of sv.data) {
-      out.push({
-        id: v.id,
-        niche: v.content_mode || detectNicheHeuristic(v.topic),
-        topic: v.topic,
-        status: "vault_synced",
-        from_vault: true,
-      });
+function extractReportTopicsFallback(reportText) {
+  const items = [];
+  let curNiche = "breaking_news";
+  for (const rawLine of String(reportText || "").split(/\r?\n/)) {
+    const ln = rawLine.trim();
+    const nm = ln.match(/^\[([A-Z_]+)\]/);
+    if (nm) {
+      curNiche = nm[1].toLowerCase();
+      continue;
+    }
+    const tm = ln.match(/^\d+\.\s*(?:\[\d+\/100\]\s*)?(.+)$/);
+    if (tm && tm[1] && tm[1].length >= 12) {
+      items.push({ topic: tm[1].trim(), niche: curNiche, style: "auto", brief: "" });
     }
   }
-  return { drafts: out, scheduled: sp.ok ? (sp.data || []) : [], vault: sv.ok ? (sv.data || []) : [] };
-}
-
-async function getDraftById(env, draftId) {
-  if (draftId > 0) {
-    const res = await sbRest(env, `scheduled_posts?id=eq.${draftId}&limit=1`);
-    if (res.ok && Array.isArray(res.data) && res.data[0]) return { ...res.data[0], from_vault: false };
-  }
-  const { drafts } = await loadRecentDrafts(env);
-  return drafts[0] || null;
+  return items.slice(0, 14);
 }
 
 function extractDraftId(text) {
@@ -324,12 +455,23 @@ function extractDraftId(text) {
   return m ? Number(m[1]) : 0;
 }
 
+async function getDraftById(env, draftId, fallbackDrafts = []) {
+  if (draftId > 0) {
+    const res = await sbRest(env, `scheduled_posts?id=eq.${draftId}&limit=1`);
+    if (res.ok && Array.isArray(res.data) && res.data[0]) return { ...res.data[0], from_vault: false };
+  }
+  if (fallbackDrafts.length) return fallbackDrafts[0];
+  const latest = await sbRest(env, "scheduled_posts?order=id.desc&limit=1");
+  if (latest.ok && Array.isArray(latest.data) && latest.data[0]) return { ...latest.data[0], from_vault: false };
+  return null;
+}
+
 export async function onRequestGet({ env }) {
   const tg = getTg(env);
   return jsonResp({
     ok: true,
     route: "/api/tg-webhook",
-    version: "v10.4_instant_ack",
+    version: "v12.0_smart_autopilot_brain",
     configured: Boolean(tg.token && tg.chatId),
     gemini_keys_loaded: getGeminiKeys(env).length,
     inputs_mapped: INPUT_MAP,
@@ -343,9 +485,7 @@ async function processTelegramUpdate(update, env) {
   const fallbackChatId = String(update?.message?.chat?.id || update?.callback_query?.message?.chat?.id || tg.chatId || "");
 
   try {
-    // =====================================================================
-    // 1. INLINE BUTTON CLICKS (Approve / Auto-Fix / Fresh Idea / Cancel)
-    // =====================================================================
+    // 1. INLINE BUTTONS
     if (update.callback_query) {
       const cq = update.callback_query;
       const chatId = String(cq.message?.chat?.id || cq.from?.id || "");
@@ -379,7 +519,7 @@ async function processTelegramUpdate(update, env) {
           runConfig: {
             draft_id: draft?.from_vault ? 0 : (draft?.id || draftId),
             topic: draft?.topic || "",
-            user_feedback: "Auto-fix all weak/off-topic visuals with authentic real photos and clean pacing.",
+            user_feedback: "Auto-fix all weak or off-topic visuals with authentic real footage/photos and sharp pacing.",
             force_duplicate: true,
             trigger_source: "telegram_autofix",
           },
@@ -387,7 +527,7 @@ async function processTelegramUpdate(update, env) {
         await tgApi(tg.token, "sendMessage", {
           chat_id: chatId,
           text: disp.ok
-            ? `🔧 Auto-Fix start ho gaya Draft #${draft?.id || draftId} ke liye!\n📌 ${draft?.topic || "Auto"}\n⏳ ~4-5 min mein fixed HD Short yahin aayega.`
+            ? `🔧 Auto-Fix start kar diya Draft #${draft?.id || draftId} ke liye!\n📌 ${draft?.topic || "Auto"}\n⏳ ~4-5 min mein fixed HD Short yahin aayega.`
             : `❌ Auto-Fix dispatch failed: ${disp.error}`,
         });
       } else if (cmd === "newidea") {
@@ -406,7 +546,7 @@ async function processTelegramUpdate(update, env) {
         await tgApi(tg.token, "sendMessage", {
           chat_id: chatId,
           text: disp.ok
-            ? `💡 Purana Draft #${draftId} hata kar '${niche}' par ek FRESH viral Short start kar diya!`
+            ? `💡 Purana Draft #${draftId} cancel karke '${niche}' par ek fresh viral Short start kar diya!`
             : `❌ Fresh idea dispatch failed: ${disp.error}`,
         });
       } else if (cmd === "cancel") {
@@ -419,9 +559,7 @@ async function processTelegramUpdate(update, env) {
       return;
     }
 
-    // =====================================================================
-    // 2. HUMAN MULTIMODAL MESSAGE HANDLER (Text / Photo / Video / Voice)
-    // =====================================================================
+    // 2. HUMAN MULTIMODAL MESSAGE HANDLER
     const msg = update.message;
     if (!msg) return;
     const chatId = String(msg.chat?.id || "");
@@ -434,35 +572,28 @@ async function processTelegramUpdate(update, env) {
     const hasVideo = Boolean(msg.video || (msg.document && String(msg.document.mime_type || "").startsWith("video/")));
     const hasVoice = Boolean(msg.voice || msg.audio);
 
-    if (!userText && !hasPhoto && !hasImgDoc && !hasVideo && !hasVoice) {
-      return;
-    }
+    if (!userText && !hasPhoto && !hasImgDoc && !hasVideo && !hasVoice) return;
 
-    // Show typing indicator immediately so it feels alive
     tgApi(tg.token, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
 
-    // Quick instant commands (still supported if ever tapped, zero AI latency)
     const low = userText.toLowerCase();
     if (!hasPhoto && !hasVideo && !hasVoice && (low === "/start" || low === "/help")) {
-      await tgApi(tg.token, "sendMessage", {
-        chat_id: chatId,
-        text: [
-          "🤖 *Shorts Empire V10.2 — Aapka Human AI Studio Director LIVE hai!*",
-          "",
-          "Koi `/make` ya coder command yaad rakhne ki zaroorat nahi — bilkul insaan ki tarah bolo:",
-          "📸 *Photo / Instagram Screenshot bhejo* — topic khud nikal lunga aur photo video mein use kar lunga.",
-          "🎥 *Video clip bhejo* — uske hisaab se Short banaunga aur clip bhi include karunga.",
-          "🎙️ *Voice Note bhejo* — Hindi/Hinglish mein bol do kya banana ya badalna hai.",
-          "⚡ *Exact Order do:* e.g. _\"Is photo pe video bana kar bina approval ke turant post kar do\"_ ya _\"Beat 3 ki photo badal do\"_.",
-        ].join("\n"),
-      });
+      const helpMsg = [
+        "🤖 Shorts Empire V12.0 — Autonomous Studio Manager LIVE hai!",
+        "",
+        "Seedha insaan ki tarah Hinglish mein bolo — koi command syntax nahi:",
+        "🔥 Trending Video: 'Koi naya trending topic pe video banao'",
+        "📦 Multi-Video Batch: Daily Report par reply karke bolo 'Top 3 par alag-alag video banao' ya 'In sab pe video banao'",
+        "📸 Photo / Screenshot / Video: Bhej kar bol do 'Ispe video bana kar bina approval ke post kar do'",
+        "📊 Live Check: 'Abhi kitne video ban rahe hain?' ya 'Queue clear kar do'",
+      ].join("\n");
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: helpMsg });
       return;
     }
 
-    // Download & persist any attached photo / video / voice note
+    // Download & persist attached media
     const inlineParts = [];
     const newMediaItems = [];
-
     if (hasPhoto || hasImgDoc) {
       const fileId = hasPhoto ? msg.photo[msg.photo.length - 1].file_id : msg.document.file_id;
       const mime = hasImgDoc ? (msg.document.mime_type || "image/jpeg") : "image/jpeg";
@@ -470,12 +601,9 @@ async function processTelegramUpdate(update, env) {
       if (dl) {
         const pubUrl = await uploadMediaToSupabase(env, dl.bytes, mime, dl.ext || "jpg");
         if (pubUrl) newMediaItems.push({ url: pubUrl, type: "image", caption: userText, ts: Date.now() });
-        if (dl.size <= 4 * 1024 * 1024) {
-          inlineParts.push({ inlineData: { mimeType: mime, data: bytesToBase64(dl.bytes) } });
-        }
+        if (dl.size <= 4 * 1024 * 1024) inlineParts.push({ inlineData: { mimeType: mime, data: bytesToBase64(dl.bytes) } });
       }
     }
-
     if (hasVideo) {
       const vObj = msg.video || msg.document;
       const vMime = vObj.mime_type || "video/mp4";
@@ -483,62 +611,43 @@ async function processTelegramUpdate(update, env) {
       if (dlVid) {
         const pubUrl = await uploadMediaToSupabase(env, dlVid.bytes, vMime, dlVid.ext || "mp4");
         if (pubUrl) newMediaItems.push({ url: pubUrl, type: "video", caption: userText, ts: Date.now() });
-        if (dlVid.size <= 3.5 * 1024 * 1024) {
-          inlineParts.push({ inlineData: { mimeType: vMime, data: bytesToBase64(dlVid.bytes) } });
-        }
+        if (dlVid.size <= 3.5 * 1024 * 1024) inlineParts.push({ inlineData: { mimeType: vMime, data: bytesToBase64(dlVid.bytes) } });
       }
-      // Also send thumbnail to Gemini Vision if video was larger than 3.5MB
       const thumbId = vObj.thumbnail?.file_id || vObj.thumb?.file_id;
       if (thumbId && !inlineParts.length) {
         const dlTh = await downloadTgFile(tg.token, thumbId, 2 * 1024 * 1024);
-        if (dlTh) {
-          inlineParts.push({ inlineData: { mimeType: "image/jpeg", data: bytesToBase64(dlTh.bytes) } });
-        }
+        if (dlTh) inlineParts.push({ inlineData: { mimeType: "image/jpeg", data: bytesToBase64(dlTh.bytes) } });
       }
     }
-
     if (hasVoice) {
       const aObj = msg.voice || msg.audio;
-      const aMime = aObj.mime_type || "audio/ogg";
       const dlAud = await downloadTgFile(tg.token, aObj.file_id, 5 * 1024 * 1024);
-      if (dlAud) {
-        inlineParts.push({ inlineData: { mimeType: aMime, data: bytesToBase64(dlAud.bytes) } });
-      }
+      if (dlAud) inlineParts.push({ inlineData: { mimeType: aObj.mime_type || "audio/ogg", data: bytesToBase64(dlAud.bytes) } });
     }
 
-    const [{ drafts, scheduled, vault }, prevInbox] = await Promise.all([
-      loadRecentDrafts(env),
-      loadRecentInbox(env),
-    ]);
+    const ctx = await loadLiveContext(env);
+    const combinedInbox = [...(ctx.inbox || []), ...newMediaItems].slice(-6);
+    ctx.inbox = combinedInbox;
 
-    const combinedInbox = [...prevInbox, ...newMediaItems].slice(-6);
+    let decision = await callGeminiDirector(env, { userText, replyText, inlineParts, ctx });
 
-    // Ask Gemini Multimodal Director to understand the human request + media
-    let decision = await callGeminiDirector(env, {
-      userText,
-      replyText,
-      inlineParts,
-      recentDrafts: drafts,
-      inboxMedia: combinedInbox,
-    });
-
-    // Safe fallback if all Gemini keys hit transient 429
+    // Smart deterministic fallback if Gemini rate-limits
     if (!decision) {
       if (!userText && newMediaItems.length) {
-        decision = {
-          intent: "store_media_wait",
-          reply_hinglish: "📸 Media save kar liya! Ab batao ispe video bana du ya aur photo/instruction bhejoge?",
-        };
-      } else if (low.includes("status")) {
+        decision = { intent: "store_media_wait", reply_hinglish: "📸 Media save kar liya bhai! Ab batao ispe video banana hai ya aur photo bhejoge?" };
+      } else if (replyText.includes("DAILY VIRAL BRAIN REPORT") && /(sab|all|top\s*\d|alag)/i.test(userText)) {
+        const repItems = extractReportTopicsFallback(replyText);
+        decision = { intent: "create_batch", reply_hinglish: `🔥 Done bhai! Report ke ${repItems.length} alag-alag videos queue kar raha hoon.`, batch_items: repItems };
+      } else if (/(status|kitne|chal raha|running|queue)/i.test(userText)) {
         decision = { intent: "status", reply_hinglish: "" };
       } else if (low.includes("scan")) {
-        decision = { intent: "scan", reply_hinglish: "" };
+        decision = { intent: "scan", reply_hinglish: "🛰️ 7 niches ka fresh Radar Scan start kar raha hoon!" };
       } else {
         const cleanTopic = userText.replace(/^\/\w+\s*/i, "").replace(/^<+|>+$/g, "").split(/\r?\n/)[0].slice(0, 110);
         const autoPub = /(?:bina\s+approval|direct\s+post|auto\s*publish|abhi\s+post|turant\s+post|5\s*min)/i.test(userText);
         decision = {
           intent: msg.reply_to_message ? "revise_video" : "create_video",
-          reply_hinglish: msg.reply_to_message ? "🛠️ Samajh gaya, video update kar raha hoon!" : "🎬 Samajh gaya, is topic par HD Short start kar raha hoon!",
+          reply_hinglish: "🎬 Samajh gaya bhai, start kar raha hoon!",
           topic: cleanTopic,
           brief: userText,
           niche: detectNicheHeuristic(userText),
@@ -554,78 +663,170 @@ async function processTelegramUpdate(update, env) {
     }
 
     const intent = String(decision.intent || "chat").trim().toLowerCase();
+    let finalReply = "";
 
-    // --- INTENT: STORE MEDIA & WAIT FOR FOLLOW-UP INSTRUCTION ---
     if (intent === "store_media_wait") {
       const taggedNew = newMediaItems.map((m) => ({ ...m, summary: decision.media_summary || m.caption || "" }));
-      await saveRecentInbox(env, [...prevInbox, ...taggedNew]);
-      await tgApi(tg.token, "sendMessage", {
-        chat_id: chatId,
-        text: decision.reply_hinglish || "📸 Media save ho gaya! Ab bata do ispe video banana hai, turant post karna hai, ya kuch aur add karna hai.",
-      });
+      await saveRecentInbox(env, [...(ctx.inbox || []).slice(0, -newMediaItems.length), ...taggedNew]);
+      finalReply = decision.reply_hinglish || "📸 Media save ho gaya bhai! Ab batao ispe video banana hai ya kuch aur add karna hai?";
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+      await appendChatMemory(env, ctx.chatTurns, userText || "[Media upload]", finalReply, "store_media_wait");
       return;
     }
 
-    // --- INTENT: STATUS ---
+    if (intent === "clear_queue") {
+      const prevCount = ctx.batchQueue.length;
+      await saveBatchQueue(env, []);
+      finalReply = prevCount > 0
+        ? `🧹 Batch Queue clear kar diya bhai (${prevCount} pending videos hata diye). Jo video abhi render ho raha hai sirf wahi complete hoga.`
+        : "✅ Batch Queue pehle se khali hai bhai!";
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+      await appendChatMemory(env, ctx.chatTurns, userText, finalReply, "clear_queue");
+      return;
+    }
+
     if (intent === "status") {
       const lines = [
-        `📊 *Shorts Empire Live Status* (${istNow().display})`,
-        "⏰ *Autopilot:* 8:00 AM Scan | 10:00 AM, 4:00 PM & 8:30 PM Auto-Render",
+        `📊 Shorts Empire Live Status (${istNow().display})`,
+        `🎬 Currently Rendering on GitHub: ${ctx.liveRuns.activeCount} video(s)`,
+        `📦 Waiting in Batch Queue: ${ctx.batchQueue.length} video(s)`,
+        `⏰ Daily Autopilot: 8:00 AM Scan | 10:00 AM, 4:00 PM & 8:30 PM Auto-Render`,
       ];
-      if (scheduled.length) {
-        lines.push("", "*Latest Drafts:*");
-        for (const d of scheduled) lines.push(`• #${d.id} [${d.status}] (${d.niche}) ${String(d.topic || "").slice(0, 52)}`);
+      if (ctx.batchQueue.length) {
+        lines.push("", "Next in Batch Queue:");
+        for (const [i, q] of ctx.batchQueue.slice(0, 5).entries()) {
+          lines.push(`${i + 1}. (${q.niche}) ${String(q.topic || "").slice(0, 58)}`);
+        }
+        if (ctx.batchQueue.length > 5) lines.push(`... +${ctx.batchQueue.length - 5} more`);
       }
-      if (vault.length) {
-        lines.push("", "*Latest Vault Videos:*");
-        for (const v of vault) lines.push(`• (${v.content_mode || "short"}) ${String(v.topic || "").slice(0, 54)}`);
+      if (ctx.scheduled.length) {
+        lines.push("", "Latest Drafts:");
+        for (const d of ctx.scheduled.slice(0, 4)) {
+          lines.push(`• #${d.id} [${d.status}] (${d.niche}) ${String(d.topic || "").slice(0, 52)}`);
+        }
       }
-      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: lines.join("\n") });
+      if (ctx.vault.length) {
+        lines.push("", "Latest Completed Vault Videos:");
+        for (const v of ctx.vault.slice(0, 3)) {
+          lines.push(`• (${v.content_mode || "short"}) ${String(v.topic || "").slice(0, 54)}`);
+        }
+      }
+      finalReply = lines.join("\n");
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+      await appendChatMemory(env, ctx.chatTurns, userText, `Active=${ctx.liveRuns.activeCount}, Queued=${ctx.batchQueue.length}`, "status");
       return;
     }
 
-    // --- INTENT: SCAN ---
     if (intent === "scan") {
-      const disp = await dispatchWorkflow(env, {
-        action: "daily_scan",
-        niche: "all",
-        topic: "",
-        style: "auto",
-        runConfig: { trigger_source: "telegram_scan" },
-      });
-      await tgApi(tg.token, "sendMessage", {
-        chat_id: chatId,
-        text: disp.ok ? (decision.reply_hinglish || "🛰️ 7 niches ka live Radar Scan start kar diya hai!") : `❌ Scan failed: ${disp.error}`,
-      });
+      const disp = await dispatchWorkflow(env, { action: "daily_scan", niche: "all", topic: "", style: "auto", runConfig: { trigger_source: "telegram_scan" } });
+      finalReply = disp.ok ? (decision.reply_hinglish || "🛰️ 7 niches ka fresh YouTube + News Radar Scan start kar diya bhai! ~2 min mein report aayegi.") : `❌ Scan failed: ${disp.error}`;
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+      await appendChatMemory(env, ctx.chatTurns, userText, finalReply, "scan");
       return;
     }
 
-    // --- INTENT: APPROVE / CANCEL ---
     if (intent === "approve" || intent === "cancel") {
       const dId = Number(decision.target_draft_id || 0) || extractDraftId(userText) || extractDraftId(replyText);
-      const draft = await getDraftById(env, dId);
+      const draft = await getDraftById(env, dId, ctx.drafts);
       if (draft && !draft.from_vault) {
         await sbRest(env, `scheduled_posts?id=eq.${draft.id}`, {
           method: "PATCH",
           body: { status: intent === "approve" ? "approved" : "cancelled", updated_at: new Date().toISOString() },
         });
       }
-      await tgApi(tg.token, "sendMessage", {
-        chat_id: chatId,
-        text: decision.reply_hinglish || (intent === "approve" ? `✅ Draft #${draft?.id || dId} approve kar diya!` : `🗑️ Draft #${draft?.id || dId} cancel kar diya.`),
-      });
+      finalReply = decision.reply_hinglish || (intent === "approve" ? `✅ Draft #${draft?.id || dId} approve kar diya bhai!` : `🗑️ Draft #${draft?.id || dId} cancel kar diya bhai.`);
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+      await appendChatMemory(env, ctx.chatTurns, userText, finalReply, intent);
       return;
     }
 
-    // --- INTENT: CREATE NEW VIDEO (Full Topic + Brief + Attached Media + Auto-Publish Obedience!) ---
+    // --- MULTI-VIDEO BATCH EXECUTION (Separate Video Per Topic, Auto-Chained Sequentially!) ---
+    if (intent === "create_batch") {
+      let items = Array.isArray(decision.batch_items) ? decision.batch_items.filter((x) => x && String(x.topic || "").trim().length >= 6) : [];
+      if (!items.length && replyText.includes("DAILY VIRAL BRAIN REPORT")) {
+        items = extractReportTopicsFallback(replyText);
+      }
+      if (!items.length) {
+        finalReply = "⚠️ Batch ke liye clear topics nahi mile bhai. Daily Report par reply karke batao kaunse topics par video banana hai.";
+        await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+        return;
+      }
+
+      const approvalMode = ["auto_publish", "approval_required", "draft_only"].includes(decision.approval_mode) ? decision.approval_mode : "approval_required";
+      const pubNow = Boolean(decision.publish_immediately) && approvalMode === "auto_publish";
+
+      const normItems = items.slice(0, 14).map((it) => {
+        const tp = String(it.topic || "").replace(/^<+|>+$/g, "").trim().slice(0, 120);
+        const ni = String(it.niche || detectNicheHeuristic(tp)).trim();
+        const st = String(it.style || "auto").trim();
+        const br = String(it.brief || "").trim().slice(0, 800);
+        return {
+          topic: tp,
+          niche: ni,
+          style: st,
+          runConfig: {
+            topic: tp,
+            approval_mode: approvalMode,
+            publish_immediately: pubNow,
+            force_duplicate: true,
+            trigger_source: "telegram_batch_queue",
+            ...(br ? { user_feedback: `Cover these exact facts: ${br}` } : {}),
+          },
+        };
+      });
+
+      const mergedQueue = [...ctx.batchQueue];
+      let startedNow = null;
+      let dispatchErr = "";
+
+      if (ctx.liveRuns.activeCount === 0 && normItems.length > 0) {
+        const first = normItems.shift();
+        const dRes = await dispatchWorkflow(env, {
+          action: "auto_render",
+          niche: first.niche,
+          topic: first.topic,
+          style: first.style,
+          runConfig: first.runConfig,
+        });
+        if (dRes.ok) startedNow = first;
+        else {
+          dispatchErr = dRes.error || "dispatch failed";
+          normItems.unshift(first);
+        }
+      }
+
+      const finalQueue = [...mergedQueue, ...normItems].slice(0, 20);
+      await saveBatchQueue(env, finalQueue);
+
+      const previewList = [
+        ...(startedNow ? [`▶️ [STARTED NOW] (${startedNow.niche}) ${startedNow.topic}`] : []),
+        ...normItems.slice(0, 6).map((q, i) => `${i + (startedNow ? 2 : 1)}. [QUEUED] (${q.niche}) ${q.topic}`),
+        ...(normItems.length > 6 ? [`... aur ${normItems.length - 6} aur videos queue mein hain`] : []),
+      ].join("\n");
+
+      finalReply = [
+        decision.reply_hinglish || `🔥 Done bhai! Total ${(startedNow ? 1 : 0) + normItems.length} alag-alag videos ka sequential batch lock kar diya hai.`,
+        "",
+        previewList,
+        "",
+        startedNow
+          ? "⚡ Jaise hi Video #1 complete hoga, agla video automatically start ho jayega (ek-ke-baad-ek, bina collision ke)!"
+          : (dispatchErr ? `⚠️ Direct start error (${dispatchErr}), queue mein save kar diya hai.` : `⏳ Abhi ${ctx.liveRuns.activeCount} video already render ho raha hai — uske khatam hote hi ye queue apne aap start ho jayegi!`),
+        `📦 Total Queue Size: ${finalQueue.length} | Rokne ke liye bolo: 'Queue clear kar do'`,
+      ].join("\n");
+
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+      await appendChatMemory(env, ctx.chatTurns, userText, `Batch started=${startedNow ? 1 : 0}, queued=${normItems.length}`, "create_batch");
+      return;
+    }
+
+    // --- SINGLE NEW VIDEO ---
     if (intent === "create_video") {
       const topic = String(decision.topic || userText.split(/\r?\n/)[0] || "Trending Story").replace(/^<+|>+$/g, "").trim().slice(0, 120);
       const brief = String(decision.brief || userText || "").trim().slice(0, 1200);
       const niche = String(decision.niche || detectNicheHeuristic(`${topic} ${brief}`)).trim();
       const style = String(decision.style || "auto").trim();
-      const approvalMode = ["auto_publish", "approval_required", "draft_only"].includes(decision.approval_mode)
-        ? decision.approval_mode
-        : "approval_required";
+      const approvalMode = ["auto_publish", "approval_required", "draft_only"].includes(decision.approval_mode) ? decision.approval_mode : "approval_required";
       const pubNow = Boolean(decision.publish_immediately) && approvalMode === "auto_publish";
       const schedMins = Number(decision.schedule_in_minutes || 0);
       const schedIst = (!pubNow && schedMins > 0) ? computeFutureIstIso(schedMins) : "";
@@ -645,40 +846,29 @@ async function processTelegramUpdate(update, env) {
       if (brief) runCfg.user_feedback = `Cover EVERY fact, entity, and exact angle requested by the creator: ${brief}`;
       if (attachedMedia.length) runCfg.user_media_urls = attachedMedia;
 
-      const disp = await dispatchWorkflow(env, {
-        action: "auto_render",
-        niche,
-        topic,
-        style,
-        runConfig: runCfg,
-      });
-
-      if (disp.ok && attachedMedia.length) {
-        await saveRecentInbox(env, []); // Clear consumed inbox media
-      }
+      const disp = await dispatchWorkflow(env, { action: "auto_render", niche, topic, style, runConfig: runCfg });
+      if (disp.ok && attachedMedia.length) await saveRecentInbox(env, []);
 
       const modeBadge = approvalMode === "auto_publish"
-        ? (pubNow ? "🚀 Auto-Publish (Bina approval turant post hoga!)" : `⏰ Auto-Publish Scheduled (${schedMins} min baad)`)
+        ? (pubNow ? "🚀 Auto-Publish (Bina approval turant post hoga)" : `⏰ Auto-Publish Scheduled (${schedMins} min baad)`)
         : (approvalMode === "draft_only" ? "📝 Draft Only" : "👀 Preview Approval Mode");
 
-      await tgApi(tg.token, "sendMessage", {
-        chat_id: chatId,
-        text: disp.ok
-          ? `${decision.reply_hinglish || "🎬 Done! Video production shuru kar diya hai."}\n\n📌 *Topic:* ${topic}\n🎯 *Niche:* ${niche} | *Style:* ${style}\n${modeBadge}${attachedMedia.length ? `\n🖼️ *Creator Media Attached:* ${attachedMedia.length} file(s) priority slot mein locked!` : ""}`
-          : `❌ Render dispatch failed: ${disp.error}`,
-      });
+      finalReply = disp.ok
+        ? `${decision.reply_hinglish || "🎬 Done bhai! Video production start kar diya hai."}\n\n📌 Topic: ${topic}\n🎯 Niche: ${niche} | Style: ${style}\n${modeBadge}${attachedMedia.length ? `\n🖼️ Creator Media Locked: ${attachedMedia.length} file(s)` : ""}`
+        : `❌ Render dispatch failed: ${disp.error}`;
+
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+      await appendChatMemory(env, ctx.chatTurns, userText, `Started single video: ${topic} (${niche})`, "create_video");
       return;
     }
 
-    // --- INTENT: REVISE EXISTING VIDEO ---
+    // --- REVISE EXISTING VIDEO ---
     if (intent === "revise_video") {
       const dId = Number(decision.target_draft_id || 0) || extractDraftId(userText) || extractDraftId(replyText);
-      const draft = await getDraftById(env, dId);
+      const draft = await getDraftById(env, dId, ctx.drafts);
       if (!draft) {
-        await tgApi(tg.token, "sendMessage", {
-          chat_id: chatId,
-          text: "⚠️ Koi pichla video draft nahi mila. Bas naya topic ya photo bhej kar bol do, main turant naya Short bana dunga!",
-        });
+        finalReply = "⚠️ Koi pichla draft nahi mila bhai. Bas naya topic ya photo bhej kar bol do, naya HD Short bana dunga!";
+        await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
         return;
       }
       const attachedMedia = newMediaItems.map((m) => ({ url: m.url, type: m.type, caption: decision.media_summary || userText }));
@@ -703,27 +893,24 @@ async function processTelegramUpdate(update, env) {
         runConfig: runCfg,
       });
 
-      await tgApi(tg.token, "sendMessage", {
-        chat_id: chatId,
-        text: disp.ok
-          ? `${decision.reply_hinglish || "🛠️ Revision shuru kar diya!"}\n\n📌 *Video:* #${draft.id} — ${draft.topic}\n✍️ *Change:* ${runCfg.user_feedback.slice(0, 180)}${attachedMedia.length ? `\n🖼️ *New Photo/Clip Attached:* ${attachedMedia.length}` : ""}`
-          : `❌ Revision dispatch failed: ${disp.error}`,
-      });
+      finalReply = disp.ok
+        ? `${decision.reply_hinglish || "🛠️ Revision start kar diya bhai!"}\n\n📌 Video: #${draft.id} — ${draft.topic}\n✍️ Change: ${runCfg.user_feedback.slice(0, 180)}${attachedMedia.length ? `\n🖼️ New Media Attached: ${attachedMedia.length}` : ""}`
+        : `❌ Revision dispatch failed: ${disp.error}`;
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+      await appendChatMemory(env, ctx.chatTurns, userText, `Revised #${draft.id}: ${runCfg.user_feedback.slice(0, 120)}`, "revise_video");
       return;
     }
 
-    // --- INTENT: GENERAL CHAT ---
-    await tgApi(tg.token, "sendMessage", {
-      chat_id: chatId,
-      text: decision.reply_hinglish || "Bol bhai, kis topic ya photo par video banana hai?",
-    });
-    return;
+    // --- GENERAL CHAT ---
+    finalReply = decision.reply_hinglish || "Bol bhai, kis topic par video banana hai?";
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
+    await appendChatMemory(env, ctx.chatTurns, userText, finalReply, "chat");
   } catch (err) {
-    console.error("[tg-webhook-v104]", err);
+    console.error("[tg-webhook-v120]", err);
     if (fallbackChatId && (!tg.chatId || fallbackChatId === tg.chatId)) {
       await tgApi(tg.token, "sendMessage", {
         chat_id: fallbackChatId,
-        text: `?? Bot error: ${String(err?.message || err).slice(0, 160)}`,
+        text: `⚠️ Bot error: ${String(err?.message || err).slice(0, 160)}`,
       }).catch(() => {});
     }
   }

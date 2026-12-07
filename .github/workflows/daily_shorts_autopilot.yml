@@ -76,6 +76,10 @@ on:
         required: false
         default: ''
 
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   autonomous-studio:
     runs-on: ubuntu-latest
@@ -217,3 +221,14 @@ jobs:
             v2_output/v2_final_*.script.json
           retention-days: 30
           if-no-files-found: ignore
+
+      - name: Auto-Chain Next Queued Batch Video (V12.0)
+        if: always()
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m brain.autopilot_daemon --drain-queue
