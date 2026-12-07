@@ -439,8 +439,8 @@
       </div>
 
       <nav class="rail-nav">
-      <a class="rail-item" href="/newsroom.html" style="text-decoration:none;background:rgba(56,189,248,0.14);border:1px solid rgba(56,189,248,0.28);color:#7dd3fc;">🏛️ Newsroom V14</a>
         <button class="rail-btn active" data-page="studio" onclick="go('studio')"><span class="ic">🎬</span>Studio</button>
+        <button class="rail-btn" data-page="newsroom" onclick="go('newsroom')"><span class="ic">🏛️</span>Newsroom</button>
         <button class="rail-btn" data-page="vault" onclick="go('vault')"><span class="ic">🎞️</span>Vault &amp; Telegram<span id="railVidCount" class="rail-count">0</span></button>
         <button class="rail-btn" data-page="channels" onclick="go('channels')"><span class="ic">🔌</span>Channels &amp; Queue<span id="railQueueCount" class="rail-count">0</span></button>
         <button class="rail-btn" data-page="brain" onclick="go('brain')"><span class="ic">🧠</span>Spy &amp; Brain</button>
@@ -468,6 +468,7 @@
       <header class="header">
         <div class="header-left">
           <div class="logo-orb mob-brand" style="width:28px;height:28px;font-size:14px;">⚡</div>
+          <button id="navBackBtn" class="btn btn-sm" style="display:none;padding:5px 10px;border-radius:10px;" onclick="goBack()">← Back</button>
           <h1 id="pageTitle" class="page-heading">Studio</h1>
           <span id="istClock" class="ist-tag">--:-- IST</span>
         </div>
@@ -575,6 +576,37 @@
         </section>
 
         <!-- ==================== PAGE 2: VAULT & TELEGRAM STORAGE ==================== -->
+                <!-- ==================== PAGE 1B: UNIFIED NEWSROOM (V14.3) ==================== -->
+        <section id="page-newsroom" class="page">
+          <div class="card stack">
+            <div class="section-head" style="margin-bottom:4px;">
+              <div>
+                <h2 class="h2">Autonomous Newsroom &amp; Story Packs</h2>
+                <p id="nrSubLine" class="sub">7 Isolated Niche Brains • 48h Fresh Vision-Verified Media • True Autopilot</p>
+              </div>
+              <div class="row" style="gap:8px;">
+                <span id="nrVaultBadge" class="badge ok">Vault: Checking...</span>
+                <button class="btn btn-sm" onclick="loadUnifiedNewsroom()">↻ Refresh</button>
+              </div>
+            </div>
+            <div class="seg-bar" style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button id="nrSubPacks" class="seg-btn active" onclick="setNrSub('packs')">📦 Story Packs</button>
+              <button id="nrSubNiches" class="seg-btn" onclick="setNrSub('niches')">🧠 7 Niche Brains</button>
+              <button id="nrSubGrowth" class="seg-btn" onclick="setNrSub('growth')">📈 Growth &amp; Health</button>
+            </div>
+          </div>
+
+          <div id="nrWrapPacks" class="stack" style="margin-top:12px;">
+            <div id="nrPacksGrid" class="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px;"></div>
+          </div>
+          <div id="nrWrapNiches" class="stack" style="display:none;margin-top:12px;">
+            <div id="nrNichesGrid" class="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;"></div>
+          </div>
+          <div id="nrWrapGrowth" class="stack" style="display:none;margin-top:12px;">
+            <div id="nrGrowthCard" class="card stack"></div>
+          </div>
+        </section>
+
         <section id="page-vault" class="page">
           <div class="card">
             <div class="section-head">
@@ -835,6 +867,7 @@
   <!-- Mobile Floating Bottom Dock -->
   <nav class="mobile-dock" aria-label="Mobile Navigation">
     <button class="dock-btn active" data-page="studio" onclick="go('studio')"><span class="ic">🎬</span>Studio</button>
+      <button class="dock-btn" data-page="newsroom" onclick="go('newsroom')"><span class="ic">🏛️</span>Newsroom</button>
     <button class="dock-btn" data-page="vault" onclick="go('vault')"><span class="ic">🎞️</span>Vault</button>
     <button class="dock-btn" data-page="channels" onclick="go('channels')"><span class="ic">🔌</span>Channels</button>
     <button class="dock-btn" data-page="brain" onclick="go('brain')"><span class="ic">🧠</span>Brain</button>
@@ -943,7 +976,7 @@
     ];
 
     const PAGE_TITLES = {
-      studio: "Studio",
+      studio: "Studio", newsroom: "Newsroom",
       vault: "Vault & Telegram",
       channels: "Channels & Queue",
       brain: "Spy & Brain",
@@ -1044,7 +1077,22 @@
       return { status: res.status, ...data };
     }
 
-    function go(page) {
+    const _navHistory = [];
+    function goBack() {
+      if (_navHistory.length) {
+        const prev = _navHistory.pop();
+        go(prev, true);
+      } else {
+        go("studio", true);
+      }
+    }
+    function go(page, fromBack = false) {
+      if (!fromBack && state.page && state.page !== page) {
+        _navHistory.push(state.page);
+        if (_navHistory.length > 12) _navHistory.shift();
+      }
+      const backBtn = $("navBackBtn");
+      if (backBtn) backBtn.style.display = _navHistory.length ? "inline-flex" : "none";
       state.page = page;
       $("pageTitle").textContent = PAGE_TITLES[page] || "Studio";
       document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
@@ -1057,6 +1105,7 @@
       if (page === "channels") loadChannels();
       if (page === "brain") { loadAgentsAndIntel(); loadBrain($("brainNicheSelect").value || state.niche); }
       if (page === "live") loadLive();
+      if (page === "newsroom") loadUnifiedNewsroom();
     }
 
     function setChannelSub(sub) {
@@ -2029,6 +2078,87 @@
       }
       await refreshAll();
     })();
+
+    // ==================== UNIFIED NEWSROOM V14.3 ====================
+    function setNrSub(sub) {
+      $("nrSubPacks").classList.toggle("active", sub === "packs");
+      $("nrSubNiches").classList.toggle("active", sub === "niches");
+      $("nrSubGrowth").classList.toggle("active", sub === "growth");
+      $("nrWrapPacks").style.display = sub === "packs" ? "flex" : "none";
+      $("nrWrapNiches").style.display = sub === "niches" ? "flex" : "none";
+      $("nrWrapGrowth").style.display = sub === "growth" ? "flex" : "none";
+    }
+
+    async function nrRenderPack(niche, packId, topic) {
+      if (typeof showToast === "function") showToast("🎬 Dispatching " + packId + " to Cloud Runner...");
+      const r = await fetch("/api/newsroom", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "render_pack", niche, pack_id: packId, topic }),
+      }).then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
+      if (typeof showToast === "function") showToast(r.ok ? "✅ Render started! Live Activity mein track karo." : "❌ " + (r.error || "Failed"));
+      if (r.ok) go("live");
+    }
+
+    async function nrDropPack(niche, packId) {
+      const r = await fetch("/api/newsroom", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "drop_pack", niche, pack_id: packId }),
+      }).then((x) => x.json()).catch(() => ({ ok: false }));
+      if (r.ok) loadUnifiedNewsroom();
+    }
+
+    async function loadUnifiedNewsroom() {
+      try {
+        const d = await fetch("/api/newsroom?t=" + Date.now()).then((x) => x.json());
+        if (!d.ok) return;
+        const vc = d.vault_channel || {};
+        $("nrVaultBadge").textContent = vc.vault_channel_id ? "Vault: " + (vc.title || "Connected") : "Vault: Disconnected";
+        $("nrSubLine").textContent = `Live ${d.time_ist || ""} • 7 Isolated Niche Brains • ${(d.story_packs || []).length} Story Pack(s) Ready`;
+
+        const packs = d.story_packs || [];
+        $("nrPacksGrid").innerHTML = packs.length ? packs.map((p) => `
+          <div class="card stack" style="gap:8px;">
+            <div class="row" style="justify-content:space-between;align-items:center;">
+              <span class="badge">${esc(p.niche)}</span>
+              <span class="badge ${p.urgency === "breaking" ? "err" : "ok"}">${esc(p.urgency || "prime")} • ${p.trend_score || 0}</span>
+            </div>
+            <div style="font-weight:700;font-size:14px;line-height:1.35;">${esc(p.topic)}</div>
+            <div class="muted" style="font-size:12px;">🎞️ ${(p.vault_clips || []).length} Clips &nbsp;•&nbsp; 🖼️ ${(p.vault_photos || []).length} Vision-Verified Photos</div>
+            <div class="muted" style="font-size:11.5px;">🕒 Auto-Slot: ${esc(p.scheduled_slot_ist || "Auto")} (${esc(p.status)})</div>
+            <div class="row" style="gap:8px;margin-top:auto;">
+              <button class="btn btn-primary btn-sm" style="flex:1;" onclick='nrRenderPack(${JSON.stringify(p.niche)}, ${JSON.stringify(p.pack_id)}, ${JSON.stringify(p.topic)})'>▶ Render Now</button>
+              <button class="btn btn-sm" onclick='nrDropPack(${JSON.stringify(p.niche)}, ${JSON.stringify(p.pack_id)})'>🗑 Drop</button>
+            </div>
+          </div>
+        `).join("") : `<div class="card"><div class="muted">Fresh Vision-Verified Story Packs harvest ho rahe hain — 1-2 min mein Refresh dabao.</div></div>`;
+
+        $("nrNichesGrid").innerHTML = (d.niches || []).map((n) => `
+          <div class="card stack" style="gap:8px;">
+            <div class="row" style="justify-content:space-between;">
+              <strong>${esc(n.niche)}</strong>
+              <span class="badge ok">${n.agents_count || 12} Agents</span>
+            </div>
+            <div class="muted" style="font-size:12px;">Packs: <b>${n.ready_packs_count}</b> • Clips: <b>${n.vault_clips}</b> • Photos: <b>${n.vault_photos}</b> • QA: <b>${n.avg_qa_score || "--"}</b></div>
+            <div class="muted" style="font-size:11.5px;">${(n.learned_rules || []).slice(-2).map((r) => "• " + esc(r)).join("<br>") || "Learning on next render..."}</div>
+          </div>
+        `).join("");
+
+        const g = d.growth || {};
+        const conns = (d.health && d.health.connectors) || [];
+        $("nrGrowthCard").innerHTML = `
+          <div class="row" style="justify-content:space-between;">
+            <h3 class="h3">Agent 12 Growth &amp; Connector Health</h3>
+            <span class="badge">${g.total_synced || 0} Synced • ${(g.total_views || 0).toLocaleString()} Views</span>
+          </div>
+          <div class="stack" style="gap:6px;">
+            ${conns.map((c) => `<div class="row" style="justify-content:space-between;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);"><span><b>${esc(c.connector)}</b> — <span class="muted">${esc(c.detail)}</span></span><span class="badge ${c.status === "healthy" ? "ok" : "warn"}">${esc(c.status)}</span></div>`).join("")}
+          </div>
+        `;
+      } catch (e) {
+        console.warn("Newsroom load error", e);
+      }
+    }
+
   </script>
 </body>
 </html>

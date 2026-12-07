@@ -183,7 +183,35 @@ export async function onRequestGet({ request, env }) {
       }
     }
 
-    const telemetry = selectedTelemetry || buildSynthesizedTelemetry(selectedGhRun, latestRunSteps);
+    let telemetry = selectedTelemetry || buildSynthesizedTelemetry(selectedGhRun, latestRunSteps);
+
+    // V14.3 Live Reconciliation: NEVER show stale "running" if GitHub Actions already cancelled/failed/finished!
+    if (selectedGhRun && telemetry) {
+      const ghDone = selectedGhRun.status === "completed";
+      const ghConc = String(selectedGhRun.conclusion || "").toLowerCase();
+      if (ghDone && (telemetry.status === "running" || telemetry.status === "queued")) {
+        const mappedStatus = ghConc === "success" ? "completed" : (ghConc === "cancelled" ? "cancelled" : "failed");
+        const fixedPhases = {};
+        for (const [k, v] of Object.entries(telemetry.phases || {})) {
+          if (v && v.status === "running") {
+            fixedPhases[k] = {
+              ...v,
+              status: mappedStatus === "completed" ? "completed" : "failed",
+              detail: mappedStatus === "cancelled" ? "Stopped — GitHub run was cancelled" : (v.detail || `Run ${mappedStatus}`),
+            };
+          } else {
+            fixedPhases[k] = v;
+          }
+        }
+        telemetry = {
+          ...telemetry,
+          status: mappedStatus,
+          current_step: `Run #${selectedGhRun.run_number} ${mappedStatus} on GitHub Actions`,
+          phases: fixedPhases,
+          reconciled_with_github: true,
+        };
+      }
+    }
 
     return jsonResp({
       ok: true,

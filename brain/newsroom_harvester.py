@@ -91,7 +91,7 @@ BANNED_IMG_DOMAINS = (
     "istockphoto.", "alamy.", "dreamstime.", "vecteezy.", "freepik.", "facebook.",
     "instagram.", "doubleclick.", "gravatar.", "pixel.", "zeenews.", "24ghanta",
     "aajtak.", "indiatv", "republicworld", "abplive.", "news18.", "slideshare.",
-    "goodreads.", "amazon.", "ebay.", "flipkart.", "wikimedia.org/wikipedia/commons/thumb/.*?\.svg",
+    "goodreads.", "amazon.", "ebay.", "flipkart.", ".svg",
 )
 
 
