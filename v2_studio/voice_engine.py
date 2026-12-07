@@ -241,12 +241,42 @@ def _build_beat_captions(caption_text: str, start_sec: float, end_sec: float, fp
     return segments
 
 
+_STUDIO_ROOT = Path(__file__).resolve().parents[1]
+_AUDIO_ASSET_CACHE: Dict[str, Optional[np.ndarray]] = {}
+
+
+def _load_audio_asset_pcm44k(rel_path: str) -> Optional[np.ndarray]:
+    """Decode a real studio BGM (.mp3) or HD SFX (.wav) asset to mono float32 44.1kHz with in-memory cache."""
+    if rel_path in _AUDIO_ASSET_CACHE:
+        return _AUDIO_ASSET_CACHE[rel_path]
+    fp = _STUDIO_ROOT / rel_path
+    if not fp.is_file():
+        _AUDIO_ASSET_CACHE[rel_path] = None
+        return None
+    try:
+        ff = find_ffmpeg()
+        res = subprocess.run(
+            [ff, "-y", "-i", str(fp), "-ar", str(SAMPLE_RATE), "-ac", "1", "-f", "s16le", "pipe:1"],
+            capture_output=True,
+            timeout=20,
+        )
+        if res.returncode == 0 and res.stdout:
+            arr = np.frombuffer(res.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+            _AUDIO_ASSET_CACHE[rel_path] = arr
+            return arr
+    except Exception:
+        pass
+    _AUDIO_ASSET_CACHE[rel_path] = None
+    return None
+
+
 def _generate_sfx_and_bed(
     total_samples: int,
     beats_timing: List[Dict[str, Any]],
     voice_samples: Optional[np.ndarray] = None,
+    edit_profile: Optional[Dict[str, Any]] = None,
 ) -> np.ndarray:
-    """Studio-grade procedural 110 BPM Documentary BGM + Auto Voice-Ducking + Archetype-Synced Micro-SFX."""
+    """V10.0 Topic-Matched Real Studio BGM + Smooth Auto Voice-Ducking + Real Beat-Synced HD SFX."""
     bgm = np.zeros(total_samples, dtype=np.float32)
     sfx = np.zeros(total_samples, dtype=np.float32)
     rng = np.random.default_rng(77)
@@ -256,67 +286,68 @@ def _generate_sfx_and_bed(
 
     def _add(buf: np.ndarray, start_s: float, sig: np.ndarray, gain: float):
         idx = int(round(start_s * SAMPLE_RATE))
-        if idx >= total_samples or idx < 0:
+        if idx >= total_samples or idx < 0 or sig is None or sig.size == 0:
             return
         end = min(total_samples, idx + sig.size)
         buf[idx:end] += sig[: end - idx] * gain
 
-    bpm = 110.0
-    beat_s = 60.0 / bpm
-    step_s = beat_s / 2.0
-    chords = [
-        (65.41, 130.81, 155.56, 196.00),
-        (51.91, 103.83, 130.81, 155.56),
-        (77.78, 155.56, 196.00, 233.08),
-        (49.00, 98.00, 123.47, 146.83),
-    ]
-    bar_s = beat_s * 4.0
-    n_bars = int(math.ceil(dur_total / bar_s))
-    for bi in range(n_bars):
-        b_start = bi * bar_s
-        b_len = min(bar_s + 0.08, dur_total - b_start)
-        if b_len <= 0.05:
-            break
-        n_s = int(b_len * SAMPLE_RATE)
-        tb = np.arange(n_s, dtype=np.float32) / sr
-        f0, f1, f2, f3 = chords[bi % len(chords)]
-        pad = (
-            0.46 * np.sin(2 * np.pi * f0 * tb)
-            + 0.24 * np.sin(2 * np.pi * f1 * tb)
-            + 0.16 * np.sin(2 * np.pi * f2 * tb)
-            + 0.14 * np.sin(2 * np.pi * f3 * tb)
-        )
-        env = np.minimum(1.0, tb / 0.14) * np.minimum(1.0, np.maximum(0.0, (b_len - tb) / 0.14))
-        _add(bgm, b_start, (pad * env).astype(np.float32), 0.11)
+    ep = edit_profile or {}
+    bgm_name = str(ep.get("bgm_track") or "epic_editorial").strip()
+    sfx_mult = float(ep.get("sfx_intensity") or 0.90)
 
-    t_kick = np.linspace(0, 0.22, int(SAMPLE_RATE * 0.22), endpoint=False, dtype=np.float32)
-    k_freq = 108.0 * np.exp(-t_kick * 16.0) + 42.0
-    kick_sig = np.sin(2 * np.pi * np.cumsum(k_freq) / sr) * np.exp(-t_kick * 11.5)
+    # 1. Try loading REAL Studio BGM track matching topic mood (seamless loop + RMS balance)
+    real_bgm = _load_audio_asset_pcm44k(f"assets/bgm/generated_v2/{bgm_name}.mp3")
+    if real_bgm is None and bgm_name != "epic_editorial":
+        real_bgm = _load_audio_asset_pcm44k("assets/bgm/generated_v2/epic_editorial.mp3")
 
-    t_tick = np.linspace(0, 0.032, int(SAMPLE_RATE * 0.032), endpoint=False, dtype=np.float32)
-    tick_noise = rng.normal(0, 1, t_tick.size).astype(np.float32)
-    tick_hp = np.diff(tick_noise, prepend=0.0)
-    tick_sig = tick_hp * np.exp(-t_tick * 95.0)
+    if real_bgm is not None and real_bgm.size > int(SAMPLE_RATE * 2.0):
+        reps = int(math.ceil(total_samples / float(real_bgm.size)))
+        looped = np.tile(real_bgm, reps)[:total_samples].astype(np.float32)
+        rms = float(np.sqrt(np.mean(looped ** 2)) + 1e-6)
+        target_rms = 0.095 if bgm_name == "epic_editorial" else 0.105
+        bgm = np.clip(looped * min(1.8, target_rms / rms), -0.45, 0.45)
+        print(f"[V10-Audio] Loaded REAL topic-matched BGM -> assets/bgm/generated_v2/{bgm_name}.mp3 (sfx_mult={sfx_mult:.2f})")
+    else:
+        # Procedural fallback bed if asset missing
+        bpm = 110.0
+        beat_s = 60.0 / bpm
+        step_s = beat_s / 2.0
+        chords = [
+            (65.41, 130.81, 155.56, 196.00),
+            (51.91, 103.83, 130.81, 155.56),
+            (77.78, 155.56, 196.00, 233.08),
+            (49.00, 98.00, 123.47, 146.83),
+        ]
+        bar_s = beat_s * 4.0
+        n_bars = int(math.ceil(dur_total / bar_s))
+        for bi in range(n_bars):
+            b_start = bi * bar_s
+            b_len = min(bar_s + 0.08, dur_total - b_start)
+            if b_len <= 0.05:
+                break
+            n_s = int(b_len * SAMPLE_RATE)
+            tb = np.arange(n_s, dtype=np.float32) / sr
+            f0, f1, f2, f3 = chords[bi % len(chords)]
+            pad = (
+                0.46 * np.sin(2 * np.pi * f0 * tb)
+                + 0.24 * np.sin(2 * np.pi * f1 * tb)
+                + 0.16 * np.sin(2 * np.pi * f2 * tb)
+                + 0.14 * np.sin(2 * np.pi * f3 * tb)
+            )
+            env = np.minimum(1.0, tb / 0.14) * np.minimum(1.0, np.maximum(0.0, (b_len - tb) / 0.14))
+            _add(bgm, b_start, (pad * env).astype(np.float32), 0.11)
 
-    t_bass_pluck = np.linspace(0, 0.18, int(SAMPLE_RATE * 0.18), endpoint=False, dtype=np.float32)
-    n_steps = int(dur_total / step_s)
-    for st in range(n_steps):
-        st_t = st * step_s
-        step_in_bar = st % 8
-        bar_idx = (st // 8) % len(chords)
-        root_f = chords[bar_idx][0]
-        if step_in_bar in (0, 4):
-            _add(bgm, st_t, kick_sig, 0.17)
-        if step_in_bar in (0, 3, 6):
-            bp = np.sin(2 * np.pi * (root_f * 2.0) * t_bass_pluck) * np.exp(-t_bass_pluck * 13.0)
-            _add(bgm, st_t, bp.astype(np.float32), 0.075)
-        if step_in_bar % 2 == 1:
-            _add(bgm, st_t, tick_sig, 0.035)
-        else:
-            _add(bgm, st_t, tick_sig, 0.018)
+        t_kick = np.linspace(0, 0.22, int(SAMPLE_RATE * 0.22), endpoint=False, dtype=np.float32)
+        k_freq = 108.0 * np.exp(-t_kick * 16.0) + 42.0
+        kick_sig = np.sin(2 * np.pi * np.cumsum(k_freq) / sr) * np.exp(-t_kick * 11.5)
+        n_steps = int(dur_total / step_s)
+        for st in range(n_steps):
+            if (st % 8) in (0, 4):
+                _add(bgm, st * step_s, kick_sig, 0.15)
 
-    fade_in = np.minimum(1.0, t_all / 0.5)
-    fade_out = np.minimum(1.0, np.maximum(0.0, (t_all[-1] - t_all) / 0.9))
+    # Smooth fade-in/out + Dynamic Voice-Ducking so Hinglish narration is ALWAYS razor-sharp!
+    fade_in = np.minimum(1.0, t_all / 0.45)
+    fade_out = np.minimum(1.0, np.maximum(0.0, (t_all[-1] - t_all) / 0.90))
     bgm *= (fade_in * fade_out).astype(np.float32)
 
     if voice_samples is not None and voice_samples.size == total_samples:
@@ -325,64 +356,79 @@ def _generate_sfx_and_bed(
         if n_w > 2:
             v_rms = np.sqrt(np.mean(voice_samples[: n_w * win].reshape(n_w, win) ** 2, axis=1))
             sm = np.convolve(v_rms, np.ones(6, dtype=np.float32) / 6.0, mode="same")
-            speaking = np.clip(sm / 0.045, 0.0, 1.0)
-            duck_w = 0.92 - 0.44 * speaking
+            speaking = np.clip(sm / 0.042, 0.0, 1.0)
+            duck_w = 0.95 - 0.56 * speaking
             duck_full = np.repeat(duck_w, win)
             if duck_full.size < total_samples:
-                duck_full = np.pad(duck_full, (0, total_samples - duck_full.size), constant_values=0.55)
+                duck_full = np.pad(duck_full, (0, total_samples - duck_full.size), constant_values=0.45)
             bgm *= duck_full[:total_samples].astype(np.float32)
+
+    # 2. Load REAL HD SFX assets with clean normalization & procedural fallbacks
+    def _norm_sfx(arr: Optional[np.ndarray], fallback: np.ndarray) -> np.ndarray:
+        if arr is not None and arr.size > 400:
+            pk = float(np.max(np.abs(arr)) + 1e-6)
+            return (arr / pk).astype(np.float32)
+        return fallback
 
     t_thump = np.linspace(0, 0.42, int(SAMPLE_RATE * 0.42), endpoint=False, dtype=np.float32)
     f_sw = 135.0 * np.exp(-t_thump * 9.0) + 38.0
-    thump = np.sin(2 * np.pi * np.cumsum(f_sw) / sr) * np.exp(-t_thump * 6.8)
-    _add(sfx, 0.0, thump, 0.44)
+    proc_thump = np.sin(2 * np.pi * np.cumsum(f_sw) / sr) * np.exp(-t_thump * 6.8)
 
     t_wh = np.linspace(0, 0.24, int(SAMPLE_RATE * 0.24), endpoint=False, dtype=np.float32)
     wh_noise = rng.normal(0, 1, t_wh.size).astype(np.float32)
-    whoosh = np.convolve(wh_noise, np.ones(16, dtype=np.float32) / 16.0, mode="same") * (np.sin(np.pi * t_wh / 0.24) ** 2)
+    proc_whoosh = np.convolve(wh_noise, np.ones(16, dtype=np.float32) / 16.0, mode="same") * (np.sin(np.pi * t_wh / 0.24) ** 2)
 
     t_pop = np.linspace(0, 0.12, int(SAMPLE_RATE * 0.12), endpoint=False, dtype=np.float32)
-    pop_sig = np.sin(2 * np.pi * (540.0 + 420.0 * np.exp(-t_pop * 26.0)) * t_pop) * np.exp(-t_pop * 24.0)
-
-    t_mk = np.linspace(0, 0.34, int(SAMPLE_RATE * 0.34), endpoint=False, dtype=np.float32)
-    mk_noise = rng.normal(0, 1, t_mk.size).astype(np.float32)
-    mk_band = np.convolve(np.diff(mk_noise, prepend=0.0), np.ones(8, dtype=np.float32) / 8.0, mode="same")
-    marker_sig = mk_band * (np.sin(np.pi * t_mk / 0.34) ** 1.5)
-
-    t_rad = np.linspace(0, 0.45, int(SAMPLE_RATE * 0.45), endpoint=False, dtype=np.float32)
-    radar_sig = (
-        0.7 * np.sin(2 * np.pi * 1046.5 * t_rad)
-        + 0.3 * np.sin(2 * np.pi * 1567.98 * t_rad)
-    ) * np.exp(-t_rad * 7.5)
+    proc_pop = np.sin(2 * np.pi * (540.0 + 420.0 * np.exp(-t_pop * 26.0)) * t_pop) * np.exp(-t_pop * 24.0)
 
     t_ris = np.linspace(0, 0.70, int(SAMPLE_RATE * 0.70), endpoint=False, dtype=np.float32)
     ris_noise = rng.normal(0, 1, t_ris.size).astype(np.float32)
     ris_tone = np.sin(2 * np.pi * np.cumsum(180.0 + 520.0 * (t_ris / 0.70) ** 2) / sr)
-    riser_sig = (0.35 * np.convolve(ris_noise, np.ones(12, dtype=np.float32) / 12.0, mode="same") + 0.65 * ris_tone) * ((t_ris / 0.70) ** 2.2)
+    proc_riser = (0.35 * np.convolve(ris_noise, np.ones(12, dtype=np.float32) / 12.0, mode="same") + 0.65 * ris_tone) * ((t_ris / 0.70) ** 2.2)
 
+    t_mk = np.linspace(0, 0.30, int(SAMPLE_RATE * 0.30), endpoint=False, dtype=np.float32)
+    mk_noise = rng.normal(0, 1, t_mk.size).astype(np.float32)
+    marker_sig = np.convolve(np.diff(mk_noise, prepend=0.0), np.ones(8, dtype=np.float32) / 8.0, mode="same") * (np.sin(np.pi * t_mk / 0.30) ** 1.5)
+
+    t_rad = np.linspace(0, 0.42, int(SAMPLE_RATE * 0.42), endpoint=False, dtype=np.float32)
+    radar_sig = (0.7 * np.sin(2 * np.pi * 1046.5 * t_rad) + 0.3 * np.sin(2 * np.pi * 1567.98 * t_rad)) * np.exp(-t_rad * 7.5)
+
+    hd_impact = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/sub_impact.wav"), proc_thump)
+    hd_whoosh = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/air_whoosh.wav"), proc_whoosh)
+    hd_pop = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/ui_pop.wav"), proc_pop)
+    hd_riser = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/cinematic_riser.wav"), proc_riser)
+
+    # Opening Hook Slam
+    _add(sfx, 0.0, hd_impact, 0.34 * sfx_mult)
+
+    # Archetype-Synced HD Micro-SFX on every beat cut!
     for idx, bt in enumerate(beats_timing):
         if idx == 0:
             continue
         t0 = float(bt["start_sec"])
         arch = str(bt.get("archetype") or "")
         if arch in ("proof_card", "web_evidence", "headline_cutout"):
-            _add(sfx, max(0.0, t0 - 0.04), whoosh, 0.14)
-            _add(sfx, t0 + 0.24, marker_sig, 0.22)
+            _add(sfx, max(0.0, t0 - 0.06), hd_whoosh, 0.19 * sfx_mult)
+            _add(sfx, t0 + 0.22, marker_sig, 0.18 * sfx_mult)
         elif arch == "map_zoom":
-            _add(sfx, t0 + 0.04, radar_sig, 0.20)
+            _add(sfx, max(0.0, t0 - 0.05), hd_whoosh, 0.16 * sfx_mult)
+            _add(sfx, t0 + 0.04, radar_sig, 0.20 * sfx_mult)
         elif arch in ("stat_card", "spec_grid"):
-            _add(sfx, t0, pop_sig, 0.26)
-            _add(sfx, t0 + 0.10, tick_sig, 0.16)
+            _add(sfx, t0, hd_pop, 0.25 * sfx_mult)
         elif arch in ("split_compare", "brand_collage", "timeline_reveal"):
-            _add(sfx, t0, thump, 0.28)
-            _add(sfx, max(0.0, t0 - 0.05), whoosh, 0.18)
+            _add(sfx, max(0.0, t0 - 0.05), hd_whoosh, 0.20 * sfx_mult)
+            _add(sfx, t0, hd_impact, 0.26 * sfx_mult)
         elif idx == len(beats_timing) - 1:
-            _add(sfx, max(0.0, t0 - 0.68), riser_sig, 0.14)
-            _add(sfx, t0, thump, 0.30)
+            ris_dur = min(1.1, hd_riser.size / sr)
+            _add(sfx, max(0.0, t0 - ris_dur + 0.08), hd_riser[: int(ris_dur * sr)], 0.18 * sfx_mult)
+            _add(sfx, t0, hd_impact, 0.28 * sfx_mult)
         elif idx % 2 == 0:
-            _add(sfx, max(0.0, t0 - 0.06), whoosh, 0.15)
+            _add(sfx, max(0.0, t0 - 0.06), hd_whoosh, 0.16 * sfx_mult)
+        else:
+            _add(sfx, t0, hd_pop, 0.14 * sfx_mult)
 
     return np.clip(bgm + sfx, -0.95, 0.95).astype(np.float32)
+
 
 
 def _synthesize_chunk_gemini_tts(client: httpx.Client, tts_text: str, speaker: str) -> Tuple[bytes, str, str]:
@@ -546,6 +592,7 @@ def synthesize_v2_audio(
     fps: int = 30,
     speaker: str = "shubh",
     pace: float = 1.12,
+    edit_profile: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     global _SARVAM_TTS_OUT_OF_CREDITS
     api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
@@ -678,7 +725,7 @@ def synthesize_v2_audio(
     master_mix_path = work_dir / "v2_master_mix.wav"
 
     _write_wav(voice_raw_path, voice_raw)
-    sfx_bed = _generate_sfx_and_bed(voice_raw.size, beat_timings, voice_samples=voice_raw)
+    sfx_bed = _generate_sfx_and_bed(voice_raw.size, beat_timings, voice_samples=voice_raw, edit_profile=edit_profile)
     _write_wav(sfx_path, sfx_bed)
 
     ff = find_ffmpeg()

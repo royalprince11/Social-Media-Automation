@@ -187,7 +187,7 @@ def render_v2_short(
     with _tts_queue_slot(run_label=topic, telemetry_cb=telemetry_cb, cooldown_sec=22.0):
         for _tts_try in range(3):
             try:
-                audio_info = synthesize_v2_audio(script_plan, work_dir, fps=30, speaker=speaker, pace=pace)
+                audio_info = synthesize_v2_audio(script_plan, work_dir, fps=30, speaker=speaker, pace=pace, edit_profile=edit_profile)
                 break
             except Exception as _tts_exc:
                 _err_low = str(_tts_exc).lower()
