@@ -17,6 +17,13 @@ const ALL_NICHES = [
   "breaking_news",
 ];
 
+function unwrapSb(res) {
+  if (res && typeof res === "object" && "ok" in res && "data" in res) {
+    return res.ok ? res.data : null;
+  }
+  return res || null;
+}
+
 function getGhDetails(env) {
   const ghCfg = typeof getGhConfig === "function" ? getGhConfig(env) || {} : {};
   return {
@@ -28,18 +35,18 @@ function getGhDetails(env) {
 
 export async function onRequestGet({ env }) {
   try {
-    const brainPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_niche_brains/${nk}.json`).catch(() => null));
-    const packPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_story_packs/${nk}.json`).catch(() => null));
-    const vaultPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_vault_index/${nk}.json`).catch(() => null));
+    const brainPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_niche_brains/${nk}.json`).then(unwrapSb).catch(() => null));
+    const packPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_story_packs/${nk}.json`).then(unwrapSb).catch(() => null));
+    const vaultPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_vault_index/${nk}.json`).then(unwrapSb).catch(() => null));
 
     const [brainsRaw, packsRaw, vaultsRaw, growthRaw, healthRaw, vaultCfg, batchQueue, credsRes] = await Promise.all([
       Promise.all(brainPromises),
       Promise.all(packPromises),
       Promise.all(vaultPromises),
-      sbStorageGetJson(env, "_state/growth_analytics.json").catch(() => null),
-      sbStorageGetJson(env, "_state/connector_health.json").catch(() => null),
-      sbStorageGetJson(env, "_state/tg_vault_config.json").catch(() => null),
-      sbStorageGetJson(env, "_state/tg_batch_queue.json").catch(() => null),
+      sbStorageGetJson(env, "_state/growth_analytics.json").then(unwrapSb).catch(() => null),
+      sbStorageGetJson(env, "_state/connector_health.json").then(unwrapSb).catch(() => null),
+      sbStorageGetJson(env, "_state/tg_vault_config.json").then(unwrapSb).catch(() => null),
+      sbStorageGetJson(env, "_state/tg_batch_queue.json").then(unwrapSb).catch(() => null),
       sbRest(env, "channel_credentials?select=key,platform,niche,account_handle,updated_at&limit=30").catch(() => ({ ok: false, data: [] })),
     ]);
 
@@ -107,7 +114,7 @@ export async function onRequestPost({ request, env }) {
 
     if (action === "drop_pack" && packId) {
       const path = `_story_packs/${niche}.json`;
-      const data = (await sbStorageGetJson(env, path).catch(() => null)) || { packs: [] };
+      const data = unwrapSb(await sbStorageGetJson(env, path).catch(() => null)) || { packs: [] };
       const packs = Array.isArray(data.packs) ? data.packs : [];
       for (const p of packs) {
         if (p && p.pack_id === packId) p.status = "dropped";
