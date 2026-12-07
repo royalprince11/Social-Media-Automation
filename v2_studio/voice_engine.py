@@ -527,7 +527,7 @@ def _synthesize_all_gemini_single_shot(
 
     if full_dur >= min_expected_dur:
         spans = _align_single_shot_beats(pcm_all, beats, offset_sec=0.0)
-        tail = np.zeros(int(SAMPLE_RATE * 0.45), dtype=np.float32)
+        tail = np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32)
         voice_raw = np.concatenate([pcm_all, tail])
         beat_timings: List[Dict[str, Any]] = []
         all_captions: List[Dict[str, Any]] = []
@@ -581,7 +581,7 @@ def _synthesize_all_gemini_single_shot(
             parts.append(np.zeros(gap_samples, dtype=np.float32))
             cursor_sec += gap_samples / float(SAMPLE_RATE)
         else:
-            parts.append(np.zeros(int(SAMPLE_RATE * 0.45), dtype=np.float32))
+            parts.append(np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32))
 
     return np.concatenate(parts), beat_timings, all_captions, f"Gemini 2-Chunk TTS ({last_mod})"
 
@@ -638,8 +638,8 @@ def _synthesize_all_elevenlabs(
                 parts.append(np.zeros(int(SAMPLE_RATE * pause_s), dtype=np.float32))
                 cursor_sec = e_sec + pause_s
             else:
-                parts.append(np.zeros(int(SAMPLE_RATE * 0.45), dtype=np.float32))
-                cursor_sec = e_sec + 0.45
+                parts.append(np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32))
+                cursor_sec = e_sec + 0.10
             beat_timings.append({
                 "beat_id": b["beat_id"], "archetype": b["archetype"],
                 "start_sec": round(s_sec, 3), "end_sec": round(e_sec, 3),
@@ -768,8 +768,8 @@ def _synthesize_all_edge_neural(
                 parts.append(np.zeros(int(SAMPLE_RATE * pause_s), dtype=np.float32))
                 cursor_sec = e_sec + pause_s
             else:
-                parts.append(np.zeros(int(SAMPLE_RATE * 0.35), dtype=np.float32))
-                cursor_sec = e_sec + 0.35
+                parts.append(np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32))
+                cursor_sec = e_sec + 0.10
             beat_timings.append({
                 "beat_id": b["beat_id"],
                 "archetype": arch,
@@ -852,8 +852,8 @@ def synthesize_v2_audio(
                             beat_audio_parts.append(np.zeros(gap_samples, dtype=np.float32))
                             cursor_sec = end_sec + (gap_samples / float(SAMPLE_RATE))
                         else:
-                            beat_audio_parts.append(np.zeros(int(SAMPLE_RATE * 0.45), dtype=np.float32))
-                            cursor_sec = end_sec + 0.45
+                            beat_audio_parts.append(np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32))
+                            cursor_sec = end_sec + 0.10
                         beat_timings.append({
                             "beat_id": b["beat_id"],
                             "archetype": b["archetype"],
@@ -965,7 +965,7 @@ def synthesize_v2_audio(
             ff, "-y",
             "-i", str(voice_norm_path),
             "-i", str(sfx_path),
-            "-filter_complex", "[0:a]volume=1.0[v];[1:a]volume=0.85[s];[v][s]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]",
+            "-filter_complex", "[0:a]asplit=2[v_main][v_sc];[1:a][v_sc]sidechaincompress=threshold=0.04:ratio=4.5:attack=15:release=240:makeup=1.0[s_duck];[v_main]volume=1.0[vm];[s_duck]volume=0.92[sd];[vm][sd]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]",
             "-map", "[out]",
             "-ar", str(SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", str(master_mix_path),
         ],

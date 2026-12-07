@@ -637,6 +637,12 @@ HUMAN VIRAL STORYTELLING (ZERO BORING NEWS-BULLETIN / ZERO AI CLICHES!):
 - FINAL BEAT (MIC-DROP ENDING, 8-10 words): End with a sharp punchline or provocative dilemma — NEVER beg "Comment mein batao"!
 - 100% INDIAN VOICE LOCK (CRITICAL FOR TTS): In "tts_devanagari", write EVERY SINGLE WORD — including English loanwords like "independent", "testing", "illegal", "confirmed", "bowling", "action" — strictly in DEVANAGARI PHONETICS (e.g. "इंडिपेंडेंट टेस्टिंग लैब ने कन्फर्म किया कि उनका एक्शन इल्लीगल था"). ZERO Roman A-Z letters allowed in "tts_devanagari", and "caption_text" MUST be the exact same spoken sentence word-for-word in Roman Hinglish!
 
+AGENCY RETENTION & SEAMLESS REWATCH LOOP (V14.1 — AVD 105-120% TARGET):
+- FIRST 2.5s VISUAL-SHOCK HOOK (Beat 1): Open with a shocking fact, number, or visual disruption in 7-10 words MAX — NEVER a slow greeting or dark text wall.
+- SEAMLESS INFINITE REWATCH LOOP (Last Beat -> Beat 1): Write the final beat's last 3-5 words so they flow grammatically right back into Beat 1's opening line when the Short loops (e.g., ending with '...aur isi wajah se' or '...par asli twist tab aata hai jab' -> loops seamlessly into Beat 1!). NEVER end with 'Comments mein batao', 'Thanks for watching', or a flat sign-off.
+- VISUAL PATTERN INTERRUPT LOCK (Every 2.2-3.2s): NEVER place two static text cards (headline_cutout/stat_card/quote) back-to-back. Alternate aggressively: real_video -> stat_card/headline -> real_photo -> brand_collage -> real_video.
+- ZERO-SLOP REAL MEDIA RULE: Prefer 'real_video' and 'real_photo' archetypes on at least 65% of beats. Limit 'cinematic_scene' to at most 2 beats.
+
 STRICT SHORTS RETENTION PACING (V13.0 — ZERO 65-SECOND SLOW DRAG):
 - TOTAL SCRIPT LENGTH: STRICTLY 95 to 120 words across 10 to 12 rapid beats (8-12 words MAX per beat, 2.5-3.8 seconds per beat -> crisp 38-46s final video!).
 - NEVER write 20+ word lecture paragraphs in a single beat.

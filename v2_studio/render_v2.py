@@ -237,6 +237,8 @@ def render_v2_short(
             "archetype": eff_arch,
             "image_url": vis.get("image_url", ""),
             "video_url": vis.get("video_url", ""),
+            "ambient_audio_path": vis.get("ambient_audio_path", ""),
+            "start_sec": float(tm.get("start_sec", 0.0)),
             "is_real_photo": bool(vis.get("is_real_photo", False)),
             "is_landscape": bool(vis.get("is_landscape", False)),
             "source_badge": vis.get("source_badge", ""),
@@ -293,14 +295,33 @@ def render_v2_short(
     if res.returncode != 0 or not raw_mp4.is_file():
         raise RuntimeError(f"Remotion V2 render failed (exit {res.returncode})")
 
-    # 6. Mux Video + Master Voice/BGM/SFX Mix
+    # 6. Mux Video + Master Voice/BGM/SFX Mix (+ Optional 2.5s Native Clip Ambient Dip!)
     _emit("remotion_render", "Muxing 192k AAC master mix & verifying audio streams...")
     ff = find_ffmpeg()
+    master_audio_for_mux = audio_info["master_audio_path"]
+    _amb_beat = next((mb for mb in merged_beats if mb.get("ambient_audio_path") and Path(str(mb["ambient_audio_path"])).is_file()), None)
+    if _amb_beat:
+        _amb_out = work_dir / "v2_master_with_ambient.wav"
+        _delay_ms = max(0, int(round(float(_amb_beat.get("start_sec", 0.0)) * 1000)))
+        _amb_res = subprocess.run(
+            [
+                ff, "-y",
+                "-i", str(master_audio_for_mux),
+                "-i", str(_amb_beat["ambient_audio_path"]),
+                "-filter_complex",
+                f"[1:a]adelay={_delay_ms}|{_delay_ms},volume=0.85[amb];[0:a][amb]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]",
+                "-map", "[out]", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(_amb_out),
+            ],
+            capture_output=True, text=True, timeout=25,
+        )
+        if _amb_res.returncode == 0 and _amb_out.is_file() and _amb_out.stat().st_size > 20000:
+            master_audio_for_mux = str(_amb_out)
+            print(f"[V14-Audio] Mixed 2.5s native clip ambient dip at {_delay_ms}ms!")
     mux_res = subprocess.run(
         [
             ff, "-y",
             "-i", str(raw_mp4),
-            "-i", audio_info["master_audio_path"],
+            "-i", master_audio_for_mux,
             "-map", "0:v:0",
             "-map", "1:a:0",
             "-c:v", "copy",

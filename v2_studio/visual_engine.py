@@ -481,14 +481,22 @@ def _vision_rejects_talking_head_clip(clip_mp4: Path, subject_query: str) -> Tup
             fp.unlink(missing_ok=True)
 
 
-def _transcode_broll_clip(raw_path: Path, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool]:
-    """Transcode any downloaded HD B-roll video to clean 30fps muted MP4 + extract poster JPG for QA."""
+def _transcode_broll_clip(
+    raw_path: Path,
+    out_mp4: Path,
+    duration_sec: float = 7.0,
+    allow_ambient_dip: bool = False,
+) -> Tuple[bool, bool]:
+    """
+    Transcode any downloaded HD B-roll video to clean 30fps MP4 with subtle fair-use framing crop
+    + extract poster JPG for QA + optional 2.5s clean ambient audio dip (.ambient.wav) for official/event clips.
+    """
     ff = find_ffmpeg()
     try:
         ff_cmd = [
             ff, "-y", "-stream_loop", "-1", "-i", str(raw_path),
             "-t", f"{duration_sec:.1f}", "-an", "-r", "30",
-            "-vf", "scale='min(1280,iw)':-2",
+            "-vf", "scale='min(1280,iw)':-2,crop=trunc(iw*0.95/2)*2:trunc(ih*0.95/2)*2",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
             "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
         ]
@@ -497,6 +505,21 @@ def _transcode_broll_clip(raw_path: Path, out_mp4: Path, duration_sec: float = 7
             return False, True
         poster_p = out_mp4.with_suffix(".jpg")
         subprocess.run([ff, "-y", "-ss", "0.8", "-i", str(out_mp4), "-vframes", "1", "-q:v", "2", str(poster_p)], capture_output=True, timeout=15)
+
+        # Optional 2.5s native clip ambient sound dip (only if requested & raw video actually carries an audio stream)
+        if allow_ambient_dip:
+            amb_wav = out_mp4.with_suffix(".ambient.wav")
+            ar = subprocess.run(
+                [
+                    ff, "-y", "-i", str(raw_path), "-vn", "-t", "2.6",
+                    "-af", "highpass=f=110,lowpass=f=7500,afade=t=in:st=0:d=0.3,afade=t=out:st=2.1:d=0.5,volume=0.32",
+                    "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(amb_wav),
+                ],
+                capture_output=True, text=True, timeout=18,
+            )
+            if ar.returncode != 0 or not amb_wav.is_file() or amb_wav.stat().st_size < 16000:
+                amb_wav.unlink(missing_ok=True)
+
         is_land = True
         if poster_p.is_file():
             try:
@@ -510,7 +533,8 @@ def _transcode_broll_clip(raw_path: Path, out_mp4: Path, duration_sec: float = 7
         return False, True
 
 
-_MIXKIT_CATEGORY_MAP: Dict[str, str] = {
+
+_MIXKIT_CATEGORY_MAP = {
     "tech": "technology", "ai": "technology", "chip": "technology", "computer": "technology",
     "code": "technology", "server": "technology", "robot": "technology", "cyber": "technology",
     "software": "technology", "phone": "technology", "camera": "technology", "screen": "technology",
@@ -2166,6 +2190,8 @@ def generate_v2_visuals(
     news_count = 0
     web_img_count = 0
     flux_count = 0
+    ambient_dip_used = False
+    _amb_re = re.compile(r'\b(launch|rocket|liftoff|stadium|crowd|speech|rally|press|jet|engine|blast|explosion|takeoff|parliament|protest)\b', re.I)
     user_media_queue = list((script_plan.get("visual_blueprint") or {}).get("user_media_urls") or [])
     niche_key = str(script_plan.get("niche") or "breaking_news").strip().lower()
     used_vault_fids: Set[str] = set()
@@ -2250,7 +2276,10 @@ def generate_v2_visuals(
                     if _pfid and _pfid not in used_vault_fids:
                         _raw_spv = out_vid.with_suffix(".sp.mp4")
                         if _dl_sp_vault(_pfid, _raw_spv):
-                            _ok_spv, _sp_land = _transcode_broll_clip(_raw_spv, out_vid, duration_sec=6.0)
+                            _want_amb = (not ambient_dip_used) and bool(_amb_re.search(f"{b.get('caption_text', '')} {topic_str}"))
+                            _ok_spv, _sp_land = _transcode_broll_clip(_raw_spv, out_vid, duration_sec=6.0, allow_ambient_dip=_want_amb)
+                            if _ok_spv and out_vid.with_suffix('.ambient.wav').is_file():
+                                ambient_dip_used = True
                             _raw_spv.unlink(missing_ok=True)
                             if _ok_spv:
                                 used_vault_fids.add(_pfid)
@@ -2533,6 +2562,18 @@ def generate_v2_visuals(
                     entity_reuse_counts[entity.lower()] = entity_reuse_counts.get(entity.lower(), 0) + 1
                     print(f"  [EntityReuse OK beat {bid}] Reused verified real photo for '{entity}'")
 
+        # --- LAYER 1E: ZERO-SLOP HARD CAP (Max 2 FLUX beats -> rescue with real Mixkit HD B-roll first!) ---
+        if not got_visual and flux_count >= 2 and clip_count < 6:
+            _zs_q = " ".join(re.sub(r"[^A-Za-z0-9\s]", " ", (beat_angles[0] if beat_angles else topic_str)).split()[:3]) or "technology"
+            _ok_zs, _zs_land, _zs_bdg = _fetch_mixkit_video_clip(_zs_q, out_vid, duration_sec=6.0)
+            if _ok_zs:
+                video_rel = f"{rel_prefix}/{vid_fname}"
+                is_landscape = _zs_land
+                src_badge = _zs_bdg
+                got_visual = True
+                clip_count += 1
+                print(f"  [ZeroSlopGuard CLIP beat {bid}] Blocked FLUX #3+ -> Real {_zs_bdg}")
+
         # --- LAYER 2: BESPOKE 9:16 CLOUDFLARE FLUX (Atmospheric/Conceptual Scenes) ---
         if not got_visual:
             if arch == "map_zoom":
@@ -2740,6 +2781,7 @@ def generate_v2_visuals(
         results[bid] = {
             "image_url": f"{rel_prefix}/{fname}",
             "video_url": video_rel,
+            "ambient_audio_path": str(out_vid.with_suffix(".ambient.wav")) if (video_rel and out_vid.with_suffix(".ambient.wav").is_file()) else "",
             "image_width": img_w,
             "image_height": img_h,
             "image_aspect": img_aspect,

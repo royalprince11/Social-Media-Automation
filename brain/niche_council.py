@@ -560,7 +560,7 @@ def audit_pre_render_council(
     if real_clips < 2:
         score -= 12
         issues.append(f"Only {real_clips} moving HD B-roll clip(s) — target >= 2")
-    if real_ratio < 0.45:
+    if real_ratio < 0.60 or flux_beats > 2:
         score -= 15
         issues.append(f"Too many AI/FLUX beats ({flux_beats}/{total_beats}); expand Telegram Vault clips/photos")
     if "Swara" in str(audio_info.get("tts_provider") or ""):

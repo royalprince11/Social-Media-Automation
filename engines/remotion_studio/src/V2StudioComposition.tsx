@@ -766,7 +766,7 @@ const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook:
   if (!beat.is_landscape) {
     return (
       <AbsoluteFill>
-        <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", filter: "contrast(1.06) saturate(1.08)" }} />
+        <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${isHook ? interpolate(frame, [0, 14], [1.14, 1.02], { extrapolateRight: "clamp" }) : interpolate(frame, [0, 140], [1.02, 1.07], { extrapolateRight: "clamp" })})`, filter: "contrast(1.07) saturate(1.10)" }} />
         <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.68) 0%, rgba(5,7,14,0.06) 24%, rgba(5,7,14,0.12) 68%, rgba(5,7,14,0.90) 100%)" }} />
       </AbsoluteFill>
     );
@@ -1296,7 +1296,7 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
 
   if (theme.captionEngine === "clean_stroke") {
     return (
-      <div style={{ position: "absolute", left: 42, right: 42, bottom: 295, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+      <div style={{ position: "absolute", left: 48, right: 138, bottom: 355, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
         <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 16px", transform: `scale(${0.92 + 0.08 * segPop})` }}>
           {seg.words.map((w, idx) => {
             const active = frame >= w.startFrame && frame <= w.endFrame;
@@ -1313,7 +1313,7 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
 
   if (theme.captionEngine === "karaoke_bar") {
     return (
-      <div style={{ position: "absolute", left: 42, right: 42, bottom: 295, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+      <div style={{ position: "absolute", left: 48, right: 138, bottom: 355, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
         <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 12px", padding: "14px 24px", borderRadius: 16, backgroundColor: "rgba(9, 13, 24, 0.90)", boxShadow: "0 16px 42px rgba(0,0,0,0.65)", transform: `scale(${0.94 + 0.06 * segPop})` }}>
           {seg.words.map((w, idx) => {
             const active = frame >= w.startFrame && frame <= w.endFrame;
@@ -1330,7 +1330,7 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
 
   if (theme.captionEngine === "editorial_ribbon") {
     return (
-      <div style={{ position: "absolute", left: 42, right: 42, bottom: 295, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+      <div style={{ position: "absolute", left: 48, right: 138, bottom: 355, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
         <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 15px", padding: "15px 28px", borderRadius: 8, backgroundColor: "#0F172A", borderLeft: `8px solid ${theme.accent}`, boxShadow: "0 16px 42px rgba(0,0,0,0.62)", transform: `translateY(${(1 - segPop) * 14}px)` }}>
           {seg.words.map((w, idx) => {
             const active = frame >= w.startFrame && frame <= w.endFrame;
@@ -1347,7 +1347,7 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
 
   // floating_pill
   return (
-    <div style={{ position: "absolute", left: 44, right: 44, bottom: 295, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+    <div style={{ position: "absolute", left: 48, right: 138, bottom: 355, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
       <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 16px", padding: "16px 30px", borderRadius: 999, backgroundColor: "rgba(8, 12, 22, 0.90)", border: `1.5px solid ${theme.accent}`, boxShadow: "0 18px 46px rgba(0, 0, 0, 0.72)", transform: `scale(${0.92 + 0.08 * segPop})` }}>
         {seg.words.map((w, idx) => {
           const active = frame >= w.startFrame && frame <= w.endFrame;
@@ -1436,6 +1436,12 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
       })}
 
       {/* Retention Top Progress Bar */}
+      {/* V14.1 Cinema Finishing Pass: Subtle Film Grain + Vignette */}
+      <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 90, background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 62%, rgba(0,0,0,0.34) 100%)" }} />
+      <svg width="1080" height="1920" style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 91, opacity: 0.032, mixBlendMode: "overlay" }}>
+        <filter id="v14-cinema-grain"><feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="2" stitchTiles="stitch" /></filter>
+        <rect width="100%" height="100%" filter="url(#v14-cinema-grain)" />
+      </svg>
       <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 6, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)" }}>
         <div style={{ width: `${progressPct}%`, height: "100%", background: `linear-gradient(90deg, ${theme.secondary}, ${theme.accent})` }} />
       </div>
