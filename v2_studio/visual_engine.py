@@ -2167,6 +2167,8 @@ def generate_v2_visuals(
     web_img_count = 0
     flux_count = 0
     user_media_queue = list((script_plan.get("visual_blueprint") or {}).get("user_media_urls") or [])
+    niche_key = str(script_plan.get("niche") or "breaking_news").strip().lower()
+    used_vault_fids: Set[str] = set()
     known_script_entities = [
         str(bx.get("entity_name") or "").strip()
         for bx in beats
@@ -2234,6 +2236,54 @@ def generate_v2_visuals(
                 else:
                     web_img_count += 1
                 print(f"  [CreatorMedia OK beat {bid}] Injected creator-uploaded {_cm_badge} directly!")
+
+        # --- LAYER 0A: PER-NICHE TELEGRAM UNLIMITED VAULT (Harvested Creator Clips & Verified Real Photos!) ---
+        if not got_visual and arch in ("real_video", "real_photo", "cinematic_scene", "news_collage", "headline_cutout", "stat_card"):
+            try:
+                from brain.telegram_vault import download_vault_file as _dl_vault, search_niche_vault as _srch_vault
+                _v_queries = [str(x) for x in (b.get("visual_queries") or [])] + [q, beat_must_show, entity]
+                _v_hits = _srch_vault(
+                    niche=niche_key,
+                    queries=[x for x in _v_queries if x],
+                    topic=topic_str,
+                    prefer_video=(arch == "real_video" or clip_count < 5),
+                    used_file_ids=used_vault_fids,
+                    limit=3,
+                )
+                for _vh in _v_hits:
+                    _vfid = str(_vh.get("file_id") or "")
+                    _vmtype = str(_vh.get("media_type") or "photo")
+                    if _vmtype == "video" and clip_count < 6:
+                        _raw_vv = out_vid.with_suffix(".vault.mp4")
+                        if _dl_vault(_vfid, _raw_vv):
+                            _ok_vt, _v_land = _transcode_broll_clip(_raw_vv, out_vid, duration_sec=6.5)
+                            _raw_vv.unlink(missing_ok=True)
+                            if _ok_vt:
+                                used_vault_fids.add(_vfid)
+                                video_rel = f"{rel_prefix}/{vid_fname}"
+                                is_landscape = _v_land
+                                src_badge = f"VAULT • {str(_vh.get('source') or 'CLIP').upper()[:14]}"
+                                got_visual = True
+                                clip_count += 1
+                                print(f"  [TelegramVault CLIP OK beat {bid}] {src_badge} | {_vh.get('topic', '')[:48]}")
+                                break
+                    elif _vmtype == "photo":
+                        _raw_vp = out_p.with_suffix(".vault.jpg")
+                        if _dl_vault(_vfid, _raw_vp):
+                            _is_fl, _ = _is_low_detail_filler(_raw_vp)
+                            if not _is_fl:
+                                _save_cropped_916(_raw_vp.read_bytes(), out_p)
+                                _raw_vp.unlink(missing_ok=True)
+                                used_vault_fids.add(_vfid)
+                                is_landscape = False
+                                src_badge = f"VAULT • {str(_vh.get('source') or 'ARCHIVE').upper()[:14]}"
+                                got_visual = True
+                                web_img_count += 1
+                                print(f"  [TelegramVault PHOTO OK beat {bid}] {src_badge} | {_vh.get('topic', '')[:48]}")
+                                break
+                            _raw_vp.unlink(missing_ok=True)
+            except Exception as _v_exc:
+                print(f"  [TelegramVault WARN beat {bid}] {_v_exc}")
 
         # --- LAYER 0: REAL MOVING VIDEO FOOTAGE (Official Clips + VisionGate Talking-Head Killer) ---
         # Build 4-angle visual query list for multi-angle scraping

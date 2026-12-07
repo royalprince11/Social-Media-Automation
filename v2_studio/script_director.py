@@ -416,6 +416,7 @@ def _strip_non_latin_caption(text: str) -> str:
     """Permanently block Urdu/Arabic/Devanagari script leaks (e.g. 'CHAار') in Roman-Hinglish on-screen captions."""
     t = str(text or "")
     t = re.sub(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0900-\u097F]+", "", t)
+    t = re.sub(r"([.,!?;:])([A-Za-z])", r"\1 \2", t)
     t = re.sub(r"\s{2,}", " ", t).strip()
     return t
 
@@ -635,6 +636,12 @@ HUMAN VIRAL STORYTELLING (ZERO BORING NEWS-BULLETIN / ZERO AI CLICHES!):
 - BEATS 6-9 (MECHANISM & PROOF): Explain WHY this actually happens + cite a news outlet AT MOST ONCE on the "web_evidence" beat.
 - FINAL BEAT (MIC-DROP ENDING, 8-10 words): End with a sharp punchline or provocative dilemma — NEVER beg "Comment mein batao"!
 - 100% INDIAN VOICE LOCK (CRITICAL FOR TTS): In "tts_devanagari", write EVERY SINGLE WORD — including English loanwords like "independent", "testing", "illegal", "confirmed", "bowling", "action" — strictly in DEVANAGARI PHONETICS (e.g. "इंडिपेंडेंट टेस्टिंग लैब ने कन्फर्म किया कि उनका एक्शन इल्लीगल था"). ZERO Roman A-Z letters allowed in "tts_devanagari", and "caption_text" MUST be the exact same spoken sentence word-for-word in Roman Hinglish!
+
+STRICT SHORTS RETENTION PACING (V13.0 — ZERO 65-SECOND SLOW DRAG):
+- TOTAL SCRIPT LENGTH: STRICTLY 95 to 120 words across 10 to 12 rapid beats (8-12 words MAX per beat, 2.5-3.8 seconds per beat -> crisp 38-46s final video!).
+- NEVER write 20+ word lecture paragraphs in a single beat.
+- NEVER end with generic filler like 'Comments mein batao', 'Aapki kya raay hai', or 'Like share subscribe' — end on a sharp mind-blowing twist or hard fact!
+- ALWAYS put a space after commas, periods, and between every word in caption_text.
 
 MULTI-ANGLE VISUAL QUERIES (4 DISTINCT SEARCH ANGLES PER BEAT — ZERO LAZY SCRAPING):
 - For EVERY beat, populate 'visual_queries' with 4 DISTINCT, concrete English web-search queries representing 4 different visual angles of that beat:

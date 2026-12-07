@@ -12,6 +12,7 @@ const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "styl
 const INBOX_STATE_PATH = "_state/tg_inbox.json";
 const CHAT_MEMORY_PATH = "_state/tg_chat_memory.json";
 const BATCH_QUEUE_PATH = "_state/tg_batch_queue.json";
+const VAULT_CFG_PATH = "_state/tg_vault_config.json";
 
 function getTg(env) {
   return {
@@ -471,7 +472,7 @@ export async function onRequestGet({ env }) {
   return jsonResp({
     ok: true,
     route: "/api/tg-webhook",
-    version: "v12.0_smart_autopilot_brain",
+    version: "v13.0_vault_enabled_brain",
     configured: Boolean(tg.token && tg.chatId),
     gemini_keys_loaded: getGeminiKeys(env).length,
     inputs_mapped: INPUT_MAP,
@@ -485,6 +486,65 @@ async function processTelegramUpdate(update, env) {
   const fallbackChatId = String(update?.message?.chat?.id || update?.callback_query?.message?.chat?.id || tg.chatId || "");
 
   try {
+    // 0. TELEGRAM UNLIMITED VAULT CHANNEL AUTO-BIND & MANUAL ASSET INDEXING (channel_post)
+    if (update.channel_post) {
+      const cp = update.channel_post;
+      const vChatId = String(cp.chat?.id || "");
+      const vTitle = String(cp.chat?.title || "Media Vault").trim();
+      const cpText = String(cp.text || cp.caption || "").trim();
+      if (vChatId) {
+        const prevCfg = (await sbStorageGetJson(env, VAULT_CFG_PATH).catch(() => null)) || {};
+        const isFirstBind = String(prevCfg.vault_channel_id || "") !== vChatId;
+        await sbStoragePutJson(env, VAULT_CFG_PATH, {
+          vault_channel_id: vChatId,
+          title: vTitle,
+          bound_at: istNow().display,
+        });
+        if (isFirstBind || /hello|vault|connect|ready/i.test(cpText)) {
+          await tgApi(tg.token, "sendMessage", {
+            chat_id: vChatId,
+            text: `✅ Shorts Empire Unlimited Media Vault CONNECTED!\nChannel: ${vTitle}\nID: ${vChatId}\nAb har ghante saare 7 niches ke real YouTube clips, photos aur verified facts yahin automatically archive honge!`,
+          });
+          if (tg.chatId && tg.chatId !== vChatId) {
+            await tgApi(tg.token, "sendMessage", {
+              chat_id: tg.chatId,
+              text: `🗄️ Telegram Unlimited Vault Channel (${vTitle}) successfully connect ho gaya bhai! Ab har niche ke real creator clips & verified photos isi vault mein save aur reuse honge.`,
+            });
+          }
+        }
+        // If Prince manually drops a photo or video into the Vault Channel, auto-index it by niche!
+        const hasV = Boolean(cp.video);
+        const hasP = Array.isArray(cp.photo) && cp.photo.length > 0;
+        if (hasV || hasP) {
+          const fid = hasV ? String(cp.video.file_id || "") : String(cp.photo[cp.photo.length - 1].file_id || "");
+          const nicheMatch = cpText.match(/#(breaking_news|cricket_sports|finance_business|tech_ai|india_geopolitics|science_mystery|history_untold)\b/i);
+          const targetNiche = nicheMatch ? nicheMatch[1].toLowerCase() : detectNicheHeuristic(cpText);
+          if (fid) {
+            const idxPath = `_vault_index/${targetNiche}.json`;
+            const idxData = (await sbStorageGetJson(env, idxPath).catch(() => null)) || { items: [] };
+            const items = Array.isArray(idxData.items) ? idxData.items : [];
+            if (!items.some((x) => x && x.file_id === fid)) {
+              const tags = (cpText.toLowerCase().match(/[a-z0-9]{3,}/g) || []).slice(0, 10);
+              items.push({
+                file_id: fid,
+                message_id: Number(cp.message_id || 0),
+                niche: targetNiche,
+                media_type: hasV ? "video" : "photo",
+                topic: (cpText || "Creator Vault Media").slice(0, 120),
+                tags,
+                source: "CREATOR_VAULT",
+                facts: cpText.slice(0, 240),
+                quality_score: 95,
+                added_at: istNow().display,
+              });
+              await sbStoragePutJson(env, idxPath, { niche: targetNiche, count: items.slice(-350).length, updated_at: istNow().display, items: items.slice(-350) });
+            }
+          }
+        }
+      }
+      return;
+    }
+
     // 1. INLINE BUTTONS
     if (update.callback_query) {
       const cq = update.callback_query;

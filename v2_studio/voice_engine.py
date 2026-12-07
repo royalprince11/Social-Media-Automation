@@ -587,11 +587,11 @@ def _synthesize_all_gemini_single_shot(
 
 
 _SPEAKER_TO_EDGE_VOICE = {
-    "shubh": "hi-IN-MadhurNeural",
-    "aditya": "hi-IN-MadhurNeural",
-    "rahul": "hi-IN-MadhurNeural",
-    "ritu": "hi-IN-SwaraNeural",
-    "priya": "hi-IN-SwaraNeural",
+    "shubh": "en-US-AndrewMultilingualNeural",
+    "aditya": "en-US-AndrewMultilingualNeural",
+    "rahul": "en-IN-PrabhatNeural",
+    "ritu": "en-US-AvaMultilingualNeural",
+    "priya": "en-US-AvaMultilingualNeural",
 }
 
 
@@ -662,50 +662,63 @@ def _synthesize_all_edge_neural(
     pace: float = 1.12,
 ) -> Optional[Tuple[np.ndarray, List[Dict[str, Any]], List[Dict[str, Any]], str]]:
     """
-    Tier 3 Non-SynthID Unlimited Neural Voice (Microsoft Edge Neural: hi-IN-MadhurNeural / SwaraNeural)
-    with FFmpeg dynamic beat-level tempo pacing + natural organic breath pauses (0% Google SynthID watermark!).
+    V13.0 Non-SynthID Male Documentary Voice (en-US-AndrewMultilingualNeural -> en-IN-PrabhatNeural).
+    Speaks Roman-Hinglish & English brand/tech names (OpenAI, DevDay, CXMT, Nvidia) natively with
+    zero Google SynthID watermark, 3x per-beat retry, and crisp documentary pacing!
     """
     try:
         import asyncio
         import edge_tts
     except Exception as exc:
-        print(f"[V12-Voice WARN] edge-tts unavailable: {exc}")
+        print(f"[V13-Voice WARN] edge-tts unavailable: {exc}")
         return None
 
+    spk_low = str(speaker or "shubh").lower()
+    is_female = spk_low in ("ritu", "priya")
     env_v = (os.getenv("EDGE_TTS_VOICE") or "").strip()
-    pref_v = env_v if ("Neural" in env_v and "-" in env_v) else _SPEAKER_TO_EDGE_VOICE.get(str(speaker or "").lower(), "hi-IN-MadhurNeural")
-    voice_candidates = list(dict.fromkeys([pref_v, "hi-IN-MadhurNeural", "hi-IN-SwaraNeural", "en-IN-PrabhatNeural"]))
-    base_pace = max(0.96, min(1.20, float(pace or 1.12)))
+    # Ignore legacy non-Indian/Italian voices like Giuseppe or female Swara when male speaker requested
+    if env_v and "Neural" in env_v and "Giuseppe" not in env_v and (is_female or "Swara" not in env_v):
+        pref_v = env_v
+    else:
+        pref_v = _SPEAKER_TO_EDGE_VOICE.get(spk_low, "en-US-AndrewMultilingualNeural")
+
+    if is_female:
+        voice_candidates = list(dict.fromkeys([pref_v, "en-US-AvaMultilingualNeural", "en-IN-NeerjaNeural"]))
+    else:
+        # STRICT MALE LOCK: NEVER fall back to female SwaraNeural!
+        voice_candidates = list(dict.fromkeys([pref_v, "en-US-AndrewMultilingualNeural", "en-IN-PrabhatNeural", "en-US-BrianMultilingualNeural"]))
+
+    base_pace = max(1.04, min(1.22, float(pace or 1.14)))
 
     async def _try_voice(v_id: str) -> Optional[List[Tuple[int, Dict[str, Any], Path, float]]]:
-        is_en_voice = v_id.lower().startswith("en-")
         generated: List[Tuple[int, Dict[str, Any], Path, float]] = []
         for idx, b in enumerate(beats):
-            raw_txt = str((b.get("caption_text") if is_en_voice else (b.get("tts_devanagari") or b.get("caption_text"))) or "").strip()
+            # Use crisp Roman-Hinglish caption_text so English brands (OpenAI, DevDay, GPU, CXMT) pronounce cleanly!
+            raw_txt = str(b.get("caption_text") or b.get("tts_devanagari") or "").strip()
             if not raw_txt:
                 continue
-            # Clean punctuation (replace Devanagari danda '?' with '.' so Edge WebSocket never rejects characters)
-            clean_txt = re.sub(r"[?|]+", ".", raw_txt)
+            clean_txt = re.sub(r"[।|]+", ".", raw_txt)
+            clean_txt = re.sub(r"([.,!?])([A-Za-z])", r"\1 \2", clean_txt)
             clean_txt = re.sub(r"\s+", " ", clean_txt).strip()
             if not clean_txt.endswith((".", "?", "!")):
                 clean_txt += "."
 
             arch = str(b.get("archetype") or "")
             if idx == 0:
-                beat_tempo = min(1.22, base_pace + 0.04)
+                beat_tempo = min(1.24, base_pace + 0.05)
             elif arch in ("stat_card", "brand_collage", "split_compare"):
-                beat_tempo = min(1.18, base_pace + 0.02)
+                beat_tempo = min(1.20, base_pace + 0.02)
             elif idx == len(beats) - 1:
-                beat_tempo = max(0.98, base_pace - 0.02)
+                beat_tempo = max(1.04, base_pace - 0.01)
             else:
-                beat_tempo = base_pace + (0.015 if idx % 2 == 0 else -0.01)
+                beat_tempo = base_pace + (0.02 if idx % 2 == 0 else -0.01)
 
             out_mp3 = work_dir / f"edge_{v_id}_{idx + 1:02d}.mp3"
             ok = False
             last_err = ""
-            for _attempt in range(2):
+            for attempt in range(3):
                 try:
-                    comm = edge_tts.Communicate(clean_txt[:520], voice=v_id)
+                    comm = edge_tts.Communicate(clean_txt[:480], voice=v_id)
                     await comm.save(str(out_mp3))
                     if out_mp3.is_file() and out_mp3.stat().st_size > 1000:
                         ok = True
@@ -713,8 +726,9 @@ def _synthesize_all_edge_neural(
                     last_err = "empty_mp3"
                 except Exception as exc:
                     last_err = f"{type(exc).__name__}: {exc}"
+                    await asyncio.sleep(0.4 * (attempt + 1))
             if not ok:
-                print(f"[V12-Voice WARN] edge-tts voice={v_id} beat {idx + 1} failed: {last_err}")
+                print(f"[V13-Voice WARN] edge-tts voice={v_id} beat {idx + 1} failed after 3 tries: {last_err}")
                 for _, _, fp_old, _ in generated:
                     fp_old.unlink(missing_ok=True)
                 return None
@@ -741,20 +755,21 @@ def _synthesize_all_edge_neural(
         for idx, b, tmp_mp3, beat_tempo in chosen_files:
             raw_mp3 = tmp_mp3.read_bytes()
             tmp_mp3.unlink(missing_ok=True)
-            pcm = _trim_silence(_audio_bytes_to_pcm44k(raw_mp3, "audio/mpeg", work_dir, 300 + idx, atempo=beat_tempo), pad_ms=48)
+            pcm = _trim_silence(_audio_bytes_to_pcm44k(raw_mp3, "audio/mpeg", work_dir, 300 + idx, atempo=beat_tempo), pad_ms=36)
             bdur = pcm.size / float(SAMPLE_RATE)
             s_sec, e_sec = cursor_sec, cursor_sec + bdur
             sf = int(round(s_sec * fps))
-            ef = max(sf + 12, int(round(e_sec * fps)))
+            ef = max(sf + 10, int(round(e_sec * fps)))
             arch = str(b.get("archetype") or "")
-            pause_s = 0.095 if idx == 0 else (0.145 if arch in ("stat_card", "headline_cutout", "timeline_reveal") else 0.105)
+            # Crisp documentary cut rhythm (70ms-105ms breath pauses)
+            pause_s = 0.075 if idx == 0 else (0.105 if arch in ("stat_card", "headline_cutout", "timeline_reveal") else 0.080)
             parts.append(pcm)
             if idx < len(chosen_files) - 1:
                 parts.append(np.zeros(int(SAMPLE_RATE * pause_s), dtype=np.float32))
                 cursor_sec = e_sec + pause_s
             else:
-                parts.append(np.zeros(int(SAMPLE_RATE * 0.45), dtype=np.float32))
-                cursor_sec = e_sec + 0.45
+                parts.append(np.zeros(int(SAMPLE_RATE * 0.35), dtype=np.float32))
+                cursor_sec = e_sec + 0.35
             beat_timings.append({
                 "beat_id": b["beat_id"],
                 "archetype": arch,
@@ -762,15 +777,15 @@ def _synthesize_all_edge_neural(
                 "end_sec": round(e_sec, 3),
                 "start_frame": sf,
                 "end_frame": ef,
-                "duration_frames": max(12, ef - sf),
+                "duration_frames": max(10, ef - sf),
             })
             all_captions.extend(_build_beat_captions(b["caption_text"], s_sec, e_sec, fps=fps))
 
         if parts:
-            print(f"[V12-Voice] Non-SynthID Edge Neural ({chosen_voice}) SUCCESS: {len(chosen_files)} beats with dynamic pacing!")
+            print(f"[V13-Voice] Male Non-SynthID ({chosen_voice}) SUCCESS: {len(chosen_files)} beats!")
             return np.concatenate(parts), beat_timings, all_captions, f"Edge Neural ({chosen_voice}, Non-SynthID)"
     except Exception as exc:
-        print(f"[V12-Voice WARN] Edge Neural error: {type(exc).__name__}: {exc}")
+        print(f"[V13-Voice WARN] Edge Neural error: {type(exc).__name__}: {exc}")
     return None
 
 
@@ -885,9 +900,9 @@ def synthesize_v2_audio(
             )
 
     total_dur = voice_raw.size / float(SAMPLE_RATE)
-    HARD_MAX_SHORT_SEC = 54.0
+    HARD_MAX_SHORT_SEC = 48.0
     if total_dur > HARD_MAX_SHORT_SEC:
-        speed_scale = min(1.22, total_dur / 52.0)
+        speed_scale = min(1.32, total_dur / 45.5)
         tmp_slow = work_dir / "v2_pre_clamp.wav"
         _write_wav(tmp_slow, voice_raw)
         ff_c = find_ffmpeg()

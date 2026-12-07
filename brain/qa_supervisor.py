@@ -182,8 +182,9 @@ def _morph_beat_to_zero_blank_card(beat: Dict[str, Any], vis: Dict[str, Any], to
     vis["is_fallback_backdrop"] = True
     vis["is_real_photo"] = False
     if arch in ("web_evidence", "proof_card", "headline_cutout", "stat_card", "spec_grid", "split_compare", "timeline_reveal", "map_zoom", "brand_collage"):
-        if not beat.get("quote"):
-            beat["quote"] = str(beat.get("caption_text") or topic).strip()[:160]
+        if not beat.get("quote") and not beat.get("card_headline"):
+            _short_words = str(beat.get("kinetic_callout") or beat.get("eyebrow") or topic).strip().split()[:6]
+            beat["card_headline"] = " ".join(_short_words).upper()
         return f"hid_blank_slot({arch})"
     beat["archetype"] = "headline_cutout"
     cap = str(beat.get("caption_text") or topic).strip()
