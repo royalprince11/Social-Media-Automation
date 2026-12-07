@@ -252,7 +252,7 @@ CRITICAL OBEDIENCE RULES:
   let attempts = 0;
   for (const model of models) {
     for (const key of keys) {
-      if (attempts >= 4) break;
+      if (attempts >= 3) break;
       attempts++;
       try {
         const r = await fetch(
@@ -260,7 +260,7 @@ CRITICAL OBEDIENCE RULES:
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(7500),
+            signal: AbortSignal.timeout(6000),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents: [{ role: "user", parts: userParts }],
@@ -329,7 +329,7 @@ export async function onRequestGet({ env }) {
   return jsonResp({
     ok: true,
     route: "/api/tg-webhook",
-    version: "v10.3_bulletproof_reply",
+    version: "v10.4_instant_ack",
     configured: Boolean(tg.token && tg.chatId),
     gemini_keys_loaded: getGeminiKeys(env).length,
     inputs_mapped: INPUT_MAP,
@@ -337,11 +337,10 @@ export async function onRequestGet({ env }) {
   });
 }
 
-export async function onRequestPost({ request, env }) {
+async function processTelegramUpdate(update, env) {
   const tg = getTg(env);
-  if (!tg.token) return jsonResp({ ok: true, skipped: "no_token" });
-
-  const update = await request.json().catch(() => ({}));
+  if (!tg.token) return;
+  const fallbackChatId = String(update?.message?.chat?.id || update?.callback_query?.message?.chat?.id || tg.chatId || "");
 
   try {
     // =====================================================================
@@ -352,7 +351,7 @@ export async function onRequestPost({ request, env }) {
       const chatId = String(cq.message?.chat?.id || cq.from?.id || "");
       if (tg.chatId && chatId !== tg.chatId) {
         await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Unauthorized." });
-        return jsonResp({ ok: true });
+        return;
       }
       const [cmd, idStr] = String(cq.data || "").split(":");
       const draftId = Number(idStr || 0);
@@ -417,16 +416,16 @@ export async function onRequestPost({ request, env }) {
         await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Cancelled #${draftId}.` });
         await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `🗑️ Draft #${draft?.id || draftId} cancel kar diya.` });
       }
-      return jsonResp({ ok: true });
+      return;
     }
 
     // =====================================================================
     // 2. HUMAN MULTIMODAL MESSAGE HANDLER (Text / Photo / Video / Voice)
     // =====================================================================
     const msg = update.message;
-    if (!msg) return jsonResp({ ok: true });
+    if (!msg) return;
     const chatId = String(msg.chat?.id || "");
-    if (tg.chatId && chatId !== tg.chatId) return jsonResp({ ok: true });
+    if (tg.chatId && chatId !== tg.chatId) return;
 
     const userText = String(msg.text || msg.caption || "").trim();
     const replyText = String(msg.reply_to_message?.caption || msg.reply_to_message?.text || "").trim();
@@ -436,7 +435,7 @@ export async function onRequestPost({ request, env }) {
     const hasVoice = Boolean(msg.voice || msg.audio);
 
     if (!userText && !hasPhoto && !hasImgDoc && !hasVideo && !hasVoice) {
-      return jsonResp({ ok: true });
+      return;
     }
 
     // Show typing indicator immediately so it feels alive
@@ -457,7 +456,7 @@ export async function onRequestPost({ request, env }) {
           "⚡ *Exact Order do:* e.g. _\"Is photo pe video bana kar bina approval ke turant post kar do\"_ ya _\"Beat 3 ki photo badal do\"_.",
         ].join("\n"),
       });
-      return jsonResp({ ok: true });
+      return;
     }
 
     // Download & persist any attached photo / video / voice note
@@ -564,7 +563,7 @@ export async function onRequestPost({ request, env }) {
         chat_id: chatId,
         text: decision.reply_hinglish || "📸 Media save ho gaya! Ab bata do ispe video banana hai, turant post karna hai, ya kuch aur add karna hai.",
       });
-      return jsonResp({ ok: true });
+      return;
     }
 
     // --- INTENT: STATUS ---
@@ -582,7 +581,7 @@ export async function onRequestPost({ request, env }) {
         for (const v of vault) lines.push(`• (${v.content_mode || "short"}) ${String(v.topic || "").slice(0, 54)}`);
       }
       await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: lines.join("\n") });
-      return jsonResp({ ok: true });
+      return;
     }
 
     // --- INTENT: SCAN ---
@@ -598,7 +597,7 @@ export async function onRequestPost({ request, env }) {
         chat_id: chatId,
         text: disp.ok ? (decision.reply_hinglish || "🛰️ 7 niches ka live Radar Scan start kar diya hai!") : `❌ Scan failed: ${disp.error}`,
       });
-      return jsonResp({ ok: true });
+      return;
     }
 
     // --- INTENT: APPROVE / CANCEL ---
@@ -615,7 +614,7 @@ export async function onRequestPost({ request, env }) {
         chat_id: chatId,
         text: decision.reply_hinglish || (intent === "approve" ? `✅ Draft #${draft?.id || dId} approve kar diya!` : `🗑️ Draft #${draft?.id || dId} cancel kar diya.`),
       });
-      return jsonResp({ ok: true });
+      return;
     }
 
     // --- INTENT: CREATE NEW VIDEO (Full Topic + Brief + Attached Media + Auto-Publish Obedience!) ---
@@ -668,7 +667,7 @@ export async function onRequestPost({ request, env }) {
           ? `${decision.reply_hinglish || "🎬 Done! Video production shuru kar diya hai."}\n\n📌 *Topic:* ${topic}\n🎯 *Niche:* ${niche} | *Style:* ${style}\n${modeBadge}${attachedMedia.length ? `\n🖼️ *Creator Media Attached:* ${attachedMedia.length} file(s) priority slot mein locked!` : ""}`
           : `❌ Render dispatch failed: ${disp.error}`,
       });
-      return jsonResp({ ok: true });
+      return;
     }
 
     // --- INTENT: REVISE EXISTING VIDEO ---
@@ -680,7 +679,7 @@ export async function onRequestPost({ request, env }) {
           chat_id: chatId,
           text: "⚠️ Koi pichla video draft nahi mila. Bas naya topic ya photo bhej kar bol do, main turant naya Short bana dunga!",
         });
-        return jsonResp({ ok: true });
+        return;
       }
       const attachedMedia = newMediaItems.map((m) => ({ url: m.url, type: m.type, caption: decision.media_summary || userText }));
       const runCfg = {
@@ -710,7 +709,7 @@ export async function onRequestPost({ request, env }) {
           ? `${decision.reply_hinglish || "🛠️ Revision shuru kar diya!"}\n\n📌 *Video:* #${draft.id} — ${draft.topic}\n✍️ *Change:* ${runCfg.user_feedback.slice(0, 180)}${attachedMedia.length ? `\n🖼️ *New Photo/Clip Attached:* ${attachedMedia.length}` : ""}`
           : `❌ Revision dispatch failed: ${disp.error}`,
       });
-      return jsonResp({ ok: true });
+      return;
     }
 
     // --- INTENT: GENERAL CHAT ---
@@ -718,9 +717,26 @@ export async function onRequestPost({ request, env }) {
       chat_id: chatId,
       text: decision.reply_hinglish || "Bol bhai, kis topic ya photo par video banana hai?",
     });
-    return jsonResp({ ok: true });
+    return;
   } catch (err) {
-    console.error("[tg-webhook-v102]", err);
-    return jsonResp({ ok: true, err: String(err?.message || err).slice(0, 140) });
+    console.error("[tg-webhook-v104]", err);
+    if (fallbackChatId && (!tg.chatId || fallbackChatId === tg.chatId)) {
+      await tgApi(tg.token, "sendMessage", {
+        chat_id: fallbackChatId,
+        text: `?? Bot error: ${String(err?.message || err).slice(0, 160)}`,
+      }).catch(() => {});
+    }
   }
+}
+
+export async function onRequestPost({ request, env, waitUntil }) {
+  const tg = getTg(env);
+  if (!tg.token) return jsonResp({ ok: true, skipped: "no_token" });
+  const update = await request.json().catch(() => ({}));
+  if (typeof waitUntil === "function") {
+    waitUntil(processTelegramUpdate(update, env));
+    return jsonResp({ ok: true, ack: "instant_bg" });
+  }
+  await processTelegramUpdate(update, env);
+  return jsonResp({ ok: true, ack: "sync" });
 }
