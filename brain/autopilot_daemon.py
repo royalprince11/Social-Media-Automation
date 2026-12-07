@@ -296,17 +296,103 @@ def send_pending_approval_reminders(min_age_hours: float = 2.5) -> int:
     return reminded
 
 
+
+def dispatch_due_story_packs(max_per_day: int = 4) -> Dict[str, Any]:
+    """
+    V14.3 TRUE AUTOPILOT:
+    Checks all 7 niches for Story Packs whose scheduled_slot_ist <= now_ist (status == 'ready'),
+    verifies no other render is running and daily cap is respected, and dispatches the top due Story Pack!
+    """
+    from brain.story_packs import ALL_NICHES, load_story_packs, save_story_packs
+
+    gh_tok, repo, wf = _gh_cfg()
+    if not gh_tok:
+        print("[Autopilot-Due] No GH_PAT/GITHUB_TOKEN configured -> skipping auto-dispatch.")
+        return {"dispatched": 0, "reason": "no_gh_token"}
+
+    if _count_other_active_renders(gh_tok, repo, wf) > 0:
+        print("[Autopilot-Due] Another render is already active -> waiting for next cycle.")
+        return {"dispatched": 0, "reason": "render_busy"}
+
+    now_ist = datetime.now(IST)
+    today_key = now_ist.strftime("%Y-%m-%d")
+    cap_path = "_state/autopilot_daily_cap.json"
+    cap_data = _sb_storage_get_json(cap_path) or {}
+    dispatched_today = int(cap_data.get(today_key) or 0)
+    if dispatched_today >= max_per_day:
+        print(f"[Autopilot-Due] Daily auto-render cap reached ({dispatched_today}/{max_per_day}).")
+        return {"dispatched": 0, "reason": "daily_cap"}
+
+    due_list: List[tuple[int, float, str, Dict[str, Any]]] = []
+    for nk in ALL_NICHES:
+        for p in load_story_packs(nk):
+            if p.get("status") != "ready":
+                continue
+            slot_s = str(p.get("scheduled_slot_ist") or "")
+            if not slot_s:
+                continue
+            try:
+                sdt = datetime.fromisoformat(slot_s.replace("Z", "+00:00"))
+                if sdt.tzinfo is None:
+                    sdt = sdt.replace(tzinfo=IST)
+                if sdt.astimezone(IST) <= now_ist:
+                    urg = 2 if p.get("urgency") == "breaking" else 1
+                    due_list.append((urg, float(p.get("trend_score") or 70.0), nk, p))
+            except Exception:
+                continue
+
+    if not due_list:
+        print("[Autopilot-Due] No Story Packs due right now.")
+        return {"dispatched": 0, "reason": "none_due"}
+
+    due_list.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    _, _, best_niche, best_pack = due_list[0]
+    item = {
+        "niche": best_niche,
+        "topic": str(best_pack.get("topic") or ""),
+        "style": "auto",
+        "runConfig": {
+            "topic": str(best_pack.get("topic") or ""),
+            "pack_id": str(best_pack.get("pack_id") or ""),
+            "approval_mode": "approval_required",
+            "force_duplicate": True,
+            "trigger_source": "v14_autopilot_due_pack",
+        },
+    }
+    ok, msg = _dispatch_one(gh_tok, repo, wf, item)
+    if ok:
+        packs = load_story_packs(best_niche)
+        for p in packs:
+            if p.get("pack_id") == best_pack.get("pack_id"):
+                p["status"] = "dispatched"
+                p["dispatched_at"] = now_ist.isoformat(timespec="seconds")
+        save_story_packs(best_niche, packs)
+        _sb_storage_put_json(cap_path, {today_key: dispatched_today + 1, "updated_at": now_ist.isoformat(timespec="seconds")})
+        _tg_send(
+            f"🤖 Autopilot Auto-Triggered!\nNiche: #{best_niche}\nTopic: {best_pack['topic'][:95]}\n"
+            f"Pack: {best_pack['pack_id']} (Clips={len(best_pack.get('vault_clips') or [])}, Photos={len(best_pack.get('vault_photos') or [])})\n"
+            f"Preview ~4-5 min mein yahin aayega!"
+        )
+        print(f"[Autopilot-Due] DISPATCHED {best_pack['pack_id']} ({best_niche})!")
+        return {"dispatched": 1, "pack_id": best_pack["pack_id"], "niche": best_niche}
+    print(f"[Autopilot-Due WARN] Dispatch failed ({msg}) — will render on next scheduled autopilot slot.")
+    return {"dispatched": 0, "error": msg}
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     _load_dotenv()
     ap = argparse.ArgumentParser(description="Shorts Empire V12.0 Autopilot Daemon")
+    ap.add_argument("--dispatch-due", action="store_true", help="Auto-dispatch due scheduled Story Packs")
     ap.add_argument("--drain-queue", action="store_true", help="Dispatch next queued batch video if runner is free")
     ap.add_argument("--remind-pending", action="store_true", help="Send Telegram reminders for pending approval drafts")
     ap.add_argument("--min-hours", type=float, default=2.5, help="Hours before sending approval reminder")
     args = ap.parse_args()
     if args.drain_queue:
         drain_batch_queue()
+    if args.dispatch_due:
+        dispatch_due_story_packs()
     if args.remind_pending:
         send_pending_approval_reminders(min_age_hours=args.min_hours)
 

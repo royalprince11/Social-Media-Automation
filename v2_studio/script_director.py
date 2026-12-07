@@ -837,7 +837,7 @@ def _call_gemini_json(
                 },
             }
             try:
-                with httpx.Client(timeout=95.0) as client:
+                with httpx.Client(timeout=35.0) as client:
                     r = client.post(url, json=payload)
                 if r.status_code == 429:
                     errors.append(f"k{k_idx}/{model} HTTP 429")
@@ -874,7 +874,7 @@ def _call_cloudflare_json(
         raise RuntimeError("Cloudflare credentials missing")
     model = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
     url = f"https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/{model}"
-    with httpx.Client(timeout=95.0) as client:
+    with httpx.Client(timeout=35.0) as client:
         r = client.post(
             url,
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
@@ -973,7 +973,7 @@ def _call_nvidia_json(
     errors = []
     for model in _get_active_nvidia_models(nv_key):
         try:
-            with httpx.Client(timeout=85.0) as client:
+            with httpx.Client(timeout=30.0) as client:
                 r = client.post(
                     "https://integrate.api.nvidia.com/v1/chat/completions",
                     headers={"Authorization": f"Bearer {nv_key}", "Content-Type": "application/json"},
@@ -1008,7 +1008,7 @@ def _call_groq_json(
     if not gk:
         raise RuntimeError("GROQ_API_KEY missing")
     model = "llama-3.3-70b-versatile"
-    with httpx.Client(timeout=60.0) as client:
+    with httpx.Client(timeout=25.0) as client:
         r = client.post(
             "https://api.groq.com/openai/v1/chat/completions",
             headers={"Authorization": f"Bearer {gk}", "Content-Type": "application/json"},
@@ -1043,7 +1043,7 @@ def _call_sarvam_json(
     if api_key and not _SARVAM_OUT_OF_CREDITS:
         for model in ("sarvam-105b-conversations", "sarvam-105b"):
             try:
-                with httpx.Client(timeout=95.0) as client:
+                with httpx.Client(timeout=35.0) as client:
                     r = client.post(
                         SARVAM_URL,
                         headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
@@ -1098,7 +1098,7 @@ def _call_sarvam_json(
         import time as _tm
         wait_s = 22.0 + _rnd.uniform(2.0, 8.0)
         print(f"[V2-LLM] Parallel burst 429 across providers -> cooling {wait_s:.1f}s & retrying once...")
-        _tm.sleep(wait_s)
+        _tm.sleep(min(float(wait_s), 4.0))
         for _retry_fn in (_call_gemini_json, _call_cloudflare_json, _call_nvidia_json, _call_groq_json):
             try:
                 return _retry_fn(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens, require_beats=require_beats)
