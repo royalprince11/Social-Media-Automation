@@ -2,10 +2,14 @@ name: Shorts Empire V2 - 24x7 Autonomous Studio
 
 on:
   schedule:
-    # Daily 8:00 AM IST (02:30 UTC) -> Morning Spy Scan + Playbook Training
+    # Daily 8:00 AM IST (02:30 UTC) -> Full 7-Niche Radar Scan + Playbook Self-Training
     - cron: '30 2 * * *'
-    # Daily 5:00 PM IST (11:30 UTC) -> Auto-Produce & Deliver Fresh Short to Telegram
-    - cron: '30 11 * * *'
+    # Daily 10:00 AM IST (04:30 UTC) -> Autonomous Short Render Slot #1 (Auto-Rotating Niche)
+    - cron: '30 4 * * *'
+    # Daily 4:00 PM IST (10:30 UTC) -> Autonomous Short Render Slot #2 (Auto-Rotating Niche)
+    - cron: '30 10 * * *'
+    # Daily 8:30 PM IST (15:00 UTC) -> Autonomous Short Render Slot #3 (Auto-Rotating Niche)
+    - cron: '0 15 * * *'
   workflow_dispatch:
     inputs:
       action:
@@ -175,6 +179,17 @@ jobs:
               facttechz) STYLE="aevy_doc" ;;
               news) STYLE="viral_fast" ;;
             esac
+          fi
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ] && [ "$ACTION_MODE" = "auto_render" ]; then
+            AUTOPILOT_NICHE_POOL=(tech_ai finance_business cricket_sports india_geopolitics science_mystery breaking_news history_untold)
+            DOY=$((10#$(date -u +%j)))
+            UTC_H=$((10#$(date -u +%H)))
+            SLOT=0
+            if [ "$UTC_H" -ge 13 ]; then SLOT=2; elif [ "$UTC_H" -ge 8 ]; then SLOT=1; fi
+            ROT_IDX=$(( (DOY * 3 + SLOT) % ${#AUTOPILOT_NICHE_POOL[@]} ))
+            NICHE="${AUTOPILOT_NICHE_POOL[$ROT_IDX]}"
+            STYLE="auto"
+            echo "[Autopilot-Cron] Auto-rotated scheduled Slot #$((SLOT+1)) -> niche=$NICHE (DOY=$DOY)"
           fi
           echo "[Autopilot] mode=$ACTION_MODE niche=$NICHE style=$STYLE topic=${CUSTOM_TOPIC:-<AUTO>} job_id=${UI_JOB_ID:-<none>}"
 

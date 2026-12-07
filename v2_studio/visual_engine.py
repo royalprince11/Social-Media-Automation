@@ -389,7 +389,7 @@ def _gemini_vision_accepts(
             "Reply NO immediately if the image has: "
             "1) Cropped Twitter/news text banners, YouTube clickbait thumbnails, Reddit screenshots (r/MapPorn), dense unreadable political maps, yellow/white text slides, quote graphics, or financial tables; "
             "2) Generic blue AI/tech stock clipart (robot hand clicking cloud/wifi/network icons), watermarked stock photos, product catalog PNGs on flat white backgrounds, or cartoons/sketches; "
-            "3) Unrelated tourist monuments (Statue of Unity, random mosques/temples when talking about drones/tech), random ceilings/empty dark roads, wrong political camp, or wrong person/brand."
+            "3) Unrelated tourist monuments (Statue of Unity, random mosques/temples when talking about drones/tech), random ceilings/empty dark roads, leisure sailboats/yachts on defence/military topics, wrong political camp, or wrong person/brand."
             f"{person_guard}{stance_guard} "
             "Reply YES ONLY if it is a clean, authentic real-world photograph matching this exact beat."
         )
@@ -1836,6 +1836,8 @@ def generate_v2_visuals(
         if video_rel and not out_p.is_file():
             _make_editorial_fallback(out_p, bid)
 
+        if any(x in str(src_badge or "").lower() for x in ("utkarsh", "adda247", "testbook", "guidely", "craiyon", "etsystatic", "threads", "facebook", "linkedin")):
+            src_badge = ""
         if src_badge == "" or src_badge == "LIVE NEWS ARCHIVE":
             if not b.get("photo_caption"):
                 b["photo_caption"] = ""

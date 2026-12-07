@@ -869,7 +869,10 @@ const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = 
   const hasPhoto = Boolean(beat.image_url && !beat.is_fallback_backdrop);
   const hlText = (beat.card_headline || beat.quote || "BREAKING REPORT").trim();
   const rawDeck = (beat.quote || beat.caption_text || "").trim();
-  const deckText = rawDeck && rawDeck.toLowerCase() !== hlText.toLowerCase() ? rawDeck : "";
+  const hlNorm = hlText.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+  const deckNorm = rawDeck.toLowerCase().replace(/[^a-z0-9\s]/g, "").trim();
+  const isDupDeck = hlNorm.length >= 12 && (deckNorm.startsWith(hlNorm.slice(0, Math.min(22, hlNorm.length))) || hlNorm.startsWith(deckNorm.slice(0, Math.min(22, deckNorm.length))));
+  const deckText = rawDeck && !isDupDeck ? rawDeck : "";
   const phrase = beat.highlight_phrase || "";
   let before = hlText, match = "", after = "";
   if (phrase) {

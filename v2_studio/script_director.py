@@ -1250,7 +1250,7 @@ def generate_v2_script(
 
     for idx, b in enumerate(beats[:12]):
         cap_raw = re.sub(r"^screen\s+par\s+", "", BANNED_CREATOR_RE.sub("Industry", re.sub(r"\s+", " ", str(b.get("caption_text") or "")).strip()), flags=re.I)
-        cap_raw = re.sub(r"\s*(?:(?:humein|hamein|aap)\s+)?(?:comments?\s+(?:mein|me|karke)\s+bata(?:o|yein|iye|na)[.!?]*)$", "", cap_raw, flags=re.I).strip()
+        cap_raw = re.sub(r"\s*(?:(?:humein|hamein|aap|ab\s+aap)\s+)?(?:apni\s+raay\s+|apna\s+opinion\s+)?(?:neeche\s+|niche\s+)?(?:comments?\s+(?:box\s+)?(?:mein|me|karke)\s+(?:zaroor\s+|jarur\s+|jaldi\s+)?bata(?:o|yein|iye|na)[.!?]*)", "", cap_raw, flags=re.I).strip()
         cap = _devanagari_to_roman(cap_raw)
         tts = _clean_caps_in_devanagari(b.get("tts_devanagari") or cap_raw)
         if not cap:
@@ -1384,6 +1384,9 @@ def generate_v2_script(
         if isinstance(b, dict):
             if b.get("quote"): b["quote"] = _scrub_scraped_ui_noise(str(b["quote"]))
             if b.get("card_headline"): b["card_headline"] = _scrub_scraped_ui_noise(str(b["card_headline"]))
+            _BAD_CREDIT_TERMS = ("utkarsh", "adda247", "testbook", "guidely", "byjus", "studyiq", "facebook", "linkedin", "threads", "quora")
+            if any(x in str(b.get("source_credit") or "").lower() for x in _BAD_CREDIT_TERMS): b["source_credit"] = ""
+            if any(x in str(b.get("publisher") or "").lower() for x in _BAD_CREDIT_TERMS): b["publisher"] = "VERIFIED BRIEF"
         cleaned.append({
             "beat_id": len(cleaned) + 1,
             "role": "hook" if idx == 0 else ("outro" if idx == len(beats) - 1 else str(b.get("role") or "body")),

@@ -188,11 +188,14 @@ def _morph_beat_to_zero_blank_card(beat: Dict[str, Any], vis: Dict[str, Any], to
     beat["archetype"] = "headline_cutout"
     cap = str(beat.get("caption_text") or topic).strip()
     cur_hl = str(beat.get("card_headline") or "").strip()
-    if len(cur_hl) < 10:
-        beat["card_headline"] = _trim_words(cap, max_chars=56).upper()
+    kc = str(beat.get("kinetic_callout") or "").strip()
+    if len(cur_hl) >= 10 and cur_hl.lower()[:18] != cap.lower()[:18]:
+        beat["card_headline"] = _trim_words(cur_hl, max_chars=52).upper()
+    elif len(kc) >= 4:
+        beat["card_headline"] = _trim_words(kc, max_chars=44).upper()
     else:
-        beat["card_headline"] = _trim_words(cur_hl, max_chars=60).upper()
-    beat["quote"] = cap[:165]
+        beat["card_headline"] = _trim_words(topic or cap, max_chars=48).upper()
+    beat["quote"] = cap[:175]
     pub = str(beat.get("publisher") or "").strip()
     if not pub or pub.upper() in ("VERIFIED REPORT", "CDN", "NEWS REPORT", "FACEBOOK REPORTS", "KEY INSIGHT"):
         src = str(beat.get("source_credit") or "").replace("Report •", "").replace("Report:", "").strip()
