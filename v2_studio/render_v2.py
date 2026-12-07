@@ -300,6 +300,8 @@ def render_v2_short(
             "-map", "1:a:0",
             "-c:v", "copy",
             "-c:a", "aac", "-b:a", "192k",
+            "-map_metadata", "-1",
+            "-fflags", "+bitexact",
             "-movflags", "+faststart",
             "-shortest",
             str(final_mp4),

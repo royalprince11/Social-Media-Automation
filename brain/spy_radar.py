@@ -7,12 +7,14 @@ Zero-Key YouTube Spy & Viral Outlier Radar:
 """
 from __future__ import annotations
 
+import json
+
 import re
 import statistics
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Set, Any, Dict, List, Optional, Tuple
 from urllib.parse import quote_plus
 
 import httpx
@@ -154,6 +156,119 @@ def _resolve_feeds_for_niche(niche: str) -> List[str]:
     return list(NICHE_NEWS_FEEDS["finance_business"])
 
 
+_YT_NICHE_SEARCH_QUERIES: Dict[str, str] = {
+    "breaking_news": "India breaking news explained shorts",
+    "cricket_sports": "India cricket IPL BCCI latest news",
+    "finance_business": "India stock market RBI finance business case study",
+    "tech_ai": "AI tech smartphone semiconductor breakthrough 2026",
+    "india_geopolitics": "India geopolitics defence global strategy",
+    "science_mystery": "space science discovery unexplained mystery",
+    "history_untold": "untold Indian history ancient discovery",
+}
+
+
+def fetch_google_trends_india(limit: int = 12) -> List[str]:
+    """Fetch real-time Indian search spike topics from Google Trends Daily RSS (zero API key)."""
+    out: List[str] = []
+    try:
+        with httpx.Client(timeout=10.0, headers=UA, follow_redirects=True) as client:
+            r = client.get("https://trends.google.com/trending/rss?geo=IN")
+            if r.status_code != 200:
+                return []
+            root_el = ET.fromstring(r.text)
+            for item in root_el.findall(".//item")[:limit]:
+                t = (item.findtext("title") or "").strip()
+                if t and len(t) >= 3:
+                    out.append(f"[Google Trend IN] {t}")
+    except Exception:
+        pass
+    return out[:limit]
+
+
+def _parse_yt_views(text: str) -> int:
+    s = str(text or "").strip().lower().replace(",", "")
+    m = re.search(r"(\d+(?:\.\d+)?)\s*([kmb])?", s)
+    if not m:
+        return 0
+    val = float(m.group(1))
+    suf = (m.group(2) or "").lower()
+    if suf == "k":
+        val *= 1_000
+    elif suf == "m":
+        val *= 1_000_000
+    elif suf == "b":
+        val *= 1_000_000_000
+    return int(val)
+
+
+def fetch_youtube_live_trending(niche: str, limit: int = 6) -> List[Dict[str, Any]]:
+    """Zero-API-key YouTube live weekly trending scanner (parses ytInitialData cleanly with K/M view support)."""
+    q = _YT_NICHE_SEARCH_QUERIES.get(str(niche or "").lower(), f"{niche} India trending")
+    out: List[Dict[str, Any]] = []
+    try:
+        hdrs = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept-Language": "en-IN,en;q=0.9",
+            "Cookie": "CONSENT=YES+cb.20260101-00-p0.en+FX+111",
+        }
+        with httpx.Client(timeout=12.0, headers=hdrs, follow_redirects=True) as client:
+            r = client.get("https://www.youtube.com/results", params={"search_query": q, "sp": "EgIIAw=="})
+            if r.status_code != 200:
+                return []
+            html_s = r.text
+            data = None
+            for marker in ("var ytInitialData = ", 'window["ytInitialData"] = ', "ytInitialData = "):
+                pos = html_s.find(marker)
+                if pos != -1:
+                    brace = html_s.find("{", pos)
+                    if brace != -1:
+                        try:
+                            data, _ = json.JSONDecoder().raw_decode(html_s, brace)
+                            break
+                        except Exception:
+                            continue
+            if not isinstance(data, dict):
+                return []
+            stack: List[Any] = [data]
+            seen_ids: Set[str] = set()
+            while stack and len(out) < limit * 3:
+                cur = stack.pop()
+                if isinstance(cur, dict):
+                    if "videoRenderer" in cur and isinstance(cur["videoRenderer"], dict):
+                        vr = cur["videoRenderer"]
+                        vid = str(vr.get("videoId") or "").strip()
+                        runs = ((vr.get("title") or {}).get("runs") or [])
+                        title = "".join(str(x.get("text") or "") for x in runs).strip()
+                        v_txt = (
+                            str((vr.get("viewCountText") or {}).get("simpleText") or "")
+                            or str((vr.get("shortViewCountText") or {}).get("simpleText") or "")
+                        )
+                        views = _parse_yt_views(v_txt)
+                        owner = "".join(str(x.get("text") or "") for x in (((vr.get("ownerText") or {}).get("runs")) or [])).strip()
+                        if vid and vid not in seen_ids and len(title) >= 10 and views >= 5000:
+                            seen_ids.add(vid)
+                            out.append({
+                                "video_id": vid,
+                                "niche": niche,
+                                "channel_handle": f"@{re.sub(r'[^a-zA-Z0-9]', '', owner)[:18] or 'YT_TREND'}",
+                                "title": title[:140],
+                                "url": f"https://www.youtube.com/watch?v={vid}",
+                                "views": views,
+                                "published_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                                "views_per_hour": round(views / 48.0, 1),
+                                "outlier_score": round(min(12.0, max(2.2, views / 25000.0)), 2),
+                            })
+                    else:
+                        stack.extend(cur.values())
+                elif isinstance(cur, list):
+                    stack.extend(cur)
+    except Exception as exc:
+        print(f"[SpyRadar WARN] YouTube live trending skipped: {exc}")
+    out.sort(key=lambda x: x["views"], reverse=True)
+    return out[:limit]
+
+
+
 def fetch_niche_live_news(niche: str, limit: int = 12) -> List[str]:
     feeds = _resolve_feeds_for_niche(niche)
     headlines: List[str] = []
@@ -199,6 +314,9 @@ def scan_niche_radar(mem: BrainMemory, niche: str) -> Dict[str, Any]:
                 all_vids.extend(vids)
                 scanned_ok += 1
 
+    yt_live = fetch_youtube_live_trending(niche, limit=6)
+    if yt_live:
+        all_vids.extend(yt_live)
     saved = mem.save_outliers(all_vids)
     # Sort true outliers (>= 1.5x channel median OR high velocity)
     # Filter out paid brand-ad outliers (e.g. >25x promoted ad clips) so Brain trains on real organic winners
@@ -206,6 +324,9 @@ def scan_niche_radar(mem: BrainMemory, niche: str) -> Dict[str, Any]:
     organic_vids = [v for v in all_vids if v["outlier_score"] <= 25.0 and not ad_re.search(v["title"])]
     outliers = sorted(organic_vids or all_vids, key=lambda x: (x["outlier_score"], x["views_per_hour"]), reverse=True)
     news = fetch_niche_live_news(niche, limit=12)
+    gtrends = fetch_google_trends_india(limit=6)
+    if gtrends:
+        news = (news[:10] + gtrends[:4])[:14]
 
     print(
         f"[Brain-Radar] Niche={niche} | Scanned {scanned_ok}/{len(channels)} creators | "

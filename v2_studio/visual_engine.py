@@ -510,6 +510,113 @@ def _transcode_broll_clip(raw_path: Path, out_mp4: Path, duration_sec: float = 7
         return False, True
 
 
+_MIXKIT_CATEGORY_MAP: Dict[str, str] = {
+    "tech": "technology", "ai": "technology", "chip": "technology", "computer": "technology",
+    "code": "technology", "server": "technology", "robot": "technology", "cyber": "technology",
+    "software": "technology", "phone": "technology", "camera": "technology", "screen": "technology",
+    "finance": "business", "money": "business", "stock": "business", "market": "business",
+    "bank": "business", "economy": "business", "office": "business", "startup": "business",
+    "trade": "business", "chart": "business", "city": "city", "traffic": "city",
+    "building": "city", "factory": "business", "industry": "business", "port": "transport",
+    "ship": "transport", "flight": "transport", "airport": "transport", "plane": "transport",
+    "cricket": "sports", "stadium": "sports", "sport": "sports", "match": "sports",
+    "athlete": "sports", "football": "sports", "science": "nature", "space": "nature",
+    "ocean": "nature", "mountain": "nature", "earth": "nature", "history": "city",
+    "parliament": "city", "news": "city", "army": "transport", "missile": "technology",
+    "love": "lifestyle", "people": "lifestyle", "couple": "lifestyle", "crowd": "people",
+}
+
+
+def _fetch_mixkit_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
+    """Zero-API-key direct HD MP4 stock footage from Mixkit (cloud-IP friendly, 720p/1080p)."""
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip().lower()
+    toks = [t for t in q.split() if len(t) >= 3]
+    if not toks:
+        return False, True, "short_query"
+
+    slug_q = "-".join(toks[:3])
+    cat_fallback = "technology"
+    for t in toks:
+        if t in _MIXKIT_CATEGORY_MAP:
+            cat_fallback = _MIXKIT_CATEGORY_MAP[t]
+            break
+
+    hdrs = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    urls_to_try = [
+        f"https://mixkit.co/free-stock-video/{slug_q}/",
+        f"https://mixkit.co/free-stock-video/{toks[0]}/",
+        f"https://mixkit.co/free-stock-video/{cat_fallback}/",
+    ]
+    seen_mp4: Set[str] = set()
+    try:
+        with httpx.Client(timeout=14.0, headers=hdrs, follow_redirects=True) as client:
+            for page_u in urls_to_try:
+                r = client.get(page_u)
+                if r.status_code != 200:
+                    continue
+                mp4s = list(dict.fromkeys(re.findall(r"https://assets\.mixkit\.co/videos/[^\s\"'<>]+\.mp4", r.text)))
+                # Prefer 720p clean clips (fast download, sharp quality)
+                mp4s.sort(key=lambda u: (0 if "-720.mp4" in u else 1))
+                for mu in mp4s[:4]:
+                    if mu in seen_mp4:
+                        continue
+                    seen_mp4.add(mu)
+                    tmp_v = out_mp4.with_suffix(".mxk.mp4")
+                    try:
+                        vr = client.get(mu, timeout=22.0)
+                        if vr.status_code != 200 or len(vr.content) < 40000 or len(vr.content) > 22 * 1024 * 1024:
+                            continue
+                        tmp_v.write_bytes(vr.content)
+                        ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
+                        if ok_t:
+                            return True, is_land, "FOOTAGE • MIXKIT"
+                    finally:
+                        tmp_v.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return False, True, "no_mixkit_clip"
+
+
+def _fetch_nasa_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
+    """Zero-API-key NASA official HD video clips for space, rockets, science, earth & satellite beats."""
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    if not re.search(r"\b(space|nasa|isro|rocket|launch|planet|mars|moon|earth|black hole|galaxy|star|satellite|orbit|astronaut|crater|universe|telescope|asteroid)\b", q, re.I):
+        return False, True, "not_space_query"
+    try:
+        with httpx.Client(timeout=14.0, headers=UA, follow_redirects=True) as client:
+            r = client.get("https://images-api.nasa.gov/search", params={"q": " ".join(q.split()[:4]), "media_type": "video"})
+            if r.status_code != 200:
+                return False, True, "nasa_http_err"
+            items = ((r.json().get("collection") or {}).get("items") or [])
+            for it in items[:4]:
+                href = str(it.get("href") or "").strip()
+                if not href.endswith(".json"):
+                    continue
+                mr = client.get(href, timeout=10.0)
+                if mr.status_code != 200 or not isinstance(mr.json(), list):
+                    continue
+                mp4s = [str(u) for u in mr.json() if isinstance(u, str) and u.lower().endswith(".mp4")]
+                mp4s.sort(key=lambda u: (0 if "~medium.mp4" in u or "~small.mp4" in u else 1))
+                for mu in mp4s[:2]:
+                    tmp_v = out_mp4.with_suffix(".nsa.mp4")
+                    try:
+                        vr = client.get(mu, timeout=24.0)
+                        if vr.status_code != 200 or len(vr.content) < 40000 or len(vr.content) > 25 * 1024 * 1024:
+                            continue
+                        tmp_v.write_bytes(vr.content)
+                        ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
+                        if ok_t:
+                            return True, is_land, "FOOTAGE • NASA"
+                    finally:
+                        tmp_v.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return False, True, "no_nasa_clip"
+
+
 def _fetch_pexels_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
     """Pexels Free HD Video API (9:16 portrait-first, zero cloud IP blocks!)."""
     api_key = (os.getenv("PEXELS_API_KEY") or "").strip()
@@ -706,6 +813,12 @@ def fetch_real_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) 
     ok_pb, land_pb, bdg_pb = _fetch_pixabay_video_clip(q, out_mp4, duration_sec=duration_sec)
     if ok_pb:
         return ok_pb, land_pb, bdg_pb
+    ok_ns, land_ns, bdg_ns = _fetch_nasa_video_clip(q, out_mp4, duration_sec=duration_sec)
+    if ok_ns:
+        return ok_ns, land_ns, bdg_ns
+    ok_mk, land_mk, bdg_mk = _fetch_mixkit_video_clip(q, out_mp4, duration_sec=duration_sec)
+    if ok_mk:
+        return ok_mk, land_mk, bdg_mk
 
     banned_title_words = (
         "reaction", "podcast", "full episode", "status video", "whatsapp status", "lyrical", "song",

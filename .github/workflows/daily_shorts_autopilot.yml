@@ -106,7 +106,7 @@ jobs:
       - name: Install V2 Python dependencies (lightweight Linux-safe)
         run: |
           python -m pip install --upgrade pip
-          pip install httpx python-dotenv numpy pillow yt-dlp beautifulsoup4 trafilatura ddgs
+          pip install httpx python-dotenv numpy pillow yt-dlp beautifulsoup4 trafilatura ddgs edge-tts
 
       - name: Setup Node.js 20
         if: github.event.inputs.action != 'daily_scan' && github.event.inputs.action != 'publish_due' && github.event.inputs.action != 'force_sync' && github.event.schedule != '30 2 * * *'
@@ -140,6 +140,7 @@ jobs:
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

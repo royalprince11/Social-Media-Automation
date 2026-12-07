@@ -586,6 +586,195 @@ def _synthesize_all_gemini_single_shot(
     return np.concatenate(parts), beat_timings, all_captions, f"Gemini 2-Chunk TTS ({last_mod})"
 
 
+_SPEAKER_TO_EDGE_VOICE = {
+    "shubh": "hi-IN-MadhurNeural",
+    "aditya": "hi-IN-MadhurNeural",
+    "rahul": "hi-IN-MadhurNeural",
+    "ritu": "hi-IN-SwaraNeural",
+    "priya": "hi-IN-SwaraNeural",
+}
+
+
+def _synthesize_all_elevenlabs(
+    client: httpx.Client,
+    beats: List[Dict[str, Any]],
+    work_dir: Path,
+    fps: int,
+    speaker: str,
+) -> Optional[Tuple[np.ndarray, List[Dict[str, Any]], List[Dict[str, Any]], str]]:
+    """Tier 2 Non-SynthID Studio Voice via ElevenLabs Multilingual v2 (active automatically if ELEVENLABS_API_KEY is set)."""
+    el_key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
+    if not el_key:
+        return None
+    voice_id = (os.getenv("ELEVENLABS_VOICE_ID") or "pNInz6obpgDQGcFmaJgB").strip()
+    parts: List[np.ndarray] = []
+    beat_timings: List[Dict[str, Any]] = []
+    all_captions: List[Dict[str, Any]] = []
+    cursor_sec = 0.0
+    try:
+        for idx, b in enumerate(beats):
+            tts_txt = str(b.get("tts_devanagari") or b.get("caption_text") or "").strip()
+            if not tts_txt:
+                continue
+            r = client.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+                headers={"xi-api-key": el_key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
+                json={
+                    "text": tts_txt[:500],
+                    "model_id": "eleven_multilingual_v2",
+                    "voice_settings": {"stability": 0.42, "similarity_boost": 0.78, "style": 0.35, "use_speaker_boost": True},
+                },
+                timeout=30.0,
+            )
+            if r.status_code != 200 or len(r.content) < 2000:
+                return None
+            pcm = _trim_silence(_audio_bytes_to_pcm44k(r.content, "audio/mpeg", work_dir, 400 + idx, atempo=1.06), pad_ms=48)
+            bdur = pcm.size / float(SAMPLE_RATE)
+            s_sec, e_sec = cursor_sec, cursor_sec + bdur
+            sf, ef = int(round(s_sec * fps)), max(int(round(s_sec * fps)) + 12, int(round(e_sec * fps)))
+            parts.append(pcm)
+            pause_s = 0.09 if idx == 0 else (0.14 if idx % 3 == 0 else 0.10)
+            if idx < len(beats) - 1:
+                parts.append(np.zeros(int(SAMPLE_RATE * pause_s), dtype=np.float32))
+                cursor_sec = e_sec + pause_s
+            else:
+                parts.append(np.zeros(int(SAMPLE_RATE * 0.45), dtype=np.float32))
+                cursor_sec = e_sec + 0.45
+            beat_timings.append({
+                "beat_id": b["beat_id"], "archetype": b["archetype"],
+                "start_sec": round(s_sec, 3), "end_sec": round(e_sec, 3),
+                "start_frame": sf, "end_frame": ef, "duration_frames": max(12, ef - sf),
+            })
+            all_captions.extend(_build_beat_captions(b["caption_text"], s_sec, e_sec, fps=fps))
+        if parts:
+            print(f"[V12-Voice] Non-SynthID ElevenLabs Studio Voice SUCCESS ({len(beats)} beats)!")
+            return np.concatenate(parts), beat_timings, all_captions, "ElevenLabs Studio Neural (Non-SynthID)"
+    except Exception as exc:
+        print(f"[V12-Voice WARN] ElevenLabs skipped: {exc}")
+    return None
+
+
+def _synthesize_all_edge_neural(
+    beats: List[Dict[str, Any]],
+    work_dir: Path,
+    fps: int,
+    speaker: str,
+    pace: float = 1.12,
+) -> Optional[Tuple[np.ndarray, List[Dict[str, Any]], List[Dict[str, Any]], str]]:
+    """
+    Tier 3 Non-SynthID Unlimited Neural Voice (Microsoft Edge Neural: hi-IN-MadhurNeural / SwaraNeural)
+    with FFmpeg dynamic beat-level tempo pacing + natural organic breath pauses (0% Google SynthID watermark!).
+    """
+    try:
+        import asyncio
+        import edge_tts
+    except Exception as exc:
+        print(f"[V12-Voice WARN] edge-tts unavailable: {exc}")
+        return None
+
+    env_v = (os.getenv("EDGE_TTS_VOICE") or "").strip()
+    pref_v = env_v if ("Neural" in env_v and "-" in env_v) else _SPEAKER_TO_EDGE_VOICE.get(str(speaker or "").lower(), "hi-IN-MadhurNeural")
+    voice_candidates = list(dict.fromkeys([pref_v, "hi-IN-MadhurNeural", "hi-IN-SwaraNeural", "en-IN-PrabhatNeural"]))
+    base_pace = max(0.96, min(1.20, float(pace or 1.12)))
+
+    async def _try_voice(v_id: str) -> Optional[List[Tuple[int, Dict[str, Any], Path, float]]]:
+        is_en_voice = v_id.lower().startswith("en-")
+        generated: List[Tuple[int, Dict[str, Any], Path, float]] = []
+        for idx, b in enumerate(beats):
+            raw_txt = str((b.get("caption_text") if is_en_voice else (b.get("tts_devanagari") or b.get("caption_text"))) or "").strip()
+            if not raw_txt:
+                continue
+            # Clean punctuation (replace Devanagari danda '?' with '.' so Edge WebSocket never rejects characters)
+            clean_txt = re.sub(r"[?|]+", ".", raw_txt)
+            clean_txt = re.sub(r"\s+", " ", clean_txt).strip()
+            if not clean_txt.endswith((".", "?", "!")):
+                clean_txt += "."
+
+            arch = str(b.get("archetype") or "")
+            if idx == 0:
+                beat_tempo = min(1.22, base_pace + 0.04)
+            elif arch in ("stat_card", "brand_collage", "split_compare"):
+                beat_tempo = min(1.18, base_pace + 0.02)
+            elif idx == len(beats) - 1:
+                beat_tempo = max(0.98, base_pace - 0.02)
+            else:
+                beat_tempo = base_pace + (0.015 if idx % 2 == 0 else -0.01)
+
+            out_mp3 = work_dir / f"edge_{v_id}_{idx + 1:02d}.mp3"
+            ok = False
+            last_err = ""
+            for _attempt in range(2):
+                try:
+                    comm = edge_tts.Communicate(clean_txt[:520], voice=v_id)
+                    await comm.save(str(out_mp3))
+                    if out_mp3.is_file() and out_mp3.stat().st_size > 1000:
+                        ok = True
+                        break
+                    last_err = "empty_mp3"
+                except Exception as exc:
+                    last_err = f"{type(exc).__name__}: {exc}"
+            if not ok:
+                print(f"[V12-Voice WARN] edge-tts voice={v_id} beat {idx + 1} failed: {last_err}")
+                for _, _, fp_old, _ in generated:
+                    fp_old.unlink(missing_ok=True)
+                return None
+            generated.append((idx, b, out_mp3, beat_tempo))
+        return generated if generated else None
+
+    try:
+        chosen_voice = ""
+        chosen_files: Optional[List[Tuple[int, Dict[str, Any], Path, float]]] = None
+        for v_cand in voice_candidates:
+            res_files = asyncio.run(_try_voice(v_cand))
+            if res_files:
+                chosen_voice = v_cand
+                chosen_files = res_files
+                break
+        if not chosen_files:
+            return None
+
+        parts: List[np.ndarray] = []
+        beat_timings: List[Dict[str, Any]] = []
+        all_captions: List[Dict[str, Any]] = []
+        cursor_sec = 0.0
+
+        for idx, b, tmp_mp3, beat_tempo in chosen_files:
+            raw_mp3 = tmp_mp3.read_bytes()
+            tmp_mp3.unlink(missing_ok=True)
+            pcm = _trim_silence(_audio_bytes_to_pcm44k(raw_mp3, "audio/mpeg", work_dir, 300 + idx, atempo=beat_tempo), pad_ms=48)
+            bdur = pcm.size / float(SAMPLE_RATE)
+            s_sec, e_sec = cursor_sec, cursor_sec + bdur
+            sf = int(round(s_sec * fps))
+            ef = max(sf + 12, int(round(e_sec * fps)))
+            arch = str(b.get("archetype") or "")
+            pause_s = 0.095 if idx == 0 else (0.145 if arch in ("stat_card", "headline_cutout", "timeline_reveal") else 0.105)
+            parts.append(pcm)
+            if idx < len(chosen_files) - 1:
+                parts.append(np.zeros(int(SAMPLE_RATE * pause_s), dtype=np.float32))
+                cursor_sec = e_sec + pause_s
+            else:
+                parts.append(np.zeros(int(SAMPLE_RATE * 0.45), dtype=np.float32))
+                cursor_sec = e_sec + 0.45
+            beat_timings.append({
+                "beat_id": b["beat_id"],
+                "archetype": arch,
+                "start_sec": round(s_sec, 3),
+                "end_sec": round(e_sec, 3),
+                "start_frame": sf,
+                "end_frame": ef,
+                "duration_frames": max(12, ef - sf),
+            })
+            all_captions.extend(_build_beat_captions(b["caption_text"], s_sec, e_sec, fps=fps))
+
+        if parts:
+            print(f"[V12-Voice] Non-SynthID Edge Neural ({chosen_voice}) SUCCESS: {len(chosen_files)} beats with dynamic pacing!")
+            return np.concatenate(parts), beat_timings, all_captions, f"Edge Neural ({chosen_voice}, Non-SynthID)"
+    except Exception as exc:
+        print(f"[V12-Voice WARN] Edge Neural error: {type(exc).__name__}: {exc}")
+    return None
+
+
+
 def synthesize_v2_audio(
     script_plan: Dict[str, Any],
     work_dir: Path,
@@ -597,8 +786,9 @@ def synthesize_v2_audio(
     global _SARVAM_TTS_OUT_OF_CREDITS
     api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
     g_keys = get_gemini_keys("tts")
-    if not api_key and not g_keys:
-        raise RuntimeError("Both SARVAM_API_KEY and GEMINI_API_KEY/GEMINI_API_KEYS are missing for TTS")
+    el_key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
+    if not api_key and not el_key and not g_keys:
+        print("[V12-Voice] Running in 0-key Non-SynthID Edge Neural mode.")
 
     work_dir.mkdir(parents=True, exist_ok=True)
     beats = script_plan["beats"]
@@ -676,7 +866,19 @@ def synthesize_v2_audio(
                 beat_timings = []
                 all_captions = []
 
-        # 2. Single-Shot Gemini Neural TTS (1 call for ALL beats + Multi-Key auto-rotation!)
+        # 2. Tier 2 Non-SynthID Studio Voice (ElevenLabs, if key configured)
+        if voice_raw is None:
+            el_res = _synthesize_all_elevenlabs(client, beats, work_dir, fps, speaker)
+            if el_res is not None:
+                voice_raw, beat_timings, all_captions, tts_provider_label = el_res
+
+        # 3. Tier 3 Non-SynthID Free Unlimited Neural Voice (Microsoft Edge Neural + Dynamic Pacing — 0% Google SynthID!)
+        if voice_raw is None:
+            ed_res = _synthesize_all_edge_neural(beats, work_dir, fps, speaker, pace)
+            if ed_res is not None:
+                voice_raw, beat_timings, all_captions, tts_provider_label = ed_res
+
+        # 4. Tier 4 Emergency Fallback ONLY (Gemini Neural TTS if all non-SynthID providers failed)
         if voice_raw is None:
             voice_raw, beat_timings, all_captions, tts_provider_label = _synthesize_all_gemini_single_shot(
                 client, beats, work_dir, fps, speaker, pace
@@ -724,6 +926,11 @@ def synthesize_v2_audio(
     sfx_path = work_dir / "v2_sfx_bed.wav"
     master_mix_path = work_dir / "v2_master_mix.wav"
 
+    # Ultra-subtle (-54dB) warm studio room-tone eliminates sterile digital zero-silence fingerprint
+    _rt_rng = np.random.default_rng(108)
+    _rt_raw = _rt_rng.normal(0.0, 0.0016, voice_raw.size).astype(np.float32)
+    _rt_warm = np.convolve(_rt_raw, np.ones(12, dtype=np.float32) / 12.0, mode="same")
+    voice_raw = np.clip(voice_raw + _rt_warm, -0.98, 0.98).astype(np.float32)
     _write_wav(voice_raw_path, voice_raw)
     sfx_bed = _generate_sfx_and_bed(voice_raw.size, beat_timings, voice_samples=voice_raw, edit_profile=edit_profile)
     _write_wav(sfx_path, sfx_bed)
@@ -732,7 +939,7 @@ def synthesize_v2_audio(
     subprocess.run(
         [
             ff, "-y", "-i", str(voice_raw_path),
-            "-af", "highpass=f=75,acompressor=threshold=-18dB:ratio=2.5:attack=8:release=120,loudnorm=I=-16:TP=-1.5:LRA=9",
+            "-af", "highpass=f=72,equalizer=f=210:t=q:w=1.2:g=2.4,equalizer=f=3400:t=q:w=1.4:g=2.2,lowpass=f=13800,acompressor=threshold=-18dB:ratio=2.4:attack=8:release=120,loudnorm=I=-16:TP=-1.5:LRA=9",
             "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", str(voice_norm_path),
         ],
         capture_output=True,
