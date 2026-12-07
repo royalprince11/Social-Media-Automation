@@ -48,12 +48,25 @@ function bytesToBase64(bytes) {
 
 async function tgApi(token, method, payload) {
   if (!token) return { ok: false };
-  const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  return r.json().catch(() => ({ ok: false }));
+  const sendOnce = async (bodyObj) => {
+    const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(bodyObj),
+    });
+    return r.json().catch(() => ({ ok: false }));
+  };
+  const res = await sendOnce(payload);
+  // Bulletproof fallback: if Telegram rejects Markdown/HTML entities (e.g. '_' in tech_ai), retry as clean plain text!
+  if (!res?.ok && payload && payload.parse_mode) {
+    const plain = { ...payload };
+    delete plain.parse_mode;
+    if (typeof plain.text === "string") {
+      plain.text = plain.text.replace(/[*_`]/g, "");
+    }
+    return sendOnce(plain);
+  }
+  return res;
 }
 
 async function downloadTgFile(token, fileId, maxBytes = 16 * 1024 * 1024) {
@@ -235,15 +248,19 @@ CRITICAL OBEDIENCE RULES:
     userParts.push(p);
   }
 
-  const models = ["gemini-3.8-flash-lite", "gemini-flash-latest", "gemini-3.8-flash", "gemini-2.5-flash"];
+  const models = ["gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash"];
+  let attempts = 0;
   for (const model of models) {
     for (const key of keys) {
+      if (attempts >= 4) break;
+      attempts++;
       try {
         const r = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(7500),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents: [{ role: "user", parts: userParts }],
@@ -312,7 +329,7 @@ export async function onRequestGet({ env }) {
   return jsonResp({
     ok: true,
     route: "/api/tg-webhook",
-    version: "v10.2_human_multimodal_director",
+    version: "v10.3_bulletproof_reply",
     configured: Boolean(tg.token && tg.chatId),
     gemini_keys_loaded: getGeminiKeys(env).length,
     inputs_mapped: INPUT_MAP,
@@ -439,7 +456,6 @@ export async function onRequestPost({ request, env }) {
           "🎙️ *Voice Note bhejo* — Hindi/Hinglish mein bol do kya banana ya badalna hai.",
           "⚡ *Exact Order do:* e.g. _\"Is photo pe video bana kar bina approval ke turant post kar do\"_ ya _\"Beat 3 ki photo badal do\"_.",
         ].join("\n"),
-        parse_mode: "Markdown",
       });
       return jsonResp({ ok: true });
     }
@@ -565,7 +581,7 @@ export async function onRequestPost({ request, env }) {
         lines.push("", "*Latest Vault Videos:*");
         for (const v of vault) lines.push(`• (${v.content_mode || "short"}) ${String(v.topic || "").slice(0, 54)}`);
       }
-      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: lines.join("\n"), parse_mode: "Markdown" });
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: lines.join("\n") });
       return jsonResp({ ok: true });
     }
 
@@ -651,7 +667,6 @@ export async function onRequestPost({ request, env }) {
         text: disp.ok
           ? `${decision.reply_hinglish || "🎬 Done! Video production shuru kar diya hai."}\n\n📌 *Topic:* ${topic}\n🎯 *Niche:* ${niche} | *Style:* ${style}\n${modeBadge}${attachedMedia.length ? `\n🖼️ *Creator Media Attached:* ${attachedMedia.length} file(s) priority slot mein locked!` : ""}`
           : `❌ Render dispatch failed: ${disp.error}`,
-        parse_mode: "Markdown",
       });
       return jsonResp({ ok: true });
     }
@@ -694,7 +709,6 @@ export async function onRequestPost({ request, env }) {
         text: disp.ok
           ? `${decision.reply_hinglish || "🛠️ Revision shuru kar diya!"}\n\n📌 *Video:* #${draft.id} — ${draft.topic}\n✍️ *Change:* ${runCfg.user_feedback.slice(0, 180)}${attachedMedia.length ? `\n🖼️ *New Photo/Clip Attached:* ${attachedMedia.length}` : ""}`
           : `❌ Revision dispatch failed: ${disp.error}`,
-        parse_mode: "Markdown",
       });
       return jsonResp({ ok: true });
     }
