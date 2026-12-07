@@ -44,6 +44,62 @@ def _to_rfc3339_utc(scheduled_for_ist: str) -> str:
         return ""
 
 
+_NICHE_HASHTAGS: Dict[str, str] = {
+    "tech_ai": "#AI #TechNews #IndiaTech #FutureTech #Shorts #Reels",
+    "finance_business": "#FinanceIndia #BusinessCaseStudy #StockMarketIndia #Economy #Shorts #Reels",
+    "cricket_sports": "#CricketIndia #IPL #BCCI #CricketShorts #SportsNews #Reels",
+    "india_geopolitics": "#IndiaGeopolitics #DefenceIndia #WorldAffairs #IndiaRising #Shorts #Reels",
+    "science_mystery": "#SpaceFacts #ISRO #ScienceExplained #Mystery #Shorts #Reels",
+    "history_untold": "#IndianHistory #UntoldHistory #Archaeology #AncientIndia #Shorts #Reels",
+    "breaking_news": "#BreakingNewsIndia #CurrentAffairs #IndiaNews #Explained #Shorts #Reels",
+}
+
+
+def package_for_youtube(title: str, description: str, niche: str = "breaking_news") -> Dict[str, str]:
+    """V14.2 YouTube Packaging: <=55 char curiosity title + #Shorts + auto-pinned engagement comment."""
+    clean_t = re.sub(r"\s*#shorts?\b", "", str(title or "Breaking Deep Dive"), flags=re.I).strip()
+    if len(clean_t) > 55:
+        clean_t = clean_t[:52].rsplit(" ", 1)[0].rstrip(" ,:-") + "..."
+    yt_title = f"{clean_t} #Shorts"[:98]
+    tags_line = _NICHE_HASHTAGS.get(str(niche or "").lower(), "#Shorts #India #Explained")
+    yt_desc = f"{str(description or clean_t).strip()}\n\n{tags_line}"[:4500]
+    first_comment = f"Aapko is story ka sabse shocking part kaunsa laga — aur kya iska Part 2 aana chahiye? 👇"
+    return {"title": yt_title, "description": yt_desc, "first_comment": first_comment}
+
+
+def package_for_instagram(title: str, description: str, niche: str = "breaking_news") -> Dict[str, Any]:
+    """V14.2 Instagram Reels Packaging: conversational hook caption + niche hashtags + 3:4 safe cover offset."""
+    clean_t = re.sub(r"\s*#shorts?\b", "", str(title or "Deep Dive"), flags=re.I).strip()
+    tags_line = _NICHE_HASHTAGS.get(str(niche or "").lower(), "#ReelsIndia #ViralReels #Explained")
+    body = str(description or "").strip()
+    ig_caption = f"🔥 {clean_t}\n\n{body}\n\nSave this reel & share with someone who needs to see this!\n.\n.\n{tags_line}"[:2150]
+    return {"caption": ig_caption, "thumb_offset": 1200}
+
+
+def post_youtube_first_comment(access_token: str, video_id: str, comment_text: str) -> bool:
+    """Post an automatic first engagement comment right after YouTube upload (graceful if scope unavailable)."""
+    if not (access_token and video_id and comment_text):
+        return False
+    try:
+        r = httpx.post(
+            "https://www.googleapis.com/youtube/v3/commentThreads?part=snippet",
+            headers={"Authorization": f"Bearer {access_token}", "Content-Type": "application/json"},
+            json={
+                "snippet": {
+                    "videoId": video_id,
+                    "topLevelComment": {"snippet": {"textOriginal": comment_text[:400]}},
+                }
+            },
+            timeout=12.0,
+        )
+        if r.status_code in (200, 201):
+            print(f"[Publisher-YT] Auto first engagement comment posted on {video_id}!")
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def publish_to_youtube(
     *,
     video_path: Optional[Path],
@@ -56,6 +112,9 @@ def publish_to_youtube(
     category_id: str = "25",
     scheduled_for_ist: str = "",
 ) -> Dict[str, Any]:
+    yt_pkg = package_for_youtube(title, description, niche)
+    title = yt_pkg["title"]
+    description = yt_pkg["description"]
     creds = check_platform_credentials(niche).get("youtube") or {}
     if not creds.get("configured"):
         missing = creds.get("missing") or ["YT_CLIENT_ID", "YT_CLIENT_SECRET", "YT_REFRESH_TOKEN"]
@@ -163,6 +222,11 @@ def publish_to_instagram(
     niche: str,
     share_to_feed: bool = True,
 ) -> Dict[str, Any]:
+    _ig_lines = [ln.strip() for ln in str(caption or "").splitlines() if ln.strip()]
+    _ig_title = _ig_lines[0] if _ig_lines else "Deep Dive"
+    _ig_body = "\n".join(_ig_lines[1:]) if len(_ig_lines) > 1 else ""
+    ig_pkg = package_for_instagram(_ig_title, _ig_body, niche)
+    caption = ig_pkg["caption"]
     creds = check_platform_credentials(niche).get("instagram") or {}
     if not creds.get("configured"):
         missing = creds.get("missing") or ["IG_USER_ID", "IG_ACCESS_TOKEN"]

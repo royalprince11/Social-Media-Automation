@@ -56,6 +56,7 @@ AGENT_ROSTER = (
     "9_FactCaptionSyncVerifier",
     "10_PrinceStandardQACritic",
     "11_SelfImprovementLearningAgent",
+    "12_GrowthEvolutionScientist",
 )
 
 NICHE_MIXKIT_SLUGS: Dict[str, List[str]] = {
