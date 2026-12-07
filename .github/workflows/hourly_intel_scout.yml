@@ -26,7 +26,7 @@ jobs:
           cache: 'pip'
 
       - name: Install lightweight scout deps
-        run: pip install httpx python-dotenv pillow
+        run: pip install httpx python-dotenv pillow yt-dlp
 
       - name: Run Hourly Multi-Source Scout (Indian/Global News, AI/Tech, Space, History, Cricket)
         env:
@@ -40,5 +40,5 @@ jobs:
         run: |
           python -m brain.hourly_scout
           python -m brain.niche_agents --plan-only --niche all
-          python -m brain.niche_council --harvest-all --max-per-niche 2
+          python -m brain.newsroom_harvester --all --max-packs 1
           python -m brain.autopilot_daemon --drain-queue --remind-pending

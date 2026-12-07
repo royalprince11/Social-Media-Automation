@@ -2169,6 +2169,9 @@ def generate_v2_visuals(
     user_media_queue = list((script_plan.get("visual_blueprint") or {}).get("user_media_urls") or [])
     niche_key = str(script_plan.get("niche") or "breaking_news").strip().lower()
     used_vault_fids: Set[str] = set()
+    _sp_obj = (script_plan.get("visual_blueprint") or {}).get("story_pack") or {}
+    pack_clips_q = list(_sp_obj.get("vault_clips") or [])
+    pack_photos_q = list(_sp_obj.get("vault_screenshots") or []) + list(_sp_obj.get("vault_photos") or [])
     known_script_entities = [
         str(bx.get("entity_name") or "").strip()
         for bx in beats
@@ -2236,6 +2239,47 @@ def generate_v2_visuals(
                 else:
                     web_img_count += 1
                 print(f"  [CreatorMedia OK beat {bid}] Injected creator-uploaded {_cm_badge} directly!")
+
+        # --- LAYER 00B: ORGANIZED STORY-PACK PRIORITY ASSETS (Pre-Harvested YT Clips, 720p Shots & Web Photos!) ---
+        if not got_visual and (pack_clips_q or pack_photos_q) and arch in ("real_video", "real_photo", "cinematic_scene", "news_collage", "headline_cutout", "stat_card"):
+            try:
+                from brain.telegram_vault import download_vault_file as _dl_sp_vault
+                if pack_clips_q and clip_count < 6 and (arch == "real_video" or (arch in ("real_photo", "cinematic_scene") and bid in (1, 3, 5, 7))):
+                    _pc = pack_clips_q.pop(0)
+                    _pfid = str(_pc.get("file_id") or "")
+                    if _pfid and _pfid not in used_vault_fids:
+                        _raw_spv = out_vid.with_suffix(".sp.mp4")
+                        if _dl_sp_vault(_pfid, _raw_spv):
+                            _ok_spv, _sp_land = _transcode_broll_clip(_raw_spv, out_vid, duration_sec=6.0)
+                            _raw_spv.unlink(missing_ok=True)
+                            if _ok_spv:
+                                used_vault_fids.add(_pfid)
+                                video_rel = f"{rel_prefix}/{vid_fname}"
+                                is_landscape = _sp_land
+                                src_badge = f"PACK • {str(_pc.get('source') or 'CLIP').upper()[:14]}"
+                                got_visual = True
+                                clip_count += 1
+                                print(f"  [StoryPack CLIP OK beat {bid}] {src_badge}")
+                elif pack_photos_q and not person_beat:
+                    _pp = pack_photos_q.pop(0)
+                    _pfid = str(_pp.get("file_id") or "")
+                    if _pfid and _pfid not in used_vault_fids:
+                        _raw_spp = out_p.with_suffix(".sp.jpg")
+                        if _dl_sp_vault(_pfid, _raw_spp):
+                            _is_fl, _ = _is_low_detail_filler(_raw_spp)
+                            if not _is_fl:
+                                _save_cropped_916(_raw_spp.read_bytes(), out_p)
+                                _raw_spp.unlink(missing_ok=True)
+                                used_vault_fids.add(_pfid)
+                                is_landscape = False
+                                src_badge = f"PACK • {str(_pp.get('source') or 'PHOTO').upper()[:14]}"
+                                got_visual = True
+                                web_img_count += 1
+                                print(f"  [StoryPack PHOTO OK beat {bid}] {src_badge}")
+                            else:
+                                _raw_spp.unlink(missing_ok=True)
+            except Exception as _sp_v_exc:
+                print(f"  [StoryPack Media WARN beat {bid}] {_sp_v_exc}")
 
         # --- LAYER 0A: PER-NICHE TELEGRAM UNLIMITED VAULT (Harvested Creator Clips & Verified Real Photos!) ---
         if not got_visual and arch in ("real_video", "real_photo", "cinematic_scene", "news_collage", "headline_cutout", "stat_card"):

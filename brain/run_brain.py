@@ -447,6 +447,24 @@ def main() -> None:
                 auto_bp["user_media_urls"] = list(run_cfg.get("user_media_urls") or [])
                 print(f"[CreatorMedia] Attached {len(auto_bp['user_media_urls'])} priority Telegram media item(s)!")
 
+            active_story_pack = None
+            try:
+                from brain.story_packs import pick_best_ready_pack
+                _pack_hint = chosen_topic if bool(args.topic or run_cfg.get("topic")) else ""
+                active_story_pack = pick_best_ready_pack(target_niche, topic_hint=_pack_hint)
+                if active_story_pack:
+                    if not _pack_hint and active_story_pack.get("topic"):
+                        chosen_topic = str(active_story_pack["topic"])
+                    auto_bp = auto_bp or {}
+                    auto_bp["story_pack"] = active_story_pack
+                    _pfacts = " | ".join(active_story_pack.get("verified_facts") or [])
+                    _pqs = " | ".join(active_story_pack.get("audience_questions") or [])
+                    _p_note = f"[STORY PACK {active_story_pack['pack_id']}] Verified Facts: {_pfacts} | Audience Questions to Answer: {_pqs}"
+                    rev_feedback = f"{rev_feedback}\n{_p_note}".strip() if rev_feedback else _p_note
+                    print(f"[StoryPack LOCKED] {active_story_pack['pack_id']} ({target_niche}) -> Clips={len(active_story_pack.get('vault_clips') or [])}, Shots={len(active_story_pack.get('vault_screenshots') or [])}, Photos={len(active_story_pack.get('vault_photos') or [])}")
+            except Exception as _sp_exc:
+                print(f"[StoryPack WARN] Lookup skipped: {_sp_exc}")
+
             try:
                 from brain.niche_council import build_council_pre_production_brief
                 _c_brief = build_council_pre_production_brief(target_niche, chosen_topic, mem=mem)
@@ -502,6 +520,9 @@ def main() -> None:
             try:
                 from brain.niche_council import post_production_self_learn
                 post_production_self_learn(target_niche, chosen_topic, script_plan, dur_sec)
+                if active_story_pack and active_story_pack.get('pack_id'):
+                    from brain.story_packs import mark_pack_used
+                    mark_pack_used(target_niche, str(active_story_pack['pack_id']))
             except Exception as _sl_exc:
                 print(f"[Council-Agent11 WARN] Self-learning skipped: {_sl_exc}")
 

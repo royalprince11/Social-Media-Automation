@@ -387,9 +387,10 @@ def harvest_niche_to_telegram_vault(niche: str, max_assets: int = 2) -> Dict[str
 
     # Gather fresh stories for THIS niche from hourly_scout intel JSON in Supabase
     stories: List[Dict[str, Any]] = []
-    intel = _sb_get_json("_state/hourly_intel_latest.json")
-    if isinstance(intel, dict):
-        for cl in (intel.get("clusters") or []):
+    intel = _sb_get_json("_state/intel_feed.json") or _sb_get_json("_state/hourly_intel_latest.json")
+    _intel_items = intel if isinstance(intel, list) else ((intel or {}).get("clusters") or (intel or {}).get("stories") or (intel or {}).get("items") or [])
+    if _intel_items:
+        for cl in _intel_items:
             if str(cl.get("niche") or "").lower() == nk:
                 stories.append(cl)
 
