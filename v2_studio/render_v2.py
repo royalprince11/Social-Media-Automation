@@ -216,6 +216,11 @@ def render_v2_short(
     tiers = [str(v.get("provider_tier") or "") for v in img_map.values() if isinstance(v, dict)]
     vis_fb = "Cloudflare FLUX -> NVIDIA NIM" if any("nv_flux" in t for t in tiers) else ""
     _emit("visuals_gate", f"Visuals verified ({len(img_map)} beats ready)", status="completed", fallback=vis_fb)
+    try:
+        from brain.niche_council import audit_pre_render_council
+        audit_pre_render_council(niche, script_plan, img_map, audio_info)
+    except Exception as _aq_exc:
+        print(f"[Council-QA WARN] Audit skipped: {_aq_exc}")
 
     # 4. Assemble Clean V2 SceneSpec
     merged_beats = []

@@ -447,6 +447,14 @@ def main() -> None:
                 auto_bp["user_media_urls"] = list(run_cfg.get("user_media_urls") or [])
                 print(f"[CreatorMedia] Attached {len(auto_bp['user_media_urls'])} priority Telegram media item(s)!")
 
+            try:
+                from brain.niche_council import build_council_pre_production_brief
+                _c_brief = build_council_pre_production_brief(target_niche, chosen_topic, mem=mem)
+                if _c_brief.get("directive"):
+                    rev_feedback = f"{rev_feedback}\n{_c_brief['directive']}".strip() if rev_feedback else _c_brief["directive"]
+            except Exception as _cb_exc:
+                print(f"[Council WARN] Pre-production brief skipped: {_cb_exc}")
+
             mp4 = render_v2_short(
                 chosen_topic,
                 style=chosen_style,
@@ -491,6 +499,11 @@ def main() -> None:
             video_url = str(sb_res.get("video_url") or "")
             thumb_url = str(sb_res.get("thumbnail_url") or "")
             mem.log_produced_video(target_niche, chosen_topic, chosen_style, video_url or str(mp4), status="synced" if video_url else "rendered")
+            try:
+                from brain.niche_council import post_production_self_learn
+                post_production_self_learn(target_niche, chosen_topic, script_plan, dur_sec)
+            except Exception as _sl_exc:
+                print(f"[Council-Agent11 WARN] Self-learning skipped: {_sl_exc}")
 
             sched_slot_ist = _compute_target_slot_ist(
                 custom_ist=str(run_cfg.get("schedule_for_ist") or ""),
