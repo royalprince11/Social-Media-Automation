@@ -350,6 +350,26 @@ def _is_person_subject(entity_name: str, query: str = "", raw_prompt: str = "", 
     return False
 
 
+def _is_low_detail_filler(image_path: Path) -> Tuple[bool, str]:
+    """Reject solid orange/colored walls, blank screens, and ultra-flat low-detail filler photos in <5ms."""
+    try:
+        from PIL import Image as _FImg, ImageFilter as _FFlt, ImageStat as _FStat
+        with _FImg.open(image_path) as im:
+            rgb = im.convert("RGB").resize((160, 160))
+            gray = rgb.convert("L")
+            g_std = float(_FStat.Stat(gray).stddev[0])
+            c_std = sum(_FStat.Stat(rgb).stddev) / 3.0
+            edges = gray.filter(_FFlt.FIND_EDGES)
+            edge_mean = float(_FStat.Stat(edges).mean[0])
+            if g_std < 15.5 and c_std < 18.0:
+                return True, f"flat_wall(std={g_std:.1f})"
+            if edge_mean < 4.2 and g_std < 32.0:
+                return True, f"low_detail_backdrop(edge={edge_mean:.1f},std={g_std:.1f})"
+    except Exception:
+        pass
+    return False, "ok"
+
+
 def _gemini_vision_accepts(
     image_path: Path,
     beat_caption: str,
@@ -389,7 +409,7 @@ def _gemini_vision_accepts(
             "Reply NO immediately if the image has: "
             "1) Cropped Twitter/news text banners, YouTube clickbait thumbnails, Reddit screenshots (r/MapPorn), dense unreadable political maps, yellow/white text slides, quote graphics, or financial tables; "
             "2) Generic blue AI/tech stock clipart (robot hand clicking cloud/wifi/network icons), watermarked stock photos, product catalog PNGs on flat white backgrounds, or cartoons/sketches; "
-            "3) Unrelated tourist monuments (Statue of Unity, random mosques/temples when talking about drones/tech), random ceilings/empty dark roads, leisure sailboats/yachts on defence/military topics, wrong political camp, or wrong person/brand."
+            "3) Unrelated tourist monuments (Statue of Unity, random mosques/temples when talking about drones/tech), random ceilings/empty dark roads, empty solid/orange walls, blank screens/iPads/TVs, Shopify/e-commerce promo banners, generic glowing abstract blue dots/particles, leisure sailboats/yachts on defence/military topics, wrong political camp, or wrong person/brand."
             f"{person_guard}{stance_guard} "
             "Reply YES ONLY if it is a clean, authentic real-world photograph matching this exact beat."
         )
@@ -461,6 +481,158 @@ def _vision_rejects_talking_head_clip(clip_mp4: Path, subject_query: str) -> Tup
             fp.unlink(missing_ok=True)
 
 
+def _transcode_broll_clip(raw_path: Path, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool]:
+    """Transcode any downloaded HD B-roll video to clean 30fps muted MP4 + extract poster JPG for QA."""
+    ff = find_ffmpeg()
+    try:
+        ff_cmd = [
+            ff, "-y", "-stream_loop", "-1", "-i", str(raw_path),
+            "-t", f"{duration_sec:.1f}", "-an", "-r", "30",
+            "-vf", "scale='min(1280,iw)':-2",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
+        ]
+        fr = subprocess.run(ff_cmd, capture_output=True, text=True, timeout=40)
+        if fr.returncode != 0 or not out_mp4.is_file() or out_mp4.stat().st_size < 35000:
+            return False, True
+        poster_p = out_mp4.with_suffix(".jpg")
+        subprocess.run([ff, "-y", "-ss", "0.8", "-i", str(out_mp4), "-vframes", "1", "-q:v", "2", str(poster_p)], capture_output=True, timeout=15)
+        is_land = True
+        if poster_p.is_file():
+            try:
+                with Image.open(poster_p) as _im:
+                    w, h = _im.size
+                    is_land = (w / float(max(1, h))) > 1.05
+            except Exception:
+                pass
+        return True, is_land
+    except Exception:
+        return False, True
+
+
+def _fetch_pexels_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
+    """Pexels Free HD Video API (9:16 portrait-first, zero cloud IP blocks!)."""
+    api_key = (os.getenv("PEXELS_API_KEY") or "").strip()
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    if not api_key or len(q) < 3:
+        return False, True, "no_pexels_key"
+    try:
+        with httpx.Client(timeout=14.0, headers={"Authorization": api_key, "User-Agent": UA["User-Agent"]}, follow_redirects=True) as client:
+            for orient in ("portrait", "landscape"):
+                r = client.get(
+                    "https://api.pexels.com/videos/search",
+                    params={"query": " ".join(q.split()[:5]), "orientation": orient, "per_page": "5", "size": "medium"},
+                )
+                if r.status_code != 200:
+                    continue
+                for vid in (r.json().get("videos") or []):
+                    files = [f for f in (vid.get("video_files") or []) if f.get("file_type") == "video/mp4" and f.get("link")]
+                    # Prefer 720p-1080p clean MP4
+                    files.sort(key=lambda f: abs(int(f.get("width") or 0) - 1080))
+                    for vf in files[:2]:
+                        tmp_v = out_mp4.with_suffix(".pxl.mp4")
+                        try:
+                            vr = client.get(str(vf["link"]), timeout=25.0)
+                            if vr.status_code != 200 or len(vr.content) < 40000 or len(vr.content) > 26 * 1024 * 1024:
+                                continue
+                            tmp_v.write_bytes(vr.content)
+                            ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
+                            if ok_t:
+                                return True, is_land, "FOOTAGE • PEXELS"
+                        finally:
+                            tmp_v.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return False, True, "no_pexels_clip"
+
+
+def _fetch_pixabay_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
+    """Pixabay Free HD Video API (zero cloud IP blocks!)."""
+    api_key = (os.getenv("PIXABAY_API_KEY") or "").strip()
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    if not api_key or len(q) < 3:
+        return False, True, "no_pixabay_key"
+    try:
+        with httpx.Client(timeout=14.0, headers=UA, follow_redirects=True) as client:
+            r = client.get(
+                "https://pixabay.com/api/videos/",
+                params={"key": api_key, "q": " ".join(q.split()[:4]), "per_page": "6", "safesearch": "true"},
+            )
+            if r.status_code != 200:
+                return False, True, f"pixabay_http_{r.status_code}"
+            for hit in (r.json().get("hits") or []):
+                vids = hit.get("videos") or {}
+                for tier in ("medium", "large", "small"):
+                    u = str((vids.get(tier) or {}).get("url") or "").strip()
+                    if not u:
+                        continue
+                    tmp_v = out_mp4.with_suffix(".pbx.mp4")
+                    try:
+                        vr = client.get(u, timeout=25.0)
+                        if vr.status_code != 200 or len(vr.content) < 40000 or len(vr.content) > 26 * 1024 * 1024:
+                            continue
+                        tmp_v.write_bytes(vr.content)
+                        ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
+                        if ok_t:
+                            return True, is_land, "FOOTAGE • PIXABAY"
+                    finally:
+                        tmp_v.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return False, True, "no_pixabay_clip"
+
+
+def _fetch_archive_broll_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
+    """Zero-API-key Internet Archive HD public-domain B-roll fallback (space, tech, news, cities, factories)."""
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    toks = [t for t in q.split() if len(t) >= 3][:4]
+    if not toks:
+        return False, True, "short_query"
+    try:
+        with httpx.Client(timeout=12.0, headers=UA, follow_redirects=True) as client:
+            r = client.get(
+                "https://archive.org/advancedsearch.php",
+                params={
+                    "q": f'({" ".join(toks)}) AND mediatype:movies AND format:MPEG4',
+                    "fl[]": ["identifier", "title"],
+                    "rows": "5",
+                    "output": "json",
+                },
+            )
+            if r.status_code != 200:
+                return False, True, "archive_http_err"
+            docs = ((r.json().get("response") or {}).get("docs") or [])
+            for doc in docs[:3]:
+                ident = str(doc.get("identifier") or "").strip()
+                if not ident:
+                    continue
+                mr = client.get(f"https://archive.org/metadata/{ident}/files", timeout=10.0)
+                if mr.status_code != 200:
+                    continue
+                mp4_files = [
+                    f for f in (mr.json().get("result") or [])
+                    if str(f.get("name") or "").lower().endswith(".mp4")
+                    and 80_000 < int(f.get("size") or 0) < 22 * 1024 * 1024
+                ]
+                for mf in mp4_files[:1]:
+                    fname = str(mf["name"])
+                    u = f"https://archive.org/download/{ident}/{fname}"
+                    tmp_v = out_mp4.with_suffix(".arc.mp4")
+                    try:
+                        vr = client.get(u, timeout=22.0)
+                        if vr.status_code != 200 or len(vr.content) < 40000:
+                            continue
+                        tmp_v.write_bytes(vr.content)
+                        ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
+                        if ok_t:
+                            return True, is_land, "FOOTAGE • ARCHIVE"
+                    finally:
+                        tmp_v.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return False, True, "no_archive_clip"
+
+
 def _fetch_commons_broll_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
     """Zero-API-key HD B-Roll MP4 fallback from Wikimedia Commons when YouTube/yt-dlp is blocked on cloud IPs."""
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
@@ -525,8 +697,15 @@ def fetch_real_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) 
         return _fetch_commons_broll_clip(query, out_mp4, duration_sec=duration_sec)
     ff = find_ffmpeg()
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
-    if len(q) < 4:
+    if len(q) < 3:
         return False, True, "short_query"
+    # Priority 1 & 2: Cloud-safe HD B-Roll APIs (Pexels 9:16 first -> Pixabay)
+    ok_px, land_px, bdg_px = _fetch_pexels_video_clip(q, out_mp4, duration_sec=duration_sec)
+    if ok_px:
+        return ok_px, land_px, bdg_px
+    ok_pb, land_pb, bdg_pb = _fetch_pixabay_video_clip(q, out_mp4, duration_sec=duration_sec)
+    if ok_pb:
+        return ok_pb, land_pb, bdg_pb
 
     banned_title_words = (
         "reaction", "podcast", "full episode", "status video", "whatsapp status", "lyrical", "song",
@@ -628,7 +807,10 @@ def fetch_real_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) 
                 for p in out_mp4.parent.glob(f"{out_mp4.stem}.raw*"):
                     p.unlink(missing_ok=True)
 
-        return _fetch_commons_broll_clip(q, out_mp4, duration_sec=duration_sec)
+        ok_c, land_c, bdg_c = _fetch_commons_broll_clip(q, out_mp4, duration_sec=duration_sec)
+        if ok_c:
+            return ok_c, land_c, bdg_c
+        return _fetch_archive_broll_clip(q, out_mp4, duration_sec=duration_sec)
     except Exception as exc:
         ok_c, land_c, bdg_c = _fetch_commons_broll_clip(q, out_mp4, duration_sec=duration_sec)
         if ok_c:
@@ -1941,7 +2123,22 @@ def generate_v2_visuals(
                 print(f"  [CreatorMedia OK beat {bid}] Injected creator-uploaded {_cm_badge} directly!")
 
         # --- LAYER 0: REAL MOVING VIDEO FOOTAGE (Official Clips + VisionGate Talking-Head Killer) ---
-        if (arch == "real_video" or (arch == "real_photo" and clip_q and bid in (2, 5, 8))) and clip_q and clip_count < 3 and bid > 1:
+        # Build 4-angle visual query list for multi-angle scraping
+        beat_angles: List[str] = []
+        for _aq in ([str(x).strip() for x in (b.get("visual_queries") or [])] + [" ".join(x for x in (entity, beat_must_show or q) if x).strip(), q, beat_must_show]):
+            _aq_clean = re.sub(r"\s+", " ", str(_aq or "")).strip()
+            if len(_aq_clean) >= 4 and _aq_clean.lower() not in {x.lower() for x in beat_angles}:
+                beat_angles.append(_aq_clean)
+        if not beat_angles:
+            beat_angles = [topic_str]
+        if not clip_q and not person_beat and arch in ("real_video", "cinematic_scene", "real_photo"):
+            clip_q = " ".join(re.sub(r"[^A-Za-z0-9\s]", " ", beat_angles[0]).split()[:4])
+
+        _want_broll = (
+            arch == "real_video"
+            or (arch in ("real_photo", "cinematic_scene") and not person_beat and bid in (2, 4, 6, 8, 10))
+        )
+        if not got_visual and _want_broll and clip_q and clip_count < 5:
             ok_v, v_land, v_badge = fetch_real_video_clip(clip_q, out_vid, duration_sec=7.5)
             if ok_v:
                 video_rel = f"{rel_prefix}/{vid_fname}"
@@ -2060,11 +2257,20 @@ def generate_v2_visuals(
                     break
 
         # --- LAYER 1C-PRO: MULTI-ENGINE REAL-TIME SCRAPER (Bing Live + Wikimedia Commons + Unsplash HD!) ---
-        if not got_visual and allow_photo_lookup and web_img_count < 14:
-            me_q = " ".join(x for x in (entity, beat_must_show or q) if x).strip() or topic_str
-            for cand in _search_multi_engine_real_images(
-                me_q, max_results=9, topic_anchor=topic_str, must_not_show=beat_banned, allow_editorial_stock=(not person_beat)
-            )[:7]:
+        if not got_visual and allow_photo_lookup and web_img_count < 16:
+            me_candidates: List[Dict[str, str]] = []
+            me_seen: Set[str] = set()
+            for _ang in beat_angles[:4]:
+                for _mc in _search_multi_engine_real_images(
+                    _ang, max_results=5, topic_anchor=topic_str, must_not_show=beat_banned, allow_editorial_stock=(not person_beat)
+                ):
+                    if _mc["url"] not in me_seen:
+                        me_seen.add(_mc["url"])
+                        me_candidates.append({**_mc, "_angle": _ang})
+                if len(me_candidates) >= 10:
+                    break
+            for cand in me_candidates[:9]:
+                me_q = cand.get("_angle") or beat_angles[0]
                 u = cand["url"]
                 if u in used_urls:
                     continue
@@ -2072,6 +2278,12 @@ def generate_v2_visuals(
                     continue
                 dims = _validate_and_save_real_photo(u, out_p)
                 if not dims:
+                    continue
+                _is_flat, _flat_why = _is_low_detail_filler(out_p)
+                if _is_flat:
+                    print(f"  [FillerGate REJECT beat {bid}] {_flat_why}")
+                    used_urls.add(u)
+                    out_p.unlink(missing_ok=True)
                     continue
                 dh = _compute_dhash(out_p)
                 if _is_visual_duplicate(dh, used_hashes):

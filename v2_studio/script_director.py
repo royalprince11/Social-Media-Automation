@@ -636,6 +636,14 @@ HUMAN VIRAL STORYTELLING (ZERO BORING NEWS-BULLETIN / ZERO AI CLICHES!):
 - FINAL BEAT (MIC-DROP ENDING, 8-10 words): End with a sharp punchline or provocative dilemma — NEVER beg "Comment mein batao"!
 - 100% INDIAN VOICE LOCK (CRITICAL FOR TTS): In "tts_devanagari", write EVERY SINGLE WORD — including English loanwords like "independent", "testing", "illegal", "confirmed", "bowling", "action" — strictly in DEVANAGARI PHONETICS (e.g. "इंडिपेंडेंट टेस्टिंग लैब ने कन्फर्म किया कि उनका एक्शन इल्लीगल था"). ZERO Roman A-Z letters allowed in "tts_devanagari", and "caption_text" MUST be the exact same spoken sentence word-for-word in Roman Hinglish!
 
+MULTI-ANGLE VISUAL QUERIES (4 DISTINCT SEARCH ANGLES PER BEAT — ZERO LAZY SCRAPING):
+- For EVERY beat, populate 'visual_queries' with 4 DISTINCT, concrete English web-search queries representing 4 different visual angles of that beat:
+  1) Exact named subject/entity/product/company (e.g. 'CXMT DDR5 memory chip wafer')
+  2) Physical facility/hardware/UI/real-world proof (e.g. 'semiconductor cleanroom robotics factory')
+  3) Real documentary human action or impact scene (e.g. 'engineer inspecting microchip under microscope')
+  4) Clean real-world editorial visual metaphor (e.g. 'global cargo shipping containers port night')
+- ALSO populate 'video_clip_query' on at least 5 beats with a crisp 3-4 word English B-roll query ideal for real HD stock/news video footage (e.g. 'server room data center', 'stock market trading chart', 'video editor timeline screen').
+
 PRO DOCUMENTARY VISUAL MIX (SAJAL GOEL / VOX STYLE):
 - Whenever 2-4 real companies/brands dominate a story (e.g. Samsung, SK Hynix, Micron, CXMT), dedicate 1 beat to archetype='brand_collage' with ALL their exact names in 'brand_names' (up to 4) and a sharp 2-3 word 'kinetic_callout' (e.g. '95% CONTROL').
 - Whenever explaining a 3-step strategy, chain reaction, or historical sequence, use archetype='timeline_reveal' with 3 punchy steps in 'timeline_items'.
@@ -705,6 +713,7 @@ RETURN ONLY VALID JSON:
       "image_prompt": "...",
       "motion": "zoom_in",
       "brand_names": [],
+      "visual_queries": [],
       "map_from": "",
       "map_to": "",
       "stat_value": "",
@@ -1301,6 +1310,8 @@ def generate_v2_script(
         ent = _sanitize_english(b.get("entity_name"), "", 42)
         vq = _sanitize_english(b.get("video_clip_query"), "", 64)
         brands = [_sanitize_english(x, "", 22) for x in (b.get("brand_names") or [])[:4] if _sanitize_english(x, "", 22)]
+        raw_vq = b.get("visual_queries") if isinstance(b.get("visual_queries"), list) else []
+        clean_vq = [_sanitize_english(x, "", 72) for x in raw_vq[:4] if len(_sanitize_english(x, "", 72)) >= 4]
         m_from = _sanitize_english(b.get("map_from"), "INDIA", 20).upper()
         m_to = _sanitize_english(b.get("map_to"), "GLOBAL", 22).upper()
         stat_val = _sanitize_english(b.get("stat_value"), "", 16)
@@ -1415,6 +1426,7 @@ def generate_v2_script(
             "image_prompt": img_prompt,
             "motion": motions[idx % len(motions)],
             "brand_names": brands,
+            "visual_queries": clean_vq,
             "map_from": m_from,
             "map_to": m_to,
             "stat_value": stat_val,

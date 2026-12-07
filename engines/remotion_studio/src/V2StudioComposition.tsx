@@ -146,6 +146,7 @@ interface ResolvedTheme {
   arch: V2EditProfile["architecture"];
   captionEngine: V2EditProfile["caption_engine"];
   motionPack: V2EditProfile["motion_pack"];
+  topicMood: string;
   headerStyle: V2EditProfile["header_style"];
 }
 
@@ -197,6 +198,7 @@ const buildTheme = (spec: V2SceneSpec): ResolvedTheme => {
     arch,
     captionEngine: ep?.caption_engine || "clean_stroke",
     motionPack: ep?.motion_pack || "editorial_snap",
+    topicMood: ep?.topic_mood || "",
     headerStyle: ep?.header_style || "minimal_bar",
   };
 };
@@ -976,7 +978,7 @@ const HeadlineCutoutOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = 
       : isNewsroom
         ? (beat.article_date || "LIVE DESK")
         : isArena
-          ? (beat.article_date || "MATCH REPORT")
+          ? (beat.article_date || (theme.topicMood === "sports_arena" ? "MATCH REPORT" : "DEEP DIVE"))
           : (beat.article_date || "DISPATCH");
   const rotDeg = isGlass || isNewsroom ? 0 : isNoir ? 0 : isBrutal ? 0.6 : interpolate(enter, [0, 1], [-3.0, hasPhoto ? -0.6 : -0.4]);
 
