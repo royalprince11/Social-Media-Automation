@@ -412,6 +412,14 @@ def _is_banned_research_url(url: str, title: str = "", niche: str = "", topic: s
 
 
 
+def _strip_non_latin_caption(text: str) -> str:
+    """Permanently block Urdu/Arabic/Devanagari script leaks (e.g. 'CHAار') in Roman-Hinglish on-screen captions."""
+    t = str(text or "")
+    t = re.sub(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0900-\u097F]+", "", t)
+    t = re.sub(r"\s{2,}", " ", t).strip()
+    return t
+
+
 def _scrub_scraped_ui_noise(text: str) -> str:
     """Remove webpage chrome/menu leaks like '+ Text Size Small Medium Large Print' from quotes & snippets."""
     t = str(text or "")
@@ -627,6 +635,13 @@ HUMAN VIRAL STORYTELLING (ZERO BORING NEWS-BULLETIN / ZERO AI CLICHES!):
 - BEATS 6-9 (MECHANISM & PROOF): Explain WHY this actually happens + cite a news outlet AT MOST ONCE on the "web_evidence" beat.
 - FINAL BEAT (MIC-DROP ENDING, 8-10 words): End with a sharp punchline or provocative dilemma — NEVER beg "Comment mein batao"!
 - 100% INDIAN VOICE LOCK (CRITICAL FOR TTS): In "tts_devanagari", write EVERY SINGLE WORD — including English loanwords like "independent", "testing", "illegal", "confirmed", "bowling", "action" — strictly in DEVANAGARI PHONETICS (e.g. "इंडिपेंडेंट टेस्टिंग लैब ने कन्फर्म किया कि उनका एक्शन इल्लीगल था"). ZERO Roman A-Z letters allowed in "tts_devanagari", and "caption_text" MUST be the exact same spoken sentence word-for-word in Roman Hinglish!
+
+PRO DOCUMENTARY VISUAL MIX (SAJAL GOEL / VOX STYLE):
+- Whenever 2-4 real companies/brands dominate a story (e.g. Samsung, SK Hynix, Micron, CXMT), dedicate 1 beat to archetype='brand_collage' with ALL their exact names in 'brand_names' (up to 4) and a sharp 2-3 word 'kinetic_callout' (e.g. '95% CONTROL').
+- Whenever explaining a 3-step strategy, chain reaction, or historical sequence, use archetype='timeline_reveal' with 3 punchy steps in 'timeline_items'.
+- For financial/price/profit jumps, use archetype='stat_card' with 2-4 progressive bars in 'compare_bars' (include negative/before values with '-' if showing a turnaround!).
+- For physical objects/factories/chips/ships/stadiums, ALWAYS write exact real-world search terms in 'real_photo_query' AND a clean 3-5 word B-roll query in 'video_clip_query' (e.g. 'semiconductor cleanroom factory', 'server rack data center').
+- NEVER write Urdu, Arabic, or Devanagari letters inside 'caption_text' — strictly Latin A-Z Roman Hinglish ONLY!
 
 CONCRETE PHOTOGRAPHABLE SCENES FOR ABSTRACT TOPICS (RELATIONSHIPS / PSYCHOLOGY / FINANCE / TECH):
 - Even on abstract or psychological topics, EVERY beat MUST have a vivid, real-world physical scene in 'must_show' and 'image_prompt' (e.g., 'person sitting alone by rainy window holding glowing smartphone at night', 'two coffee cups on wooden cafe table one untouched', 'silhouette walking away on empty dusk street'). NEVER write vague abstract words like 'emotional detachment' or 'mixed signals' as the visual query!
@@ -1249,7 +1264,7 @@ def generate_v2_script(
     video_beats = 0
 
     for idx, b in enumerate(beats[:12]):
-        cap_raw = re.sub(r"^screen\s+par\s+", "", BANNED_CREATOR_RE.sub("Industry", re.sub(r"\s+", " ", str(b.get("caption_text") or "")).strip()), flags=re.I)
+        cap_raw = _strip_non_latin_caption(re.sub(r"^screen\s+par\s+", "", BANNED_CREATOR_RE.sub("Industry", re.sub(r"\s+", " ", str(b.get("caption_text") or "")).strip()), flags=re.I))
         cap_raw = re.sub(r"\s*(?:(?:humein|hamein|aap|ab\s+aap)\s+)?(?:apni\s+raay\s+|apna\s+opinion\s+)?(?:neeche\s+|niche\s+)?(?:comments?\s+(?:box\s+)?(?:mein|me|karke)\s+(?:zaroor\s+|jarur\s+|jaldi\s+)?bata(?:o|yein|iye|na)[.!?]*)", "", cap_raw, flags=re.I).strip()
         cap = _devanagari_to_roman(cap_raw)
         tts = _clean_caps_in_devanagari(b.get("tts_devanagari") or cap_raw)
@@ -1285,7 +1300,7 @@ def generate_v2_script(
             p_cap = ""
         ent = _sanitize_english(b.get("entity_name"), "", 42)
         vq = _sanitize_english(b.get("video_clip_query"), "", 64)
-        brands = [_sanitize_english(x, "", 22) for x in (b.get("brand_names") or [])[:2] if _sanitize_english(x, "", 22)]
+        brands = [_sanitize_english(x, "", 22) for x in (b.get("brand_names") or [])[:4] if _sanitize_english(x, "", 22)]
         m_from = _sanitize_english(b.get("map_from"), "INDIA", 20).upper()
         m_to = _sanitize_english(b.get("map_to"), "GLOBAL", 22).upper()
         stat_val = _sanitize_english(b.get("stat_value"), "", 16)
@@ -1382,8 +1397,8 @@ def generate_v2_script(
             img_prompt = f"Authentic editorial documentary scene depicting {rq or topic}, dramatic natural lighting, no text"
 
         if isinstance(b, dict):
-            if b.get("quote"): b["quote"] = _scrub_scraped_ui_noise(str(b["quote"]))
-            if b.get("card_headline"): b["card_headline"] = _scrub_scraped_ui_noise(str(b["card_headline"]))
+            if b.get("quote"): b["quote"] = _strip_non_latin_caption(_scrub_scraped_ui_noise(str(b["quote"])))
+            if b.get("card_headline"): b["card_headline"] = _strip_non_latin_caption(_scrub_scraped_ui_noise(str(b["card_headline"])))
             _BAD_CREDIT_TERMS = ("utkarsh", "adda247", "testbook", "guidely", "byjus", "studyiq", "facebook", "linkedin", "threads", "quora")
             if any(x in str(b.get("source_credit") or "").lower() for x in _BAD_CREDIT_TERMS): b["source_credit"] = ""
             if any(x in str(b.get("publisher") or "").lower() for x in _BAD_CREDIT_TERMS): b["publisher"] = "VERIFIED BRIEF"

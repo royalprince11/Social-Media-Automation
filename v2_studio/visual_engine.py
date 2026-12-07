@@ -461,10 +461,68 @@ def _vision_rejects_talking_head_clip(clip_mp4: Path, subject_query: str) -> Tup
             fp.unlink(missing_ok=True)
 
 
+def _fetch_commons_broll_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
+    """Zero-API-key HD B-Roll MP4 fallback from Wikimedia Commons when YouTube/yt-dlp is blocked on cloud IPs."""
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    if len(q) < 3:
+        return False, True, "short_query"
+    ff = find_ffmpeg()
+    try:
+        with httpx.Client(timeout=12.0, headers=UA, follow_redirects=True) as client:
+            r = client.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrsearch": f"{q} filetype:video",
+                    "gsrnamespace": "6",
+                    "gsrlimit": "6",
+                    "prop": "imageinfo",
+                    "iiprop": "url|size|mime",
+                    "format": "json",
+                },
+            )
+            if r.status_code != 200:
+                return False, True, f"commons_http_{r.status_code}"
+            pages = list(((r.json().get("query") or {}).get("pages") or {}).values())
+            for pg in pages:
+                ii = (pg.get("imageinfo") or [{}])[0]
+                u = str(ii.get("url") or "").strip()
+                mime = str(ii.get("mime") or "").lower()
+                w = int(ii.get("width") or 0)
+                h = int(ii.get("height") or 0)
+                if not u or not any(m in mime for m in ("video", "webm", "mp4", "ogg")):
+                    continue
+                if w and w < 480:
+                    continue
+                tmp_v = out_mp4.with_suffix(".cmn.vid")
+                try:
+                    vr = client.get(u, timeout=22.0)
+                    if vr.status_code != 200 or len(vr.content) < 40000 or len(vr.content) > 28 * 1024 * 1024:
+                        continue
+                    tmp_v.write_bytes(vr.content)
+                    ff_cmd = [
+                        ff, "-y", "-stream_loop", "-1", "-i", str(tmp_v),
+                        "-t", f"{duration_sec:.1f}", "-an", "-r", "30",
+                        "-vf", "scale='min(1280,iw)':-2",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22",
+                        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
+                    ]
+                    fr = subprocess.run(ff_cmd, capture_output=True, text=True, timeout=35)
+                    if fr.returncode == 0 and out_mp4.is_file() and out_mp4.stat().st_size > 40000:
+                        is_land = (w / float(max(1, h))) > 1.05 if (w and h) else True
+                        return True, is_land, "FOOTAGE • COMMONS"
+                finally:
+                    tmp_v.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return False, True, "no_commons_clip"
+
+
 def fetch_real_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
     yt_dlp_bin = shutil.which("yt-dlp")
     if not yt_dlp_bin:
-        return False, True, "no_yt_dlp"
+        return _fetch_commons_broll_clip(query, out_mp4, duration_sec=duration_sec)
     ff = find_ffmpeg()
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
     if len(q) < 4:
@@ -570,8 +628,11 @@ def fetch_real_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) 
                 for p in out_mp4.parent.glob(f"{out_mp4.stem}.raw*"):
                     p.unlink(missing_ok=True)
 
-        return False, True, "all_clips_rejected"
+        return _fetch_commons_broll_clip(q, out_mp4, duration_sec=duration_sec)
     except Exception as exc:
+        ok_c, land_c, bdg_c = _fetch_commons_broll_clip(q, out_mp4, duration_sec=duration_sec)
+        if ok_c:
+            return ok_c, land_c, bdg_c
         return False, True, f"err:{str(exc)[:30]}"
 
 
@@ -1035,7 +1096,210 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
 
 
 
+def _search_bing_real_images(query: str, max_results: int = 8, topic_anchor: str = "", must_not_show: Optional[List[str]] = None) -> List[Dict[str, str]]:
+    """Real-time Bing Images live HTML JSON scraper (zero API key, exact real-world objects/chips/factories/ships)."""
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    if len(q) < 3:
+        return []
+    banned_domains = (
+        "pinterest.", "ytimg.com", "youtube.com", "tiktok.com", "shutterstock.",
+        "gettyimages.", "istockphoto.", "alamy.", "dreamstime.", "123rf.", "depositphotos.",
+        "vecteezy.", "freepik.", "craiyon.", "fineartamerica.", "etsystatic.", "etsy.com",
+        "diysprout.", "shotkit.", "utkarsh", "adda247", "testbook", "facebook.", "fbcdn.",
+        "instagram.", "cdninstagram.", "threads.", "quora.", "linkedin.",
+    )
+    is_indian_topic = any(k in f"{q} {topic_anchor}".lower() for k in ("india", "indian", "delhi", "parliament", "lok sabha", "rajya sabha", "bihar", "mumbai", "rbi", "bcci", "isro"))
+    out: List[Dict[str, str]] = []
+    seen: Set[str] = set()
+    try:
+        hdrs = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+        with httpx.Client(timeout=10.0, headers=hdrs, follow_redirects=True) as client:
+            r = client.get(
+                "https://www.bing.com/images/async",
+                params={"q": q, "first": "1", "count": "24", "qft": "+filterui:imagesize-large", "mmasync": "1"},
+            )
+            if r.status_code != 200:
+                return []
+            html_txt = r.text
+            for raw_m in re.findall(r'm="(\{[^"]+&quot;murl&quot;[^"]+\})"', html_txt)[:30]:
+                try:
+                    import html as _b_html
+                    obj = json.loads(_b_html.unescape(raw_m))
+                except Exception:
+                    continue
+                u = str(obj.get("murl") or "").strip()
+                t = str(obj.get("t") or "").strip()
+                if not u.startswith("http") or u in seen:
+                    continue
+                u_low = u.lower()
+                comb = f"{t} {u}".lower()
+                if any(bd in u_low for bd in banned_domains) or any(bt in comb for bt in BAD_NEWS_IMG_TERMS):
+                    continue
+                if _matches_banned_terms(comb, must_not_show):
+                    continue
+                if is_indian_topic and re.search(r"\.gov(?:/|\b)", comb) and ".gov.in" not in comb and ".nic.in" not in comb:
+                    continue
+                seen.add(u)
+                out.append({
+                    "url": u,
+                    "description": (t or q)[:100],
+                    "source": f"PHOTO • {_clean_source_domain_badge(u)}",
+                })
+                if len(out) >= max_results:
+                    break
+    except Exception as exc:
+        print(f"  [BingImg WARN] '{q[:34]}': {exc}")
+    return out
+
+
+def _search_wikimedia_commons_images(query: str, max_results: int = 5, must_not_show: Optional[List[str]] = None) -> List[Dict[str, str]]:
+    """High-res real documentary photos from Wikimedia Commons (ships, factories, hardware, landmarks, leaders)."""
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    if len(q) < 3:
+        return []
+    out: List[Dict[str, str]] = []
+    try:
+        with httpx.Client(timeout=9.0, headers=UA, follow_redirects=True) as client:
+            r = client.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrsearch": f"{q} filetype:bitmap",
+                    "gsrnamespace": "6",
+                    "gsrlimit": "10",
+                    "prop": "imageinfo",
+                    "iiprop": "url|size|mime",
+                    "iiurlwidth": "1280",
+                    "format": "json",
+                },
+            )
+            if r.status_code != 200:
+                return []
+            pages = list(((r.json().get("query") or {}).get("pages") or {}).values())
+            for pg in pages:
+                title = str(pg.get("title") or "").replace("File:", "").strip()
+                ii = (pg.get("imageinfo") or [{}])[0]
+                u = str(ii.get("thumburl") or ii.get("url") or "").strip()
+                w = int(ii.get("thumbwidth") or ii.get("width") or 0)
+                h = int(ii.get("thumbheight") or ii.get("height") or 0)
+                mime = str(ii.get("mime") or "").lower()
+                if not u or "svg" in mime or "gif" in mime or w < 450 or h < 300:
+                    continue
+                if _matches_banned_terms(f"{title} {u}", must_not_show):
+                    continue
+                if any(bt in f"{title} {u}".lower() for bt in ("logo", "icon", "flag_of", "coat_of_arms", "diagram", "chart", "map_of")):
+                    continue
+                out.append({"url": u, "description": title[:100], "source": "PHOTO • WIKIMEDIA"})
+                if len(out) >= max_results:
+                    break
+    except Exception:
+        pass
+    return out
+
+
+def _search_unsplash_images(query: str, max_results: int = 4, must_not_show: Optional[List[str]] = None) -> List[Dict[str, str]]:
+    """Crisp editorial HD photography via Unsplash API (uses UNSPLASH_ACCESS_KEY) for tech, finance & mood scenes."""
+    u_key = (os.getenv("UNSPLASH_ACCESS_KEY") or "").strip()
+    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip()
+    if not u_key or len(q) < 3:
+        return []
+    out: List[Dict[str, str]] = []
+    try:
+        with httpx.Client(timeout=9.0, headers={"Authorization": f"Client-ID {u_key}", "Accept-Version": "v1"}) as client:
+            r = client.get(
+                "https://api.unsplash.com/search/photos",
+                params={"query": " ".join(q.split()[:5]), "per_page": str(max(4, max_results * 2)), "content_filter": "high"},
+            )
+            if r.status_code != 200:
+                return []
+            for item in (r.json().get("results") or []):
+                urls = item.get("urls") or {}
+                u = str(urls.get("regular") or urls.get("full") or "").strip()
+                desc = str(item.get("alt_description") or item.get("description") or q).strip()
+                if not u or _matches_banned_terms(desc, must_not_show):
+                    continue
+                out.append({"url": u, "description": desc[:100], "source": "PHOTO • UNSPLASH"})
+                if len(out) >= max_results:
+                    break
+    except Exception:
+        pass
+    return out
+
+
+def _search_multi_engine_real_images(query: str, max_results: int = 10, topic_anchor: str = "", must_not_show: Optional[List[str]] = None, allow_editorial_stock: bool = True) -> List[Dict[str, str]]:
+    """Combined real-time visual scraper: Bing Live Images -> Wikimedia Commons -> Unsplash HD."""
+    combined: List[Dict[str, str]] = []
+    seen: Set[str] = set()
+    for cand in _search_bing_real_images(query, max_results=6, topic_anchor=topic_anchor, must_not_show=must_not_show):
+        if cand["url"] not in seen:
+            seen.add(cand["url"])
+            combined.append(cand)
+    for cand in _search_wikimedia_commons_images(query, max_results=4, must_not_show=must_not_show):
+        if cand["url"] not in seen:
+            seen.add(cand["url"])
+            combined.append(cand)
+    if allow_editorial_stock and len(combined) < max_results:
+        for cand in _search_unsplash_images(query, max_results=4, must_not_show=must_not_show):
+            if cand["url"] not in seen:
+                seen.add(cand["url"])
+                combined.append(cand)
+    return combined[:max_results]
+
+
+_BRAND_DOMAINS: Dict[str, str] = {
+    "samsung": "samsung.com",
+    "sk hynix": "skhynix.com",
+    "hynix": "skhynix.com",
+    "micron": "micron.com",
+    "cxmt": "cxmt.com",
+    "changxin": "cxmt.com",
+    "nvidia": "nvidia.com",
+    "tsmc": "tsmc.com",
+    "intel": "intel.com",
+    "amd": "amd.com",
+    "apple": "apple.com",
+    "openai": "openai.com",
+    "chatgpt": "openai.com",
+    "google": "google.com",
+    "gemini": "deepmind.google",
+    "microsoft": "microsoft.com",
+    "meta": "meta.com",
+    "amazon": "amazon.com",
+    "tesla": "tesla.com",
+    "steam": "steampowered.com",
+    "valve": "valvesoftware.com",
+    "nikon": "nikon.com",
+    "sony": "sony.com",
+    "canon": "canon.com",
+    "rbi": "rbi.org.in",
+    "isro": "isro.gov.in",
+    "nasa": "nasa.gov",
+    "spacex": "spacex.com",
+    "drdo": "drdo.gov.in",
+    "hal": "hal-india.co.in",
+    "bcci": "bcci.tv",
+    "icc": "icc-cricket.com",
+    "tata": "tata.com",
+    "reliance": "ril.com",
+    "jio": "jio.com",
+    "adani": "adani.com",
+    "infosys": "infosys.com",
+    "zomato": "zomato.com",
+    "swiggy": "swiggy.com",
+    "blinkit": "blinkit.com",
+    "zepto": "zeptonow.com",
+    "paytm": "paytm.com",
+    "phonepe": "phonepe.com",
+    "razorpay": "razorpay.com",
+}
+
+
 def fetch_brand_logo(brand_name: str, out_dir: Path, rel_prefix: str) -> Optional[str]:
+    """V11.0 3-Tier Official Brand Logo Resolver: SimpleIcons -> Wikimedia Official Logo -> High-Res Domain Icon."""
     raw_name = re.sub(r"\s+", " ", str(brand_name or "").strip())
     key = raw_name.lower()
     if not key:
@@ -1046,20 +1310,80 @@ def fetch_brand_logo(brand_name: str, out_dir: Path, rel_prefix: str) -> Optiona
         if existing.is_file() and existing.stat().st_size > 400:
             return f"{rel_prefix}/{existing.name}"
 
-    si = SIMPLE_ICON_OVERRIDES.get(key)
-    for icon_slug, hex_col in ([si] if si else [(re.sub(r"[^a-z0-9]", "", key), "0F172A")]):
-        if not icon_slug:
-            continue
-        try:
-            with httpx.Client(timeout=7.0, headers=UA, follow_redirects=True) as client:
+    with httpx.Client(timeout=8.0, headers=UA, follow_redirects=True) as client:
+        # Tier 1: SimpleIcons crisp vector SVG
+        si = SIMPLE_ICON_OVERRIDES.get(key)
+        for icon_slug, hex_col in ([si] if si else [(re.sub(r"[^a-z0-9]", "", key), "0F172A")]):
+            if not icon_slug:
+                continue
+            try:
                 r = client.get(f"https://cdn.simpleicons.org/{icon_slug}/{hex_col}")
                 if r.status_code == 200 and "<svg" in r.text[:250].lower():
                     svg_p = out_dir / f"logo_{slug}.svg"
                     svg_p.write_text(r.text, encoding="utf-8")
                     return f"{rel_prefix}/{svg_p.name}"
+            except Exception:
+                pass
+
+        # Tier 2: Wikimedia Commons Official Logo PNG (e.g. SK Hynix, Micron, CXMT, DRDO, ISRO, BCCI!)
+        try:
+            wr = client.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrsearch": f'"{raw_name}" logo',
+                    "gsrnamespace": "6",
+                    "gsrlimit": "6",
+                    "prop": "imageinfo",
+                    "iiprop": "url|mime|size",
+                    "iiurlwidth": "512",
+                    "format": "json",
+                },
+            )
+            if wr.status_code == 200:
+                pages = list(((wr.json().get("query") or {}).get("pages") or {}).values())
+                toks = [t for t in re.findall(r"[a-z0-9]{2,}", key)]
+                for pg in pages:
+                    ptitle = str(pg.get("title") or "").lower()
+                    if toks and not any(t in ptitle for t in toks):
+                        continue
+                    ii = (pg.get("imageinfo") or [{}])[0]
+                    u = str(ii.get("thumburl") or ii.get("url") or "").strip()
+                    if not u or u.lower().endswith(".svg"):
+                        continue
+                    ir = client.get(u)
+                    if ir.status_code == 200 and len(ir.content) > 1200:
+                        png_p = out_dir / f"logo_{slug}.png"
+                        png_p.write_bytes(ir.content)
+                        return f"{rel_prefix}/{png_p.name}"
         except Exception:
             pass
+
+        # Tier 3: High-Res Domain Icon via Google S2 / Favicon (256px crisp official mark!)
+        dom = _BRAND_DOMAINS.get(key)
+        if not dom:
+            for bk, bv in _BRAND_DOMAINS.items():
+                if bk in key:
+                    dom = bv
+                    break
+        if not dom and re.fullmatch(r"[a-z0-9]{2,18}", key):
+            dom = f"{key}.com"
+        if dom:
+            for icon_u in (
+                f"https://www.google.com/s2/favicons?domain={dom}&sz=256",
+                f"https://logo.clearbit.com/{dom}",
+            ):
+                try:
+                    gr = client.get(icon_u)
+                    if gr.status_code == 200 and len(gr.content) > 1200 and "image" in str(gr.headers.get("content-type") or "").lower():
+                        png_p = out_dir / f"logo_{slug}.png"
+                        png_p.write_bytes(gr.content)
+                        return f"{rel_prefix}/{png_p.name}"
+                except Exception:
+                    pass
     return None
+
 
 
 def _save_cropped_916(raw_bytes: bytes, out_path: Path) -> None:
@@ -1591,7 +1915,7 @@ def generate_v2_visuals(
 
         resolved_logos = [
             {"name": str(bn).strip(), "url": logo_cache.get(str(bn).strip().lower(), "")}
-            for bn in (b.get("brand_names") or [])[:2]
+            for bn in (b.get("brand_names") or [])[:4]
             if str(bn).strip() and logo_cache.get(str(bn).strip().lower(), "")
         ]
 
@@ -1617,7 +1941,7 @@ def generate_v2_visuals(
                 print(f"  [CreatorMedia OK beat {bid}] Injected creator-uploaded {_cm_badge} directly!")
 
         # --- LAYER 0: REAL MOVING VIDEO FOOTAGE (Official Clips + VisionGate Talking-Head Killer) ---
-        if arch == "real_video" and clip_q and clip_count < 2 and bid > 1:
+        if (arch == "real_video" or (arch == "real_photo" and clip_q and bid in (2, 5, 8))) and clip_q and clip_count < 3 and bid > 1:
             ok_v, v_land, v_badge = fetch_real_video_clip(clip_q, out_vid, duration_sec=7.5)
             if ok_v:
                 video_rel = f"{rel_prefix}/{vid_fname}"
@@ -1734,6 +2058,49 @@ def generate_v2_visuals(
                         }
                     print(f"  [WebPhoto OK beat {bid}] {cand['source']} | {cand['description'][:52]} ({reason})")
                     break
+
+        # --- LAYER 1C-PRO: MULTI-ENGINE REAL-TIME SCRAPER (Bing Live + Wikimedia Commons + Unsplash HD!) ---
+        if not got_visual and allow_photo_lookup and web_img_count < 14:
+            me_q = " ".join(x for x in (entity, beat_must_show or q) if x).strip() or topic_str
+            for cand in _search_multi_engine_real_images(
+                me_q, max_results=9, topic_anchor=topic_str, must_not_show=beat_banned, allow_editorial_stock=(not person_beat)
+            )[:7]:
+                u = cand["url"]
+                if u in used_urls:
+                    continue
+                if person_beat and entity and not _person_name_in_candidate(entity, cand.get("description", "") + " " + u):
+                    continue
+                dims = _validate_and_save_real_photo(u, out_p)
+                if not dims:
+                    continue
+                dh = _compute_dhash(out_p)
+                if _is_visual_duplicate(dh, used_hashes):
+                    used_urls.add(u)
+                    out_p.unlink(missing_ok=True)
+                    continue
+                ok_vis, reason = _gemini_vision_accepts(
+                    out_p, b.get("caption_text", ""), me_q,
+                    is_person=person_beat, strict_news=(cand["source"] != "PHOTO • UNSPLASH"),
+                    stance=beat_stance, must_show=beat_must_show or me_q, must_not_show=beat_banned,
+                )
+                used_urls.add(u)
+                if not ok_vis:
+                    print(f"  [VisionGate REJECT MultiEng beat {bid}] {cand['source']} | {reason}")
+                    out_p.unlink(missing_ok=True)
+                    continue
+                w, h = dims
+                is_landscape = (w / float(max(1, h))) > 1.08
+                src_badge = "" if arch in ("cinematic_scene", "stat_card", "proof_card", "split_compare", "spec_grid", "timeline_reveal", "headline_cutout") else cand["source"]
+                got_visual = True
+                web_img_count += 1
+                if entity and entity.lower() not in verified_entity_cache:
+                    verified_entity_cache[entity.lower()] = {
+                        "path": out_p,
+                        "is_landscape": is_landscape,
+                        "badge": f"ARCHIVE • {entity.upper()[:18]}",
+                    }
+                print(f"  [MultiEngine OK beat {bid}] {cand['source']} | {cand['description'][:52]} ({reason})")
+                break
 
         # --- LAYER 1D: VERIFIED REAL-PERSON PHOTO REUSE ---
         if not got_visual and person_beat and entity and entity.lower() in verified_entity_cache and arch in ("real_photo", "news_collage"):
@@ -1931,7 +2298,10 @@ def generate_v2_visuals(
                     publisher_hint=str(b.get("publisher") or ""),
                     caption_text=str(b.get("caption_text") or ""),
                     card_headline=str(b.get("card_headline") or ""),
-                    allow_live_capture=(arch == "web_evidence"),
+                    allow_live_capture=(arch == "web_evidence" and any(
+                        len(set(re.findall(r"[a-z0-9]{4,}", topic_str.lower())) & set(re.findall(r"[a-z0-9]{4,}", (str(_am.get("title") or "") + " " + str(_am.get("url") or "")).lower()))) >= 2
+                        for _am in arts_m
+                    )),
                 )
                 if ev_meta.get("source_locked") and ev_meta.get("article_publisher"):
                     b["publisher"] = ev_meta["article_publisher"]
