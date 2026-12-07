@@ -1421,6 +1421,60 @@ def _make_editorial_fallback(out_path: Path, seed: int) -> None:
     img.save(out_path, "JPEG", quality=92)
 
 
+def _apply_creator_media_slot(
+    media_item: Dict[str, Any],
+    out_p: Path,
+    out_vid: Path,
+    rel_prefix: str,
+    vid_fname: str,
+) -> Tuple[bool, str, bool, str]:
+    """Download & prepare a creator-uploaded Telegram photo or video clip for priority injection."""
+    import httpx as _cm_httpx
+    import subprocess as _cm_sub
+    from v2_studio.voice_engine import find_ffmpeg as _cm_ffmpeg
+
+    url = str(media_item.get("url") or "").strip() if isinstance(media_item, dict) else str(media_item or "").strip()
+    mtype = str(media_item.get("type") or "").strip().lower() if isinstance(media_item, dict) else ""
+    if not url.startswith("http"):
+        return False, "", False, ""
+    is_vid = (mtype == "video") or any(url.lower().split("?")[0].endswith(ext) for ext in (".mp4", ".mov", ".webm", ".mkv"))
+    if is_vid:
+        try:
+            raw_vid = out_vid.with_suffix(".raw.mp4")
+            with _cm_httpx.Client(timeout=30.0, follow_redirects=True) as cli:
+                rv = cli.get(url)
+                if rv.status_code != 200 or len(rv.content) < 10000:
+                    return False, "", False, ""
+                raw_vid.write_bytes(rv.content)
+            ff = _cm_ffmpeg()
+            # Re-encode clean 30fps muted MP4 clip (max 8s) + extract poster frame
+            r1 = _cm_sub.run(
+                [ff, "-y", "-i", str(raw_vid), "-t", "8.0", "-an", "-r", "30", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_vid)],
+                capture_output=True, timeout=45,
+            )
+            _cm_sub.run([ff, "-y", "-i", str(out_vid), "-vframes", "1", "-q:v", "2", str(out_p)], capture_output=True, timeout=15)
+            raw_vid.unlink(missing_ok=True)
+            if r1.returncode == 0 and out_vid.is_file() and out_vid.stat().st_size > 8000:
+                is_land = False
+                if out_p.is_file():
+                    try:
+                        with Image.open(out_p) as _im:
+                            w, h = _im.size
+                            is_land = (w / float(max(1, h))) > 1.08
+                    except Exception:
+                        pass
+                return True, f"{rel_prefix}/{vid_fname}", is_land, "CREATOR CLIP"
+        except Exception as exc:
+            print(f"  [CreatorClip WARN] {exc}")
+        return False, "", False, ""
+    else:
+        dims = _validate_and_save_real_photo(url, out_p)
+        if dims:
+            w, h = dims
+            return True, "", (w / float(max(1, h))) > 1.08, "CREATOR PHOTO"
+        return False, "", False, ""
+
+
 def generate_v2_visuals(
     script_plan: Dict[str, Any],
     public_asset_dir: Path,
@@ -1493,6 +1547,7 @@ def generate_v2_visuals(
     news_count = 0
     web_img_count = 0
     flux_count = 0
+    user_media_queue = list((script_plan.get("visual_blueprint") or {}).get("user_media_urls") or [])
     known_script_entities = [
         str(bx.get("entity_name") or "").strip()
         for bx in beats
@@ -1545,6 +1600,21 @@ def generate_v2_visuals(
         is_landscape = False
         src_badge = ""
         f_src = "backdrop"
+
+        # --- LAYER 00: CREATOR-PROVIDED PRIORITY MEDIA (Photos / Clips sent via Telegram!) ---
+        if not got_visual and user_media_queue and arch in ("real_photo", "real_video", "news_collage", "cinematic_scene", "headline_cutout", "stat_card"):
+            _cm_item = user_media_queue.pop(0)
+            _cm_ok, _cm_vrel, _cm_land, _cm_badge = _apply_creator_media_slot(_cm_item, out_p, out_vid, rel_prefix, vid_fname)
+            if _cm_ok:
+                video_rel = _cm_vrel
+                is_landscape = _cm_land
+                src_badge = _cm_badge
+                got_visual = True
+                if _cm_vrel:
+                    clip_count += 1
+                else:
+                    web_img_count += 1
+                print(f"  [CreatorMedia OK beat {bid}] Injected creator-uploaded {_cm_badge} directly!")
 
         # --- LAYER 0: REAL MOVING VIDEO FOOTAGE (Official Clips + VisionGate Talking-Head Killer) ---
         if arch == "real_video" and clip_q and clip_count < 2 and bid > 1:

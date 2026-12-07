@@ -442,6 +442,10 @@ def main() -> None:
                     auto_bp["intel_image_urls"] = cached_imgs
             except Exception as bp_exc:
                 print(f"[VisualSpy WARN] Blueprint skipped cleanly: {bp_exc}")
+            if run_cfg.get("user_media_urls"):
+                auto_bp = auto_bp or {}
+                auto_bp["user_media_urls"] = list(run_cfg.get("user_media_urls") or [])
+                print(f"[CreatorMedia] Attached {len(auto_bp['user_media_urls'])} priority Telegram media item(s)!")
 
             mp4 = render_v2_short(
                 chosen_topic,
@@ -493,6 +497,8 @@ def main() -> None:
                 default_slots=eff["schedule_slots_ist"],
             )
             approval_mode = eff["approval_mode"]
+            if str(run_cfg.get("approval_mode") or "").strip() in ("auto_publish", "approval_required", "draft_only"):
+                approval_mode = str(run_cfg["approval_mode"]).strip()
             plats = eff["platforms"]
             creds_now = check_platform_credentials(target_niche)
             init_yt_st = "Pending Approval" if approval_mode == "approval_required" else ("Draft Only" if approval_mode == "draft_only" else ("Scheduled" if creds_now["youtube"]["configured"] else "Token/Setup Needed"))
@@ -566,7 +572,11 @@ def main() -> None:
                 if approval_mode == "approval_required":
                     tg.send_approval_video(mem, draft_id, local_mp4=mp4)
                 else:
-                    cap = f"[{target_niche.upper()} | {approval_mode}] {chosen_topic}" + (f"\nVault: {video_url}" if video_url else "")
+                    pub_summary = ""
+                    if pub_results:
+                        parts_p = [f"{k.upper()}: {v.get('status') or v.get('url') or 'done'}" for k, v in pub_results.items() if isinstance(v, dict)]
+                        if parts_p: pub_summary = "\nPublish: " + " | ".join(parts_p)
+                    cap = f"[{target_niche.upper()} | {approval_mode}] {chosen_topic}{pub_summary}" + (f"\nVault: {video_url}" if video_url else "")
                     tg.send_video(mp4, caption=cap)
 
             tel.finish(
