@@ -536,7 +536,7 @@ def _synthesize_all_gemini_single_shot(
             ef = max(sf + 12, int(round(e_sec * fps)))
             beat_timings.append({
                 "beat_id": b["beat_id"],
-                "archetype": b["archetype"],
+                "archetype": b.get("archetype", "real_photo"),
                 "start_sec": round(s_sec, 3),
                 "end_sec": round(e_sec, 3),
                 "start_frame": sf,
@@ -567,7 +567,7 @@ def _synthesize_all_gemini_single_shot(
             ef = max(sf + 12, int(round(e_sec * fps)))
             beat_timings.append({
                 "beat_id": b["beat_id"],
-                "archetype": b["archetype"],
+                "archetype": b.get("archetype", "real_photo"),
                 "start_sec": round(s_sec, 3),
                 "end_sec": round(e_sec, 3),
                 "start_frame": sf,
@@ -587,9 +587,9 @@ def _synthesize_all_gemini_single_shot(
 
 
 _SPEAKER_TO_EDGE_VOICE = {
-    "shubh": "en-US-AndrewMultilingualNeural",
-    "aditya": "en-US-AndrewMultilingualNeural",
-    "rahul": "en-IN-PrabhatNeural",
+    "shubh": "hi-IN-MadhurNeural",
+    "aditya": "hi-IN-MadhurNeural",
+    "rahul": "hi-IN-MadhurNeural",
     "ritu": "en-US-AvaMultilingualNeural",
     "priya": "en-US-AvaMultilingualNeural",
 }
@@ -641,7 +641,7 @@ def _synthesize_all_elevenlabs(
                 parts.append(np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32))
                 cursor_sec = e_sec + 0.10
             beat_timings.append({
-                "beat_id": b["beat_id"], "archetype": b["archetype"],
+                "beat_id": b["beat_id"], "archetype": b.get("archetype", "real_photo"),
                 "start_sec": round(s_sec, 3), "end_sec": round(e_sec, 3),
                 "start_frame": sf, "end_frame": ef, "duration_frames": max(12, ef - sf),
             })
@@ -662,7 +662,7 @@ def _synthesize_all_edge_neural(
     pace: float = 1.12,
 ) -> Optional[Tuple[np.ndarray, List[Dict[str, Any]], List[Dict[str, Any]], str]]:
     """
-    V13.0 Non-SynthID Male Documentary Voice (en-US-AndrewMultilingualNeural -> en-IN-PrabhatNeural).
+    V13.0 Non-SynthID Male Documentary Voice (hi-IN-MadhurNeural -> hi-IN-MadhurNeural).
     Speaks Roman-Hinglish & English brand/tech names (OpenAI, DevDay, CXMT, Nvidia) natively with
     zero Google SynthID watermark, 3x per-beat retry, and crisp documentary pacing!
     """
@@ -676,17 +676,19 @@ def _synthesize_all_edge_neural(
     spk_low = str(speaker or "shubh").lower()
     is_female = spk_low in ("ritu", "priya")
     env_v = (os.getenv("EDGE_TTS_VOICE") or "").strip()
+    if "andrew" in env_v.lower() or env_v.lower().startswith("en-us-"):
+        env_v = ""
     # Ignore legacy non-Indian/Italian voices like Giuseppe or female Swara when male speaker requested
     if env_v and "Neural" in env_v and "Giuseppe" not in env_v and (is_female or "Swara" not in env_v):
         pref_v = env_v
     else:
-        pref_v = _SPEAKER_TO_EDGE_VOICE.get(spk_low, "en-US-AndrewMultilingualNeural")
+        pref_v = _SPEAKER_TO_EDGE_VOICE.get(spk_low, "hi-IN-MadhurNeural")
 
     if is_female:
         voice_candidates = list(dict.fromkeys([pref_v, "en-US-AvaMultilingualNeural", "en-IN-NeerjaNeural"]))
     else:
         # STRICT MALE LOCK: NEVER fall back to female SwaraNeural!
-        voice_candidates = list(dict.fromkeys([pref_v, "en-US-AndrewMultilingualNeural", "en-IN-PrabhatNeural", "en-US-BrianMultilingualNeural"]))
+        voice_candidates = list(dict.fromkeys([pref_v, "hi-IN-MadhurNeural", "hi-IN-MadhurNeural", "en-US-BrianMultilingualNeural"]))
 
     base_pace = max(1.04, min(1.22, float(pace or 1.14)))
 
@@ -790,6 +792,104 @@ def _synthesize_all_edge_neural(
 
 
 
+def _synthesize_all_google_cloud_tts(
+    client: httpx.Client,
+    beats: List[Dict[str, Any]],
+    work_dir: Path,
+    fps: int,
+    speaker: str,
+    pace: float = 1.04,
+) -> Optional[Tuple[np.ndarray, List[Dict[str, Any]], List[Dict[str, Any]], str]]:
+    """
+    Official Google Cloud Text-to-Speech (hi-IN-Neural2-B / hi-IN-Chirp3-HD):
+    - 1M characters/month free tier, crisp official Google Indian male voice, zero Gemini preview SynthID.
+    - Activates automatically when GOOGLE_CLOUD_TTS_KEY is configured in env/secrets.
+    """
+    api_key = (os.getenv("GOOGLE_CLOUD_TTS_KEY") or "").strip()
+    if not api_key:
+        return None
+    voice_name = (os.getenv("GOOGLE_CLOUD_TTS_VOICE") or "hi-IN-Neural2-B").strip()
+    sp_rate = max(0.88, min(1.22, float(pace or 1.04)))
+    parts: List[np.ndarray] = []
+    beat_timings: List[Dict[str, Any]] = []
+    all_captions: List[Dict[str, Any]] = []
+    cursor_sec = 0.0
+    ff = find_ffmpeg()
+
+    for idx, b in enumerate(beats):
+        tts_txt = str(b.get("tts_text") or b.get("caption_text") or "").strip()
+        cap_txt = str(b.get("caption_text") or tts_txt).strip()
+        if not tts_txt:
+            continue
+        try:
+            r = client.post(
+                f"https://texttospeech.googleapis.com/v1/text:synthesize?key={api_key}",
+                json={
+                    "input": {"text": tts_txt},
+                    "voice": {"languageCode": "hi-IN", "name": voice_name},
+                    "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": SAMPLE_RATE, "speakingRate": sp_rate},
+                },
+                timeout=20.0,
+            )
+            if r.status_code != 200:
+                print(f"[GoogleCloud-TTS WARN] HTTP {r.status_code}: {r.text[:120]}")
+                return None
+            wav_bytes = base64.b64decode(r.json().get("audioContent") or "")
+            raw_p = work_dir / f"gcloud_b{idx}.wav"
+            raw_p.write_bytes(wav_bytes)
+            pcm = subprocess.run(
+                [ff, "-y", "-i", str(raw_p), "-ar", str(SAMPLE_RATE), "-ac", "1", "-f", "s16le", "pipe:1"],
+                capture_output=True, timeout=15,
+            )
+            raw_p.unlink(missing_ok=True)
+            if pcm.returncode != 0 or not pcm.stdout:
+                return None
+            arr = _trim_silence(np.frombuffer(pcm.stdout, dtype=np.int16).astype(np.float32) / 32768.0)
+        except Exception as exc:
+            print(f"[GoogleCloud-TTS WARN] {exc}")
+            return None
+
+        dur = arr.size / float(SAMPLE_RATE)
+        s_sec, e_sec = cursor_sec, cursor_sec + dur
+        beat_timings.append({
+            "beat_id": b.get("beat_id", idx + 1),
+            "start_sec": round(s_sec, 3),
+            "end_sec": round(e_sec, 3),
+            "start_frame": int(round(s_sec * fps)),
+            "end_frame": max(int(round(s_sec * fps)) + 10, int(round(e_sec * fps))),
+            "duration_frames": max(10, int(round(dur * fps))),
+        })
+        words = [w for w in cap_txt.split() if w]
+        if words:
+            step = dur / float(len(words))
+            for wi in range(0, len(words), 3):
+                chunk = words[wi : wi + 3]
+                cs = s_sec + wi * step
+                ce = s_sec + min(len(words), wi + len(chunk)) * step
+                all_captions.append({
+                    "text": " ".join(chunk),
+                    "startFrame": int(round(cs * fps)),
+                    "endFrame": max(int(round(cs * fps)) + 3, int(round(ce * fps))),
+                    "words": [
+                        {
+                            "word": w,
+                            "startFrame": int(round((s_sec + (wi + k) * step) * fps)),
+                            "endFrame": max(int(round((s_sec + (wi + k) * step) * fps)) + 2, int(round((s_sec + (wi + k + 1) * step) * fps))),
+                        }
+                        for k, w in enumerate(chunk)
+                    ],
+                })
+        parts.append(arr)
+        gap = 0.08 if idx < len(beats) - 1 else 0.10
+        parts.append(np.zeros(int(SAMPLE_RATE * gap), dtype=np.float32))
+        cursor_sec = e_sec + gap
+
+    if not parts:
+        return None
+    print(f"[GoogleCloud-TTS] Synthesized {len(beat_timings)} beats via {voice_name} ({cursor_sec:.2f}s)!")
+    return np.concatenate(parts), beat_timings, all_captions, f"Google Cloud TTS ({voice_name})"
+
+
 def synthesize_v2_audio(
     script_plan: Dict[str, Any],
     work_dir: Path,
@@ -856,7 +956,7 @@ def synthesize_v2_audio(
                             cursor_sec = end_sec + 0.10
                         beat_timings.append({
                             "beat_id": b["beat_id"],
-                            "archetype": b["archetype"],
+                            "archetype": b.get("archetype", "real_photo"),
                             "start_sec": round(start_sec, 3),
                             "end_sec": round(end_sec, 3),
                             "start_frame": sf,
@@ -881,23 +981,35 @@ def synthesize_v2_audio(
                 beat_timings = []
                 all_captions = []
 
-        # 2. Tier 2 Non-SynthID Studio Voice (ElevenLabs, if key configured)
+        # 2. Tier 1B: Official Google Cloud TTS (hi-IN-Neural2-B, if GOOGLE_CLOUD_TTS_KEY configured)
+        if voice_raw is None:
+            gc_res = _synthesize_all_google_cloud_tts(client, beats, work_dir, fps, speaker, pace)
+            if gc_res is not None:
+                voice_raw, beat_timings, all_captions, tts_provider_label = gc_res
+
+        # 3. Tier 2 (PRIMARY GOOGLE VOICE): 1-Shot Google Gemini Neural TTS (Crisp Devanagari Indian Male Voice!)
+        if voice_raw is None and g_keys:
+            try:
+                voice_raw, beat_timings, all_captions, tts_provider_label = _synthesize_all_gemini_single_shot(
+                    client, beats, work_dir, fps, speaker, pace
+                )
+            except Exception as _gem_tts_exc:
+                print(f"[V2-Voice WARN] Gemini Neural TTS failed ({_gem_tts_exc}) -> trying backup providers...")
+                voice_raw = None
+
+        # 4. Tier 3: ElevenLabs (if key configured)
         if voice_raw is None:
             el_res = _synthesize_all_elevenlabs(client, beats, work_dir, fps, speaker)
             if el_res is not None:
                 voice_raw, beat_timings, all_captions, tts_provider_label = el_res
 
-        # 3. Tier 3 Non-SynthID Free Unlimited Neural Voice (Microsoft Edge Neural + Dynamic Pacing — 0% Google SynthID!)
+        # 5. Tier 4 Emergency Fallback ONLY: Microsoft Edge hi-IN-MadhurNeural (Devanagari Hindi, never English gibberish!)
         if voice_raw is None:
             ed_res = _synthesize_all_edge_neural(beats, work_dir, fps, speaker, pace)
             if ed_res is not None:
                 voice_raw, beat_timings, all_captions, tts_provider_label = ed_res
-
-        # 4. Tier 4 Emergency Fallback ONLY (Gemini Neural TTS if all non-SynthID providers failed)
-        if voice_raw is None:
-            voice_raw, beat_timings, all_captions, tts_provider_label = _synthesize_all_gemini_single_shot(
-                client, beats, work_dir, fps, speaker, pace
-            )
+            else:
+                raise RuntimeError("All TTS providers (Sarvam, Google Cloud, Gemini TTS, Edge Madhur) failed!")
 
     total_dur = voice_raw.size / float(SAMPLE_RATE)
     HARD_MAX_SHORT_SEC = 48.0

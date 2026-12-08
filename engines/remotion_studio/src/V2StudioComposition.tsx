@@ -1161,7 +1161,7 @@ const HookBanner: React.FC<{ topLine: string; yellowLine: string; theme: Resolve
 
   if (theme.arch === "vox_editorial") {
     return (
-      <div style={{ position: "absolute", top: 155, left: 46, right: 46, display: "flex", flexDirection: "column", alignItems: "center", gap: 10, transform: `scale(${0.92 + 0.08 * pop}) rotate(-1deg)`, opacity: Math.min(1, frame / 5) }}>
+      <div style={{ position: "absolute", top: 82, left: 46, right: 46, display: "flex", flexDirection: "column", alignItems: "center", gap: 10, transform: `scale(${0.92 + 0.08 * pop}) rotate(-1deg)`, opacity: Math.min(1, frame / 5) }}>
         <div style={{ padding: "6px 20px", backgroundColor: "#0F172A", color: "#FFFFFF", fontFamily: FONT_UI, fontSize: 28, fontWeight: 900, letterSpacing: "0.08em", textTransform: "uppercase" }}>{topLine}</div>
         <div style={{ padding: "10px 28px", backgroundColor: "#FDE047", color: "#0F172A", border: "3px solid #0F172A", fontFamily: FONT_DISPLAY, fontSize: 64, lineHeight: 1.04, textTransform: "uppercase", boxShadow: "8px 8px 0px #0F172A" }}>{yellowLine}</div>
       </div>
@@ -1169,7 +1169,7 @@ const HookBanner: React.FC<{ topLine: string; yellowLine: string; theme: Resolve
   }
   if (theme.arch === "newsroom_split") {
     return (
-      <div style={{ position: "absolute", top: 155, left: 0, right: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 0, transform: `translateY(${(1 - pop) * -32}px)`, opacity: Math.min(1, frame / 4) }}>
+      <div style={{ position: "absolute", top: 82, left: 0, right: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 0, transform: `translateY(${(1 - pop) * -32}px)`, opacity: Math.min(1, frame / 4) }}>
         <div style={{ width: "100%", padding: "10px 36px", backgroundColor: "#DC2626", color: "#FFFFFF", fontFamily: FONT_UI, fontSize: 24, fontWeight: 900, letterSpacing: "0.14em", textTransform: "uppercase", textAlign: "center" }}>● BREAKING • {topLine}</div>
         <div style={{ width: "100%", padding: "16px 36px", backgroundColor: "rgba(9, 13, 24, 0.94)", borderBottom: `5px solid ${theme.accent}`, fontFamily: FONT_DISPLAY, fontSize: 64, color: "#FFFFFF", textAlign: "center", lineHeight: 1.04, textTransform: "uppercase" }}>{yellowLine}</div>
       </div>
@@ -1177,14 +1177,14 @@ const HookBanner: React.FC<{ topLine: string; yellowLine: string; theme: Resolve
   }
   if (theme.arch === "fullbleed_kinetic") {
     return (
-      <div style={{ position: "absolute", top: 170, left: 44, right: 44, display: "flex", flexDirection: "column", alignItems: "center", gap: 6, transform: `scale(${1.15 - 0.15 * pop})`, opacity: Math.min(1, frame / 4) }}>
+      <div style={{ position: "absolute", top: 90, left: 44, right: 44, display: "flex", flexDirection: "column", alignItems: "center", gap: 6, transform: `scale(${1.15 - 0.15 * pop})`, opacity: Math.min(1, frame / 4) }}>
         <div style={{ fontFamily: FONT_DISPLAY, fontSize: 78, color: "#FFFFFF", textAlign: "center", lineHeight: 0.98, textTransform: "uppercase", WebkitTextStroke: "3px #09090B", textShadow: "0 10px 34px rgba(0,0,0,0.95)" }}>{topLine}</div>
         <div style={{ fontFamily: FONT_DISPLAY, fontSize: 82, color: theme.accent, textAlign: "center", lineHeight: 0.98, textTransform: "uppercase", WebkitTextStroke: "3px #09090B", textShadow: "0 10px 34px rgba(0,0,0,0.95)" }}>{yellowLine}</div>
       </div>
     );
   }
   return (
-    <div style={{ position: "absolute", top: 170, left: 48, right: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 12, transform: `translateY(${(1 - pop) * -28}px) scale(${0.92 + 0.08 * pop})`, opacity: Math.min(1, frame / 5) }}>
+    <div style={{ position: "absolute", top: 90, left: 48, right: 48, display: "flex", flexDirection: "column", alignItems: "center", gap: 12, transform: `translateY(${(1 - pop) * -28}px) scale(${0.92 + 0.08 * pop})`, opacity: Math.min(1, frame / 5) }}>
       <div style={{ fontFamily: FONT_DISPLAY, fontSize: 66, color: "#FFFFFF", textAlign: "center", lineHeight: 1.03, textTransform: "uppercase", textShadow: "0 8px 30px rgba(0,0,0,0.92)" }}>{topLine}</div>
       <div style={{ padding: "10px 28px", borderRadius: theme.arch === "modern_creator" ? 8 : 14, backgroundColor: theme.accent, color: "#09090B", fontFamily: FONT_DISPLAY, fontSize: 56, textAlign: "center", lineHeight: 1.05, textTransform: "uppercase", boxShadow: theme.arch === "modern_creator" ? "8px 8px 0px #FFFFFF" : `0 14px 38px ${theme.accentSoft}` }}>{yellowLine}</div>
     </div>
