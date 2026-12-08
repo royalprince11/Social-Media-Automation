@@ -17,12 +17,9 @@ from typing import Any, Dict, List, Tuple
 import httpx
 
 GEMINI_MODELS = (
-    "gemini-flash-latest",
     "gemini-flash-lite-latest",
-    "gemini-3.8-flash",
+    "gemini-flash-latest",
     "gemini-3.8-flash-lite",
-    "gemini-3.7-flash",
-    "gemini-3.6-flash",
 )
 
 NVIDIA_FALLBACK_MODELS = (
@@ -81,7 +78,7 @@ def _try_gemini(system_prompt: str, user_msg: str, temperature: float, max_token
     if not keys:
         raise RuntimeError("No GEMINI_API_KEY(S) configured")
     errs: List[str] = []
-    with httpx.Client(timeout=55.0) as client:
+    with httpx.Client(timeout=22.0) as client:
         for model in GEMINI_MODELS:
             model_dead = False
             for ki, key in enumerate(keys, 1):
@@ -97,7 +94,7 @@ def _try_gemini(system_prompt: str, user_msg: str, temperature: float, max_token
                         "responseMimeType": "application/json",
                     },
                 }
-                for attempt in range(2):
+                for attempt in range(1):
                     try:
                         r = client.post(url, json=payload)
                         if r.status_code == 200:
@@ -131,10 +128,10 @@ def _discover_nvidia_models(client: httpx.Client, hdrs: Dict[str, str]) -> List[
             ids = [str(m.get("id") or "") for m in (r.json().get("data") or []) if isinstance(m, dict)]
             preferred = [m for m in ids if any(k in m.lower() for k in ("llama-3.3", "nemotron-super", "qwen3", "qwen2.5-72b", "deepseek-v3", "mistral-large")) and "embed" not in m.lower() and "guard" not in m.lower()]
             if preferred:
-                return preferred[:5]
+                return preferred[:2]
     except Exception:
         pass
-    return list(NVIDIA_FALLBACK_MODELS)
+    return list(NVIDIA_FALLBACK_MODELS[:2])
 
 
 def _try_nvidia(system_prompt: str, user_msg: str, temperature: float, max_tokens: int, require_beats: bool) -> Tuple[Dict[str, Any], str]:
@@ -143,7 +140,7 @@ def _try_nvidia(system_prompt: str, user_msg: str, temperature: float, max_token
         raise RuntimeError("No NVIDIA_API_KEY")
     errs: List[str] = []
     hdrs = {"Authorization": f"Bearer {nv_key}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=65.0) as client:
+    with httpx.Client(timeout=20.0) as client:
         for model in _discover_nvidia_models(client, hdrs):
             try:
                 r = client.post(
@@ -176,7 +173,7 @@ def _try_cloudflare(system_prompt: str, user_msg: str, temperature: float, max_t
         raise RuntimeError("No Cloudflare AI env")
     errs: List[str] = []
     hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=75.0) as client:
+    with httpx.Client(timeout=45.0) as client:
         for model in CF_MODELS:
             try:
                 r = client.post(

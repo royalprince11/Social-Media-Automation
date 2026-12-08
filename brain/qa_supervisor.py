@@ -82,7 +82,7 @@ def _build_contact_sheets(beats: List[Dict[str, Any]], visuals_map: Dict[int, Di
         bid = int(b["beat_id"])
         vis = visuals_map.get(bid) or {}
         arch = str(b.get("archetype") or "real_photo")
-        if arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight"):
+        if arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown", "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle"):
             continue
         rel_img = str(vis.get("evidence_screenshot_url") or vis.get("image_url") or "").strip()
         fname = Path(rel_img).name if rel_img else ""
@@ -353,7 +353,7 @@ def run_super_agent_visual_qa(*, script_plan: Dict[str, Any], visuals_map: Dict[
         bid = int(b["beat_id"])
         vis = visuals_map.get(bid) or {}
         arch = str(b.get("archetype") or "real_photo")
-        if vis.get("video_url") or arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight"):
+        if vis.get("video_url") or arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown", "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle"):
             continue
         if arch == "web_evidence" and vis.get("evidence_screenshot_url"):
             continue

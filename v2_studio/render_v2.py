@@ -337,7 +337,10 @@ def render_v2_short(
         f"--props={props_path}",
         "--codec=h264",
         "--crf=19",
-        "--concurrency=2",
+        "--image-format=jpeg",
+        "--jpeg-quality=95",
+        "--concurrency=4",
+        "--x264-preset=veryfast",
         "--overwrite",
     ]
     print(f"[V2-Remotion] Rendering {audio_info['total_frames']} frames ({audio_info['duration_sec']}s)...")
