@@ -80,6 +80,10 @@ permissions:
   contents: read
   actions: write
 
+concurrency:
+  group: shorts-empire-render-queue
+  cancel-in-progress: false
+
 jobs:
   autonomous-studio:
     runs-on: ubuntu-latest

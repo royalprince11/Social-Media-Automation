@@ -742,65 +742,45 @@ def _fetch_cloud_safe_video_clip(query: str, out_mp4: Path, duration_sec: float 
     return False, True, "no_cloud_clip"
 
 
-def _fetch_mixkit_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
-    """Zero-API-key direct HD MP4 stock footage from Mixkit (cloud-IP friendly, 720p/1080p)."""
-    q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip().lower()
-    toks = [t for t in q.split() if len(t) >= 3]
-    if not toks:
-        return False, True, "short_query"
-
-    slug_q = "-".join(toks[:3])
-    cat_fallback = "technology"
-    for t in toks:
-        if t in _MIXKIT_CATEGORY_MAP:
-            cat_fallback = _MIXKIT_CATEGORY_MAP[t]
-            break
-
-    hdrs = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-    }
-    urls_to_try = [
-        f"https://mixkit.co/free-stock-video/{slug_q}/",
-        f"https://mixkit.co/free-stock-video/{toks[0]}/",
-        f"https://mixkit.co/free-stock-video/{cat_fallback}/",
-    ]
-    seen_mp4: Set[str] = set()
+def _fetch_mixkit_video_clip(query: str, out_mp4: Path, duration_sec: float = 6.0) -> Tuple[bool, bool, str]:
+    """V20.0 Zero-Key Direct Mixkit 1080p/720p Stock B-Roll Fetcher (No Pexels/Pixabay API needed)."""
     try:
-        with httpx.Client(timeout=14.0, headers=hdrs, follow_redirects=True) as client:
-            for page_u in urls_to_try:
-                r = client.get(page_u)
-                if r.status_code != 200:
-                    continue
-                mp4s = list(dict.fromkeys(re.findall(r"https://assets\.mixkit\.co/videos/[^\s\"'<>]+\.mp4", r.text)))
-                # Prefer 720p clean clips (fast download, sharp quality)
-                mp4s.sort(key=lambda u: (0 if "-720.mp4" in u else 1))
-                for mu in mp4s[:4]:
-                    if mu in seen_mp4:
-                        continue
-                    seen_mp4.add(mu)
-                    tmp_v = out_mp4.with_suffix(".mxk.mp4")
+        words = [w for w in re.findall(r"[a-zA-Z]{3,}", str(query or "").lower()) if w not in {"the", "and", "for", "with", "from", "into", "about", "india", "indian", "video", "clip", "footage", "shot", "scene"}]
+        slugs = []
+        if len(words) >= 2:
+            slugs.append("-".join(words[:2]))
+        if words:
+            slugs.append(words[0])
+        if len(words) >= 2:
+            slugs.append(words[1])
+        hdrs = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ShortsEmpire/20.0"}
+        mp4_urls: List[str] = []
+        with httpx.Client(timeout=12.0, follow_redirects=True, headers=hdrs) as client:
+            for slug in slugs[:3]:
+                r = client.get(f"https://mixkit.co/free-stock-video/{slug}/")
+                if r.status_code == 200:
+                    found = re.findall(r"https://assets\.mixkit\.co/videos/\d+/\d+-(?:1080|720)\.mp4", r.text)
+                    for u in found:
+                        if u not in mp4_urls:
+                            mp4_urls.append(u)
+                    if mp4_urls:
+                        break
+            if not mp4_urls:
+                return False, False, "mixkit_no_results"
+            for cand in mp4_urls[:3]:
+                vr = client.get(cand, timeout=22.0)
+                if vr.status_code == 200 and len(vr.content) > 120_000:
+                    raw_tmp = out_mp4.with_suffix(".mixkit_raw.mp4")
+                    raw_tmp.write_bytes(vr.content)
                     try:
-                        vr = client.get(mu, timeout=22.0)
-                        if vr.status_code != 200 or len(vr.content) < 40000 or len(vr.content) > 22 * 1024 * 1024:
-                            continue
-                        tmp_v.write_bytes(vr.content)
-                        ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
-                        if ok_t:
-                            _v_ok, _v_why = _vision_verify_stock_clip(out_mp4, query)
-                            if not _v_ok:
-                                print(f"  [Mixkit VisionGate REJECT] {_v_why} | query={query[:40]}")
-                                out_mp4.unlink(missing_ok=True)
-                                continue
-                            return True, is_land, "FOOTAGE • MIXKIT"
+                        ok_t = _transcode_broll_clip(raw_tmp, out_mp4, duration_sec=min(6.0, float(duration_sec or 5.5)))
                     finally:
-                        tmp_v.unlink(missing_ok=True)
-    except Exception:
-        pass
-    ok_c, land_c, lbl_c = _fetch_cloud_safe_video_clip(query, out_mp4, duration_sec=duration_sec)
-    if ok_c:
-        return True, land_c, lbl_c
-    return False, True, "no_mixkit_clip"
+                        raw_tmp.unlink(missing_ok=True)
+                    if ok_t and out_mp4.is_file() and out_mp4.stat().st_size > 80_000:
+                        return True, False, f"mixkit_v20_hd:{cand.rsplit('/', 1)[-1]}"
+    except Exception as exc:
+        return False, False, f"mixkit_err:{str(exc)[:60]}"
+    return False, False, "mixkit_miss"
 
 
 def _fetch_nasa_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:

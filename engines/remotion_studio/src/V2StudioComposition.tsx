@@ -1,3 +1,4 @@
+import { TierScaleScene, ConceptVsScene, AiSearchHighlightScene, DonutBreakdownScene, HorizontalBarVsScene, RankedTableZoomScene, ReportBarsZoomScene, HandDateCircleScene } from "./scenes/FactTechzScenePack";
 import { WorldClockScene, CalendarBlocksScene, RadarCrossSectionScene, NationNodesScene, TrueChartScene, EditorialHighlightScene, ScenePoint } from "./scenes/MotionScenePack";
 import React from "react";
 import { WORLD_COUNTRY_PATHS, INDIA_OFFICIAL_PATH } from "./data/worldMapPaths";
@@ -72,7 +73,7 @@ export interface V2Beat {
     | "radar_sim"
     | "nation_nodes"
     | "true_chart"
-    | "editorial_highlight";
+    | "editorial_highlight" | "tier_scale" | "concept_vs" | "ai_search_highlight" | "donut_breakdown" | "horizontal_bar_vs" | "ranked_table_zoom" | "report_bars_zoom" | "hand_date_circle";
   stance?: "support" | "oppose" | "neutral" | string;
   caption_text: string;
   image_url: string;
@@ -1271,9 +1272,7 @@ const _extractPoints = (beat: V2Beat): ScenePoint[] => {
   const nm = String(beat.stat_value || "").match(/-?\d+(?:\.\d+)?/);
   const v = nm ? parseFloat(nm[0]) : 85;
   return [
-    { label: "PREV", value: Number((v * 0.54).toFixed(1)) },
-    { label: "AVG", value: Number((v * 0.76).toFixed(1)) },
-    { label: "NOW", value: v },
+    { label: (beat.eyebrow || "KEY FACT").slice(0, 14), value: Number(v.toFixed(1)) }
   ];
 };
 
@@ -1789,7 +1788,7 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
           !hasRealVideo &&
           beatAspect > 0.88 &&
           (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene" || beat.archetype === "spotlight_anatomy");
-        const isEvidenceCard = beat.archetype === "web_evidence" || beat.archetype === "proof_card";
+        const isEvidenceCard = false; // V20.0: Fake Chrome tavily.com browser permanently disabled -> routed to AiSearchHighlightScene
         const blurredBg =
           useEditorialFrame ||
           isEvidenceCard ||
@@ -1809,7 +1808,17 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
           beat.archetype === "radar_sim" ||
           beat.archetype === "nation_nodes" ||
           beat.archetype === "true_chart" ||
-          beat.archetype === "editorial_highlight";
+          beat.archetype === "editorial_highlight" ||
+          beat.archetype === "web_evidence" ||
+          beat.archetype === "proof_card" ||
+          beat.archetype === "tier_scale" ||
+          beat.archetype === "concept_vs" ||
+          beat.archetype === "ai_search_highlight" ||
+          beat.archetype === "donut_breakdown" ||
+          beat.archetype === "horizontal_bar_vs" ||
+          beat.archetype === "ranked_table_zoom" ||
+          beat.archetype === "report_bars_zoom" ||
+          beat.archetype === "hand_date_circle";
 
         return (
           <Sequence key={beat.beat_id} from={beat.start_frame} durationInFrames={beat.duration_frames}>
@@ -1845,6 +1854,73 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
             {beat.archetype === "nation_nodes" && <NationNodesScene title={beat.stat_label || beat.card_headline || "GLOBAL NETWORK"} eyebrow={beat.eyebrow} metricValue={beat.stat_value || beat.sim_label} metricUnit={beat.gauge_unit || "nations"} subtitle={beat.quote} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
             {beat.archetype === "true_chart" && <TrueChartScene title={beat.stat_label || beat.card_headline || "DATA BREAKDOWN"} eyebrow={beat.eyebrow} metricValue={beat.stat_value} metricUnit={beat.gauge_unit || ""} points={_extractPoints(beat)} mode={_extractPoints(beat).length === 2 ? "vs_split" : (_extractPoints(beat).length >= 4 ? "line" : "bar")} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
             {beat.archetype === "editorial_highlight" && <EditorialHighlightScene title={beat.card_headline || beat.stat_label || "KEY TAKEAWAY"} eyebrow={beat.eyebrow || "VERIFIED REPORT"} highlightPhrase={beat.highlight_phrase || beat.kinetic_callout || beat.card_headline} subtitle={beat.quote} metricValue={beat.stat_value} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
+            {(beat.archetype === "web_evidence" || beat.archetype === "proof_card" || beat.archetype === "ai_search_highlight") && (
+              <AiSearchHighlightScene
+                domain={(beat as any).publisher || (beat as any).domain_label || beat.eyebrow || "OFFICIAL SOURCE"}
+                headline={beat.card_headline || beat.stat_label || ""}
+                quote={beat.quote || beat.caption_text || ""}
+                highlightPhrase={(beat as any).highlight_phrase || beat.kinetic_callout || beat.stat_value || ""}
+                statValue={beat.stat_value || ""}
+                durationFrames={beat.duration_frames}
+              />
+            )}
+            {beat.archetype === "tier_scale" && (
+              <TierScaleScene
+                title={beat.card_headline || beat.stat_label || ""}
+                eyebrow={beat.eyebrow || ""}
+                tiers={(beat as any).tier_items}
+                activeIndex={Number((beat as any).active_tier_index ?? 2)}
+                badgeText={beat.kinetic_callout || (beat as any).subject_name || "TARGET"}
+                subValue={beat.stat_value || ""}
+                durationFrames={beat.duration_frames}
+              />
+            )}
+            {beat.archetype === "concept_vs" && (
+              <ConceptVsScene
+                headline={beat.card_headline || beat.stat_label || ""}
+                leftTitle={(beat as any).compare_items?.[0]?.label || (beat as any).vs_items?.[0]?.label || "SURFACE VIEW"}
+                leftSub={(beat as any).compare_items?.[0]?.value || (beat as any).vs_items?.[0]?.sub || ""}
+                rightTitle={(beat as any).compare_items?.[1]?.label || (beat as any).vs_items?.[1]?.label || "REALITY"}
+                rightSub={(beat as any).compare_items?.[1]?.value || (beat as any).vs_items?.[1]?.sub || ""}
+                durationFrames={beat.duration_frames}
+              />
+            )}
+            {beat.archetype === "donut_breakdown" && (
+              <DonutBreakdownScene
+                title={beat.card_headline || ""}
+                centerValue={beat.stat_value || "100%"}
+                centerLabel={beat.stat_label || "BREAKDOWN"}
+                segments={(beat as any).donut_segments || (beat as any).chart_points}
+              />
+            )}
+            {beat.archetype === "horizontal_bar_vs" && (
+              <HorizontalBarVsScene
+                title={beat.card_headline || beat.stat_label || ""}
+                items={(beat as any).chart_points}
+                multiplier={beat.kinetic_callout || beat.stat_value || ""}
+              />
+            )}
+            {beat.archetype === "ranked_table_zoom" && (
+              <RankedTableZoomScene
+                title={beat.card_headline || beat.stat_label || "GLOBAL RANKINGS"}
+                subtitle={beat.eyebrow || ""}
+                rows={(beat as any).table_rows}
+              />
+            )}
+            {beat.archetype === "report_bars_zoom" && (
+              <ReportBarsZoomScene
+                title={beat.card_headline || beat.stat_label || "KEY SHIFTS"}
+                points={(beat as any).chart_points}
+                unit={(beat as any).gauge_unit || ""}
+              />
+            )}
+            {beat.archetype === "hand_date_circle" && (
+              <HandDateCircleScene
+                dateText={beat.stat_value || beat.kinetic_callout || beat.card_headline || "2026"}
+                eyebrow={beat.eyebrow || "KEY DATE"}
+                subtitle={beat.stat_label || ""}
+              />
+            )}
 
             {beat.kinetic_callout && (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene" || beat.archetype === "news_collage") ? (
               <KineticCalloutStamp text={beat.kinetic_callout} theme={theme} isHook={idx === 0} />

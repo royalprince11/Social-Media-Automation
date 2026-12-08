@@ -750,6 +750,21 @@ Keep "hook_top" <= 18 chars (2-3 COMPLETE English words) and "hook_yellow" <= 20
   * "nation_nodes": Animated glowing constellation of interconnected nations/hubs + live counter (use for EU/alliances/exports). Fill "stat_value" (e.g. "27"), "stat_label", "eyebrow".
   * "true_chart": Real animated bar/line/VS chart with glowing peak pill! Fill "stat_value", "stat_label", "gauge_unit", and "chart_points": [{"label":"2023","value":6.5},{"label":"2024","value":7.2},{"label":"2026","value":7.9}].
   * "editorial_highlight": 3D tilted warm editorial paper card with animated yellow highlighter marker stroke! Fill crisp English "card_headline" (<= 55 chars), "highlight_phrase" (3-5 exact words inside card_headline), "eyebrow". NEVER copy Hinglish narration into visual cards!
+
+- FACTTECHZ V20.0 VISUAL ENGINE RULES (CRITICAL — ZERO CLUTTER, HIGH RETENTION):
+  1. FAST MICRO-CUT RHYTHM: Write 10 to 13 crisp, rapid-fire beats (~105-130 total Hinglish words, ~36-44 seconds total, ~2.8-3.5s per visual cut). NEVER hold one static image for 6 seconds!
+  2. FULL-BLEED REAL VISUALS: Use "real_video" or "real_photo" for 55-65% of beats with pinpoint entity-specific image_prompt / video_query matching the EXACT spoken clause (e.g., if narrator says "run-flat tyres" show armoured vehicle tyre close-up; NEVER show random robots in history or generic globes!).
+  3. FACTTECHZ CODED EXPLAINERS (Choose 3-4 DIFFERENT scenes ONLY where real facts/numbers/ranks exist — NEVER invent fake numbers!):
+     * "ai_search_highlight": Verified official claim/source with exact 3-6 word "highlight_phrase" + "publisher" + "quote" (animated blue selection sweep).
+     * "horizontal_bar_vs": Direct A vs B weight/price/size comparison -> provide 2-3 real numeric "chart_points": [{"label":"BMW X1","value":1500,"unit":"kg"},{"label":"ATT Bus","value":15640,"unit":"kg"}] + "kinetic_callout": "10X".
+     * "ranked_table_zoom": World/Asia rankings -> provide 4-5 real "table_rows": [{"rank":1,"name":"US","score":"78.9"},{"rank":3,"name":"India","score":"40.5","delta":"+1.4","highlight":true}].
+     * "donut_breakdown": Composition/parts breakdown -> provide "stat_value", "stat_label", and 2-4 real "donut_segments": [{"label":"Boundaries","value":196},{"label":"Singles","value":8,"highlight":true}].
+     * "tier_scale": Category/level progression -> provide 4 "tier_items": [{"label":"LOW","range":"<0.55"},{"label":"MEDIUM","range":"0.55-0.70"},{"label":"HIGH","range":"0.70-0.80"},{"label":"VERY HIGH","range":"0.80+"}], "active_tier_index": 2, "kinetic_callout": "INDIA", "stat_value": "0.685".
+     * "concept_vs": Comparing 2 concepts -> provide 2 "compare_items": [{"label":"GDP","value":"Money Only"},{"label":"HDI","value":"Health + Education"}].
+     * "report_bars_zoom": Multi-factor gains/losses (+2.3 vs -0.7) -> provide 3-4 real numeric "chart_points".
+     * "hand_date_circle": Exact historic/breaking date -> provide "stat_value": "26 Nov 2026", "eyebrow": "HISTORIC DAY", "stat_label": "short punch".
+     * "radar_sim": Missiles/jets/trajectory/speed cross-section.
+  4. STRICT ANTI-TRASH LOCK: NEVER output placeholder words like "KEY METRIC", "TIMELESS PAST", "CULTURAL ROOT", "PREV", "AVG", or fake "web_evidence" Chrome windows! Keep "kinetic_callout" strictly 1-3 real words (e.g. "121 KG GOLD", "MACH 3", "RANK #3") or empty string.
 - CONCISE DURATION LOCK (V16.0): Write exactly 7 or 8 tight beats (95-115 spoken words total, ~34-41 seconds) so the final sentence ALWAYS finishes with plenty of room and ZERO audio cutoff!
 - "stat_card" (1 beat ONLY on real scale/money/percentage number): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit.
 - "split_compare" (1 beat ONLY for real Side A vs Side B / Paksh vs Vipaksh contrast): crisp "split_left_title", "split_left_val", "split_right_title", "split_right_val".

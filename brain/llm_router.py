@@ -1,10 +1,10 @@
 """
-Shorts Empire V18.0 — Unbreakable Multi-Provider JSON LLM Router
-Never dies on Sarvam HTTP 402 or Gemini HTTP 503.
+Shorts Empire V20.0 — Unbreakable 2026 Multi-Provider JSON LLM Router
+Removes deprecated 404/410 models (2.5-flash, old NIM slugs).
 Cascade:
-  1. Google Gemini (all keys in GEMINI_API_KEYS + GEMINI_API_KEY x 5 models with 503/429 retry)
-  2. NVIDIA NIM (NVIDIA_API_KEY x Llama-3.3-70B / Qwen-2.5-72B / Nemotron)
-  3. Cloudflare Workers AI (CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN x Llama-3.3-70B)
+  1. Google Gemini (live 2026 Flash / 3.8-Flash models across ALL GEMINI_API_KEYS with retry)
+  2. NVIDIA NIM (auto-discovers live models from /v1/models, skips 410s)
+  3. Cloudflare Workers AI (75s timeout + strict JSON extractor)
 """
 from __future__ import annotations
 
@@ -17,18 +17,19 @@ from typing import Any, Dict, List, Tuple
 import httpx
 
 GEMINI_MODELS = (
-    "gemini-2.5-flash",
-    "gemini-2.0-flash",
     "gemini-flash-latest",
     "gemini-flash-lite-latest",
-    "gemini-2.5-pro",
+    "gemini-3.8-flash",
+    "gemini-3.8-flash-lite",
+    "gemini-3.7-flash",
+    "gemini-3.6-flash",
 )
 
-NVIDIA_MODELS = (
+NVIDIA_FALLBACK_MODELS = (
+    "nvidia/llama-3.3-nemotron-super-49b-v1.5",
     "meta/llama-3.3-70b-instruct",
-    "qwen/qwen2.5-72b-instruct",
-    "nvidia/llama-3.1-nemotron-70b-instruct",
-    "meta/llama-3.1-70b-instruct",
+    "deepseek-ai/deepseek-v3.2",
+    "qwen/qwen3-235b-a22b",
 )
 
 CF_MODELS = (
@@ -80,9 +81,12 @@ def _try_gemini(system_prompt: str, user_msg: str, temperature: float, max_token
     if not keys:
         raise RuntimeError("No GEMINI_API_KEY(S) configured")
     errs: List[str] = []
-    with httpx.Client(timeout=45.0) as client:
+    with httpx.Client(timeout=55.0) as client:
         for model in GEMINI_MODELS:
+            model_dead = False
             for ki, key in enumerate(keys, 1):
+                if model_dead:
+                    break
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
                 payload = {
                     "system_instruction": {"parts": [{"text": system_prompt}]},
@@ -102,10 +106,14 @@ def _try_gemini(system_prompt: str, user_msg: str, temperature: float, max_token
                             raw = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
                             obj = extract_json_object(raw, require_beats=require_beats)
                             return obj, f"gemini:k{ki}/{model}"
+                        if r.status_code == 404:
+                            errs.append(f"{model}:404")
+                            model_dead = True
+                            break
                         if r.status_code in (429, 500, 502, 503, 504):
                             errs.append(f"k{ki}/{model}:HTTP{r.status_code}")
                             if attempt == 0:
-                                time.sleep(1.5)
+                                time.sleep(1.8)
                                 continue
                             break
                         errs.append(f"k{ki}/{model}:HTTP{r.status_code}")
@@ -113,7 +121,20 @@ def _try_gemini(system_prompt: str, user_msg: str, temperature: float, max_token
                     except Exception as exc:
                         errs.append(f"k{ki}/{model}:{str(exc)[:60]}")
                         break
-    raise RuntimeError("Gemini failed: " + ", ".join(errs[:6]))
+    raise RuntimeError("Gemini failed: " + ", ".join(errs[:8]))
+
+
+def _discover_nvidia_models(client: httpx.Client, hdrs: Dict[str, str]) -> List[str]:
+    try:
+        r = client.get("https://integrate.api.nvidia.com/v1/models", headers=hdrs, timeout=8.0)
+        if r.status_code == 200:
+            ids = [str(m.get("id") or "") for m in (r.json().get("data") or []) if isinstance(m, dict)]
+            preferred = [m for m in ids if any(k in m.lower() for k in ("llama-3.3", "nemotron-super", "qwen3", "qwen2.5-72b", "deepseek-v3", "mistral-large")) and "embed" not in m.lower() and "guard" not in m.lower()]
+            if preferred:
+                return preferred[:5]
+    except Exception:
+        pass
+    return list(NVIDIA_FALLBACK_MODELS)
 
 
 def _try_nvidia(system_prompt: str, user_msg: str, temperature: float, max_tokens: int, require_beats: bool) -> Tuple[Dict[str, Any], str]:
@@ -122,8 +143,8 @@ def _try_nvidia(system_prompt: str, user_msg: str, temperature: float, max_token
         raise RuntimeError("No NVIDIA_API_KEY")
     errs: List[str] = []
     hdrs = {"Authorization": f"Bearer {nv_key}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=55.0) as client:
-        for model in NVIDIA_MODELS:
+    with httpx.Client(timeout=65.0) as client:
+        for model in _discover_nvidia_models(client, hdrs):
             try:
                 r = client.post(
                     "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -155,7 +176,7 @@ def _try_cloudflare(system_prompt: str, user_msg: str, temperature: float, max_t
         raise RuntimeError("No Cloudflare AI env")
     errs: List[str] = []
     hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=50.0) as client:
+    with httpx.Client(timeout=75.0) as client:
         for model in CF_MODELS:
             try:
                 r = client.post(
@@ -192,17 +213,13 @@ def call_json_llm(
     require_beats: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
     errors: List[str] = []
-    for name, fn in (
-        ("gemini", _try_gemini),
-        ("nvidia", _try_nvidia),
-        ("cloudflare", _try_cloudflare),
-    ):
+    for name, fn in (("gemini", _try_gemini), ("nvidia", _try_nvidia), ("cloudflare", _try_cloudflare)):
         try:
             obj, used = fn(system_prompt, user_msg, temperature, max_tokens, require_beats)
-            print(f"[LLM-Router V18 OK] Provider={used}")
+            print(f"[LLM-Router V20 OK] Provider={used}")
             return obj, used
         except Exception as exc:
             msg = f"{name}: {str(exc)[:140]}"
             errors.append(msg)
-            print(f"[LLM-Router V18 FALLBACK] {msg}")
-    raise RuntimeError("All V18 LLM providers failed: " + " | ".join(errors))
+            print(f"[LLM-Router V20 FALLBACK] {msg}")
+    raise RuntimeError("All V20 LLM providers failed: " + " | ".join(errors))
