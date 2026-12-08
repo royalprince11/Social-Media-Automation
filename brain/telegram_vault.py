@@ -231,27 +231,57 @@ def search_niche_vault(
     prefer_video: bool = True,
     used_file_ids: Optional[Set[str]] = None,
     limit: int = 5,
+    entity_hint: str = "",
 ) -> List[Dict[str, Any]]:
-    """Match the best real clips/photos inside THIS niche's isolated Telegram Vault."""
+    """
+    V17.0 Entity-Locked Vault Matcher:
+    NEVER cross-contaminates subjects inside the same niche (e.g., Rohit/Bumrah on Vinod Kambli,
+    or CFP Football on PM Modi). Requires strong topic/entity token match!
+    """
     items = load_niche_vault_index(niche)
     if not items:
         return []
     used = used_file_ids or set()
-    q_toks = _token_set(" ".join(queries or []))
-    t_toks = _token_set(topic)
+    generic_niche_words = {
+        "india", "indian", "cricket", "match", "player", "team", "sport", "sports",
+        "news", "breaking", "latest", "update", "today", "video", "photo", "story",
+        "market", "stock", "finance", "business", "tech", "science", "history", "world",
+        "government", "economy", "missile", "defence", "military", "space", "global",
+    }
+    q_toks = _token_set(" ".join(queries or [])) - generic_niche_words
+    t_toks = _token_set(topic) - generic_niche_words
+    ent_toks = _token_set(entity_hint) - generic_niche_words
+    target_toks = q_toks | t_toks | ent_toks
+    if not target_toks:
+        return []
+
     scored: List[Tuple[float, Dict[str, Any]]] = []
     for it in items:
         fid = str(it.get("file_id") or "")
         if not fid or fid in used:
             continue
-        it_toks = _token_set(f"{it.get('topic', '')} {' '.join(it.get('tags') or [])} {it.get('facts', '')}")
-        q_hits = len(q_toks & it_toks)
-        t_hits = len(t_toks & it_toks)
-        if q_hits == 0 and t_hits < 2:
+        it_text = f"{it.get('topic', '')} {' '.join(it.get('tags') or [])} {it.get('facts', '')}"
+        it_toks = _token_set(it_text) - generic_niche_words
+        if not it_toks:
             continue
-        score = q_hits * 3.0 + t_hits * 1.5 + (float(it.get("quality_score") or 70) / 50.0)
+
+        # STRICT ENTITY LOCK: if a specific person/brand entity is requested, it MUST appear in the vault asset!
+        if ent_toks and not (ent_toks & it_toks):
+            continue
+
+        overlap = target_toks & it_toks
+        topic_overlap = t_toks & it_toks
+        # Require at least 2 specific shared tokens (or 1 exact entity token) so random niche photos NEVER leak!
+        if len(overlap) < 2 and not (ent_toks and (ent_toks & it_toks)):
+            continue
+        if t_toks and len(topic_overlap) == 0 and not (ent_toks & it_toks):
+            continue
+
+        score = float(len(overlap) * 3.0 + len(topic_overlap) * 4.0)
         if prefer_video and it.get("media_type") == "video":
             score += 2.5
+        score += float(it.get("quality_score") or 70) / 100.0
         scored.append((score, it))
+
     scored.sort(key=lambda x: x[0], reverse=True)
     return [it for _, it in scored[:limit]]

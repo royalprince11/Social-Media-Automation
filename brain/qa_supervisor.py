@@ -82,7 +82,7 @@ def _build_contact_sheets(beats: List[Dict[str, Any]], visuals_map: Dict[int, Di
         bid = int(b["beat_id"])
         vis = visuals_map.get(bid) or {}
         arch = str(b.get("archetype") or "real_photo")
-        if arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint"):
+        if arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight"):
             continue
         rel_img = str(vis.get("evidence_screenshot_url") or vis.get("image_url") or "").strip()
         fname = Path(rel_img).name if rel_img else ""
@@ -207,7 +207,7 @@ def _morph_beat_to_zero_blank_card(beat: Dict[str, Any], vis: Dict[str, Any], to
     _steps = []
     _labels = ["CATALYST", "MECHANISM", "IMPACT"]
     for _i, _p in enumerate(_parts[:3]):
-        _steps.append({"title": _labels[_i], "detail": _trim_words(_p, max_chars=56)})
+        _steps.append({"title": _labels[_i], "detail": _trim_words(re.sub(r"[^A-Za-z0-9\s%₹$.,\-]", "", _p) or topic, max_chars=44)})
     while len(_steps) < 3:
         _steps.append({"title": _labels[len(_steps)], "detail": _trim_words(str(beat.get("kinetic_callout") or topic), max_chars=50)})
     beat["archetype"] = "flow_blueprint"
@@ -353,7 +353,7 @@ def run_super_agent_visual_qa(*, script_plan: Dict[str, Any], visuals_map: Dict[
         bid = int(b["beat_id"])
         vis = visuals_map.get(bid) or {}
         arch = str(b.get("archetype") or "real_photo")
-        if vis.get("video_url") or arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint"):
+        if vis.get("video_url") or arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight"):
             continue
         if arch == "web_evidence" and vis.get("evidence_screenshot_url"):
             continue

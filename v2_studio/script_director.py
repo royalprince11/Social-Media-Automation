@@ -739,6 +739,12 @@ Keep "hook_top" <= 18 chars (2-3 COMPLETE English words) and "hook_yellow" <= 20
   * "speedometer_gauge": Animated glowing telemetry dial with sweeping needle! Use for speeds, reaction times, percentages, records, or scores. Fill "gauge_value" (number), "gauge_max" (number), "gauge_unit" (e.g. "KM/H", "SEC", "%", "MACH"), "stat_label", "gauge_benchmark" (e.g. "Normal: 130 KM/H vs Peak: 148 KM/H").
   * "flow_blueprint": 3-step animated cause-and-effect breakdown with glowing arrows! Fill "eyebrow" and "flow_steps": [{"title":"STEP 1","detail":"short 4-7 words"}, {"title":"STEP 2","detail":"..."}, {"title":"STEP 3","detail":"..."}].
   * "spotlight_anatomy": Real documentary photograph with an animated broadcast targeting reticle & callout! Fill "sim_label" (<= 16 chars) + strong "real_photo_query".
+  * "world_clock": Animated dual-timezone 24h glowing clock dial (use for hours, trading timings, IST vs EST). Fill crisp English "stat_value" (e.g. "23"), "stat_label", "eyebrow".
+  * "calendar_blocks": Animated 3D flipping calendar tiles (use for days/weeks/months/years). Fill crisp English "stat_value" (e.g. "7"), "gauge_unit" ("days"|"years"), "stat_label", "eyebrow".
+  * "radar_sim": Animated tactical cross-section (sea waves, sweeping enemy radar cone, tangent-aligned missile/jet/cricket-ball + impact shockwaves!). Fill "stat_value" (e.g. "MACH 3" or "145 KM/H"), "card_headline", "eyebrow".
+  * "nation_nodes": Animated glowing constellation of interconnected nations/hubs + live counter (use for EU/alliances/exports). Fill "stat_value" (e.g. "27"), "stat_label", "eyebrow".
+  * "true_chart": Real animated bar/line/VS chart with glowing peak pill! Fill "stat_value", "stat_label", "gauge_unit", and "chart_points": [{"label":"2023","value":6.5},{"label":"2024","value":7.2},{"label":"2026","value":7.9}].
+  * "editorial_highlight": 3D tilted warm editorial paper card with animated yellow highlighter marker stroke! Fill crisp English "card_headline" (<= 55 chars), "highlight_phrase" (3-5 exact words inside card_headline), "eyebrow". NEVER copy Hinglish narration into visual cards!
 - CONCISE DURATION LOCK (V16.0): Write exactly 7 or 8 tight beats (95-115 spoken words total, ~34-41 seconds) so the final sentence ALWAYS finishes with plenty of room and ZERO audio cutoff!
 - "stat_card" (1 beat ONLY on real scale/money/percentage number): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit.
 - "split_compare" (1 beat ONLY for real Side A vs Side B / Paksh vs Vipaksh contrast): crisp "split_left_title", "split_left_val", "split_right_title", "split_right_val".
@@ -787,6 +793,7 @@ RETURN ONLY VALID JSON:
       "split_right_title": "",
       "split_right_val": "",
       "timeline_items": [],
+      "chart_points": b.get("chart_points") if isinstance(b.get("chart_points"), list) else [],
       "spec_items": [],
       "source_credit": "",
       "kinetic_callout": ""
@@ -1321,7 +1328,7 @@ def generate_v2_script(
     if len(beats) < 6:
         raise RuntimeError(f"Script returned too few beats ({len(beats)}) via {model_used}")
 
-    valid_arches = ("real_video", "real_photo", "news_collage", "web_evidence", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "spotlight_anatomy", "spec_grid", "cinematic_scene")
+    valid_arches = ("real_video", "real_photo", "news_collage", "web_evidence", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spotlight_anatomy", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spec_grid", "cinematic_scene")
     motions = ("zoom_in", "pan_right", "zoom_out", "pan_left", "whip_zoom")
     bad_split_vals = {"red", "green", "blue", "yellow", "old", "new"}
 
@@ -1357,7 +1364,7 @@ def generate_v2_script(
         if arch == "map_zoom" and used_map:
             arch = "real_photo"
 
-        is_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "spotlight_anatomy", "spec_grid")
+        is_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spotlight_anatomy", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spec_grid")
         if is_heavy and prev_heavy and arch not in ("proof_card", "map_zoom"):
             arch = "real_photo"
             is_heavy = False
@@ -1460,7 +1467,7 @@ def generate_v2_script(
             used_brand = True
         if arch == "map_zoom":
             used_map = True
-        prev_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "spotlight_anatomy", "spec_grid")
+        prev_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spotlight_anatomy", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spec_grid")
 
         img_prompt = str(b.get("image_prompt") or "").strip()
         if len(img_prompt) < 18 or _has_devanagari(img_prompt):

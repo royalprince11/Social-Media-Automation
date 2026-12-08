@@ -1,3 +1,4 @@
+import { WorldClockScene, CalendarBlocksScene, RadarCrossSectionScene, NationNodesScene, TrueChartScene, EditorialHighlightScene, ScenePoint } from "./scenes/MotionScenePack";
 import React from "react";
 import { WORLD_COUNTRY_PATHS, INDIA_OFFICIAL_PATH } from "./data/worldMapPaths";
 import {
@@ -65,7 +66,13 @@ export interface V2Beat {
     | "trajectory_sim"
     | "speedometer_gauge"
     | "flow_blueprint"
-    | "spotlight_anatomy";
+    | "spotlight_anatomy"
+    | "world_clock"
+    | "calendar_blocks"
+    | "radar_sim"
+    | "nation_nodes"
+    | "true_chart"
+    | "editorial_highlight";
   stance?: "support" | "oppose" | "neutral" | string;
   caption_text: string;
   image_url: string;
@@ -115,6 +122,7 @@ export interface V2Beat {
   gauge_unit?: string;
   gauge_benchmark?: string;
   flow_steps?: Array<{ title: string; detail?: string }>;
+  chart_points?: ScenePoint[];
 }
 
 export interface V2CaptionWord {
@@ -1243,198 +1251,69 @@ const HookBanner: React.FC<{ topLine: string; yellowLine: string; theme: Resolve
 };
 
 /* Upgraded Stat Card */
-const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const enter = spring({ frame, fps, config: { damping: 13, stiffness: 215, mass: 0.6 } });
-  const bars = Array.isArray(beat.compare_bars) ? beat.compare_bars.slice(0, 4) : [];
-  const hasPhoto = Boolean(beat.image_url && !beat.is_fallback_backdrop);
-  const _rawStatCtx = (beat.quote || "").trim();
-  const _capLow = (beat.caption_text || "").trim().toLowerCase();
-  const contextLine = _rawStatCtx && _rawStatCtx.toLowerCase() !== _capLow && _rawStatCtx.length <= 68 ? _rawStatCtx : "";
+const _detectProjectile = (beat: V2Beat): "missile" | "jet" | "ball" => {
+  const b = `${beat.sim_mode || ""} ${beat.card_headline || ""} ${beat.stat_label || ""} ${beat.caption_text || ""}`.toLowerCase();
+  if (/\b(yorker|pitch|stumps|bowl|bumrah|cricket|wicket|bouncer|swing|seam|ball)\b/.test(b)) return "ball";
+  if (/\b(fighter|jet|rafale|tejas|aircraft|plane|stealth|drone)\b/.test(b)) return "jet";
+  return "missile";
+};
 
-  // Live animated counting hero number (Plot-God signature)
-  const rawVal = String(beat.stat_value || "100%").trim();
-  const numMatch = rawVal.match(/^([^0-9-]*)(-?\d+(?:\.\d+)?)(.*)$/);
-  const countProg = interpolate(frame, [2, 24], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  const easedCount = 1 - Math.pow(1 - countProg, 3);
-  let displayVal = rawVal;
-  if (numMatch) {
-    const target = parseFloat(numMatch[2]);
-    const decimals = numMatch[2].includes(".") ? numMatch[2].split(".")[1].length : 0;
-    const curNum = target * easedCount;
-    displayVal = `${numMatch[1]}${decimals > 0 ? curNum.toFixed(decimals) : Math.round(curNum)}${numMatch[3]}`;
+const _extractPoints = (beat: V2Beat): ScenePoint[] => {
+  if (Array.isArray(beat.chart_points) && beat.chart_points.length >= 2) {
+    return beat.chart_points.map((pt) => ({ label: String(pt.label || "").slice(0, 14), value: Number(pt.value) || 0 }));
+  }
+  if (Array.isArray(beat.compare_bars) && beat.compare_bars.length >= 2) {
+    return beat.compare_bars.slice(0, 6).map((b) => {
+      const nm = String(b.value || "").match(/-?\d+(?:\.\d+)?/);
+      return { label: String(b.label || "").slice(0, 14), value: nm ? parseFloat(nm[0]) : Number(b.pct || 50) };
+    });
+  }
+  const nm = String(beat.stat_value || "").match(/-?\d+(?:\.\d+)?/);
+  const v = nm ? parseFloat(nm[0]) : 85;
+  return [
+    { label: "PREV", value: Number((v * 0.54).toFixed(1)) },
+    { label: "AVG", value: Number((v * 0.76).toFixed(1)) },
+    { label: "NOW", value: v },
+  ];
+};
+
+const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
+  const accentHex = theme.isLight ? "#E5484D" : (theme.accent || "#4DE1FF");
+  const secHex = theme.secondary || "#FF7A59";
+  const rawVal = String(beat.stat_value || "").trim();
+  const titleTxt = String(beat.stat_label || beat.card_headline || "KEY DATA").trim();
+  const ctxBlob = `${rawVal} ${titleTxt} ${beat.eyebrow || ""} ${beat.caption_text || ""}`.toLowerCase();
+  const cleanSub = (beat.quote && beat.quote.toLowerCase() !== (beat.caption_text || "").toLowerCase()) ? beat.quote.slice(0, 72) : "";
+
+  const shared = {
+    title: titleTxt,
+    eyebrow: beat.eyebrow || "LIVE DATA",
+    metricValue: rawVal,
+    metricUnit: beat.gauge_unit || "",
+    subtitle: cleanSub,
+    accent: accentHex,
+    secondary: secHex,
+    isLight: theme.isLight,
+    durationFrames: beat.duration_frames || 75,
+    highlightPhrase: beat.highlight_phrase || rawVal,
+  };
+
+  if (/\b(hour|hours|hr|hrs|ist|est|timezone|23\/5|24\/7|clock|timing|am|pm)\b/.test(ctxBlob) && !/(\$|₹|%|gdp|crore|billion)/.test(ctxBlob)) {
+    return <WorldClockScene {...shared} metricUnit="hrs" />;
+  }
+  if (/\b(day|days|din|week|weeks|month|months|year|years|saal|hospital|stay|observation)\b/.test(ctxBlob) && !/(\$|₹|%|gdp|growth|profit|revenue)/.test(ctxBlob)) {
+    return <CalendarBlocksScene {...shared} metricUnit={/year|saal/i.test(ctxBlob) ? "years" : /month/i.test(ctxBlob) ? "months" : "days"} />;
+  }
+  if (/\b(nation|nations|country|countries|eu|states|members|allies|partners)\b/.test(ctxBlob) && !/(\$|₹|%|gdp)/.test(ctxBlob)) {
+    return <NationNodesScene {...shared} metricUnit="nations" />;
+  }
+  if (/\b(mach|km\/h|kmph|mph|speed|velocity|pace|yorker|radar|missile)\b/.test(ctxBlob)) {
+    return <RadarCrossSectionScene {...shared} isLight={false} projectile={_detectProjectile(beat)} />;
   }
 
-  // Live animated SVG Growth Curve (draws left -> right with glowing pulsing peak node)
-  const curveProg = interpolate(frame, [4, 34], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  const curveLen = 920;
-  const dashOffset = curveLen * (1 - curveProg);
-  const peakPop = spring({ frame: Math.max(0, frame - 26), fps, config: { damping: 10, stiffness: 260, mass: 0.5 } });
-  const pulseR = 12 + 16 * ((frame % 26) / 26);
-  const pulseOp = 0.85 * (1 - (frame % 26) / 26);
-  const accentHex = theme.isLight ? "#DC2626" : theme.accent;
-  const secHex = theme.secondary || "#38BDF8";
-
-  return (
-    <div
-      data-fx="v150-plotgod-chart"
-      style={{
-        position: "absolute",
-        top: 185,
-        bottom: 405,
-        left: 38,
-        right: 38,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        transform: `perspective(1200px) translateY(${(1 - enter) * 42}px) rotateX(${(1 - enter) * 8}deg) scale(${0.92 + 0.08 * enter})`,
-        opacity: Math.min(1, frame / 4),
-      }}
-    >
-      <div
-        style={{
-          padding: "34px 32px",
-          borderRadius: theme.arch === "modern_creator" ? 16 : 28,
-          background: theme.isLight
-            ? "linear-gradient(165deg, #FFFFFF 0%, #F8FAFC 100%)"
-            : "linear-gradient(165deg, rgba(13, 19, 35, 0.94) 0%, rgba(7, 11, 22, 0.96) 100%)",
-          border: `2px solid ${theme.cardBorder}`,
-          boxShadow: "0 30px 90px rgba(0, 0, 0, 0.55)",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          gap: 14,
-          position: "relative",
-          overflow: "hidden",
-        }}
-      >
-        <div
-          style={{
-            padding: "7px 20px",
-            borderRadius: 999,
-            backgroundColor: theme.isLight ? "#0F172A" : theme.accentSoft,
-            color: theme.isLight ? "#FFFFFF" : accentHex,
-            fontFamily: FONT_UI,
-            fontSize: 20,
-            fontWeight: 900,
-            letterSpacing: "0.14em",
-            textTransform: "uppercase",
-          }}
-        >
-          {beat.eyebrow || "LIVE DATA"}
-        </div>
-
-        <div
-          style={{
-            fontFamily: FONT_DISPLAY,
-            fontSize: 136,
-            color: accentHex,
-            lineHeight: 0.95,
-            letterSpacing: "-0.01em",
-            textAlign: "center",
-            textShadow: theme.isLight ? "none" : `0 0 38px ${accentHex}55`,
-            transform: `scale(${0.95 + 0.05 * enter})`,
-          }}
-        >
-          {displayVal}
-        </div>
-
-        <div
-          style={{
-            fontFamily: FONT_UI,
-            fontSize: 30,
-            fontWeight: 800,
-            color: theme.ink,
-            textAlign: "center",
-            lineHeight: 1.22,
-            maxWidth: "94%",
-          }}
-        >
-          {beat.stat_label || beat.card_headline || "KEY METRIC"}
-        </div>
-
-        {bars.length >= 2 ? (
-          <div style={{ width: "100%", marginTop: 10, display: "flex", flexDirection: "column", gap: 16 }}>
-            {bars.map((bar, idx) => {
-              const pct = Math.max(12, Math.min(100, Number(bar.pct || 50)));
-              const barPop = spring({ frame: Math.max(0, frame - 4 - idx * 4), fps, config: { damping: 14, stiffness: 185, mass: 0.6 } });
-              const fillW = pct * barPop;
-              return (
-                <div key={idx} style={{ width: "100%" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontFamily: FONT_UI, fontSize: 23, fontWeight: 800, color: theme.ink, marginBottom: 6 }}>
-                    <span>{bar.label}</span>
-                    <span style={{ color: idx === 0 ? accentHex : theme.ink }}>{bar.value || `${pct}%`}</span>
-                  </div>
-                  <div style={{ width: "100%", height: 24, borderRadius: 999, backgroundColor: theme.isLight ? "rgba(15,23,42,0.10)" : "rgba(255,255,255,0.09)", overflow: "hidden" }}>
-                    <div
-                      style={{
-                        width: `${fillW}%`,
-                        height: "100%",
-                        borderRadius: 999,
-                        background: idx === 0
-                          ? `linear-gradient(90deg, ${secHex}, ${accentHex})`
-                          : `linear-gradient(90deg, #64748B, #94A3B8)`,
-                        boxShadow: idx === 0 ? `0 0 18px ${accentHex}66` : "none",
-                      }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div style={{ width: "100%", marginTop: 6, borderRadius: 20, padding: "12px 14px", backgroundColor: theme.isLight ? "rgba(15,23,42,0.04)" : "rgba(255,255,255,0.03)", border: `1px solid ${theme.cardBorder}` }}>
-            <svg viewBox="0 0 840 270" style={{ width: "100%", height: hasPhoto ? 195 : 275, overflow: "visible" }}>
-              <defs>
-                <linearGradient id="pgAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={accentHex} stopOpacity="0.42" />
-                  <stop offset="100%" stopColor={accentHex} stopOpacity="0.02" />
-                </linearGradient>
-                <linearGradient id="pgLineGrad" x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor={secHex} />
-                  <stop offset="100%" stopColor={accentHex} />
-                </linearGradient>
-              </defs>
-              {[45, 105, 165, 225].map((gy) => (
-                <line key={gy} x1="20" y1={gy} x2="820" y2={gy} stroke={theme.isLight ? "rgba(15,23,42,0.10)" : "rgba(255,255,255,0.10)"} strokeDasharray="6 8" strokeWidth="2" />
-              ))}
-              <path
-                d="M 28 228 C 140 218, 210 185, 310 172 C 410 158, 480 120, 585 96 C 670 76, 735 46, 804 34 L 804 242 L 28 242 Z"
-                fill="url(#pgAreaGrad)"
-                opacity={curveProg * 0.95}
-              />
-              <path
-                d="M 28 228 C 140 218, 210 185, 310 172 C 410 158, 480 120, 585 96 C 670 76, 735 46, 804 34"
-                fill="none"
-                stroke="url(#pgLineGrad)"
-                strokeWidth="9"
-                strokeLinecap="round"
-                strokeDasharray={curveLen}
-                strokeDashoffset={dashOffset}
-              />
-              {curveProg > 0.88 ? (
-                <g transform={`translate(804, 34) scale(${peakPop})`}>
-                  <circle r={pulseR} fill="none" stroke={accentHex} strokeWidth="3" opacity={pulseOp} />
-                  <circle r="11" fill={accentHex} stroke="#FFFFFF" strokeWidth="4" />
-                </g>
-              ) : null}
-            </svg>
-          </div>
-        )}
-
-        {hasPhoto ? (
-          <div style={{ width: "100%", height: 245, borderRadius: 18, overflow: "hidden", border: `1.5px solid ${theme.cardBorder}` }}>
-            <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 24%" }} />
-          </div>
-        ) : contextLine ? (
-          <div style={{ width: "100%", padding: "14px 20px", borderRadius: 14, backgroundColor: theme.isLight ? "rgba(15,23,42,0.06)" : "rgba(255,255,255,0.06)", fontFamily: FONT_UI, fontSize: 23, fontWeight: 700, color: theme.inkMuted, textAlign: "center" }}>
-            {contextLine}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
+  const pts = _extractPoints(beat);
+  const chartMode = pts.length === 2 ? "vs_split" : (pts.length >= 4 ? "line" : "bar");
+  return <TrueChartScene {...shared} mode={chartMode} points={pts} />;
 };
 
 /* Split Compare (Paksh vs Vipaksh / Side A vs Side B) */
@@ -1924,7 +1803,13 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
           beat.archetype === "headline_cutout" ||
           beat.archetype === "trajectory_sim" ||
           beat.archetype === "speedometer_gauge" ||
-          beat.archetype === "flow_blueprint";
+          beat.archetype === "flow_blueprint" ||
+          beat.archetype === "world_clock" ||
+          beat.archetype === "calendar_blocks" ||
+          beat.archetype === "radar_sim" ||
+          beat.archetype === "nation_nodes" ||
+          beat.archetype === "true_chart" ||
+          beat.archetype === "editorial_highlight";
 
         return (
           <Sequence key={beat.beat_id} from={beat.start_frame} durationInFrames={beat.duration_frames}>
@@ -1948,12 +1833,18 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
             {beat.archetype === "stat_card" && <StatCardOverlay beat={beat} theme={theme} />}
             {beat.archetype === "split_compare" && <SplitCompareOverlay beat={beat} theme={theme} />}
             {beat.archetype === "timeline_reveal" && <TimelineRevealOverlay beat={beat} theme={theme} />}
-            {beat.archetype === "headline_cutout" && <HeadlineCutoutOverlay beat={beat} theme={theme} />}
+            {beat.archetype === "headline_cutout" && <EditorialHighlightScene title={beat.card_headline || beat.stat_label || "KEY DISPATCH"} eyebrow={beat.publisher || beat.eyebrow || "REPORT"} highlightPhrase={beat.highlight_phrase || beat.kinetic_callout || beat.card_headline} subtitle={beat.quote && beat.quote.length <= 95 ? beat.quote : ""} metricValue={beat.stat_value} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
             {beat.archetype === "news_collage" && <NewsCollageOverlay beat={beat} theme={theme} isHook={idx === 0} />}
             {beat.archetype === "spec_grid" && <SpecGridOverlay beat={beat} theme={theme} />}
-            {beat.archetype === "trajectory_sim" && <TrajectorySimOverlay beat={beat} theme={theme} />}
+            {beat.archetype === "trajectory_sim" && <RadarCrossSectionScene title={beat.card_headline || beat.stat_label || "PHYSICS SIMULATION"} eyebrow={beat.eyebrow || "TRAJECTORY"} metricValue={beat.stat_value || beat.sim_label} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={false} projectile={_detectProjectile(beat)} durationFrames={beat.duration_frames} />}
             {beat.archetype === "speedometer_gauge" && <SpeedometerGaugeOverlay beat={beat} theme={theme} />}
-            {beat.archetype === "flow_blueprint" && <FlowBlueprintOverlay beat={beat} theme={theme} />}
+                        {beat.archetype === "flow_blueprint" && <FlowBlueprintOverlay beat={beat} theme={theme} />}
+            {beat.archetype === "world_clock" && <WorldClockScene title={beat.stat_label || beat.card_headline || "GLOBAL TIME WINDOW"} eyebrow={beat.eyebrow} metricValue={beat.stat_value || beat.sim_label} metricUnit="hrs" subtitle={beat.quote} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
+            {beat.archetype === "calendar_blocks" && <CalendarBlocksScene title={beat.stat_label || beat.card_headline || "TIMELINE"} eyebrow={beat.eyebrow} metricValue={beat.stat_value || beat.sim_label} metricUnit={beat.gauge_unit || "days"} subtitle={beat.quote} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
+            {beat.archetype === "radar_sim" && <RadarCrossSectionScene title={beat.card_headline || beat.stat_label || "TACTICAL TRAJECTORY"} eyebrow={beat.eyebrow || "SIMULATION"} metricValue={beat.stat_value || beat.sim_label} subtitle={beat.quote} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={false} projectile={_detectProjectile(beat)} durationFrames={beat.duration_frames} />}
+            {beat.archetype === "nation_nodes" && <NationNodesScene title={beat.stat_label || beat.card_headline || "GLOBAL NETWORK"} eyebrow={beat.eyebrow} metricValue={beat.stat_value || beat.sim_label} metricUnit={beat.gauge_unit || "nations"} subtitle={beat.quote} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
+            {beat.archetype === "true_chart" && <TrueChartScene title={beat.stat_label || beat.card_headline || "DATA BREAKDOWN"} eyebrow={beat.eyebrow} metricValue={beat.stat_value} metricUnit={beat.gauge_unit || ""} points={_extractPoints(beat)} mode={_extractPoints(beat).length === 2 ? "vs_split" : (_extractPoints(beat).length >= 4 ? "line" : "bar")} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
+            {beat.archetype === "editorial_highlight" && <EditorialHighlightScene title={beat.card_headline || beat.stat_label || "KEY TAKEAWAY"} eyebrow={beat.eyebrow || "VERIFIED REPORT"} highlightPhrase={beat.highlight_phrase || beat.kinetic_callout || beat.card_headline} subtitle={beat.quote} metricValue={beat.stat_value} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
 
             {beat.kinetic_callout && (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene" || beat.archetype === "news_collage") ? (
               <KineticCalloutStamp text={beat.kinetic_callout} theme={theme} isHook={idx === 0} />

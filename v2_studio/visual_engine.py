@@ -643,7 +643,7 @@ def _fetch_cloud_safe_video_clip(query: str, out_mp4: Path, duration_sec: float 
         return False, True, "short_query"
 
     # 1. Pexels Video API (optional free key)
-    px_key = (os.getenv("PEXELS_API_KEY") or "").strip()
+    px_key = ""  # Pexels API paused per owner config — using zero-key Wikimedia/NASA/Archive HD
     if px_key:
         try:
             with httpx.Client(timeout=14.0, headers={"Authorization": px_key}, follow_redirects=True) as client:
@@ -2521,6 +2521,7 @@ def generate_v2_visuals(
                     prefer_video=(arch == "real_video" or clip_count < 5),
                     used_file_ids=used_vault_fids,
                     limit=3,
+                    entity_hint=entity,
                 )
                 for _vh in _v_hits:
                     _vfid = str(_vh.get("file_id") or "")
@@ -2543,7 +2544,8 @@ def generate_v2_visuals(
                         _raw_vp = out_p.with_suffix(".vault.jpg")
                         if _dl_vault(_vfid, _raw_vp):
                             _is_fl, _ = _is_low_detail_filler(_raw_vp)
-                            if not _is_fl:
+                            _vg_ok, _vg_why = (False, "low_detail") if _is_fl else _gemini_vision_accepts(_raw_vp, str(b.get("caption_text") or ""), q or beat_must_show or topic_str, is_person=bool(entity))
+                            if not _is_fl and _vg_ok:
                                 _save_cropped_916(_raw_vp.read_bytes(), out_p)
                                 _raw_vp.unlink(missing_ok=True)
                                 used_vault_fids.add(_vfid)

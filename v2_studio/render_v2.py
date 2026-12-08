@@ -253,6 +253,7 @@ def render_v2_short(
             "gauge_unit": str(b.get("gauge_unit") or ""),
             "gauge_benchmark": str(b.get("gauge_benchmark") or ""),
             "flow_steps": b.get("flow_steps") or [],
+            "chart_points": b.get("chart_points") or [],
             "image_url": vis.get("image_url", ""),
             "video_url": vis.get("video_url", ""),
             "ambient_audio_path": vis.get("ambient_audio_path", ""),
