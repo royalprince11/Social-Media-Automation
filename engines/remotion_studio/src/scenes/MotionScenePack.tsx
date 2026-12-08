@@ -173,7 +173,7 @@ const STAGE_W = W - SIDE * 2;
 
 const SceneFrame: React.FC<FrameProps> = ({props, children, hideHeader, hideFooter, metric}) => {
   const {frame, duration, enter, progress, theme} = useScene(props);
-  const exit = interpolate(frame, [duration - 7, duration - 1], [1, 0], CLAMP);
+  const exit = interpolate(frame, [duration - 3, duration], [1, 0.94], CLAMP);
   const camera = interpolate(frame, [0, duration], [1, 1.025], CLAMP);
   const shownMetric = metric ?? props.metricValue;
   const metricText = shownMetric === undefined ? '' : `${shownMetric}${props.metricUnit ?? ''}`;

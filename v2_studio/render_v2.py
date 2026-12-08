@@ -29,6 +29,37 @@ REM_DIR = ROOT / "engines" / "remotion_studio"
 OUT_DIR = ROOT / "v2_output"
 
 
+
+def _seal_zero_gap_beats(beats_out: List[Dict[str, Any]], total_frames: int = 0) -> None:
+    """V19.0: Eliminates ANY inter-beat blank frame gap (like 00:04 starfield) and fixes fused caption words."""
+    if not beats_out:
+        return
+    beats_out[0]["start_frame"] = 0
+    for i in range(len(beats_out)):
+        sf = int(beats_out[i].get("start_frame") or 0)
+        if i + 1 < len(beats_out):
+            nxt_sf = int(beats_out[i + 1].get("start_frame") or (sf + int(beats_out[i].get("duration_frames") or 90)))
+            if nxt_sf <= sf + 15:
+                nxt_sf = sf + max(30, int(beats_out[i].get("duration_frames") or 90))
+                beats_out[i + 1]["start_frame"] = nxt_sf
+            beats_out[i]["duration_frames"] = max(15, nxt_sf - sf)
+        else:
+            end_f = int(total_frames) if int(total_frames or 0) > sf + 15 else (sf + max(60, int(beats_out[i].get("duration_frames") or 75)))
+            beats_out[i]["duration_frames"] = max(30, end_f - sf)
+        for k_txt in ("caption_text", "voiceover_text"):
+            if beats_out[i].get(k_txt):
+                t = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(beats_out[i][k_txt]))
+                beats_out[i][k_txt] = re.sub(r"\s{2,}", " ", t).strip()
+
+
+def _sanitize_caption_pills(pills: List[Dict[str, Any]]) -> None:
+    for p in pills or []:
+        if isinstance(p, dict) and p.get("text"):
+            t = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(p["text"]))
+            t = re.sub(r"([.,!?])([A-Za-z])", r"\1 \2", t)
+            p["text"] = re.sub(r"\s{2,}", " ", t).strip()
+
+
 def _load_dotenv():
     env_p = ROOT / ".env"
     if not env_p.is_file():
@@ -280,6 +311,7 @@ def render_v2_short(
             "duration_frames": tm["duration_frames"],
         })
 
+    _seal_zero_gap_beats(merged_beats, 0)
     spec = {
         "title": script_plan["title"],
         "style": style,

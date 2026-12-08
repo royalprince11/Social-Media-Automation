@@ -1570,12 +1570,13 @@
     // ==================== VAULT & TELEGRAM STORAGE ====================
     function renderVault() {
       const vids = state.vaultVideos || [];
-      $("railVidCount").textContent = vids.length;
+      if ($("railVidCount")) $("railVidCount").textContent = String(vids.length);
+      if ($("railVaultCount")) $("railVaultCount").textContent = String(vids.length);
       $("vaultSub").textContent = `${vids.length} Shorts synced • 1-click Telegram Storage backup`;
       $("vaultGrid").innerHTML = vids.length
         ? vids.map((v, i) => `
             <div class="v-card">
-              ${v.video_url ? `<video src="${esc(v.video_url)}" controls preload="metadata" playsinline></video>` : `<div style="height:240px;display:grid;place-items:center;" class="muted">No MP4</div>`}
+              ${(v.video_url || v.tg_stream_url) ? `<video src="${esc(v.video_url || v.tg_stream_url)}" controls preload="metadata" playsinline></video>` : `<div style="height:240px;display:grid;place-items:center;" class="muted">No MP4</div>`}
               <div class="v-body">
                 <span class="badge info" style="align-self:flex-start;">${esc(v.content_mode || v.channel_id || "short")}</span>
                 <strong style="font-size:13.5px; line-height:1.35;">${esc(v.topic || v.title || "Untitled")}</strong>

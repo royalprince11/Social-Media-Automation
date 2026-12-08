@@ -732,7 +732,12 @@ STORY-DRIVEN VISUAL ARCHETYPES (ALL CARD TEXT IN CRISP ENGLISH ONLY):
 Keep "hook_top" <= 18 chars (2-3 COMPLETE English words) and "hook_yellow" <= 20 chars (2-3 COMPLETE English words).
 - "real_photo" (3-4 beats, INCLUDING Hook Beat #1): EVERY real_photo beat MUST show a DIFFERENT visual subject/angle. Fill "entity_name" ONLY when that exact person/org should be shown on THIS beat (leave empty on general scenes!). Set optional "kinetic_callout" (2-3 word stamp like "70% FLIGHT CUT", "₹1.70 LAKH") and "source_credit" (exact verified source).
 - "news_collage" (1-2 beats): Real news/product/press photo with crisp 2-4 word "photo_caption".
-- "web_evidence" (MANDATORY 1-2 beats!): Shows a REAL live browser screenshot / interactive article from an EXACT publisher listed in VERIFIED RESEARCH. Set exact "publisher" (must match a source in VERIFIED RESEARCH!), crisp English "card_headline" (<= 54 chars), "quote" (<= 115 chars), "highlight_phrase" (exact 2-4 word substring), and "source_credit".
+- "editorial_highlight" (1 beat on policy/verdict/official announcement): Crisp 3D tilted warm editorial paper card with animated yellow highlighter sweep over 3-5 exact words in "highlight_phrase". NEVER use tiny fake web browser screenshots!
+- MANDATORY MOTION-GRAPHICS QUOTA (V19.0): Every 7-8 beat Short MUST include AT LEAST 3 DIFFERENT animated motion scenes chosen from ("radar_sim", "true_chart", "nation_nodes", "world_clock", "calendar_blocks", "editorial_highlight", "speedometer_gauge"):
+  * Multi-country deals, exports, summits, or alliances -> MUST use "nation_nodes" (NEVER a generic globe photo or static country flag!).
+  * Money, percentages, comparisons, or buyer-vs-buyer deals -> MUST use "true_chart" with 2-5 real numeric "chart_points" (2 points = VS Split Arena, 3 = Bar Chart, 4+ = Line Chart).
+  * Missiles, jets, radar, cricket yorkers/speed -> MUST use "radar_sim" or "speedometer_gauge".
+  * NEVER hold a static flag or generic globe photo on screen!
 - "spec_grid" (OPTIONAL, max 1 beat): MUST have EVEN count — EXACTLY 2 or EXACTLY 4 crisp tiles in "spec_items": [{"label": "FUNDING", "value": "$10M"}] (NEVER 3 tiles!).
 - V16.0 UNIVERSAL MOTION-GRAPHICS ARCHETYPES (MANDATORY: Include 2-3 of these high-retention animated graphics in EVERY Short, NEVER back-to-back, NEVER on Beat 1!):
   * "trajectory_sim": Animated physics/pitch/orbit/market path simulation! Use when explaining speed path, yorker/ball trajectory, missile/rocket flight, or breakout path. Fill "sim_mode" ("cricket_pitch" | "radar_intercept" | "market_breakout"), "sim_label" (e.g. "145 KM/H" or "MACH 3"), "card_headline" (<= 40 chars), "eyebrow".
@@ -1286,6 +1291,8 @@ def generate_v2_script(
             continue
 
         arch = str(b.get("archetype") or "real_photo").strip().lower()
+        if arch == "web_evidence":
+            arch = "editorial_highlight"
         if arch not in valid_arches:
             arch = "real_photo"
         if idx == 0 and arch not in ("real_photo", "news_collage", "cinematic_scene"):
@@ -1304,7 +1311,7 @@ def generate_v2_script(
             arch = "real_photo"
 
         is_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spotlight_anatomy", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spec_grid")
-        if is_heavy and prev_heavy and arch not in ("proof_card", "map_zoom"):
+        if is_heavy and prev_heavy and arch not in ("proof_card", "map_zoom", "radar_sim", "nation_nodes", "true_chart", "world_clock", "calendar_blocks", "editorial_highlight"):
             arch = "real_photo"
             is_heavy = False
 
