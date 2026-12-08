@@ -339,7 +339,7 @@ def render_v2_short(
         "--crf=19",
         "--image-format=jpeg",
         "--jpeg-quality=95",
-        "--concurrency=4",
+        f"--concurrency={max(1, min(4, os.cpu_count() or 2))}",
         "--x264-preset=veryfast",
         "--overwrite",
     ]
