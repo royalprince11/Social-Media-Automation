@@ -668,6 +668,12 @@ def main() -> None:
             if tg.enabled:
                 if approval_mode == "approval_required":
                     _sb_draft_save(draft_id, chosen_topic, target_niche, script_plan, video_url=video_url)
+                    try:
+                        from brain.video_archive import archive_rendered_video
+                        _qa_sc = int(((script_plan or {}).get('qa_report') or {}).get('qa_score') or 0)
+                        archive_rendered_video(local_mp4=mp4, topic=chosen_topic, niche=target_niche, video_url=video_url, qa_score=_qa_sc, draft_id=draft_id)
+                    except Exception as _arc_e:
+                        print(f'[VideoArchive WARN] {_arc_e}')
                     tg.send_approval_video(mem, draft_id, local_mp4=mp4)
                 else:
                     pub_summary = ""

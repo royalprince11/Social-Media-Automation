@@ -1085,80 +1085,19 @@ def _call_groq_json(
 def _call_sarvam_json(
     system_prompt: str,
     user_msg: str,
-    temperature: float = 0.42,
-    max_tokens: int = 5600,
+    temperature: float = 0.4,
+    max_tokens: int = 4096,
     require_beats: bool = False,
 ) -> Tuple[Dict[str, Any], str]:
-    global _SARVAM_OUT_OF_CREDITS
-    api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
-    errors = []
-
-    if api_key and not _SARVAM_OUT_OF_CREDITS:
-        for model in ("sarvam-105b-conversations", "sarvam-105b"):
-            try:
-                with httpx.Client(timeout=35.0) as client:
-                    r = client.post(
-                        SARVAM_URL,
-                        headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
-                        json={
-                            "model": model,
-                            "temperature": temperature,
-                            "max_tokens": max(4800, max_tokens),
-                            "messages": [
-                                {"role": "system", "content": system_prompt},
-                                {"role": "user", "content": user_msg},
-                            ],
-                        },
-                    )
-                if r.status_code == 402:
-                    _SARVAM_OUT_OF_CREDITS = True
-                    errors.append(f"{model} HTTP 402 (no credits -> free fallback)")
-                    break
-                if r.status_code != 200:
-                    errors.append(f"{model} HTTP {r.status_code}: {r.text[:120]}")
-                    continue
-                raw = ((r.json().get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-                return _extract_json(raw, require_beats=require_beats), model
-            except Exception as exc:
-                errors.append(f"{model}: {str(exc)[:80]}")
-
-    # Free Fallback 1: Active Gemini Flash
-    try:
-        return _call_gemini_json(system_prompt, user_msg, temperature=temperature, max_tokens=8192, require_beats=require_beats)
-    except Exception as exc:
-        errors.append(str(exc))
-
-    # Free Fallback 2: Cloudflare Workers AI Llama 3.3 70B
-    try:
-        return _call_cloudflare_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens, require_beats=require_beats)
-    except Exception as exc:
-        errors.append(str(exc))
-
-    # Free Fallback 3: NVIDIA NIM (dynamic active instruct models)
-    try:
-        return _call_nvidia_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens, require_beats=require_beats)
-    except Exception as exc:
-        errors.append(str(exc))
-
-    # Free Fallback 4: Groq Llama 3.3 70B
-    try:
-        return _call_groq_json(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens, require_beats=require_beats)
-    except Exception as exc:
-        errors.append(str(exc))
-
-    if any("429" in str(e) or "quota" in str(e).lower() for e in errors):
-        import random as _rnd
-        import time as _tm
-        wait_s = 22.0 + _rnd.uniform(2.0, 8.0)
-        print(f"[V2-LLM] Parallel burst 429 across providers -> cooling {wait_s:.1f}s & retrying once...")
-        _tm.sleep(min(float(wait_s), 4.0))
-        for _retry_fn in (_call_gemini_json, _call_cloudflare_json, _call_nvidia_json, _call_groq_json):
-            try:
-                return _retry_fn(system_prompt, user_msg, temperature=temperature, max_tokens=max_tokens, require_beats=require_beats)
-            except Exception as _rexc:
-                errors.append("retry:" + str(_rexc)[:70])
-
-    raise RuntimeError("All LLM JSON providers failed: " + " | ".join(errors[:8]))
+    """V18.0: Delegates directly to Unbreakable Multi-Provider LLM Router (Gemini -> NVIDIA -> Cloudflare)."""
+    from brain.llm_router import call_json_llm
+    return call_json_llm(
+        system_prompt,
+        user_msg,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        require_beats=require_beats,
+    )
 
 
 

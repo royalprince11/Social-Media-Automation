@@ -51,7 +51,7 @@ export async function onRequestGet({ env }) {
       sbStorageGetJson(env, "_state/agent_activity_feed.json").then(unwrapSb).catch(() => null),
       sbStorageGetJson(env, "_state/weekly_plan.json").then(unwrapSb).catch(() => null),
       sbStorageGetJson(env, "_state/intel_feed.json").then(unwrapSb).catch(() => null),
-      sbRest(env, "videos?select=id,topic,niche,status,video_url,qa_score,created_at&order=created_at.desc&limit=12").catch(() => ({ ok: false, data: [] })),
+      sbStorageGetJson(env, "_state/master_video_archive.json").then(unwrapSb).catch(() => null),
     ]);
 
     const niches = ALL_NICHES.map((nk, i) => {
@@ -105,7 +105,7 @@ export async function onRequestGet({ env }) {
       agent_feed: agentFeedRaw || { agents: {}, by_niche: {}, events: [], last_hourly_cycle_ist: '', active_render: null },
       weekly_plan: weeklyPlanRaw || { generated_ist: '', total_slots: 0, days: [] },
       intel_stories: Array.isArray(intelFeedRaw?.stories) ? intelFeedRaw.stories.slice(0, 40) : (Array.isArray(intelFeedRaw?.clusters) ? intelFeedRaw.clusters.slice(0, 40) : []),
-      recent_videos: recentVidsRes?.ok && Array.isArray(recentVidsRes.data) ? recentVidsRes.data : [],
+      recent_videos: Array.isArray(recentVidsRes?.videos) ? recentVidsRes.videos.slice(0, 24) : [],
       connected_channels: credsRes?.ok && Array.isArray(credsRes.data) ? credsRes.data : [],
     });
   } catch (err) {

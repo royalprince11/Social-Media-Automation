@@ -48,8 +48,8 @@ export async function onRequestGet({ request, env }) {
 
     if (sbCfg.configured) {
       [videosRes, prodRes, jobsRes, pbRes, outRes, wlRes, histRes, queueLoaded, telLoaded, settingsLoaded, brainSnapshot] = await Promise.all([
-        checkTable(env, "studio_videos", "*&order=created_at.desc&limit=25"),
-        checkTable(env, "produced_videos", "*&order=id.desc&limit=25"),
+        checkTable(env, "studio_videos", "*&order=created_at.desc&limit=250"),
+        checkTable(env, "produced_videos", "*&order=id.desc&limit=250"),
         checkTable(env, "studio_jobs", "*&order=created_at.desc&limit=15"),
         checkTable(env, "niche_playbooks", "*&order=updated_at.desc&limit=20"),
         checkTable(env, "viral_outliers", "*&order=outlier_score.desc&limit=60"),
@@ -114,6 +114,68 @@ export async function onRequestGet({ request, env }) {
         });
       }
     }
+
+    // V18.0 Zero-Loss Unlimited Video Loader: Merge Master Telegram Archive + ALL shorts-vault/videos/ MP4s!
+    try {
+      const sbUrl = String(env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+      const sbKey = String(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_KEY || "").trim();
+      if (sbUrl && sbKey) {
+        const seenFiles = new Set(videos.map((v) => String(v.video_url || "").split("/").pop()).filter(Boolean));
+        const hdrs = { apikey: sbKey, Authorization: `Bearer ${sbKey}`, "Content-Type": "application/json" };
+        const [arcRes, listRes] = await Promise.all([
+          fetch(`${sbUrl}/storage/v1/object/shorts-vault/_state/master_video_archive.json`, { headers: hdrs }).then((r) => r.ok ? r.json() : null).catch(() => null),
+          fetch(`${sbUrl}/storage/v1/object/list/shorts-vault`, { method: "POST", headers: hdrs, body: JSON.stringify({ prefix: "videos", limit: 1000, sortBy: { column: "created_at", order: "desc" } }) }).then((r) => r.ok ? r.json() : []).catch(() => []),
+        ]);
+        const arcMap = {};
+        for (const av of (Array.isArray(arcRes?.videos) ? arcRes.videos : [])) {
+          if (av?.filename) arcMap[av.filename] = av;
+        }
+        // Attach Telegram permanent backup status to existing DB rows
+        for (const v of videos) {
+          const fn = String(v.video_url || "").split("/").pop() || "";
+          if (fn && arcMap[fn]?.tg_file_id) {
+            v.tg_file_id = arcMap[fn].tg_file_id;
+            v.telegram_backed_up = true;
+          }
+        }
+        // Add ALL remaining archived/bucket MP4s (recovers all 61+ videos!)
+        for (const av of Object.values(arcMap)) {
+          if (av.filename && !seenFiles.has(av.filename)) {
+            seenFiles.add(av.filename);
+            videos.push({
+              id: av.id || av.filename,
+              title: av.topic || av.filename,
+              topic: av.topic || av.filename,
+              niche: av.niche || "archive",
+              video_url: av.video_url || `${sbUrl}/storage/v1/object/public/shorts-vault/videos/${av.filename}`,
+              status: av.tg_file_id ? "tg_archived" : (av.status || "ready"),
+              qa_score: av.qa_score || 0,
+              created_at: av.created_at || "",
+              tg_file_id: av.tg_file_id || "",
+              telegram_backed_up: Boolean(av.tg_file_id),
+              source_table: "master_archive",
+            });
+          }
+        }
+        for (const it of (Array.isArray(listRes) ? listRes : [])) {
+          const nm = String(it?.name || "");
+          if (!nm.endsWith(".mp4") || seenFiles.has(nm)) continue;
+          seenFiles.add(nm);
+          const cleanTitle = nm.replace(/^\d{8}_\d{6}_(?:r\d+_)?/, "").replace(/\.mp4$/, "").replace(/[-_]+/g, " ");
+          videos.push({
+            id: `sb_${nm}`,
+            title: cleanTitle,
+            topic: cleanTitle,
+            niche: "vault",
+            video_url: `${sbUrl}/storage/v1/object/public/shorts-vault/videos/${nm}`,
+            status: "ready",
+            created_at: it.created_at || "",
+            source_table: "supabase_bucket",
+          });
+        }
+        videos.sort((a, b) => String(b.created_at || b.video_url || "").localeCompare(String(a.created_at || a.video_url || "")));
+      }
+    } catch (_) {}
 
     const coreChecks = [videosRes.ok, jobsRes.ok, pbRes.ok, outRes.ok, queueLoaded.tableStatus.ok];
     const okCount = coreChecks.filter(Boolean).length;

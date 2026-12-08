@@ -2204,6 +2204,7 @@
       $("sbStateTxt").textContent = st;
       $("topSyncBadge").className = "badge " + (st === "Synced" ? "ok" : st === "Partial" ? "warn" : "err");
       $("topSyncBadge").textContent = st === "Synced" ? `Synced • ${state.vaultVideos.length} vids` : st;
+      if ($("railVaultCount")) $("railVaultCount").textContent = String(state.vaultVideos.length || 0);
       renderStudioControls();
       renderVault();
     }
