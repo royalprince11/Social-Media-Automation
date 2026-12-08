@@ -2079,58 +2079,85 @@
       await refreshAll();
     })();
 
-    // ==================== UNIFIED NEWSROOM V14.3 ====================
+    // ==================== UNIFIED NEWSROOM V14.4 (QUOTE-SAFE BUTTONS) ====================
+    window._nrPacks = {};
+
     function setNrSub(sub) {
-      $("nrSubPacks").classList.toggle("active", sub === "packs");
-      $("nrSubNiches").classList.toggle("active", sub === "niches");
-      $("nrSubGrowth").classList.toggle("active", sub === "growth");
-      $("nrWrapPacks").style.display = sub === "packs" ? "flex" : "none";
-      $("nrWrapNiches").style.display = sub === "niches" ? "flex" : "none";
-      $("nrWrapGrowth").style.display = sub === "growth" ? "flex" : "none";
+      $("nrSubPacks")?.classList.toggle("active", sub === "packs");
+      $("nrSubNiches")?.classList.toggle("active", sub === "niches");
+      $("nrSubGrowth")?.classList.toggle("active", sub === "growth");
+      if ($("nrWrapPacks")) $("nrWrapPacks").style.display = sub === "packs" ? "flex" : "none";
+      if ($("nrWrapNiches")) $("nrWrapNiches").style.display = sub === "niches" ? "flex" : "none";
+      if ($("nrWrapGrowth")) $("nrWrapGrowth").style.display = sub === "growth" ? "flex" : "none";
     }
 
-    async function nrRenderPack(niche, packId, topic) {
-      if (typeof showToast === "function") showToast("🎬 Dispatching " + packId + " to Cloud Runner...");
-      const r = await fetch("/api/newsroom", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "render_pack", niche, pack_id: packId, topic }),
-      }).then((x) => x.json()).catch((e) => ({ ok: false, error: e.message }));
-      if (typeof showToast === "function") showToast(r.ok ? "✅ Render started! Live Activity mein track karo." : "❌ " + (r.error || "Failed"));
-      if (r.ok) go("live");
-    }
-
-    async function nrDropPack(niche, packId) {
-      const r = await fetch("/api/newsroom", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "drop_pack", niche, pack_id: packId }),
-      }).then((x) => x.json()).catch(() => ({ ok: false }));
-      if (r.ok) loadUnifiedNewsroom();
-    }
-
-    async function loadUnifiedNewsroom() {
+    async function nrHandlePack(btn, action) {
+      const pid = btn?.dataset?.pid || "";
+      const p = window._nrPacks[pid];
+      if (!p) {
+        toast("Story Pack not found ? press Refresh", "err");
+        return;
+      }
+      const origTxt = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = action === "render" ? "? Starting..." : "? Dropping...";
       try {
-        const d = await fetch("/api/newsroom?t=" + Date.now()).then((x) => x.json());
-        if (!d.ok) return;
+        const payload = action === "render"
+          ? { action: "render_pack", niche: p.niche, pack_id: p.pack_id, topic: p.topic }
+          : { action: "drop_pack", niche: p.niche, pack_id: p.pack_id };
+        const r = await api("/api/newsroom", { method: "POST", body: JSON.stringify(payload) });
+        if (!r || !r.ok) {
+          toast("? " + (r?.error || "Action failed"), "err");
+          btn.disabled = false;
+          btn.textContent = origTxt;
+          return;
+        }
+        if (action === "render") {
+          toast("? Render dispatched! Live Activity mein track karo.", "ok");
+          go("live");
+        } else {
+          toast("??? Story Pack dropped.", "ok");
+          loadUnifiedNewsroom(true);
+        }
+      } catch (e) {
+        toast("? " + (e?.message || String(e)), "err");
+        btn.disabled = false;
+        btn.textContent = origTxt;
+      }
+    }
+
+    async function loadUnifiedNewsroom(silent = false) {
+      try {
+        const d = await api("/api/newsroom?t=" + Date.now());
+        if (!d || !d.ok) {
+          toast("? Newsroom API error: " + (d?.error || "unknown"), "err");
+          return;
+        }
         const vc = d.vault_channel || {};
-        $("nrVaultBadge").textContent = vc.vault_channel_id ? "Vault: " + (vc.title || "Connected") : "Vault: Disconnected";
-        $("nrSubLine").textContent = `Live ${d.time_ist || ""} • 7 Isolated Niche Brains • ${(d.story_packs || []).length} Story Pack(s) Ready`;
+        if ($("nrVaultBadge")) $("nrVaultBadge").textContent = vc.vault_channel_id ? "Vault: " + (vc.title || "Connected") : "Vault: Disconnected";
+        if ($("nrSubLine")) $("nrSubLine").textContent = `Live ${d.time_ist || ""} ? 7 Isolated Niche Brains ? ${(d.story_packs || []).length} Story Pack(s) Ready`;
 
         const packs = d.story_packs || [];
+        window._nrPacks = {};
+        for (const p of packs) {
+          if (p && p.pack_id) window._nrPacks[p.pack_id] = p;
+        }
+
         $("nrPacksGrid").innerHTML = packs.length ? packs.map((p) => `
           <div class="card stack" style="gap:8px;">
             <div class="row" style="justify-content:space-between;align-items:center;">
               <span class="badge">${esc(p.niche)}</span>
-              <span class="badge ${p.urgency === "breaking" ? "err" : "ok"}">${esc(p.urgency || "prime")} • ${p.trend_score || 0}</span>
+              <span class="badge ${p.urgency === "breaking" ? "err" : "ok"}">${esc(p.urgency || "prime")} ? ${p.trend_score || 0}</span>
             </div>
             <div style="font-weight:700;font-size:14px;line-height:1.35;">${esc(p.topic)}</div>
-            <div class="muted" style="font-size:12px;">🎞️ ${(p.vault_clips || []).length} Clips &nbsp;•&nbsp; 🖼️ ${(p.vault_photos || []).length} Vision-Verified Photos</div>
-            <div class="muted" style="font-size:11.5px;">🕒 Auto-Slot: ${esc(p.scheduled_slot_ist || "Auto")} (${esc(p.status)})</div>
+            <div class="muted" style="font-size:12px;">??? ${(p.vault_clips || []).length} Clips &nbsp;?&nbsp; ??? ${(p.vault_photos || []).length} Vision-Verified Photos</div>
+            <div class="muted" style="font-size:11.5px;">?? Auto-Slot: ${esc(p.scheduled_slot_ist || "Auto")} (${esc(p.status)})</div>
             <div class="row" style="gap:8px;margin-top:auto;">
-              <button class="btn btn-primary btn-sm" style="flex:1;" onclick='nrRenderPack(${JSON.stringify(p.niche)}, ${JSON.stringify(p.pack_id)}, ${JSON.stringify(p.topic)})'>▶ Render Now</button>
-              <button class="btn btn-sm" onclick='nrDropPack(${JSON.stringify(p.niche)}, ${JSON.stringify(p.pack_id)})'>🗑 Drop</button>
+              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" data-pid="${esc(p.pack_id)}" onclick="nrHandlePack(this, 'render')">? Render Now</button>
+              <button type="button" class="btn btn-sm" data-pid="${esc(p.pack_id)}" onclick="nrHandlePack(this, 'drop')">?? Drop</button>
             </div>
           </div>
-        `).join("") : `<div class="card"><div class="muted">Fresh Vision-Verified Story Packs harvest ho rahe hain — 1-2 min mein Refresh dabao.</div></div>`;
+        `).join("") : `<div class="card"><div class="muted">Abhi koi fresh Story Pack queue mein nahi hai ? Refresh dabao ya agle hourly run ka wait karo.</div></div>`;
 
         $("nrNichesGrid").innerHTML = (d.niches || []).map((n) => `
           <div class="card stack" style="gap:8px;">
@@ -2138,8 +2165,8 @@
               <strong>${esc(n.niche)}</strong>
               <span class="badge ok">${n.agents_count || 12} Agents</span>
             </div>
-            <div class="muted" style="font-size:12px;">Packs: <b>${n.ready_packs_count}</b> • Clips: <b>${n.vault_clips}</b> • Photos: <b>${n.vault_photos}</b> • QA: <b>${n.avg_qa_score || "--"}</b></div>
-            <div class="muted" style="font-size:11.5px;">${(n.learned_rules || []).slice(-2).map((r) => "• " + esc(r)).join("<br>") || "Learning on next render..."}</div>
+            <div class="muted" style="font-size:12px;">Packs: <b>${n.ready_packs_count}</b> ? Clips: <b>${n.vault_clips}</b> ? Photos: <b>${n.vault_photos}</b> ? QA: <b>${n.avg_qa_score || "--"}</b></div>
+            <div class="muted" style="font-size:11.5px;">${(n.learned_rules || []).slice(-2).map((r) => "? " + esc(r)).join("<br>") || "Learning on next render..."}</div>
           </div>
         `).join("");
 
@@ -2148,17 +2175,17 @@
         $("nrGrowthCard").innerHTML = `
           <div class="row" style="justify-content:space-between;">
             <h3 class="h3">Agent 12 Growth &amp; Connector Health</h3>
-            <span class="badge">${g.total_synced || 0} Synced • ${(g.total_views || 0).toLocaleString()} Views</span>
+            <span class="badge">${g.total_synced || 0} Synced ? ${(g.total_views || 0).toLocaleString()} Views</span>
           </div>
           <div class="stack" style="gap:6px;">
-            ${conns.map((c) => `<div class="row" style="justify-content:space-between;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);"><span><b>${esc(c.connector)}</b> — <span class="muted">${esc(c.detail)}</span></span><span class="badge ${c.status === "healthy" ? "ok" : "warn"}">${esc(c.status)}</span></div>`).join("")}
+            ${conns.map((c) => `<div class="row" style="justify-content:space-between;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);"><span><b>${esc(c.connector)}</b> ? <span class="muted">${esc(c.detail)}</span></span><span class="badge ${c.status === "healthy" ? "ok" : "warn"}">${esc(c.status)}</span></div>`).join("")}
           </div>
         `;
+        if (!silent) toast("??? Newsroom synced (" + packs.length + " Story Packs)", "ok");
       } catch (e) {
-        console.warn("Newsroom load error", e);
+        toast("? Newsroom load error: " + (e?.message || String(e)), "err");
       }
     }
-
   </script>
 </body>
 </html>

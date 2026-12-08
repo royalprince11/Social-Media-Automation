@@ -120,6 +120,12 @@ function esc(s) {
   return String(s || "").replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
 }
 
+function handlePackBtn(btn, act) {
+  const p = (DATA?.story_packs || []).find(x => x.pack_id === btn.dataset.pid);
+  if (!p) return toast('Pack not found ? Refresh');
+  if (act === 'render') renderPack(p.niche, p.pack_id, p.topic);
+  else dropPack(p.niche, p.pack_id);
+}
 async function renderPack(niche, packId, topic) {
   toast("🎬 Dispatching Story Pack " + packId + " to GitHub Cloud Runner...");
   const r = await fetch("/api/newsroom", {
@@ -185,8 +191,8 @@ function renderStoryPacks() {
         <div class="muted">🕒 Auto-Slot: <b>${esc(p.scheduled_slot_ist || "Auto")}</b> | Status: <b>${esc(p.status)}</b></div>
         <div class="list">${(p.verified_facts || []).slice(0, 2).map(f => `<div>✓ ${esc(f)}</div>`).join("")}</div>
         <div style="display:flex;gap:8px;margin-top:auto;padding-top:6px;">
-          <button class="btn btn-primary" style="flex:1;" onclick='renderPack(${JSON.stringify(p.niche)}, ${JSON.stringify(p.pack_id)}, ${JSON.stringify(p.topic)})'>▶ Render Now</button>
-          <button class="btn btn-danger" onclick='dropPack(${JSON.stringify(p.niche)}, ${JSON.stringify(p.pack_id)})'>🗑 Drop</button>
+          <button class="btn btn-primary" style="flex:1;" data-pid="${esc(p.pack_id)}" onclick="handlePackBtn(this, 'render')">▶ Render Now</button>
+          <button class="btn btn-danger" data-pid="${esc(p.pack_id)}" onclick="handlePackBtn(this, 'drop')">🗑 Drop</button>
         </div>
       </div>
     `;
