@@ -144,6 +144,59 @@ def _execute_publish_targets(
     return results
 
 
+
+def _sb_draft_save(draft_id: int, topic: str, niche: str, script_plan: Dict[str, Any], video_url: str = "") -> None:
+    try:
+        import httpx
+        sb_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+        sb_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY") or "").strip()
+        if not (sb_url and sb_key and isinstance(script_plan, dict)):
+            return
+        payload = json.dumps({
+            "draft_id": int(draft_id or 0),
+            "topic": str(topic or "")[:200],
+            "niche": str(niche or "tech_ai"),
+            "video_url": str(video_url or ""),
+            "script_plan": script_plan,
+        }, ensure_ascii=False).encode("utf-8")
+        hdrs = {"apikey": sb_key, "Authorization": f"Bearer {sb_key}", "Content-Type": "application/json", "x-upsert": "true"}
+        with httpx.Client(timeout=10.0) as client:
+            if int(draft_id or 0) > 0:
+                client.post(f"{sb_url}/storage/v1/object/shorts-vault/_drafts/draft_{int(draft_id)}.json", headers=hdrs, content=payload)
+            client.post(f"{sb_url}/storage/v1/object/shorts-vault/_drafts/latest.json", headers=hdrs, content=payload)
+    except Exception as exc:
+        print(f"[CloudDraft Save WARN] {exc}")
+
+
+def _sb_draft_io(draft_id: int) -> Optional[Dict[str, Any]]:
+    try:
+        import httpx
+        sb_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+        sb_key = (os.getenv("SUPABASE_SERVICE_ROLE_KEY") or os.getenv("SUPABASE_KEY") or "").strip()
+        if not (sb_url and sb_key):
+            return None
+        hdrs = {"apikey": sb_key, "Authorization": f"Bearer {sb_key}"}
+        paths = ([f"_drafts/draft_{int(draft_id)}.json"] if int(draft_id or 0) > 0 else []) + ["_drafts/latest.json"]
+        with httpx.Client(timeout=8.0) as client:
+            for sp in paths:
+                r = client.get(f"{sb_url}/storage/v1/object/shorts-vault/{sp}", headers=hdrs)
+                if r.status_code == 200:
+                    data = r.json()
+                    if isinstance(data, dict) and isinstance(data.get("script_plan"), dict):
+                        return data
+            if int(draft_id or 0) > 0:
+                r2 = client.get(f"{sb_url}/rest/v1/scheduled_posts?id=eq.{int(draft_id)}&select=id,topic,niche,script_plan&limit=1", headers=hdrs)
+                if r2.status_code == 200 and isinstance(r2.json(), list) and r2.json():
+                    row = r2.json()[0]
+                    sp = row.get("script_plan")
+                    if isinstance(sp, str):
+                        sp = json.loads(sp)
+                    if isinstance(sp, dict):
+                        return {"draft_id": row.get("id"), "topic": row.get("topic"), "niche": row.get("niche"), "script_plan": sp}
+    except Exception as exc:
+        print(f"[CloudDraft Load WARN] {exc}")
+    return None
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -381,11 +434,21 @@ def main() -> None:
             rev_draft_id = int(args.draft_id or run_cfg.get("draft_id") or 0)
             rev_feedback = str(run_cfg.get("user_feedback") or run_cfg.get("feedback") or "").strip()
             prev_script = None
-            if rev_draft_id > 0:
-                d_row = mem.get_scheduled_post(rev_draft_id)
+            if rev_draft_id > 0 or rev_feedback:
+                d_row = mem.get_scheduled_post(rev_draft_id) if rev_draft_id > 0 else None
                 if d_row:
                     custom_topic = custom_topic or d_row["topic"]
                     prev_script = d_row.get("script_plan")
+                if not prev_script:
+                    cloud_d = _sb_draft_io(rev_draft_id)
+                    if cloud_d:
+                        custom_topic = custom_topic or str(cloud_d.get("topic") or "")
+                        prev_script = cloud_d.get("script_plan")
+                        print(f"[CloudDraft RECALL OK] Loaded {len((prev_script or {}).get('beats') or [])} previous beats for Draft #{rev_draft_id or cloud_d.get('draft_id')}!")
+            if run_cfg.get("pace"):
+                eff["pace"] = str(run_cfg.get("pace")).strip().lower()
+            if run_cfg.get("force_fresh_media"):
+                os.environ["FORCE_FRESH_MEDIA"] = "1" 
 
             chosen_style = eff["style"]
             hook_preview = ""
@@ -604,6 +667,7 @@ def main() -> None:
             mem.sync_local_to_cloud()
             if tg.enabled:
                 if approval_mode == "approval_required":
+                    _sb_draft_save(draft_id, chosen_topic, target_niche, script_plan, video_url=video_url)
                     tg.send_approval_video(mem, draft_id, local_mp4=mp4)
                 else:
                     pub_summary = ""

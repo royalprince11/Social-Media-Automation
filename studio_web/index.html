@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <link rel="manifest" href="/manifest.json" />
   <title>Shorts Empire — Autonomous Studio</title>
   <script data-theme-init="1">
     (function(){
@@ -648,6 +649,8 @@
         </div>
         <div class="header-right">
           <button id="themeToggleBtn" type="button" class="btn btn-sm" style="padding:5px 10px;border-radius:12px;font-size:12px;" onclick="cycleStudioTheme()" title="Theme: Auto / Light / Dark">🖥️ Auto</button>
+          <button id="chromeNotifBtn" type="button" class="btn btn-sm" style="padding:5px 10px;border-radius:12px;font-size:12px;" onclick="toggleChromeAlerts()" title="Enable Real Chrome Desktop Notifications">🔔 Alerts: OFF</button>
+          <button id="notifBellBtn" type="button" class="icon-btn" style="position:relative;" onclick="toggleNotifCenter()" title="Notification Center">📬<span id="notifUnreadBadge" style="display:none;position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;padding:0 4px;border-radius:99px;background:var(--red);color:#fff;font-size:10px;font-weight:800;line-height:16px;text-align:center;">0</span></button>
           <button id="headerLiveBtn" type="button" class="btn btn-sm" style="padding:5px 10px;border-radius:12px;font-size:12px;" onclick="go('live')" title="Live Render Pipeline Logs">📡 Live <span id="railLiveCount" class="muted"></span></button>
           <span id="topSyncBadge" class="badge">Syncing...</span>
           <button class="icon-btn" title="AI Co-Pilot (Ctrl+K)" onclick="openCopilot()">✨</button>
@@ -766,6 +769,11 @@
                 <button id="nrRunAllBtn" type="button" class="btn btn-primary btn-sm" onclick="nrRunAllAgentsNow(this)">⚡ Run All Agents Now</button>
                 <button type="button" class="btn btn-sm" onclick="loadUnifiedNewsroom()">↻ Refresh</button>
               </div>
+            </div>
+
+            <div id="nrWatchdogBanner" class="neu-row" style="display:none;justify-content:space-between;align-items:center;gap:10px;border:1.5px solid var(--amber) !important;">
+              <div style="font-size:12.5px;font-weight:700;color:var(--amber);">⚠️ Scraper Watchdog: <span id="nrWatchdogTxt">Hourly scout delayed > 75 min!</span></div>
+              <button type="button" class="btn btn-primary btn-sm" onclick="nrRunAllAgentsNow(this)">⚡ Auto-Restart Scraper</button>
             </div>
 
             <!-- Live Active Render Banner (Abhi Kya Ban Raha Hai) -->
@@ -1132,6 +1140,36 @@
   </nav>
 
   <!-- ==================== MODALS ==================== -->
+  <div id="notifCenterModal" class="modal-bg" onclick="if(event.target===this) toggleNotifCenter(false)">
+    <div class="modal-box" style="max-width:540px;width:92vw;max-height:82vh;overflow-y:auto;">
+      <div class="between" style="margin-bottom:12px;">
+        <div>
+          <h3 class="h3" style="margin:0;">📬 Live Notification Center</h3>
+          <div class="muted" style="font-size:11.5px;">Real-time renders, hourly scouts, QA scores &amp; Chrome Desktop Alerts</div>
+        </div>
+        <div class="row" style="gap:6px;">
+          <button type="button" class="btn btn-sm" onclick="sendTestChromeNotif()">🔔 Test Chrome Alert</button>
+          <button type="button" class="icon-btn" onclick="toggleNotifCenter(false)">✕</button>
+        </div>
+      </div>
+      <div id="notifCenterList" class="stack" style="gap:8px;max-height:56vh;overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <div id="videoQuickModal" class="modal-bg" onclick="if(event.target===this) closeVideoQuick()">
+    <div class="modal-box" style="max-width:440px;width:92vw;">
+      <div class="between" style="margin-bottom:10px;">
+        <h3 id="vqTitle" class="h3" style="margin:0;font-size:15px;">Video Preview</h3>
+        <button type="button" class="icon-btn" onclick="closeVideoQuick()">✕</button>
+      </div>
+      <video id="vqPlayer" controls playsinline style="width:100%;max-height:62vh;border-radius:16px;background:#000;"></video>
+      <div class="row" style="gap:8px;margin-top:10px;">
+        <a id="vqDownload" class="btn btn-primary btn-sm" style="flex:1;text-align:center;text-decoration:none;" target="_blank" rel="noopener">⬇ Download MP4</a>
+        <button type="button" class="btn btn-sm" onclick="closeVideoQuick()">Close</button>
+      </div>
+    </div>
+  </div>
+
   <div id="agentXrayModal" class="modal-bg" onclick="if(event.target===this) closeAgentXray()">
     <div class="modal-box" style="max-width:600px;width:92vw;max-height:85vh;overflow-y:auto;">
       <div class="between" style="margin-bottom:12px;">
@@ -2654,14 +2692,16 @@
       // 5. Completed Videos (Ban Chuka Hai)
       const vids = (d.recent_videos || []).filter((v) => nk === "all" || (v.niche || "").toLowerCase() === nk);
       if ($("nrCompletedGrid")) {
+        window._nrRecentVids = {};
+        for (const v of vids) window._nrRecentVids[String(v.id)] = v;
         $("nrCompletedGrid").innerHTML = vids.length ? vids.slice(0, 9).map((v) => `
-          <div class="neu-row stack" style="gap:5px;">
+          <div class="agent-card" style="padding:11px;gap:6px;" onclick="openVideoQuick('${esc(String(v.id))}')" title="Click to preview & download MP4">
             <div class="row" style="justify-content:space-between;">
               <span class="badge">${esc(v.niche || "short")}</span>
-              <span class="badge ok">QA ${v.qa_score || "--"}</span>
+              <span class="badge ok">▶ QA ${v.qa_score || "--"}</span>
             </div>
             <div style="font-weight:700;font-size:12.5px;line-height:1.3;">${esc(v.topic || "Rendered Short")}</div>
-            <div class="muted" style="font-size:11px;">Status: ${esc(v.status || "ready")}</div>
+            <div class="muted" style="font-size:11px;">Status: ${esc(v.status || "ready")} • Click to Watch</div>
           </div>
         `).join("") : `<div class="muted" style="font-size:12px;">Open Videos &amp; Vault tab to play &amp; download rendered Shorts.</div>`;
       }
@@ -2682,15 +2722,22 @@
       }
       const intel = (d.intel_stories || []).filter((s) => nk === "all" || (s.niche || "").toLowerCase() === nk);
       if ($("nrIntelList")) {
-        $("nrIntelList").innerHTML = intel.length ? intel.slice(0, 20).map((s) => `
+        window._nrIntelMap = {};
+        $("nrIntelList").innerHTML = intel.length ? intel.slice(0, 20).map((s, idxI) => {
+          const ik = "intel_" + idxI;
+          window._nrIntelMap[ik] = s;
+          return `
           <div class="neu-row row" style="justify-content:space-between;align-items:center;gap:10px;">
             <div style="min-width:0;">
               <span class="badge" style="margin-right:6px;">${esc(s.niche || "news")}</span>
               <span style="font-weight:600;font-size:12.5px;">${esc(s.title || "")}</span>
             </div>
-            <span class="badge ok" style="white-space:nowrap;">🔥 ${s.heat_score || 0}</span>
-          </div>
-        `).join("") : `<div class="muted" style="font-size:12px;">No recent intel headlines for this filter yet.</div>`;
+            <div class="row" style="gap:6px;flex-shrink:0;">
+              <span class="badge ok" style="white-space:nowrap;">🔥 ${s.heat_score || 0}</span>
+              <button type="button" class="btn btn-primary btn-sm" style="padding:4px 9px;font-size:11px;" data-ikey="${esc(ik)}" onclick="nrProduceIntel(this)">▶ Make Short</button>
+            </div>
+          </div>`;
+        }).join("") : `<div class="muted" style="font-size:12px;">No recent intel headlines for this filter yet.</div>`;
       }
 
       const g = d.growth || {};
@@ -2745,6 +2792,184 @@
     setInterval(() => {
       if (state.page === "newsroom") loadUnifiedNewsroom(true);
     }, 20000);
+  
+    // ==================== V17.1 CHROME DESKTOP NOTIFICATIONS + WATCHDOG + ZERO DEAD CLICKS ====================
+    window._notifLog = [];
+    window._lastSeenEvTs = Number(localStorage.getItem("se_last_ev_ts") || 0);
+    window._unreadNotifs = 0;
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    function refreshChromeAlertBtn() {
+      const btn = $("chromeNotifBtn");
+      if (!btn) return;
+      const supported = "Notification" in window;
+      const on = supported && Notification.permission === "granted" && localStorage.getItem("se_chrome_alerts") !== "off";
+      btn.textContent = !supported ? "🔔 Alerts N/A" : (on ? "🔔 Chrome: ON" : "🔔 Alerts: OFF");
+      btn.classList.toggle("active", on);
+    }
+    refreshChromeAlertBtn();
+
+    async function toggleChromeAlerts() {
+      if (!("Notification" in window)) {
+        toast("Browser notifications not supported here.", "err");
+        return;
+      }
+      if (Notification.permission === "granted") {
+        const cur = localStorage.getItem("se_chrome_alerts") !== "off";
+        localStorage.setItem("se_chrome_alerts", cur ? "off" : "on");
+        refreshChromeAlertBtn();
+        toast(cur ? "🔕 Chrome Desktop Alerts paused" : "🔔 Chrome Desktop Alerts ON!", "ok");
+        if (!cur) sendChromeNotif("Shorts Empire Alerts Active", "You will now receive live Chrome alerts for renders, trends & scraper health.");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm === "granted") {
+        localStorage.setItem("se_chrome_alerts", "on");
+        refreshChromeAlertBtn();
+        toast("🔔 Chrome Desktop Notifications ENABLED!", "ok");
+        sendChromeNotif("Shorts Empire OS Connected", "Live Chrome desktop alerts are now active!");
+      } else {
+        toast("⚠️ Allow notifications in Chrome site settings (lock icon next to URL).", "err");
+      }
+    }
+
+    function sendChromeNotif(title, body) {
+      try {
+        if (!("Notification" in window) || Notification.permission !== "granted") return;
+        if (localStorage.getItem("se_chrome_alerts") === "off") return;
+        if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+          navigator.serviceWorker.ready.then((reg) => {
+            reg.showNotification(title, { body, tag: "shorts-empire-os", renotify: true });
+          }).catch(() => { new Notification(title, { body }); });
+        } else {
+          new Notification(title, { body });
+        }
+      } catch (_) {}
+    }
+
+    function sendTestChromeNotif() {
+      if (!("Notification" in window) || Notification.permission !== "granted") {
+        toggleChromeAlerts();
+        return;
+      }
+      localStorage.setItem("se_chrome_alerts", "on");
+      refreshChromeAlertBtn();
+      sendChromeNotif("🎬 Shorts Empire Test Alert", "Chrome Desktop Notifications 100% working!");
+      toast("🔔 Test notification sent to Chrome!", "ok");
+    }
+
+    function renderNotifCenter() {
+      const badge = $("notifUnreadBadge");
+      if (badge) {
+        badge.style.display = window._unreadNotifs > 0 ? "inline-block" : "none";
+        badge.textContent = String(Math.min(99, window._unreadNotifs));
+      }
+      const list = $("notifCenterList");
+      if (!list) return;
+      list.innerHTML = window._notifLog.length ? window._notifLog.slice(0, 35).map((n) => `
+        <div class="neu-row" style="cursor:pointer;" onclick="toggleNotifCenter(false);${n.agent_id ? `openAgentXray('${esc(n.agent_id)}')` : ""}">
+          <div class="row" style="justify-content:space-between;">
+            <span class="badge ${n.status === "ok" || n.status === "running" ? "ok" : "warn"}">${esc(n.agent_id || "SYS")} • ${esc(n.title)}</span>
+            <span class="muted" style="font-size:10.5px;">${esc(n.ts_ist || "")}</span>
+          </div>
+          <div style="font-size:12px;margin-top:4px;color:var(--text-2);">${esc(n.body)}</div>
+        </div>
+      `).join("") : `<div class="muted" style="font-size:12px;">No notifications yet — press ⚡ Run All Agents Now or Test Chrome Alert.</div>`;
+    }
+
+    function toggleNotifCenter(forceState) {
+      const m = $("notifCenterModal");
+      if (!m) return;
+      const open = typeof forceState === "boolean" ? forceState : !m.classList.contains("open");
+      m.classList.toggle("open", open);
+      if (open) {
+        window._unreadNotifs = 0;
+        renderNotifCenter();
+      }
+    }
+
+    function openVideoQuick(vidId) {
+      const v = (window._nrRecentVids || {})[String(vidId)];
+      if (!v || !v.video_url) {
+        go("vault");
+        return;
+      }
+      $("vqTitle").textContent = (v.topic || "Rendered Short").slice(0, 56);
+      $("vqPlayer").src = v.video_url;
+      $("vqDownload").href = v.video_url;
+      $("videoQuickModal").classList.add("open");
+    }
+    function closeVideoQuick() {
+      const p = $("vqPlayer");
+      if (p) { p.pause(); p.removeAttribute("src"); }
+      $("videoQuickModal")?.classList.remove("open");
+    }
+
+    async function nrProduceIntel(btn) {
+      const s = (window._nrIntelMap || {})[btn?.dataset?.ikey || ""];
+      if (!s || !s.title) return;
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "⏳...";
+      try {
+        const r = await api("/api/newsroom", { method: "POST", body: JSON.stringify({ action: "render_topic", niche: s.niche || "breaking_news", topic: s.title }) });
+        if (r && r.ok) {
+          toast("🎬 Dispatched from live intel! Tracking in Mission Control.", "ok");
+          sendChromeNotif("🎬 Render Started", s.title);
+        } else {
+          toast("❌ " + (r?.error || "Dispatch failed"), "err");
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+
+    // Hook into renderMissionControl to drive Live Notifications + 75-Min Scraper Watchdog!
+    const _origRenderMC = renderMissionControl;
+    renderMissionControl = function () {
+      _origRenderMC();
+      const d = window._nrData || {};
+      const evs = Array.isArray(d?.agent_feed?.events) ? d.agent_feed.events : [];
+      window._notifLog = evs.slice(0, 35).map((e) => ({
+        agent_id: e.agent_id,
+        title: e.agent_name || e.agent_id,
+        body: e.summary || "",
+        ts_ist: e.ts_ist || "",
+        status: e.status || "ok",
+        ts_unix: Number(e.ts_unix || 0),
+      }));
+
+      if (evs.length) {
+        const newestTs = Number(evs[0].ts_unix || 0);
+        if (newestTs > window._lastSeenEvTs) {
+          const freshCount = evs.filter((e) => Number(e.ts_unix || 0) > window._lastSeenEvTs).length;
+          if (window._lastSeenEvTs > 0) {
+            window._unreadNotifs += freshCount;
+            sendChromeNotif(`⚡ ${evs[0].agent_id} ${evs[0].agent_name}`, evs[0].summary || "Agent cycle updated");
+          }
+          window._lastSeenEvTs = newestTs;
+          localStorage.setItem("se_last_ev_ts", String(newestTs));
+        }
+
+        // 75-Minute Scraper Dead-Man Watchdog
+        const ageMin = Math.round(((Date.now() / 1000) - newestTs) / 60);
+        const wd = $("nrWatchdogBanner");
+        if (wd) {
+          if (ageMin > 75) {
+            wd.style.display = "flex";
+            if ($("nrWatchdogTxt")) $("nrWatchdogTxt").textContent = `Last agent activity was ${ageMin} mins ago (>75m threshold).`;
+          } else {
+            wd.style.display = "none";
+          }
+        }
+      }
+      renderNotifCenter();
+    };
+
   </script>
 </body>
 </html>

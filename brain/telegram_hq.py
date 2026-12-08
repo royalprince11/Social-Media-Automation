@@ -173,11 +173,19 @@ class TelegramHQ:
             "inline_keyboard": [
                 [
                     {"text": f"✅ Approve & Lock (#{draft_id})", "callback_data": f"approve:{draft_id}"},
-                    {"text": f"🔧 Auto-Fix Visuals (#{draft_id})", "callback_data": f"autofix:{draft_id}"},
+                    {"text": f"🚀 Publish Now", "callback_data": f"pubnow:{draft_id}"},
                 ],
                 [
-                    {"text": f"💡 Fresh New Idea (#{draft_id})", "callback_data": f"newidea:{draft_id}"},
-                    {"text": f"🗑️ Cancel (#{draft_id})", "callback_data": f"cancel:{draft_id}"},
+                    {"text": f"🎨 Fix Specific Beat", "callback_data": f"beatmenu:{draft_id}"},
+                    {"text": f"📊 Upgrade Motion FX", "callback_data": f"upmotion:{draft_id}"},
+                ],
+                [
+                    {"text": f"✍️ Rewrite Hook", "callback_data": f"rehook:{draft_id}"},
+                    {"text": f"⚡ Faster Pace", "callback_data": f"fastpace:{draft_id}"},
+                ],
+                [
+                    {"text": f"💡 Fresh Idea", "callback_data": f"newidea:{draft_id}"},
+                    {"text": f"🗑️ Cancel", "callback_data": f"cancel:{draft_id}"},
                 ],
             ]
         }
@@ -195,6 +203,11 @@ class TelegramHQ:
         sp = draft.get("script_plan") or {}
         qa = sp.get("qa_report") or {}
         qa_line = ""
+        beats_list = sp.get("beats") if isinstance(sp, dict) else []
+        beat_map_str = ""
+        if isinstance(beats_list, list) and beats_list:
+            bm_lines = [f"B{b.get('beat_id', i+1)} [{b.get('archetype', 'photo')}]: {str(b.get('caption_text') or '')[:42]}" for i, b in enumerate(beats_list[:8])]
+            beat_map_str = "\n📋 Beat Map (tap 'Fix Specific Beat' or reply 'Beat 3 fix...'):\n" + "\n".join(bm_lines) + "\n"
         if isinstance(qa, dict) and qa.get("qa_score"):
             qa_line = (
                 f"Super-Agent QA: {qa.get('qa_score')}/100 ({qa.get('verdict', 'APPROVED')}) | "
@@ -207,7 +220,7 @@ class TelegramHQ:
             f"[{badge}] Draft #{draft_id} (v{draft['version']})\n"
             f"Niche: {draft['niche'].upper()} | Style: {draft['style']}\n"
             f"Topic: {draft['topic']}\n"
-            f"{qa_line}"
+            f"{qa_line}{beat_map_str}"
             f"Post Slot: {fmt_ist(draft['scheduled_for_ist'])}\n\n"
             "Koi bhi change chahiye? Bas is video par REPLY karo ya Hinglish mein likho "
             "(jaise: 'beat 4 ki photo badlo', 'hook aur tez karo') — turant v"

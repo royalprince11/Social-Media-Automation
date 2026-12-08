@@ -553,7 +553,7 @@ async function processTelegramUpdate(update, env) {
         await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Unauthorized." });
         return;
       }
-      const [cmd, idStr] = String(cq.data || "").split(":");
+      const [cmd, idStr, extraArg] = String(cq.data || "").split(":");
       const draftId = Number(idStr || 0);
       const draft = await getDraftById(env, draftId);
 
@@ -568,6 +568,144 @@ async function processTelegramUpdate(update, env) {
         await tgApi(tg.token, "sendMessage", {
           chat_id: chatId,
           text: `✅ Draft #${draft?.id || draftId} APPROVED & LOCKED!\n📌 ${draft?.topic || "Latest Short"}\n🕒 Slot: ${draft?.scheduled_for_ist || "Next publish slot"}`,
+        });
+      } else if (cmd === "pubnow") {
+        if (draft && !draft.from_vault) {
+          await sbRest(env, `scheduled_posts?id=eq.${draft.id}`, {
+            method: "PATCH",
+            body: { status: "approved", updated_at: new Date().toISOString() },
+          });
+        }
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Publishing #${draftId} now!` });
+        const disp = await dispatchWorkflow(env, {
+          action: "publish_due",
+          niche: draft?.niche || "tech_ai",
+          topic: draft?.topic || "",
+          style: "auto",
+          runConfig: { draft_id: draft?.id || draftId, publish_immediately: true, trigger_source: "telegram_pubnow" },
+        });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: disp.ok
+            ? `🚀 Draft #${draft?.id || draftId} APPROVED & IMMEDIATE PUBLISH triggered!`
+            : `❌ Publish dispatch failed: ${disp.error}`,
+        });
+      } else if (cmd === "beatmenu") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Choose exact beat to fix" });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: `🎨 Draft #${draft?.id || draftId} — Kaunsa exact Beat fix karna hai?\n(Ya seedha reply likho: "Beat 3 mein photo hata kar radar sim lagao")`,
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: "Beat 1 (Hook)", callback_data: `fixbeat:${draftId}:1` },
+                { text: "Beat 2", callback_data: `fixbeat:${draftId}:2` },
+                { text: "Beat 3", callback_data: `fixbeat:${draftId}:3` },
+                { text: "Beat 4", callback_data: `fixbeat:${draftId}:4` },
+              ],
+              [
+                { text: "Beat 5", callback_data: `fixbeat:${draftId}:5` },
+                { text: "Beat 6", callback_data: `fixbeat:${draftId}:6` },
+                { text: "Beat 7", callback_data: `fixbeat:${draftId}:7` },
+                { text: "Beat 8", callback_data: `fixbeat:${draftId}:8` },
+              ],
+              [
+                { text: "🔄 Replace ALL Weak Visuals (Fresh Media)", callback_data: `fixbeat:${draftId}:all` },
+              ],
+            ],
+          },
+        });
+      } else if (cmd === "fixbeat") {
+        const beatTag = String(extraArg || "all");
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Fixing Beat ${beatTag}...` });
+        const fb = beatTag === "all"
+          ? "CRITICAL REVISION: Replace EVERY weak, off-topic, or repetitive visual with 100% entity-accurate fresh photography or broadcast motion graphics (RadarCrossSection/TrueChart/WorldClock/CalendarBlocks/NationNodes). Keep narration strong."
+          : `TARGETED BEAT REVISION: Keep all other beats intact. COMPLETELY REPLACE Beat ${beatTag}'s visual & archetype with a brand-new, 100% subject-accurate verified photo OR bespoke animated motion graphic (true_chart / radar_sim / world_clock / calendar_blocks / nation_nodes / editorial_highlight). Never reuse the old rejected visual for Beat ${beatTag}!`;
+        const disp = await dispatchWorkflow(env, {
+          action: "auto_render",
+          niche: draft?.niche || "tech_ai",
+          topic: draft?.topic || "",
+          style: "auto",
+          runConfig: {
+            draft_id: draft?.from_vault ? 0 : (draft?.id || draftId),
+            topic: draft?.topic || "",
+            user_feedback: fb,
+            force_duplicate: true,
+            force_fresh_media: true,
+            target_beat: beatTag,
+            trigger_source: `telegram_fixbeat_${beatTag}`,
+          },
+        });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: disp.ok
+            ? `🎨 Targeted Fix LIVE for Draft #${draft?.id || draftId} → Beat ${beatTag.toUpperCase()}!\n📌 ${draft?.topic || "Latest"}\n⚡ Cloud script recall + fresh media forced — updated MP4 ~4-5 min mein aayega.`
+            : `❌ Beat fix dispatch failed: ${disp.error}`,
+        });
+      } else if (cmd === "upmotion") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Upgrading Motion Graphics!" });
+        const disp = await dispatchWorkflow(env, {
+          action: "auto_render",
+          niche: draft?.niche || "tech_ai",
+          topic: draft?.topic || "",
+          style: "auto",
+          runConfig: {
+            draft_id: draft?.from_vault ? 0 : (draft?.id || draftId),
+            topic: draft?.topic || "",
+            user_feedback: "UPGRADE MOTION GRAPHICS: Convert at least 3 data/explanation beats into bespoke V17 animated motion scenes (radar_sim, true_chart with real chart_points, world_clock, calendar_blocks, nation_nodes, editorial_highlight). Zero flat text boxes!",
+            force_duplicate: true,
+            force_fresh_media: true,
+            trigger_source: "telegram_upmotion",
+          },
+        });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: disp.ok
+            ? `📊 Motion Graphics Upgrade started for Draft #${draft?.id || draftId}!\n⏳ Bespoke V17 animated scenes render ho rahe hain (~4-5 min).`
+            : `❌ Upgrade dispatch failed: ${disp.error}`,
+        });
+      } else if (cmd === "rehook") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Rewriting Hook..." });
+        const disp = await dispatchWorkflow(env, {
+          action: "auto_render",
+          niche: draft?.niche || "tech_ai",
+          topic: draft?.topic || "",
+          style: "auto",
+          runConfig: {
+            draft_id: draft?.from_vault ? 0 : (draft?.id || draftId),
+            topic: draft?.topic || "",
+            user_feedback: "REWRITE HOOK ONLY: Make Beat 1 opening 3 seconds 10x sharper with a shocking curiosity gap, bold verified hero visual, and instant tension. Keep the core facts intact.",
+            force_duplicate: true,
+            trigger_source: "telegram_rehook",
+          },
+        });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: disp.ok
+            ? `✍️ Viral Hook Rewrite started for Draft #${draft?.id || draftId}!\n⏳ Updated video ~4-5 min mein aayega.`
+            : `❌ Rewrite dispatch failed: ${disp.error}`,
+        });
+      } else if (cmd === "fastpace") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Switching to Fast Pace!" });
+        const disp = await dispatchWorkflow(env, {
+          action: "auto_render",
+          niche: draft?.niche || "tech_ai",
+          topic: draft?.topic || "",
+          style: "auto",
+          runConfig: {
+            draft_id: draft?.from_vault ? 0 : (draft?.id || draftId),
+            topic: draft?.topic || "",
+            pace: "fast",
+            user_feedback: "FASTER RETENTION PACE: Tighten every beat to punchy 7-beat rapid-fire pacing (~32-36 seconds total) with zero filler words and fast visual switches.",
+            force_duplicate: true,
+            trigger_source: "telegram_fastpace",
+          },
+        });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: disp.ok
+            ? `⚡ Fast-Pace Re-Render started for Draft #${draft?.id || draftId}!`
+            : `❌ Fast-pace dispatch failed: ${disp.error}`,
         });
       } else if (cmd === "autofix") {
         await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Auto-Fix started #${draftId}` });
@@ -937,6 +1075,7 @@ async function processTelegramUpdate(update, env) {
         topic: draft.topic || "",
         user_feedback: String(decision.revision_feedback || userText).slice(0, 900),
         force_duplicate: true,
+        force_fresh_media: true,
         trigger_source: "telegram_human_revision",
       };
       if (attachedMedia.length) runCfg.user_media_urls = attachedMedia;
