@@ -82,7 +82,7 @@ def _build_contact_sheets(beats: List[Dict[str, Any]], visuals_map: Dict[int, Di
         bid = int(b["beat_id"])
         vis = visuals_map.get(bid) or {}
         arch = str(b.get("archetype") or "real_photo")
-        if arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare"):
+        if arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint"):
             continue
         rel_img = str(vis.get("evidence_screenshot_url") or vis.get("image_url") or "").strip()
         fname = Path(rel_img).name if rel_img else ""
@@ -141,7 +141,7 @@ def _call_super_agent_sheet_audit(sheet_path: Path, beats: List[Dict[str, Any]],
         "4. WRONG_MONUMENT_OR_SUBJECT: Unrelated photo (e.g., Statue of Unity on drone beat, highway sign on political alliance, LinkedIn profile on cricket).\n"
         "5. TEXT_OR_REDDIT_BANNER: Cropped Twitter/news headline banners, Reddit screenshots, coaching PDFs, watermarks (FineArtAmerica/Craiyon orange pencil icon), US Capitol/foreign flag on an Indian topic, or generic blue AI stock clipart.\n\n"
         'Return STRICT JSON ONLY: {"overall_score": 0-100, "flagged": [{"beat_id": 2, "issue": "AI_GIBBERISH_TEXT", "reason": "short specific reason", "fix_query": "clean 4-6 word English real-world photo query"}]}\n'
-        "Be RUTHLESS — NEVER approve gibberish AI text, wrong brand logos, bedroom beds, or empty grey boxes!"
+        "IMPORTANT CALIBRATION (V16.0): APPROVE authentic real-world editorial photos of the main subject, player, stadium, rocket, building, or scene even if the camera angle differs slightly from must_show! ONLY flag truly broken defects (gibberish AI text, wrong rival brand/country/industry, blank dark box, Reddit/Twitter UI banner, or unrelated tourist monument)."
     )
     ok, raw, provider = _call_multimodal_vision(
         [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}],
@@ -202,6 +202,20 @@ def _morph_beat_to_zero_blank_card(beat: Dict[str, Any], vis: Dict[str, Any], to
         beat["quote"] = ""
         vis["provider_tier"] = "qa_morphed_chart"
         return "morphed_to_plotgod_chart"
+    # V16.0 Zero Black Text-Box Policy: build an animated 3-step FlowBlueprint instead of a dull MATCH REPORT text card!
+    _parts = [p.strip(" ,.;:-") for p in re.split(r"[,.;]|\b(?:aur|lekin|kyunki|par|toh|and|but|so)\b", _cap_for_stat, flags=re.I) if len(p.strip()) >= 8]
+    _steps = []
+    _labels = ["CATALYST", "MECHANISM", "IMPACT"]
+    for _i, _p in enumerate(_parts[:3]):
+        _steps.append({"title": _labels[_i], "detail": _trim_words(_p, max_chars=56)})
+    while len(_steps) < 3:
+        _steps.append({"title": _labels[len(_steps)], "detail": _trim_words(str(beat.get("kinetic_callout") or topic), max_chars=50)})
+    beat["archetype"] = "flow_blueprint"
+    beat["eyebrow"] = _trim_words(str(beat.get("eyebrow") or "KEY BREAKDOWN"), max_chars=24).upper()
+    beat["flow_steps"] = _steps
+    beat["quote"] = ""
+    vis["provider_tier"] = "qa_morphed_flow"
+    return "morphed_to_flow_blueprint"
     beat["archetype"] = "headline_cutout"
     cap = str(beat.get("caption_text") or topic).strip()
     cur_hl = str(beat.get("card_headline") or "").strip()
@@ -322,6 +336,9 @@ def _heal_flagged_beat(beat: Dict[str, Any], vis: Dict[str, Any], fix_query: str
     finally:
         tmp_p.unlink(missing_ok=True)
 
+    # V16.0 Keep-Real-Photo Guard: if original photo exists and is NOT blank, never destroy Beat 1 or valid photos into fallback cards!
+    if out_p.is_file() and not _is_blank_or_gradient_image(out_p)[0] and (bid == 1 or not vis.get("is_fallback_backdrop")):
+        return False, "kept_existing_photo_over_fallback"
     return True, _morph_beat_to_zero_blank_card(beat, vis, topic)
 
 
@@ -336,7 +353,7 @@ def run_super_agent_visual_qa(*, script_plan: Dict[str, Any], visuals_map: Dict[
         bid = int(b["beat_id"])
         vis = visuals_map.get(bid) or {}
         arch = str(b.get("archetype") or "real_photo")
-        if vis.get("video_url") or arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare"):
+        if vis.get("video_url") or arch in ("map_zoom", "brand_collage", "spec_grid", "timeline_reveal", "split_compare", "trajectory_sim", "speedometer_gauge", "flow_blueprint"):
             continue
         if arch == "web_evidence" and vis.get("evidence_screenshot_url"):
             continue

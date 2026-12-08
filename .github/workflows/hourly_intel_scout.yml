@@ -44,4 +44,5 @@ jobs:
           python -m brain.niche_agents --plan-only --niche all
           python -m brain.newsroom_harvester --all --max-packs 1
           python -m brain.growth_scientist --sync-all
+          python -m brain.weekly_planner --refresh
           python -m brain.autopilot_daemon --drain-queue --dispatch-due --remind-pending

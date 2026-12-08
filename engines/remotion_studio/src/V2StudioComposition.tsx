@@ -61,7 +61,11 @@ export interface V2Beat {
     | "spec_grid"
     | "timeline_reveal"
     | "headline_cutout"
-    | "cinematic_scene";
+    | "cinematic_scene"
+    | "trajectory_sim"
+    | "speedometer_gauge"
+    | "flow_blueprint"
+    | "spotlight_anatomy";
   stance?: "support" | "oppose" | "neutral" | string;
   caption_text: string;
   image_url: string;
@@ -104,6 +108,13 @@ export interface V2Beat {
   article_date?: string;
   article_author?: string;
   favicon_url?: string;
+  sim_mode?: string;
+  sim_label?: string;
+  gauge_value?: number;
+  gauge_max?: number;
+  gauge_unit?: string;
+  gauge_benchmark?: string;
+  flow_steps?: Array<{ title: string; detail?: string }>;
 }
 
 export interface V2CaptionWord {
@@ -744,6 +755,27 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
               transform: `scale(${innerZoom})`,
             }}
           />
+          {beat.archetype === "spotlight_anatomy" ? (
+            <svg
+              data-fx="v160-spotlight-reticle"
+              viewBox="0 0 800 500"
+              style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}
+            >
+              <g transform={`translate(400, 225) rotate(${frame * 1.4})`}>
+                <circle r={72 + Math.sin(frame / 7) * 5} fill="none" stroke={theme.accent} strokeWidth="3.5" strokeDasharray="16 10" opacity="0.92" />
+                <circle r="44" fill="none" stroke="#FFFFFF" strokeWidth="2" opacity="0.65" />
+              </g>
+              <line x1="315" y1="225" x2="352" y2="225" stroke={theme.accent} strokeWidth="3" />
+              <line x1="448" y1="225" x2="485" y2="225" stroke={theme.accent} strokeWidth="3" />
+              <line x1="400" y1="140" x2="400" y2="177" stroke={theme.accent} strokeWidth="3" />
+              <line x1="400" y1="273" x2="400" y2="310" stroke={theme.accent} strokeWidth="3" />
+              <line x1="458" y1="172" x2="555" y2="108" stroke={theme.accent} strokeWidth="3" />
+              <rect x="555" y="76" width="218" height="44" rx="10" fill="rgba(6,10,20,0.88)" stroke={theme.accent} strokeWidth="2.5" />
+              <text x="664" y="104" textAnchor="middle" fill="#FFFFFF" fontSize="18" fontWeight="900" fontFamily={FONT_UI}>
+                {(beat.sim_label || beat.kinetic_callout || "KEY FOCUS").slice(0, 18).toUpperCase()}
+              </text>
+            </svg>
+          ) : null}
           {!isGlassViewport && beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") && !/\.(com|co\.uk|net|org|in|info)\b/i.test(beat.source_badge) ? (
             <div style={{ position: "absolute", top: 14, left: 16, padding: "6px 14px", borderRadius: isBrutal ? 6 : 999, backgroundColor: "rgba(9, 11, 18, 0.86)", border: `1.5px solid ${theme.accent}`, color: "#F8FAFC", fontFamily: FONT_UI, fontSize: 16, fontWeight: 800, letterSpacing: "0.07em" }}>
               {beat.source_badge}
@@ -1524,6 +1556,335 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
   );
 };
 
+
+/* ==================== V16.0 UNIVERSAL MOTION-GRAPHICS LIBRARY ==================== */
+const TrajectorySimOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const enter = spring({ frame, fps, config: { damping: 14, stiffness: 210, mass: 0.62 } });
+  const dur = Math.max(24, beat.duration_frames || 75);
+  const t = interpolate(frame, [6, Math.min(46, Math.round(dur * 0.68))], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const eased = 1 - Math.pow(1 - t, 2.4);
+  const accent = theme.isLight ? "#DC2626" : (theme.accent || "#FACC15");
+  const sec = theme.secondary || "#38BDF8";
+
+  const blob = `${beat.sim_mode || ""} ${beat.caption_text || ""} ${beat.stat_label || ""} ${beat.card_headline || ""}`.toLowerCase();
+  const mode = beat.sim_mode === "cricket_pitch" || /\b(yorker|pitch|stumps|bowl|bumrah|cricket|wicket|bouncer|swing|seam|pace)\b/.test(blob)
+    ? "cricket_pitch"
+    : (beat.sim_mode === "radar_intercept" || /\b(missile|rocket|orbit|mach|radar|space|isro|nasa|drone|jet|fighter|hypersonic|launch|moon)\b/.test(blob)
+      ? "radar_intercept"
+      : "market_breakout");
+
+  // Quadratic Bezier point calculator for live moving projectile
+  const qPt = (p0: [number, number], p1: [number, number], p2: [number, number], u: number): [number, number] => [
+    (1 - u) * (1 - u) * p0[0] + 2 * (1 - u) * u * p1[0] + u * u * p2[0],
+    (1 - u) * (1 - u) * p0[1] + 2 * (1 - u) * u * p1[1] + u * u * p2[1],
+  ];
+
+  const title = (beat.card_headline || beat.stat_label || beat.kinetic_callout || "LIVE PHYSICS SIMULATION").slice(0, 44).toUpperCase();
+  const metricTag = (beat.stat_value || beat.sim_label || (mode === "cricket_pitch" ? "145 KM/H" : mode === "radar_intercept" ? "MACH 3+" : "BREAKOUT")).slice(0, 18).toUpperCase();
+  const impactRing = t > 0.9 ? interpolate((frame % 22), [0, 22], [10, 58]) : 0;
+  const impactOp = t > 0.9 ? interpolate((frame % 22), [0, 22], [0.9, 0]) : 0;
+
+  // Coordinates per mode
+  const [bx, by] = mode === "cricket_pitch"
+    ? qPt([120, 170], [490, 295], [748, 358], eased)
+    : mode === "radar_intercept"
+      ? qPt([82, 370], [420, 42], [770, 165], eased)
+      : qPt([76, 360], [380, 285], [776, 86], eased);
+
+  const pathD = mode === "cricket_pitch"
+    ? "M 120 170 Q 490 295 748 358"
+    : mode === "radar_intercept"
+      ? "M 82 370 Q 420 42 770 165"
+      : "M 76 360 Q 380 285 776 86";
+
+  const pathLen = 920;
+
+  return (
+    <div
+      data-fx="v160-trajectory-sim"
+      style={{
+        position: "absolute", top: 185, bottom: 400, left: 36, right: 36,
+        display: "flex", flexDirection: "column", justifyContent: "center",
+        transform: `perspective(1200px) translateY(${(1 - enter) * 36}px) scale(${0.93 + 0.07 * enter})`,
+        opacity: Math.min(1, frame / 4),
+      }}
+    >
+      <div style={{
+        padding: "28px 26px", borderRadius: 28,
+        background: "linear-gradient(165deg, rgba(10, 17, 30, 0.95) 0%, rgba(5, 10, 20, 0.98) 100%)",
+        border: `2px solid ${accent}55`, boxShadow: "0 30px 90px rgba(0,0,0,0.62)",
+        display: "flex", flexDirection: "column", gap: 16,
+      }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          <span style={{ padding: "7px 16px", borderRadius: 999, backgroundColor: `${accent}22`, border: `1px solid ${accent}66`, color: accent, fontFamily: FONT_UI, fontSize: 18, fontWeight: 900, letterSpacing: "0.12em" }}>
+            {beat.eyebrow || (mode === "cricket_pitch" ? "BIOMECHANICS TRACKER" : mode === "radar_intercept" ? "TACTICAL TRAJECTORY" : "TREND TRAJECTORY")}
+          </span>
+          <span style={{ padding: "7px 18px", borderRadius: 12, backgroundColor: accent, color: "#090D18", fontFamily: FONT_DISPLAY, fontSize: 28, letterSpacing: "0.04em" }}>
+            {metricTag}
+          </span>
+        </div>
+
+        <div style={{ fontFamily: FONT_UI, fontSize: 30, fontWeight: 900, color: "#F8FAFC", lineHeight: 1.18 }}>
+          {title}
+        </div>
+
+        <div style={{ borderRadius: 22, overflow: "hidden", border: "1.5px solid rgba(255,255,255,0.14)", backgroundColor: mode === "cricket_pitch" ? "#072518" : "#060E1F" }}>
+          <svg viewBox="0 0 860 440" style={{ width: "100%", height: 470, display: "block" }}>
+            <defs>
+              <linearGradient id="simTrailGrad" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor={sec} />
+                <stop offset="100%" stopColor={accent} />
+              </linearGradient>
+              <radialGradient id="radarGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stopColor={sec} stopOpacity="0.22" />
+                <stop offset="100%" stopColor={sec} stopOpacity="0" />
+              </radialGradient>
+            </defs>
+
+            {mode === "cricket_pitch" ? (
+              <g>
+                {/* Perspective Emerald Outfield + 22-Yard Pitch Strip */}
+                <rect x="0" y="0" width="860" height="440" fill="#0A3622" />
+                {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+                  <rect key={i} x={i * 124} y="0" width="62" height="440" fill="rgba(255,255,255,0.03)" />
+                ))}
+                <polygon points="85,295 795,295 845,420 35,420" fill="#C4A478" opacity="0.88" />
+                <line x1="150" y1="295" x2="115" y2="420" stroke="#FFFFFF" strokeWidth="4" opacity="0.85" />
+                <line x1="720" y1="295" x2="758" y2="420" stroke="#FFFFFF" strokeWidth="4" opacity="0.85" />
+                <text x="430" y="405" textAnchor="middle" fill="#1E293B" fontSize="19" fontWeight="900" fontFamily={FONT_UI}>22 YARDS • FULL LENGTH IMPACT ZONE</text>
+                {/* Glowing 3 Stumps at Batter End */}
+                <g transform="translate(755, 232)">
+                  <rect x="0" y="0" width="8" height="132" rx="3" fill="#FACC15" />
+                  <rect x="15" y="0" width="8" height="132" rx="3" fill="#FACC15" />
+                  <rect x="30" y="0" width="8" height="132" rx="3" fill="#FACC15" />
+                  <rect x="0" y="-7" width="38" height="7" rx="2" fill="#EF4444" />
+                </g>
+                {/* Release Point Marker */}
+                <circle cx="120" cy="170" r="10" fill={sec} />
+                <text x="120" y="138" textAnchor="middle" fill="#E2E8F0" fontSize="17" fontWeight="800" fontFamily={FONT_UI}>RELEASE POINT</text>
+              </g>
+            ) : mode === "radar_intercept" ? (
+              <g>
+                <circle cx="430" cy="240" r="240" fill="url(#radarGlow)" />
+                {[80, 150, 220, 300].map((r) => (
+                  <circle key={r} cx="430" cy="240" r={r} fill="none" stroke="rgba(56,189,248,0.18)" strokeWidth="2" strokeDasharray="6 8" />
+                ))}
+                {[90, 180, 270, 360].map((y) => (
+                  <line key={y} x1="20" y1={y} x2="840" y2={y} stroke="rgba(148,163,184,0.12)" strokeWidth="1.5" />
+                ))}
+                <line x1="430" y1="240" x2={430 + Math.cos(frame * 0.08) * 260} y2={240 + Math.sin(frame * 0.08) * 260} stroke={sec} strokeWidth="3" opacity="0.55" />
+                <text x="82" y="405" textAnchor="middle" fill="#94A3B8" fontSize="17" fontWeight="800" fontFamily={FONT_UI}>LAUNCH</text>
+                <text x="770" y="130" textAnchor="middle" fill={accent} fontSize="18" fontWeight="900" fontFamily={FONT_UI}>TARGET LOCK</text>
+              </g>
+            ) : (
+              <g>
+                {[75, 155, 235, 315, 395].map((y) => (
+                  <line key={y} x1="30" y1={y} x2="830" y2={y} stroke="rgba(255,255,255,0.10)" strokeDasharray="6 8" strokeWidth="2" />
+                ))}
+                <line x1="30" y1="210" x2="830" y2="210" stroke={accent} strokeDasharray="10 8" strokeWidth="2.5" opacity="0.55" />
+                <text x="720" y="198" fill={accent} fontSize="16" fontWeight="900" fontFamily={FONT_UI}>BREAKOUT LINE</text>
+              </g>
+            )}
+
+            {/* Animated Trajectory Arc */}
+            <path d={pathD} fill="none" stroke="url(#simTrailGrad)" strokeWidth="10" strokeLinecap="round" strokeDasharray={pathLen} strokeDashoffset={pathLen * (1 - eased)} />
+            {/* Moving Glowing Projectile */}
+            <circle cx={bx} cy={by} r="22" fill={accent} opacity="0.28" />
+            <circle cx={bx} cy={by} r="12" fill={mode === "cricket_pitch" ? "#EF4444" : accent} stroke="#FFFFFF" strokeWidth="4" />
+            {t > 0.9 ? (
+              <circle cx={bx} cy={by} r={impactRing} fill="none" stroke={accent} strokeWidth="4" opacity={impactOp} />
+            ) : null}
+          </svg>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
+          {[
+            { k: "PHASE 01", v: mode === "cricket_pitch" ? "HIGH RELEASE" : mode === "radar_intercept" ? "IGNITION" : "BUILD-UP" },
+            { k: "VELOCITY", v: metricTag },
+            { k: "OUTCOME", v: mode === "cricket_pitch" ? "ZERO REACTION" : mode === "radar_intercept" ? "PRECISION HIT" : "SURGE PEAK" },
+          ].map((c, idx) => (
+            <div key={idx} style={{ padding: "12px 14px", borderRadius: 14, backgroundColor: "rgba(255,255,255,0.05)", border: "1px solid rgba(255,255,255,0.10)", textAlign: "center" }}>
+              <div style={{ fontFamily: FONT_UI, fontSize: 14, fontWeight: 800, color: "#94A3B8", letterSpacing: "0.08em" }}>{c.k}</div>
+              <div style={{ fontFamily: FONT_UI, fontSize: 20, fontWeight: 900, color: idx === 1 ? accent : "#F8FAFC", marginTop: 3 }}>{c.v}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const SpeedometerGaugeOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const enter = spring({ frame, fps, config: { damping: 13, stiffness: 200, mass: 0.6 } });
+  const sweep = spring({ frame: Math.max(0, frame - 4), fps, config: { damping: 14, stiffness: 120, mass: 0.8 } });
+
+  const rawStat = String(beat.stat_value || "").trim();
+  const parsed = rawStat.match(/(-?\d+(?:\.\d+)?)/);
+  const targetVal = Number(beat.gauge_value || (parsed ? parseFloat(parsed[1]) : 92));
+  const maxVal = Math.max(targetVal * 1.15, Number(beat.gauge_max || (targetVal > 100 ? 160 : 100)));
+  const ratio = Math.max(0.12, Math.min(0.96, targetVal / Math.max(1, maxVal)));
+  const curVal = targetVal * sweep;
+  const displayNum = targetVal % 1 !== 0 ? curVal.toFixed(1) : String(Math.round(curVal));
+  const unit = (beat.gauge_unit || (rawStat ? rawStat.replace(/[-0-9.,\s]+/, "").trim() : "%") || "%").slice(0, 12).toUpperCase();
+  const needleDeg = -110 + ratio * 220 * sweep;
+  const accent = theme.isLight ? "#DC2626" : (theme.accent || "#FACC15");
+
+  return (
+    <div
+      data-fx="v160-speedometer-gauge"
+      style={{
+        position: "absolute", top: 185, bottom: 400, left: 36, right: 36,
+        display: "flex", flexDirection: "column", justifyContent: "center",
+        transform: `perspective(1200px) translateY(${(1 - enter) * 38}px) scale(${0.92 + 0.08 * enter})`,
+        opacity: Math.min(1, frame / 4),
+      }}
+    >
+      <div style={{
+        padding: "32px 28px", borderRadius: 28,
+        background: "linear-gradient(165deg, rgba(11, 17, 32, 0.96) 0%, rgba(6, 10, 20, 0.98) 100%)",
+        border: `2px solid ${accent}55`, boxShadow: "0 30px 90px rgba(0,0,0,0.62)",
+        display: "flex", flexDirection: "column", alignItems: "center", gap: 14,
+      }}>
+        <div style={{ padding: "7px 18px", borderRadius: 999, backgroundColor: `${accent}22`, color: accent, fontFamily: FONT_UI, fontSize: 19, fontWeight: 900, letterSpacing: "0.14em" }}>
+          {beat.eyebrow || "LIVE TELEMETRY"}
+        </div>
+
+        <svg viewBox="0 0 560 350" style={{ width: "100%", maxWidth: 620, height: 370, overflow: "visible" }}>
+          <defs>
+            <linearGradient id="gaugeArcGrad" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0%" stopColor="#10B981" />
+              <stop offset="55%" stopColor="#FACC15" />
+              <stop offset="100%" stopColor="#EF4444" />
+            </linearGradient>
+          </defs>
+          {/* Outer Track */}
+          <path d="M 85 285 A 210 210 0 1 1 475 285" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="28" strokeLinecap="round" />
+          {/* Active Glow Arc */}
+          <path
+            d="M 85 285 A 210 210 0 1 1 475 285"
+            fill="none"
+            stroke="url(#gaugeArcGrad)"
+            strokeWidth="28"
+            strokeLinecap="round"
+            strokeDasharray="815"
+            strokeDashoffset={815 * (1 - ratio * sweep)}
+          />
+          {/* Animated Needle */}
+          <g transform={`translate(280, 225) rotate(${needleDeg})`}>
+            <polygon points="-7,16 7,16 2,-165 -2,-165" fill="#FFFFFF" />
+            <circle r="20" fill={accent} stroke="#FFFFFF" strokeWidth="5" />
+          </g>
+          <text x="280" y="315" textAnchor="middle" fill={accent} fontSize="82" fontWeight="900" fontFamily={FONT_DISPLAY}>
+            {displayNum} {unit}
+          </text>
+        </svg>
+
+        <div style={{ fontFamily: FONT_UI, fontSize: 30, fontWeight: 900, color: "#F8FAFC", textAlign: "center", lineHeight: 1.2 }}>
+          {(beat.stat_label || beat.card_headline || "PEAK PERFORMANCE METRIC").slice(0, 56)}
+        </div>
+
+        {beat.gauge_benchmark ? (
+          <div style={{ padding: "10px 22px", borderRadius: 14, backgroundColor: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.14)", fontFamily: FONT_UI, fontSize: 22, fontWeight: 800, color: "#CBD5E1" }}>
+            {beat.gauge_benchmark.slice(0, 58)}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+};
+
+const FlowBlueprintOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const enter = spring({ frame, fps, config: { damping: 14, stiffness: 205, mass: 0.62 } });
+  const accent = theme.isLight ? "#DC2626" : (theme.accent || "#FACC15");
+  const sec = theme.secondary || "#38BDF8";
+
+  const rawSteps = Array.isArray(beat.flow_steps) && beat.flow_steps.length >= 2
+    ? beat.flow_steps.slice(0, 3)
+    : (Array.isArray(beat.timeline_items) && beat.timeline_items.length >= 2
+      ? beat.timeline_items.slice(0, 3).map((t: any) => ({ title: String(t.year || t.title || t.label || "STEP"), detail: String(t.event || t.text || t.label || t.desc || "") }))
+      : [
+          { title: (beat.eyebrow || "TRIGGER").slice(0, 26), detail: (beat.card_headline || "Key Catalyst").slice(0, 52) },
+          { title: "MECHANISM", detail: (beat.kinetic_callout || "Core Shift In Action").slice(0, 52) },
+          { title: "IMPACT", detail: (beat.stat_label || beat.stat_value || "Game-Changing Result").slice(0, 52) },
+        ]);
+
+  return (
+    <div
+      data-fx="v160-flow-blueprint"
+      style={{
+        position: "absolute", top: 185, bottom: 400, left: 38, right: 38,
+        display: "flex", flexDirection: "column", justifyContent: "center",
+        transform: `translateY(${(1 - enter) * 30}px)`,
+        opacity: Math.min(1, frame / 4),
+      }}
+    >
+      <div style={{
+        padding: "30px 28px", borderRadius: 28,
+        background: "linear-gradient(165deg, rgba(11, 17, 32, 0.95) 0%, rgba(6, 10, 20, 0.98) 100%)",
+        border: `2px solid ${sec}55`, boxShadow: "0 30px 90px rgba(0,0,0,0.6)",
+        display: "flex", flexDirection: "column", gap: 14,
+      }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
+          <span style={{ padding: "7px 18px", borderRadius: 999, backgroundColor: `${sec}24`, color: sec, fontFamily: FONT_UI, fontSize: 18, fontWeight: 900, letterSpacing: "0.14em" }}>
+            {beat.eyebrow || "HOW IT WORKS"}
+          </span>
+          <span style={{ fontFamily: FONT_UI, fontSize: 18, fontWeight: 800, color: "#94A3B8" }}>3-STEP BREAKDOWN</span>
+        </div>
+
+        {rawSteps.map((st, idx) => {
+          const sPop = spring({ frame: Math.max(0, frame - idx * 8), fps, config: { damping: 13, stiffness: 220, mass: 0.58 } });
+          const isLast = idx === rawSteps.length - 1;
+          return (
+            <React.Fragment key={idx}>
+              <div style={{
+                padding: "20px 22px", borderRadius: 20,
+                backgroundColor: isLast ? `${accent}1A` : "rgba(255,255,255,0.05)",
+                border: `2px solid ${isLast ? accent : "rgba(255,255,255,0.14)"}`,
+                display: "flex", alignItems: "center", gap: 18,
+                transform: `translateX(${(1 - sPop) * (idx % 2 === 0 ? -55 : 55)}px) scale(${0.92 + 0.08 * sPop})`,
+                opacity: Math.min(1, Math.max(0, frame - idx * 8) / 4),
+              }}>
+                <div style={{
+                  width: 56, height: 56, borderRadius: 16, flexShrink: 0,
+                  backgroundColor: isLast ? accent : sec, color: "#090D18",
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  fontFamily: FONT_DISPLAY, fontSize: 32,
+                }}>
+                  0{idx + 1}
+                </div>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontFamily: FONT_UI, fontSize: 25, fontWeight: 900, color: isLast ? accent : "#FFFFFF", textTransform: "uppercase", lineHeight: 1.15 }}>
+                    {String(st.title || "").slice(0, 38)}
+                  </div>
+                  {st.detail ? (
+                    <div style={{ fontFamily: FONT_UI, fontSize: 21, fontWeight: 600, color: "#CBD5E1", marginTop: 4, lineHeight: 1.25 }}>
+                      {String(st.detail).slice(0, 62)}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+              {!isLast ? (
+                <div style={{ display: "flex", justifyContent: "center", margin: "-6px 0" }}>
+                  <svg width="36" height="34" viewBox="0 0 36 34">
+                    <line x1="18" y1="0" x2="18" y2={24 * sPop} stroke={sec} strokeWidth="4" strokeLinecap="round" />
+                    <polygon points="10,20 26,20 18,32" fill={accent} opacity={sPop} />
+                  </svg>
+                </div>
+              ) : null}
+            </React.Fragment>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
 export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) => {
   const frame = useCurrentFrame();
   if (!spec || !Array.isArray(spec.beats) || spec.beats.length === 0) {
@@ -1548,7 +1909,7 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
         const useEditorialFrame =
           !hasRealVideo &&
           beatAspect > 0.88 &&
-          (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene");
+          (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene" || beat.archetype === "spotlight_anatomy");
         const isEvidenceCard = beat.archetype === "web_evidence" || beat.archetype === "proof_card";
         const blurredBg =
           useEditorialFrame ||
@@ -1560,7 +1921,10 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
           beat.archetype === "news_collage" ||
           beat.archetype === "spec_grid" ||
           beat.archetype === "timeline_reveal" ||
-          beat.archetype === "headline_cutout";
+          beat.archetype === "headline_cutout" ||
+          beat.archetype === "trajectory_sim" ||
+          beat.archetype === "speedometer_gauge" ||
+          beat.archetype === "flow_blueprint";
 
         return (
           <Sequence key={beat.beat_id} from={beat.start_frame} durationInFrames={beat.duration_frames}>
@@ -1587,6 +1951,9 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
             {beat.archetype === "headline_cutout" && <HeadlineCutoutOverlay beat={beat} theme={theme} />}
             {beat.archetype === "news_collage" && <NewsCollageOverlay beat={beat} theme={theme} isHook={idx === 0} />}
             {beat.archetype === "spec_grid" && <SpecGridOverlay beat={beat} theme={theme} />}
+            {beat.archetype === "trajectory_sim" && <TrajectorySimOverlay beat={beat} theme={theme} />}
+            {beat.archetype === "speedometer_gauge" && <SpeedometerGaugeOverlay beat={beat} theme={theme} />}
+            {beat.archetype === "flow_blueprint" && <FlowBlueprintOverlay beat={beat} theme={theme} />}
 
             {beat.kinetic_callout && (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene" || beat.archetype === "news_collage") ? (
               <KineticCalloutStamp text={beat.kinetic_callout} theme={theme} isHook={idx === 0} />

@@ -127,6 +127,13 @@ def pick_live_trending_topic(exclude_keywords: Tuple[str, ...] = ("semiconductor
     return headlines[0].split(" - ")[0], "aevy_doc"
 
 
+def _log_render_agent(aid: str, msg: str, status: str = 'ok', niche: str = 'all', next_target: str = '', active_stage: str = '', topic: str = '') -> None:
+    try:
+        from brain.agent_ledger import record_agent_event
+        record_agent_event(aid, msg, status=status, niche=niche, next_target=next_target, active_stage=active_stage, active_topic=topic)
+    except Exception:
+        pass
+
 def render_v2_short(
     topic: str,
     style: str = "aevy_doc",
@@ -166,6 +173,10 @@ def render_v2_short(
     # 1. Script (Live Tavily Research + Dual Roman Hinglish + Phonetic Devanagari)
     _emit("research", f"Researching verified facts for: {topic}", topic=topic, style=style)
     _emit("script_critic", "Writing Hinglish documentary script & running Stage-2 Critic audit...", topic=topic, style=style)
+    _log_render_agent('S00', f'Directing new video: {topic[:70]}', status='running', niche=niche, next_target='A05 Script -> A07 Voice -> A08 Render', active_stage='Script & Fact Check', topic=topic)
+
+    _log_render_agent('A05', f'Writing retention script & motion graphics for: {topic[:65]}', status='running', niche=niche, next_target='A06 Stage-2 Fact Critic', active_stage='Writing Script', topic=topic)
+
     script_plan = generate_v2_script(topic=topic, style=style, niche=niche, user_feedback=user_feedback, prev_script=prev_script, visual_blueprint=visual_blueprint)
     from v2_studio.editing_matrix import select_anti_repeat_edit_profile
     edit_profile = select_anti_repeat_edit_profile(topic=topic, niche=niche, style=style, persist=True)
@@ -235,6 +246,13 @@ def render_v2_short(
         merged_beats.append({
             **b,
             "archetype": eff_arch,
+            "sim_mode": str(b.get("sim_mode") or ""),
+            "sim_label": str(b.get("sim_label") or ""),
+            "gauge_value": b.get("gauge_value"),
+            "gauge_max": b.get("gauge_max"),
+            "gauge_unit": str(b.get("gauge_unit") or ""),
+            "gauge_benchmark": str(b.get("gauge_benchmark") or ""),
+            "flow_steps": b.get("flow_steps") or [],
             "image_url": vis.get("image_url", ""),
             "video_url": vis.get("video_url", ""),
             "ambient_audio_path": vis.get("ambient_audio_path", ""),

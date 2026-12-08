@@ -734,6 +734,12 @@ Keep "hook_top" <= 18 chars (2-3 COMPLETE English words) and "hook_yellow" <= 20
 - "news_collage" (1-2 beats): Real news/product/press photo with crisp 2-4 word "photo_caption".
 - "web_evidence" (MANDATORY 1-2 beats!): Shows a REAL live browser screenshot / interactive article from an EXACT publisher listed in VERIFIED RESEARCH. Set exact "publisher" (must match a source in VERIFIED RESEARCH!), crisp English "card_headline" (<= 54 chars), "quote" (<= 115 chars), "highlight_phrase" (exact 2-4 word substring), and "source_credit".
 - "spec_grid" (OPTIONAL, max 1 beat): MUST have EVEN count — EXACTLY 2 or EXACTLY 4 crisp tiles in "spec_items": [{"label": "FUNDING", "value": "$10M"}] (NEVER 3 tiles!).
+- V16.0 UNIVERSAL MOTION-GRAPHICS ARCHETYPES (MANDATORY: Include 2-3 of these high-retention animated graphics in EVERY Short, NEVER back-to-back, NEVER on Beat 1!):
+  * "trajectory_sim": Animated physics/pitch/orbit/market path simulation! Use when explaining speed path, yorker/ball trajectory, missile/rocket flight, or breakout path. Fill "sim_mode" ("cricket_pitch" | "radar_intercept" | "market_breakout"), "sim_label" (e.g. "145 KM/H" or "MACH 3"), "card_headline" (<= 40 chars), "eyebrow".
+  * "speedometer_gauge": Animated glowing telemetry dial with sweeping needle! Use for speeds, reaction times, percentages, records, or scores. Fill "gauge_value" (number), "gauge_max" (number), "gauge_unit" (e.g. "KM/H", "SEC", "%", "MACH"), "stat_label", "gauge_benchmark" (e.g. "Normal: 130 KM/H vs Peak: 148 KM/H").
+  * "flow_blueprint": 3-step animated cause-and-effect breakdown with glowing arrows! Fill "eyebrow" and "flow_steps": [{"title":"STEP 1","detail":"short 4-7 words"}, {"title":"STEP 2","detail":"..."}, {"title":"STEP 3","detail":"..."}].
+  * "spotlight_anatomy": Real documentary photograph with an animated broadcast targeting reticle & callout! Fill "sim_label" (<= 16 chars) + strong "real_photo_query".
+- CONCISE DURATION LOCK (V16.0): Write exactly 7 or 8 tight beats (95-115 spoken words total, ~34-41 seconds) so the final sentence ALWAYS finishes with plenty of room and ZERO audio cutoff!
 - "stat_card" (1 beat ONLY on real scale/money/percentage number): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit.
 - "split_compare" (1 beat ONLY for real Side A vs Side B / Paksh vs Vipaksh contrast): crisp "split_left_title", "split_left_val", "split_right_title", "split_right_val".
 - "timeline_reveal" (OPTIONAL, max 1 beat): 3 short chronological milestones in "timeline_items".
@@ -1315,7 +1321,7 @@ def generate_v2_script(
     if len(beats) < 6:
         raise RuntimeError(f"Script returned too few beats ({len(beats)}) via {model_used}")
 
-    valid_arches = ("real_video", "real_photo", "news_collage", "web_evidence", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "spec_grid", "cinematic_scene")
+    valid_arches = ("real_video", "real_photo", "news_collage", "web_evidence", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "spotlight_anatomy", "spec_grid", "cinematic_scene")
     motions = ("zoom_in", "pan_right", "zoom_out", "pan_left", "whip_zoom")
     bad_split_vals = {"red", "green", "blue", "yellow", "old", "new"}
 
@@ -1351,7 +1357,7 @@ def generate_v2_script(
         if arch == "map_zoom" and used_map:
             arch = "real_photo"
 
-        is_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout", "spec_grid")
+        is_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "spotlight_anatomy", "spec_grid")
         if is_heavy and prev_heavy and arch not in ("proof_card", "map_zoom"):
             arch = "real_photo"
             is_heavy = False
@@ -1454,7 +1460,7 @@ def generate_v2_script(
             used_brand = True
         if arch == "map_zoom":
             used_map = True
-        prev_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "headline_cutout", "spec_grid")
+        prev_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "spotlight_anatomy", "spec_grid")
 
         img_prompt = str(b.get("image_prompt") or "").strip()
         if len(img_prompt) < 18 or _has_devanagari(img_prompt):
