@@ -294,6 +294,7 @@ def _hinglish_ratio(beats: List[Dict[str, Any]]) -> float:
 
 
 def _clean_caps_in_devanagari(text: str) -> str:
+    text = re.sub(r"\bAOL\b", "ए-ओ-एल", str(text or ""))
     s = BANNED_CREATOR_RE.sub("Industry", str(text or ""))
     year_tens = {
         0: "", 1: "\u090f\u0915", 2: "\u0926\u094b", 3: "\u0924\u0940\u0928", 4: "\u091a\u093e\u0930",
@@ -780,7 +781,8 @@ FIX EVERY SINGLE ONE OF THESE FLAWS IF PRESENT:
 5. STRICT INDIAN HINGLISH PRESERVATION (CRITICAL — DO NOT REWRITE INTO PURE ENGLISH!):
    - EVERY SINGLE beat's "caption_text" MUST be spoken conversational Indian Hinglish using Hindi grammar & verbs (e.g. "RBI ne achanak repo rate 50 bps badha diya hai", "Par asli jhatka aapki EMI par padega..."). NEVER write pure English sentences!
    - "tts_devanagari" MUST be 100% PURE Devanagari Hindi script matching "caption_text" word-for-word (ZERO Roman A-Z letters).
-   - Final beat MUST end with a punchy Hinglish comment-trigger question specific to THIS story.
+   - Final beat MUST end with a punchy cliffhanger or rewatch-loop line that flows into Beat 1 — NEVER ask "Kya aapko lagta hai..." or "Comments mein batao".
+   - NUMBERS & ACRONYMS SYNC (CRITICAL): Every number in "caption_text" MUST match "tts_devanagari" in the SAME unit (never "22 million" in TTS vs "2.2 crore" in caption). Spell short acronyms letter-by-letter in Devanagari (e.g. AOL -> "ए-ओ-एल", NASA -> "नासा", ISRO -> "इसरो").
    - "hook_top" <= 20 chars, "hook_yellow" <= 22 chars (complete words only).
 
 Return ONLY the FIXED complete JSON object (same schema, no markdown commentary).

@@ -181,6 +181,12 @@ def _morph_beat_to_zero_blank_card(beat: Dict[str, Any], vis: Dict[str, Any], to
     arch = str(beat.get("archetype") or "real_photo")
     vis["is_fallback_backdrop"] = True
     vis["is_real_photo"] = False
+    # V14.7 Leak Guard: wipe rejected/mismatched visual so it NEVER leaks behind fallback cards!
+    vis["image_url"] = ""
+    vis["video_url"] = ""
+    vis["local_path"] = ""
+    beat["image_url"] = ""
+    beat["video_url"] = ""
     if arch in ("web_evidence", "proof_card", "headline_cutout", "stat_card", "spec_grid", "split_compare", "timeline_reveal", "map_zoom", "brand_collage"):
         if not beat.get("quote") and not beat.get("card_headline"):
             _short_words = str(beat.get("kinetic_callout") or beat.get("eyebrow") or topic).strip().split()[:6]
@@ -196,7 +202,7 @@ def _morph_beat_to_zero_blank_card(beat: Dict[str, Any], vis: Dict[str, Any], to
         beat["card_headline"] = _trim_words(kc, max_chars=44).upper()
     else:
         beat["card_headline"] = _trim_words(topic or cap, max_chars=48).upper()
-    beat["quote"] = cap[:175]
+    beat["quote"] = _trim_words(cap, max_chars=82)
     pub = str(beat.get("publisher") or "").strip()
     if not pub or pub.upper() in ("VERIFIED REPORT", "CDN", "NEWS REPORT", "FACEBOOK REPORTS", "KEY INSIGHT"):
         src = str(beat.get("source_credit") or "").replace("Report •", "").replace("Report:", "").strip()

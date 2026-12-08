@@ -655,7 +655,7 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
   const dur = Math.max(15, beat.duration_frames);
   const enter = spring({ frame, fps, config: { damping: 16, stiffness: 205, mass: 0.62 } });
   // Gentle 1.00 -> 1.035 breathe ONLY so subjects near photo edges NEVER get pushed outside the frame!
-  const innerZoom = interpolate(frame, [0, dur], [1.0, 1.035], { extrapolateRight: "clamp" });
+  const innerZoom = interpolate(frame, [0, dur], [1.01, 1.09], { extrapolateRight: "clamp" });
 
   const aspect = getBeatAspect(beat);
   const clampedRatio = Math.max(1.0, Math.min(1.92, aspect));
@@ -664,21 +664,28 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
   const isBrutal = theme.arch === "modern_creator";
   const isGlassViewport = theme.arch === "apple_bento" || theme.arch === "noir_dossier";
 
-  const sidePad = isCinemaStrip ? 0 : 38;
+  const sidePad = isCinemaStrip ? 0 : 24;
   const innerW = 1080 - sidePad * 2 - (isVox ? 32 : 0);
   // Exact aspect-matched height -> 16:9 gets ~564px (0% horizontal loss!), 4:3 gets ~735px, 1:1 gets ~760px!
   const rawPhotoH = Math.round(innerW / clampedRatio);
-  const maxPhotoH = isHook ? 660 : 780;
-  const photoH = Math.max(480, Math.min(maxPhotoH, rawPhotoH));
+  const maxPhotoH = isHook ? 760 : 880;
+  const photoH = Math.max(620, Math.min(maxPhotoH, rawPhotoH));
   const hasCap = !isHook && Boolean(beat.photo_caption);
   const totalH = photoH + (isGlassViewport ? 48 : 0) + (hasCap ? 74 : 0);
 
   // Vertically balance inside safe visual stage [210..1330] so zero awkward voids & zero caption overlap!
-  const frameTop = isHook ? 450 : Math.max(225, Math.round(215 + (1110 - totalH) * 0.42));
+  const frameTop = isHook ? 305 : Math.max(225, Math.round(215 + (1110 - totalH) * 0.42));
   const frameRot = isVox ? -1.1 : isBrutal ? 0.9 : 0;
   const fitMode: "contain" | "cover" = aspect > 1.95 ? "contain" : "cover";
 
+  const ambientZoom = interpolate(frame, [0, dur], [1.14, 1.24], { extrapolateRight: "clamp" });
+  const flashOp = interpolate(frame, [0, 4], [0.18, 0], { extrapolateRight: "clamp" });
   return (
+    <AbsoluteFill data-fx="v147-editorial-ambient">
+      <AbsoluteFill style={{ overflow: "hidden" }}>
+        <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(28px) brightness(0.42) saturate(1.24)", transform: `scale(${ambientZoom})` }} />
+        <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.68) 0%, rgba(5,7,14,0.16) 36%, rgba(5,7,14,0.20) 68%, rgba(5,7,14,0.88) 100%)" }} />
+      </AbsoluteFill>
     <div
       style={{
         position: "absolute",
@@ -721,7 +728,7 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
                 {(beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? beat.source_badge : "VISUAL ARCHIVE")}
               </span>
             </div>
-            <span style={{ fontFamily: FONT_UI, fontSize: 15, fontWeight: 700, color: "#94A3B8" }}>16:9 FRAME</span>
+            <span style={{ fontFamily: FONT_UI, fontSize: 15, fontWeight: 700, color: "#94A3B8" }}>HD ARCHIVE</span>
           </div>
         ) : null}
 
@@ -752,6 +759,8 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
         </div>
       ) : null}
     </div>
+      <AbsoluteFill style={{ backgroundColor: "#FFFFFF", pointerEvents: "none", opacity: flashOp }} />
+    </AbsoluteFill>
   );
 };
 
