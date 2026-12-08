@@ -422,6 +422,23 @@ _HINDI_CAP_NUMS = (
 )
 
 
+_DANGLING_TAIL_RE = re.compile(
+    r"(?:[\s,।.\-]+(?:aur\s+yahi\s+wajah\s+hai|yahi\s+wajah\s+hai|aur\s+isliye|aur\s+yahi|"
+    r"और\s+यही\s+वजह\s+है|यही\s+वजह\s+है|और\s+इसीलिए|और\s+यही))[\s।.!?]*$",
+    re.I,
+)
+
+
+def _strip_dangling_ending(text: str) -> str:
+    s = str(text or "").strip()
+    cleaned = _DANGLING_TAIL_RE.sub("", s).strip(" ,;-")
+    if cleaned and cleaned != s:
+        if not cleaned.endswith((".", "!", "?", "।")):
+            cleaned += "।" if any("\u0900" <= ch <= "\u097f" for ch in cleaned) else "."
+        return cleaned
+    return s
+
+
 def _normalize_caption_numbers(text: str) -> str:
     s = str(text or "")
     for pat, dig in _HINDI_CAP_NUMS:
@@ -430,7 +447,7 @@ def _normalize_caption_numbers(text: str) -> str:
 
 
 def _strip_non_latin_caption(text: str) -> str:
-    text = _normalize_caption_numbers(text)
+    text = _strip_dangling_ending(_normalize_caption_numbers(text))
     """Permanently block Urdu/Arabic/Devanagari script leaks (e.g. 'CHAار') in Roman-Hinglish on-screen captions."""
     t = str(text or "")
     t = re.sub(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0900-\u097F]+", "", t)
@@ -656,10 +673,11 @@ HUMAN VIRAL STORYTELLING (ZERO BORING NEWS-BULLETIN / ZERO AI CLICHES!):
 - 100% INDIAN VOICE LOCK (CRITICAL FOR TTS): In "tts_devanagari", write EVERY SINGLE WORD — including English loanwords like "independent", "testing", "illegal", "confirmed", "bowling", "action" — strictly in DEVANAGARI PHONETICS (e.g. "इंडिपेंडेंट टेस्टिंग लैब ने कन्फर्म किया कि उनका एक्शन इल्लीगल था"). ZERO Roman A-Z letters allowed in "tts_devanagari", and "caption_text" MUST be the exact same spoken sentence word-for-word in Roman Hinglish!
 
 AGENCY RETENTION & SEAMLESS REWATCH LOOP (V14.1 — AVD 105-120% TARGET):
+- UNIVERSAL ENTITY-ANCHORED VISUAL QUERIES (V14.8): Every beat's search_query / visual_prompt MUST explicitly include the story's exact industry, country, or subject entity (e.g. 'RBI Mumbai gold vault' instead of 'gold bars', 'Indian cricket stadium' instead of 'stadium', 'ISRO rocket cleanroom' instead of 'factory manufacturing') so wrong-industry stock images never match!
 - NUMERIC CAPTION LOCK (V14.6): In caption_text ALWAYS write clean digits ('22 Million', '70 Billion', '50 Saal', '2026') — NEVER spell numbers as Hindi words like 'Baayis', 'Sattar', or 'Pachaas'.
-- ZERO QUESTION SIGN-OFF: NEVER end Beat 8 with 'Kya aapko lagta hai...' or 'Comments mein batao'. End with a punchy cliffhanger phrase that loops straight into Beat 1!
+- ZERO QUESTION SIGN-OFF: NEVER end the final beat with 'Kya aapko lagta hai...' or 'Comments mein batao'. End on a complete, decisive takeaway sentence.
 - FIRST 2.5s VISUAL-SHOCK HOOK (Beat 1): Open with a shocking fact, number, or visual disruption in 7-10 words MAX — NEVER a slow greeting or dark text wall.
-- SEAMLESS INFINITE REWATCH LOOP (Last Beat -> Beat 1): Write the final beat's last 3-5 words so they flow grammatically right back into Beat 1's opening line when the Short loops (e.g., ending with '...aur isi wajah se' or '...par asli twist tab aata hai jab' -> loops seamlessly into Beat 1!). NEVER end with 'Comments mein batao', 'Thanks for watching', or a flat sign-off.
+- COMPLETE FINISHED ENDING (V14.8 UNIVERSAL): End the final beat with a complete, self-contained, punchy final sentence (full grammatical closure) — NEVER end on a dangling connector like 'Aur yahi wajah hai', 'Isliye', or 'Kyunki' that sounds cut off!
 - VISUAL PATTERN INTERRUPT LOCK (Every 2.2-3.2s): NEVER place two static text cards (headline_cutout/stat_card/quote) back-to-back. Alternate aggressively: real_video -> stat_card/headline -> real_photo -> brand_collage -> real_video.
 - ZERO-SLOP REAL MEDIA RULE: Prefer 'real_video' and 'real_photo' archetypes on at least 65% of beats. Limit 'cinematic_scene' to at most 2 beats.
 
@@ -781,7 +799,7 @@ FIX EVERY SINGLE ONE OF THESE FLAWS IF PRESENT:
 5. STRICT INDIAN HINGLISH PRESERVATION (CRITICAL — DO NOT REWRITE INTO PURE ENGLISH!):
    - EVERY SINGLE beat's "caption_text" MUST be spoken conversational Indian Hinglish using Hindi grammar & verbs (e.g. "RBI ne achanak repo rate 50 bps badha diya hai", "Par asli jhatka aapki EMI par padega..."). NEVER write pure English sentences!
    - "tts_devanagari" MUST be 100% PURE Devanagari Hindi script matching "caption_text" word-for-word (ZERO Roman A-Z letters).
-   - Final beat MUST end with a punchy cliffhanger or rewatch-loop line that flows into Beat 1 — NEVER ask "Kya aapko lagta hai..." or "Comments mein batao".
+   - Final beat MUST end with a COMPLETE, grammatically finished punchline or decisive takeaway (NEVER a dangling connector like 'aur yahi wajah hai' and NEVER 'Kya aapko lagta hai' / 'Comments mein batao').
    - NUMBERS & ACRONYMS SYNC (CRITICAL): Every number in "caption_text" MUST match "tts_devanagari" in the SAME unit (never "22 million" in TTS vs "2.2 crore" in caption). Spell short acronyms letter-by-letter in Devanagari (e.g. AOL -> "ए-ओ-एल", NASA -> "नासा", ISRO -> "इसरो").
    - "hook_top" <= 20 chars, "hook_yellow" <= 22 chars (complete words only).
 

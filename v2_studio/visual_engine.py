@@ -410,6 +410,7 @@ def _gemini_vision_accepts(
             "1) Cropped Twitter/news text banners, YouTube clickbait thumbnails, Reddit screenshots (r/MapPorn), dense unreadable political maps, yellow/white text slides, quote graphics, or financial tables; "
             "2) Generic blue AI/tech stock clipart (robot hand clicking cloud/wifi/network icons), watermarked stock photos, product catalog PNGs on flat white backgrounds, or cartoons/sketches; "
             "3) Unrelated tourist monuments (Statue of Unity, random mosques/temples when talking about drones/tech), random ceilings/empty dark roads, empty solid/orange walls, blank screens/iPads/TVs, Shopify/e-commerce promo banners, generic glowing abstract blue dots/particles, leisure sailboats/yachts on defence/military topics, wrong political camp, or wrong person/brand."
+            "4) WRONG INDUSTRY, WRONG BRAND, OR WRONG COUNTRY (CRITICAL): Reply NO immediately if the image shows the wrong industry (e.g., car/automotive factory for aerospace or tech, generic warehouse for finance), a rival company/country uniform or logo (e.g., SpaceX suit for ISRO), wrong sport, or unrelated machinery. "
             f"{person_guard}{stance_guard} "
             "Reply YES ONLY if it is a clean, authentic real-world photograph matching this exact beat."
         )

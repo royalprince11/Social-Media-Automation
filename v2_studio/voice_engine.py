@@ -1039,6 +1039,9 @@ def synthesize_v2_audio(
                     wd["startFrame"] = int(round(wd["startFrame"] * inv))
                     wd["endFrame"] = max(wd["startFrame"] + 2, int(round(wd["endFrame"] * inv)))
             print(f"[V2-Voice] Applied crisp Shorts pacing clamp ({speed_scale:.3f}x -> {total_dur:.2f}s)")
+    # V14.8 Clean Ending Breath: 0.35s tail guarantees final spoken syllable is NEVER clipped!
+    voice_raw = np.concatenate([voice_raw, np.zeros(int(SAMPLE_RATE * 0.35), dtype=np.float32)])
+    total_dur = voice_raw.size / float(SAMPLE_RATE)
     total_frames = int(math.ceil(total_dur * fps))
 
     for i in range(len(beat_timings) - 1):

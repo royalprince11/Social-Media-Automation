@@ -662,7 +662,7 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
   const isCinemaStrip = theme.arch === "fullbleed_kinetic" || theme.arch === "newsroom_split";
   const isVox = theme.arch === "vox_editorial";
   const isBrutal = theme.arch === "modern_creator";
-  const isGlassViewport = theme.arch === "apple_bento" || theme.arch === "noir_dossier";
+  const isGlassViewport = false;
 
   const sidePad = isCinemaStrip ? 0 : 24;
   const innerW = 1080 - sidePad * 2 - (isVox ? 32 : 0);
@@ -683,8 +683,8 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
   return (
     <AbsoluteFill data-fx="v147-editorial-ambient">
       <AbsoluteFill style={{ overflow: "hidden" }}>
-        <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(28px) brightness(0.42) saturate(1.24)", transform: `scale(${ambientZoom})` }} />
-        <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.68) 0%, rgba(5,7,14,0.16) 36%, rgba(5,7,14,0.20) 68%, rgba(5,7,14,0.88) 100%)" }} />
+        <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(22px) brightness(0.64) saturate(1.26)", transform: `scale(${ambientZoom})` }} />
+        <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.42) 0%, rgba(5,7,14,0.08) 38%, rgba(5,7,14,0.12) 66%, rgba(5,7,14,0.64) 100%)" }} />
       </AbsoluteFill>
     <div
       style={{
@@ -744,7 +744,7 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
               transform: `scale(${innerZoom})`,
             }}
           />
-          {!isGlassViewport && beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? (
+          {!isGlassViewport && beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") && !/\.(com|co\.uk|net|org|in|info)\b/i.test(beat.source_badge) ? (
             <div style={{ position: "absolute", top: 14, left: 16, padding: "6px 14px", borderRadius: isBrutal ? 6 : 999, backgroundColor: "rgba(9, 11, 18, 0.86)", border: `1.5px solid ${theme.accent}`, color: "#F8FAFC", fontFamily: FONT_UI, fontSize: 16, fontWeight: 800, letterSpacing: "0.07em" }}>
               {beat.source_badge}
             </div>
@@ -808,7 +808,7 @@ const NewsCollageOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook:
   return (
     <AbsoluteFill data-fx="v146-ambient-backdrop">
       <AbsoluteFill style={{ overflow: "hidden" }}>
-        <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(28px) brightness(0.40) saturate(1.24)", transform: `scale(${ambientScale})` }} />
+        <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(22px) brightness(0.62) saturate(1.26)", transform: `scale(${ambientScale})` }} />
         <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.68) 0%, rgba(5,7,14,0.18) 38%, rgba(5,7,14,0.22) 66%, rgba(5,7,14,0.88) 100%)" }} />
       </AbsoluteFill>
     <div style={{ position: "absolute", top: isHook ? 295 : 195, left: 26, right: 26, transform: `rotate(${interpolate(enter, [0, 1], [-2.8, -0.7])}deg) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 4) }}>
@@ -1218,7 +1218,9 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ bea
   const bars = Array.isArray(beat.compare_bars) ? beat.compare_bars.slice(0, 4) : [];
   const gaugeFill = interpolate(frame, [4, 28], [0, 88], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   const hasPhoto = Boolean(beat.image_url && !beat.is_fallback_backdrop);
-  const contextLine = (beat.quote || beat.caption_text || "").trim();
+  const _rawStatCtx = (beat.quote || "").trim();
+  const _capLow = (beat.caption_text || "").trim().toLowerCase();
+  const contextLine = _rawStatCtx && _rawStatCtx.toLowerCase() !== _capLow && _rawStatCtx.length <= 72 ? _rawStatCtx : "";
 
   return (
     <div style={{ position: "absolute", top: 195, bottom: 420, left: 46, right: 46, display: "flex", flexDirection: "column", justifyContent: "center" }}>
