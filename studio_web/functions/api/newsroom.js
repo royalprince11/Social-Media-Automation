@@ -39,7 +39,7 @@ export async function onRequestGet({ env }) {
     const packPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_story_packs/${nk}.json`).then(unwrapSb).catch(() => null));
     const vaultPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_vault_index/${nk}.json`).then(unwrapSb).catch(() => null));
 
-    const [brainsRaw, packsRaw, vaultsRaw, growthRaw, healthRaw, vaultCfg, batchQueue, credsRes, agentFeedRaw] = await Promise.all([
+    const [brainsRaw, packsRaw, vaultsRaw, growthRaw, healthRaw, vaultCfg, batchQueue, credsRes, agentFeedRaw, weeklyPlanRaw, intelFeedRaw, recentVidsRes] = await Promise.all([
       Promise.all(brainPromises),
       Promise.all(packPromises),
       Promise.all(vaultPromises),
@@ -49,6 +49,9 @@ export async function onRequestGet({ env }) {
       sbStorageGetJson(env, "_state/tg_batch_queue.json").then(unwrapSb).catch(() => null),
       sbRest(env, "channel_credentials?select=key,platform,niche,account_handle,updated_at&limit=30").catch(() => ({ ok: false, data: [] })),
       sbStorageGetJson(env, "_state/agent_activity_feed.json").then(unwrapSb).catch(() => null),
+      sbStorageGetJson(env, "_state/weekly_plan.json").then(unwrapSb).catch(() => null),
+      sbStorageGetJson(env, "_state/intel_feed.json").then(unwrapSb).catch(() => null),
+      sbRest(env, "videos?select=id,topic,niche,status,video_url,qa_score,created_at&order=created_at.desc&limit=12").catch(() => ({ ok: false, data: [] })),
     ]);
 
     const niches = ALL_NICHES.map((nk, i) => {
@@ -99,7 +102,10 @@ export async function onRequestGet({ env }) {
       story_packs: allPacks.slice(0, 45),
       growth: growthRaw || { total_synced: 0, total_views: 0, avg_engagement_rate: 0, leaderboard: [], agent12_insights: [], part2_auto_queued: [] },
       health: healthRaw || { connectors: [] },
-      agent_feed: agentFeedRaw || { agents: {}, events: [], last_hourly_cycle_ist: '' },
+      agent_feed: agentFeedRaw || { agents: {}, by_niche: {}, events: [], last_hourly_cycle_ist: '', active_render: null },
+      weekly_plan: weeklyPlanRaw || { generated_ist: '', total_slots: 0, days: [] },
+      intel_stories: Array.isArray(intelFeedRaw?.stories) ? intelFeedRaw.stories.slice(0, 40) : (Array.isArray(intelFeedRaw?.clusters) ? intelFeedRaw.clusters.slice(0, 40) : []),
+      recent_videos: recentVidsRes?.ok && Array.isArray(recentVidsRes.data) ? recentVidsRes.data : [],
       connected_channels: credsRes?.ok && Array.isArray(credsRes.data) ? credsRes.data : [],
     });
   } catch (err) {
@@ -113,6 +119,32 @@ export async function onRequestPost({ request, env }) {
     const action = String(body.action || "").trim();
     const niche = String(body.niche || "tech_ai").trim().toLowerCase();
     const packId = String(body.pack_id || "").trim();
+
+    if (action === "render_topic") {
+      const topic = String(body.topic || "").trim();
+      if (!topic) return jsonResp({ ok: false, error: "Topic is required" }, 400);
+      const { token, repo, workflow } = getGhDetails(env);
+      if (!token) return jsonResp({ ok: false, error: "GH_PAT missing in Cloudflare env" }, 500);
+      const url = `https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`;
+      const ghRes = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "ShortsEmpire-Studio",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ref: "main",
+          inputs: { action: "auto_render", niche, topic, style: "auto" },
+        }),
+      });
+      if (!ghRes.ok) {
+        const errTxt = await ghRes.text().catch(() => "");
+        return jsonResp({ ok: false, error: `GitHub dispatch HTTP ${ghRes.status}: ${errTxt.slice(0, 140)}` }, 502);
+      }
+      return jsonResp({ ok: true, action: "render_topic", niche, topic, dispatched_at: istNow().display });
+    }
 
     if (action === "run_agents_now") {
       const { token, repo } = getGhDetails(env);

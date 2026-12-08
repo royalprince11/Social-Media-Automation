@@ -589,6 +589,15 @@
     .neu-row { padding: 10px 12px; border-radius: 13px; background: var(--bg); box-shadow: var(--neu-in-sm); border: 1px solid var(--hairline); }
     .agent-card { padding: 14px; border-radius: 16px; background: var(--bg); box-shadow: var(--neu-out-sm); border: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 6px; }
 
+
+    @keyframes livePulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(1.25); } }
+    .pulse-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); display: inline-block; animation: livePulse 1.3s infinite ease-in-out; box-shadow: 0 0 10px var(--green); }
+    .agent-card { cursor: pointer; transition: transform 0.16s ease, box-shadow 0.16s ease; }
+    .agent-card:hover { transform: translateY(-2px); border-color: var(--blue) !important; }
+    .agent-card.is-running { border-color: var(--green) !important; box-shadow: var(--neu-out-sm), 0 0 0 1.5px var(--green-soft) !important; }
+    .niche-chip-btn { padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer; background: var(--neu-btn-grad); color: var(--text-2); border: 1px solid var(--hairline); box-shadow: var(--neu-out-sm); transition: all 0.15s ease; }
+    .niche-chip-btn.active { background: var(--bg); box-shadow: var(--neu-in-sm); color: var(--blue); border-color: var(--blue); }
+
   </style>
 </head>
 <body>
@@ -606,12 +615,10 @@
       </div>
 
       <nav class="rail-nav">
-        <button class="rail-btn active" data-page="studio" onclick="go('studio')"><span class="ic">🎬</span>Studio</button>
-        <button class="rail-btn" data-page="newsroom" onclick="go('newsroom')"><span class="ic">🏛️</span>Newsroom</button>
-        <button class="rail-btn" data-page="vault" onclick="go('vault')"><span class="ic">🎞️</span>Vault &amp; Telegram<span id="railVidCount" class="rail-count">0</span></button>
-        <button class="rail-btn" data-page="channels" onclick="go('channels')"><span class="ic">🔌</span>Channels &amp; Queue<span id="railQueueCount" class="rail-count">0</span></button>
-        <button class="rail-btn" data-page="brain" onclick="go('brain')"><span class="ic">🧠</span>Spy &amp; Brain</button>
-        <button class="rail-btn" data-page="live" onclick="go('live')"><span class="ic">📡</span>Live Activity<span id="railLiveCount" class="rail-count" style="display:none;background:rgba(59,130,246,0.28);color:#93c5fd;">0</span></button>
+        <button class="rail-btn active" data-page="newsroom" onclick="go('newsroom')"><span class="ic">🎯</span>Mission Control</button>
+        <button class="rail-btn" data-page="studio" onclick="go('studio')"><span class="ic">🎬</span>Create Studio</button>
+        <button class="rail-btn" data-page="vault" onclick="go('vault')"><span class="ic">🎞️</span>Videos &amp; Vault<span id="railVaultCount" class="rail-count">0</span></button>
+        <button class="rail-btn" data-page="channels" onclick="go('channels')"><span class="ic">🔌</span>Channels &amp; Queue</button>
       </nav>
 
       <div class="rail-foot">
@@ -636,11 +643,12 @@
         <div class="header-left">
           <div class="logo-orb mob-brand" style="width:28px;height:28px;font-size:14px;">⚡</div>
           <button id="navBackBtn" class="btn btn-sm" style="display:none;padding:5px 10px;border-radius:10px;" onclick="goBack()">← Back</button>
-          <h1 id="pageTitle" class="page-heading">Studio</h1>
+          <h1 id="pageTitle" class="page-heading">Mission Control</h1>
           <span id="istClock" class="ist-tag">--:-- IST</span>
         </div>
         <div class="header-right">
           <button id="themeToggleBtn" type="button" class="btn btn-sm" style="padding:5px 10px;border-radius:12px;font-size:12px;" onclick="cycleStudioTheme()" title="Theme: Auto / Light / Dark">🖥️ Auto</button>
+          <button id="headerLiveBtn" type="button" class="btn btn-sm" style="padding:5px 10px;border-radius:12px;font-size:12px;" onclick="go('live')" title="Live Render Pipeline Logs">📡 Live <span id="railLiveCount" class="muted"></span></button>
           <span id="topSyncBadge" class="badge">Syncing...</span>
           <button class="icon-btn" title="AI Co-Pilot (Ctrl+K)" onclick="openCopilot()">✨</button>
           <button class="icon-btn" title="Universal Settings" onclick="openUniModal()">⚙️</button>
@@ -651,7 +659,7 @@
       <main class="main-pad">
 
         <!-- ==================== PAGE 1: STUDIO (CREATE) ==================== -->
-        <section id="page-studio" class="page active">
+        <section id="page-studio" class="page">
           <div class="card stack">
             <div class="section-head" style="margin-bottom:0;">
               <div>
@@ -745,45 +753,116 @@
 
         <!-- ==================== PAGE 2: VAULT & TELEGRAM STORAGE ==================== -->
                 <!-- ==================== PAGE 1B: UNIFIED NEWSROOM (V14.3) ==================== -->
-        <section id="page-newsroom" class="page">
-          <div class="card stack">
-            <div class="section-head" style="margin-bottom:4px;">
+        <section id="page-newsroom" class="page active">
+          <!-- Super-Agent Live Pulse & Controls -->
+          <div class="card stack" style="gap:12px;">
+            <div class="section-head" style="margin-bottom:0;">
               <div>
-                <h2 class="h2">Autonomous Newsroom &amp; Story Packs</h2>
-                <p id="nrSubLine" class="sub">7 Isolated Niche Brains • 48h Fresh Vision-Verified Media • True Autopilot</p>
+                <h2 class="h2" style="margin:0;">Mission Control — 12 Agents + Super-Agent</h2>
+                <p id="nrSubLine" class="sub" style="margin-top:3px;">Syncing real-time status across all 7 niches...</p>
               </div>
-              <div class="row" style="gap:8px;">
-                <span id="nrVaultBadge" class="badge ok">Vault: Checking...</span>
+              <div class="row" style="gap:8px;flex-wrap:wrap;">
+                <span id="nrCountdownBadge" class="badge ok">⏱ Next :00 Auto-Run: --m</span>
                 <button id="nrRunAllBtn" type="button" class="btn btn-primary btn-sm" onclick="nrRunAllAgentsNow(this)">⚡ Run All Agents Now</button>
                 <button type="button" class="btn btn-sm" onclick="loadUnifiedNewsroom()">↻ Refresh</button>
               </div>
             </div>
+
+            <!-- Live Active Render Banner (Abhi Kya Ban Raha Hai) -->
+            <div id="nrActiveBanner" class="neu-row" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+                <span id="nrPulseDot" class="dot ok"></span>
+                <div>
+                  <div id="nrActiveTitle" style="font-weight:700;font-size:13px;">Super-Agent S00 — Standing by for next hourly cycle</div>
+                  <div id="nrActiveMeta" class="muted" style="font-size:11.5px;">Checking active renders &amp; scheduled Story Packs...</div>
+                </div>
+              </div>
+              <div class="row" style="gap:6px;">
+                <span id="nrVaultBadge" class="badge">Vault: --</span>
+                <button type="button" class="btn btn-sm" onclick="go('live')">📡 Live Logs</button>
+              </div>
+            </div>
+
+            <!-- Per-Niche Filter Bar (Every Niche Has Its Own 12 Agents + Super-Agent!) -->
+            <div id="nrNicheBar" style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="niche-chip-btn active" data-niche="all" onclick="setNrNiche('all')">🌐 All 7 Niches</button>
+              <button type="button" class="niche-chip-btn" data-niche="tech_ai" onclick="setNrNiche('tech_ai')">🤖 Tech &amp; AI</button>
+              <button type="button" class="niche-chip-btn" data-niche="finance_business" onclick="setNrNiche('finance_business')">💰 Finance</button>
+              <button type="button" class="niche-chip-btn" data-niche="cricket_sports" onclick="setNrNiche('cricket_sports')">🏏 Cricket</button>
+              <button type="button" class="niche-chip-btn" data-niche="india_geopolitics" onclick="setNrNiche('india_geopolitics')">🇮🇳 Geopolitics</button>
+              <button type="button" class="niche-chip-btn" data-niche="science_mystery" onclick="setNrNiche('science_mystery')">🚀 Science</button>
+              <button type="button" class="niche-chip-btn" data-niche="history_untold" onclick="setNrNiche('history_untold')">🏛️ History</button>
+              <button type="button" class="niche-chip-btn" data-niche="breaking_news" onclick="setNrNiche('breaking_news')">⚡ Breaking</button>
+            </div>
+
+            <!-- 4 Clean Sub-Views -->
             <div class="seg-bar" style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button id="nrSubAgents" class="seg-btn active" onclick="setNrSub('agents')">🤖 12 Agents Live</button>
-              <button id="nrSubPacks" class="seg-btn" onclick="setNrSub('packs')">📦 Story Packs</button>
-              <button id="nrSubNiches" class="seg-btn" onclick="setNrSub('niches')">🧠 7 Niche Brains</button>
-              <button id="nrSubGrowth" class="seg-btn" onclick="setNrSub('growth')">📈 Growth &amp; Health</button>
+              <button id="nrSubAgents" type="button" class="seg-btn active" onclick="setNrSub('agents')">🤖 12 Agents + Super-Agent</button>
+              <button id="nrSubPlan" type="button" class="seg-btn" onclick="setNrSub('plan')">📅 7-Day Weekly Plan &amp; Queue</button>
+              <button id="nrSubResearch" type="button" class="seg-btn" onclick="setNrSub('research')">🔍 Research, Vault &amp; Brains</button>
+              <button id="nrSubTimeline" type="button" class="seg-btn" onclick="setNrSub('timeline')">📜 Live Event Feed</button>
             </div>
           </div>
 
+          <!-- SUB-VIEW 1: 12 AGENTS + SUPER-AGENT (CLICK ANY CARD FOR X-RAY!) -->
           <div id="nrWrapAgents" class="stack" style="margin-top:12px;gap:14px;">
-            <div id="nrAgentsGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;"></div>
+            <div id="nrAgentsGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:12px;"></div>
+          </div>
+
+          <!-- SUB-VIEW 2: 7-DAY WEEKLY PLAN + READY STORY PACKS + COMPLETED VIDEOS -->
+          <div id="nrWrapPlan" class="stack" style="display:none;margin-top:12px;gap:14px;">
+            <div class="card stack" style="gap:10px;">
+              <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;">
+                <div>
+                  <h3 class="h3" style="margin:0;">📅 Is Hafte Ka 7-Day Plan (Auto-Generated)</h3>
+                  <div id="nrPlanMeta" class="muted" style="font-size:12px;">Loading weekly schedule...</div>
+                </div>
+                <span id="nrPlanCountBadge" class="badge ok">0 Slots</span>
+              </div>
+              <div id="nrWeeklyGrid" class="stack" style="gap:12px;"></div>
+            </div>
+
+            <div class="card stack" style="gap:10px;">
+              <h3 class="h3" style="margin:0;">📦 Ready Story Packs (Vision-Verified Media Attached)</h3>
+              <div id="nrPacksGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;"></div>
+            </div>
+
             <div class="card stack" style="gap:10px;">
               <div class="row" style="justify-content:space-between;align-items:center;">
-                <h3 class="h3" style="margin:0;">Live Agent Activity Timeline</h3>
-                <span id="nrLastCycleBadge" class="badge">Last Cycle: Checking...</span>
+                <h3 class="h3" style="margin:0;">✅ Ban Chuka Hai (Recent Rendered Videos)</h3>
+                <button type="button" class="btn btn-sm" onclick="go('vault')">Open Full Vault →</button>
               </div>
-              <div id="nrEventsFeed" class="stack" style="gap:8px;max-height:420px;overflow-y:auto;padding:4px;"></div>
+              <div id="nrCompletedGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;"></div>
             </div>
           </div>
-          <div id="nrWrapPacks" class="stack" style="display:none;margin-top:12px;">
-            <div id="nrPacksGrid" class="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px;"></div>
+
+          <!-- SUB-VIEW 3: RESEARCH + HARVESTED VAULT + 7 NICHE BRAINS + CONNECTOR HEALTH -->
+          <div id="nrWrapResearch" class="stack" style="display:none;margin-top:12px;gap:14px;">
+            <div class="card stack" style="gap:10px;">
+              <div class="row" style="justify-content:space-between;align-items:center;">
+                <h3 class="h3" style="margin:0;">🧠 7 Isolated Niche Brains &amp; Harvested Media Vault</h3>
+                <button type="button" class="btn btn-sm" onclick="go('brain')">Advanced Spy &amp; Playbook →</button>
+              </div>
+              <div id="nrNichesGrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:12px;"></div>
+            </div>
+
+            <div class="card stack" style="gap:10px;">
+              <h3 class="h3" style="margin:0;">🔥 Latest Researched Trends (Hourly Multi-Source Intel)</h3>
+              <div id="nrIntelList" class="stack" style="gap:8px;max-height:380px;overflow-y:auto;"></div>
+            </div>
+
+            <div id="nrGrowthCard" class="card stack" style="gap:10px;"></div>
           </div>
-          <div id="nrWrapNiches" class="stack" style="display:none;margin-top:12px;">
-            <div id="nrNichesGrid" class="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;"></div>
-          </div>
-          <div id="nrWrapGrowth" class="stack" style="display:none;margin-top:12px;">
-            <div id="nrGrowthCard" class="card stack"></div>
+
+          <!-- SUB-VIEW 4: REAL-TIME CHRONOLOGICAL EVENT LOG -->
+          <div id="nrWrapTimeline" class="stack" style="display:none;margin-top:12px;gap:12px;">
+            <div class="card stack" style="gap:10px;">
+              <div class="row" style="justify-content:space-between;align-items:center;">
+                <h3 class="h3" style="margin:0;">📜 Live Agent Activity Timeline (Auto-Updates Every 20s)</h3>
+                <span id="nrLastCycleBadge" class="badge">Last Cycle: Checking...</span>
+              </div>
+              <div id="nrEventsFeed" class="stack" style="gap:8px;max-height:560px;overflow-y:auto;padding:4px;"></div>
+            </div>
           </div>
         </section>
 
@@ -1046,15 +1125,48 @@
 
   <!-- Mobile Floating Bottom Dock -->
   <nav class="mobile-dock" aria-label="Mobile Navigation">
-    <button class="dock-btn active" data-page="studio" onclick="go('studio')"><span class="ic">🎬</span>Studio</button>
-      <button class="dock-btn" data-page="newsroom" onclick="go('newsroom')"><span class="ic">🏛️</span>Newsroom</button>
-    <button class="dock-btn" data-page="vault" onclick="go('vault')"><span class="ic">🎞️</span>Vault</button>
+    <button class="dock-btn active" data-page="newsroom" onclick="go('newsroom')"><span class="ic">🎯</span>Control</button>
+    <button class="dock-btn" data-page="studio" onclick="go('studio')"><span class="ic">🎬</span>Create</button>
+    <button class="dock-btn" data-page="vault" onclick="go('vault')"><span class="ic">🎞️</span>Videos</button>
     <button class="dock-btn" data-page="channels" onclick="go('channels')"><span class="ic">🔌</span>Channels</button>
-    <button class="dock-btn" data-page="brain" onclick="go('brain')"><span class="ic">🧠</span>Brain</button>
-    <button class="dock-btn" data-page="live" onclick="go('live')"><span class="ic">📡</span>Live</button>
   </nav>
 
   <!-- ==================== MODALS ==================== -->
+  <div id="agentXrayModal" class="modal-bg" onclick="if(event.target===this) closeAgentXray()">
+    <div class="modal-box" style="max-width:600px;width:92vw;max-height:85vh;overflow-y:auto;">
+      <div class="between" style="margin-bottom:12px;">
+        <div>
+          <span id="xrayBadge" class="badge ok">S00</span>
+          <h3 id="xrayTitle" class="h3" style="margin:6px 0 0;">Agent X-Ray</h3>
+          <div id="xrayRole" class="muted" style="font-size:12px;"></div>
+        </div>
+        <button type="button" class="icon-btn" onclick="closeAgentXray()">✕</button>
+      </div>
+      <div class="stack" style="gap:10px;">
+        <div class="neu-row">
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;">Abhi Ka Status &amp; Last Run</div>
+          <div id="xrayStatusLine" style="font-weight:700;font-size:13px;margin-top:4px;"></div>
+        </div>
+        <div class="neu-row">
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;">Abhi Kya Kaam Kiya (Latest Proof)</div>
+          <div id="xraySummary" style="font-size:13px;margin-top:4px;line-height:1.45;"></div>
+        </div>
+        <div class="neu-row">
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;">🎯 Aage Ka Target (Next Action)</div>
+          <div id="xrayNextTarget" style="font-size:13px;margin-top:4px;color:var(--blue);font-weight:700;"></div>
+        </div>
+        <div id="xrayMetricsWrap" class="neu-row" style="display:none;">
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;">Verified Output Metrics</div>
+          <div id="xrayMetrics" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"></div>
+        </div>
+        <div>
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:6px;">Recent History For This Agent</div>
+          <div id="xrayHistory" class="stack" style="gap:6px;max-height:220px;overflow-y:auto;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="pinModal" class="modal-bg">
     <div class="modal-box">
       <div class="between" style="margin-bottom:10px;"><h3 class="h3">🔒 Studio PIN</h3><button class="icon-btn" onclick="closeModal('pinModal')">✕</button></div>
@@ -1156,7 +1268,7 @@
     ];
 
     const PAGE_TITLES = {
-      studio: "Studio", newsroom: "Newsroom",
+      studio: "Studio", newsroom: "Mission Control",
       vault: "Vault & Telegram",
       channels: "Channels & Queue",
       brain: "Spy & Brain",
@@ -1164,7 +1276,7 @@
     };
 
     const state = {
-      page: "studio",
+      page: "newsroom",
       channelSub: "accounts",
       niche: "finance_business",
       style: "auto",
@@ -2259,7 +2371,7 @@
       await refreshAll();
     })();
 
-    // ==================== V15.1 THEME SWITCHER + LIVE 12-AGENT NEWSROOM ====================
+    // ==================== V16.1 THEME SWITCHER + TRANSPARENT MISSION CONTROL OS ====================
     function applyStudioTheme(pref) {
       const p = pref || localStorage.getItem("studio_theme_pref") || "auto";
       localStorage.setItem("studio_theme_pref", p);
@@ -2283,17 +2395,81 @@
       });
     }
 
+    window._nrData = null;
+    window._nrNiche = "all";
+    window._nrSub = "agents";
     window._nrPacks = {};
+    window._nrPlanTopics = {};
+
+    function updateHourlyCountdown() {
+      const el = $("nrCountdownBadge");
+      if (!el) return;
+      const now = new Date();
+      const minsLeft = 60 - now.getMinutes();
+      el.textContent = `⏱ Next :00 Auto-Run: ${minsLeft}m`;
+    }
+    updateHourlyCountdown();
+    setInterval(updateHourlyCountdown, 15000);
+
+    function setNrNiche(nk) {
+      window._nrNiche = nk || "all";
+      document.querySelectorAll("#nrNicheBar .niche-chip-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.niche === window._nrNiche);
+      });
+      renderMissionControl();
+    }
 
     function setNrSub(sub) {
-      $("nrSubAgents")?.classList.toggle("active", sub === "agents");
-      $("nrSubPacks")?.classList.toggle("active", sub === "packs");
-      $("nrSubNiches")?.classList.toggle("active", sub === "niches");
-      $("nrSubGrowth")?.classList.toggle("active", sub === "growth");
-      if ($("nrWrapAgents")) $("nrWrapAgents").style.display = sub === "agents" ? "flex" : "none";
-      if ($("nrWrapPacks")) $("nrWrapPacks").style.display = sub === "packs" ? "flex" : "none";
-      if ($("nrWrapNiches")) $("nrWrapNiches").style.display = sub === "niches" ? "flex" : "none";
-      if ($("nrWrapGrowth")) $("nrWrapGrowth").style.display = sub === "growth" ? "flex" : "none";
+      window._nrSub = sub || "agents";
+      const map = { agents: ["nrSubAgents", "nrWrapAgents"], plan: ["nrSubPlan", "nrWrapPlan"], research: ["nrSubResearch", "nrWrapResearch"], timeline: ["nrSubTimeline", "nrWrapTimeline"] };
+      for (const [k, [btnId, wrapId]] of Object.entries(map)) {
+        $(btnId)?.classList.toggle("active", k === window._nrSub);
+        if ($(wrapId)) $(wrapId).style.display = k === window._nrSub ? "flex" : "none";
+      }
+    }
+
+    function openAgentXray(aid) {
+      const d = window._nrData || {};
+      const af = d.agent_feed || {};
+      const nk = window._nrNiche || "all";
+      const srcMap = (nk !== "all" && af.by_niche && af.by_niche[nk]) ? af.by_niche[nk] : (af.agents || {});
+      const a = srcMap[aid] || (af.agents || {})[aid];
+      if (!a) return;
+
+      const st = String(a.status || "idle").toLowerCase();
+      $("xrayBadge").className = "badge " + (st === "running" || st === "ok" ? "ok" : (st === "warn" ? "warn" : (st === "error" ? "err" : "")));
+      $("xrayBadge").textContent = `${a.id || aid} • ${nk === "all" ? "GLOBAL" : nk.toUpperCase()}`;
+      $("xrayTitle").textContent = a.name || aid;
+      $("xrayRole").textContent = a.role || "";
+      $("xrayStatusLine").textContent = `${st === "running" ? "🟢 RUNNING RIGHT NOW" : st === "ok" ? "✅ COMPLETED" : st === "warn" ? "🟡 WARNING" : "⏸️ STANDBY"}  •  Last active: ${a.last_run_ist || "Pending first run"}  •  Total runs: ${a.runs_count || 0}`;
+      $("xraySummary").textContent = a.last_summary || "No work logged yet for this niche.";
+      $("xrayNextTarget").textContent = a.next_target || "Await next scheduled hourly/render cycle";
+
+      const m = a.metrics || {};
+      const mKeys = Object.keys(m);
+      if (mKeys.length) {
+        $("xrayMetricsWrap").style.display = "block";
+        $("xrayMetrics").innerHTML = mKeys.map((k) => `<span class="badge">${esc(k)}: <b>${esc(String(m[k]))}</b></span>`).join("");
+      } else {
+        $("xrayMetricsWrap").style.display = "none";
+      }
+
+      const evs = (Array.isArray(af.events) ? af.events : []).filter((e) => e.agent_id === aid && (nk === "all" || e.niche === nk || e.niche === "all"));
+      $("xrayHistory").innerHTML = evs.length ? evs.slice(0, 12).map((e) => `
+        <div class="neu-row" style="font-size:12px;">
+          <div class="row" style="justify-content:space-between;">
+            <b>${esc(e.niche || "all")}</b>
+            <span class="muted" style="font-size:11px;">${esc(e.ts_ist || "")}</span>
+          </div>
+          <div style="margin-top:3px;color:var(--text-2);">${esc(e.summary)}</div>
+        </div>
+      `).join("") : `<div class="muted" style="font-size:12px;">Is agent ke liye abhi koi recent event history nahi hai — ⚡ Run All Agents Now chalao.</div>`;
+
+      $("agentXrayModal").classList.add("open");
+    }
+
+    function closeAgentXray() {
+      $("agentXrayModal")?.classList.remove("open");
     }
 
     async function nrRunAllAgentsNow(btn) {
@@ -2305,7 +2481,7 @@
         if (!r || !r.ok) {
           toast("❌ " + (r?.error || "Failed to dispatch agents"), "err");
         } else {
-          toast("⚡ All 12 Agents triggered! 2-3 min mein Refresh dabao.", "ok");
+          toast("⚡ All 12 Agents + Weekly Planner triggered! Live status auto-update hoga.", "ok");
         }
       } catch (e) {
         toast("❌ " + (e?.message || String(e)), "err");
@@ -2315,13 +2491,37 @@
       }
     }
 
+    async function nrRenderPlanSlot(btn) {
+      const key = btn?.dataset?.slotkey || "";
+      const item = window._nrPlanTopics[key];
+      if (!item) return;
+      const orig = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "⏳ Starting...";
+      try {
+        const payload = item.pack_id
+          ? { action: "render_pack", niche: item.niche, pack_id: item.pack_id, topic: item.topic }
+          : { action: "render_topic", niche: item.niche, topic: item.topic };
+        const r = await api("/api/newsroom", { method: "POST", body: JSON.stringify(payload) });
+        if (!r || !r.ok) {
+          toast("❌ " + (r?.error || "Dispatch failed"), "err");
+          btn.disabled = false;
+          btn.textContent = orig;
+          return;
+        }
+        toast("🎬 Render started! Abhi Mission Control & Live Logs mein real-time dikhega.", "ok");
+        setTimeout(() => loadUnifiedNewsroom(true), 2500);
+      } catch (e) {
+        toast("❌ " + (e?.message || String(e)), "err");
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    }
+
     async function nrHandlePack(btn, action) {
       const pid = btn?.dataset?.pid || "";
       const p = window._nrPacks[pid];
-      if (!p) {
-        toast("Story Pack not found — press Refresh", "err");
-        return;
-      }
+      if (!p) { toast("Story Pack not found — press Refresh", "err"); return; }
       const origTxt = btn.textContent;
       btn.disabled = true;
       btn.textContent = action === "render" ? "⏳ Starting..." : "⏳ Dropping...";
@@ -2350,101 +2550,201 @@
       }
     }
 
-    async function loadUnifiedNewsroom(silent = false) {
-      try {
-        const d = await api("/api/newsroom?t=" + Date.now());
-        if (!d || !d.ok) {
-          toast("❌ Newsroom API error: " + (d?.error || "unknown"), "err");
-          return;
-        }
-        const vc = d.vault_channel || {};
-        if ($("nrVaultBadge")) $("nrVaultBadge").textContent = vc.vault_channel_id ? "Vault: " + (vc.title || "Connected") : "Vault: Disconnected";
-        if ($("nrSubLine")) $("nrSubLine").textContent = `Live ${d.time_ist || ""} • 12 Transparent Agents • ${(d.story_packs || []).length} Story Pack(s) Ready`;
+    function renderMissionControl() {
+      const d = window._nrData;
+      if (!d) return;
+      const nk = window._nrNiche || "all";
+      const af = d.agent_feed || {};
+      const vc = d.vault_channel || {};
+      if ($("nrVaultBadge")) $("nrVaultBadge").textContent = vc.vault_channel_id ? "Vault: " + (vc.title || "Connected") : "Vault: Ready";
 
-        // Render Live 12 Agents Grid & Real Chronological Timeline
-        const af = d.agent_feed || {};
-        const agentsObj = af.agents || {};
-        const agentIds = Object.keys(agentsObj).sort();
-        if ($("nrLastCycleBadge")) $("nrLastCycleBadge").textContent = af.last_hourly_cycle_ist ? "Last Cycle: " + af.last_hourly_cycle_ist : "Last Cycle: Pending First Run";
-        if ($("nrAgentsGrid")) {
-          $("nrAgentsGrid").innerHTML = agentIds.length ? agentIds.map((aid) => {
-            const a = agentsObj[aid] || {};
-            const stCls = a.status === "ok" ? "ok" : (a.status === "warn" ? "warn" : (a.status === "error" ? "err" : ""));
-            return `
-              <div class="agent-card">
-                <div class="row" style="justify-content:space-between;align-items:center;">
-                  <span class="badge ${stCls}">${esc(a.id || aid)}</span>
-                  <span class="muted" style="font-size:11px;">${esc(a.last_run_ist || "Idle")}</span>
-                </div>
-                <div style="font-weight:700;font-size:13.5px;">${esc(a.name || aid)}</div>
-                <div class="muted" style="font-size:11.5px;">${esc(a.role || "")}</div>
-                <div class="neu-row" style="font-size:11.5px;margin-top:4px;line-height:1.35;">${esc(a.last_summary || "Waiting for next run...")}</div>
-              </div>`;
-          }).join("") : `<div class="card"><div class="muted">Live 12-Agent feed initialize ho raha hai — upar <b>⚡ Run All Agents Now</b> dabao!</div></div>`;
-        }
-        const evs = Array.isArray(af.events) ? af.events : [];
-        if ($("nrEventsFeed")) {
-          $("nrEventsFeed").innerHTML = evs.length ? evs.slice(0, 30).map((ev) => `
-            <div class="neu-row" style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-              <div style="min-width:0;">
-                <span class="badge ${ev.status === "ok" ? "ok" : "warn"}" style="margin-right:6px;">${esc(ev.agent_id)}</span>
-                <b>${esc(ev.agent_name)}</b> <span class="muted">(${esc(ev.niche || "all")})</span>
-                <div style="font-size:12px;margin-top:3px;color:var(--text-2);">${esc(ev.summary)}</div>
+      // 1. Super-Agent Active Render Pulse Bar
+      const ar = af.active_render;
+      const isFreshActive = ar && ar.ts_unix && ((Date.now() / 1000) - Number(ar.ts_unix) < 1200);
+      if (isFreshActive) {
+        if ($("nrPulseDot")) $("nrPulseDot").className = "pulse-dot";
+        if ($("nrActiveTitle")) $("nrActiveTitle").textContent = `🎬 ABHI BAN RAHA HAI (${ar.niche}): ${ar.topic}`;
+        if ($("nrActiveMeta")) $("nrActiveMeta").textContent = `Live Stage: ${ar.stage} • Active Agent: ${ar.agent_id} ${ar.agent_name} • Updated ${ar.updated_ist}`;
+      } else {
+        if ($("nrPulseDot")) $("nrPulseDot").className = "dot ok";
+        if ($("nrActiveTitle")) $("nrActiveTitle").textContent = `Super-Agent S00 — All 7 Niches Armed & Monitoring`;
+        if ($("nrActiveMeta")) $("nrActiveMeta").textContent = `Last Hourly Cycle: ${af.last_hourly_cycle_ist || "Pending"} • Click any agent card below for full X-Ray`;
+      }
+
+      // 2. 12 Agents + S00 Super-Agent Cards (Per-Niche Filtered + Clickable!)
+      const agentsMap = (nk !== "all" && af.by_niche && af.by_niche[nk]) ? af.by_niche[nk] : (af.agents || {});
+      const order = ["S00", "A01", "A02", "A03", "A04", "A05", "A06", "A07", "A08", "A09", "A10", "A11", "A12"];
+      const ids = order.filter((id) => agentsMap[id]);
+      if ($("nrAgentsGrid")) {
+        $("nrAgentsGrid").innerHTML = ids.length ? ids.map((aid) => {
+          const a = agentsMap[aid] || {};
+          const st = String(a.status || "idle").toLowerCase();
+          const stLabel = st === "running" ? "● RUNNING" : (st === "ok" ? "✓ DONE" : (st === "warn" ? "⚠ WARN" : "STANDBY"));
+          const stCls = st === "running" || st === "ok" ? "ok" : (st === "warn" ? "warn" : (st === "error" ? "err" : ""));
+          return `
+            <div class="agent-card ${st === "running" ? "is-running" : ""}" onclick="openAgentXray('${esc(aid)}')" title="Click for full Agent X-Ray">
+              <div class="row" style="justify-content:space-between;align-items:center;">
+                <span class="badge ${stCls}">${st === "running" ? '<span class="pulse-dot" style="width:7px;height:7px;margin-right:4px;"></span>' : ""}${esc(aid)} • ${stLabel}</span>
+                <span class="muted" style="font-size:10.5px;">${esc(a.last_run_ist ? a.last_run_ist.replace(/^\d+\s+\w+\s+\d+,\s*/, "") : "Standby")}</span>
               </div>
-              <span class="muted" style="font-size:11px;white-space:nowrap;">${esc(ev.ts_ist || "")}</span>
+              <div style="font-weight:800;font-size:13.5px;">${esc(a.name || aid)}</div>
+              <div class="neu-row" style="font-size:11.5px;line-height:1.38;">${esc(a.last_summary || "Ready for next autonomous cycle.")}</div>
+              <div class="muted" style="font-size:11px;margin-top:auto;">🎯 Next: <b style="color:var(--blue);">${esc((a.next_target || "Next cycle").slice(0, 56))}</b></div>
+            </div>`;
+        }).join("") : `<div class="card"><div class="muted">Agent ledger initializing — press <b>⚡ Run All Agents Now</b>.</div></div>`;
+      }
+
+      // 3. 7-Day Weekly Plan Board
+      const wp = d.weekly_plan || { days: [] };
+      window._nrPlanTopics = {};
+      let visibleSlots = 0;
+      const daysHtml = (wp.days || []).map((day, dIdx) => {
+        const slots = (day.slots || []).filter((s) => nk === "all" || s.niche === nk);
+        if (!slots.length) return "";
+        visibleSlots += slots.length;
+        return `
+          <div class="neu-row stack" style="gap:8px;padding:12px;">
+            <div class="row" style="justify-content:space-between;align-items:center;">
+              <strong style="font-size:13.5px;">📆 ${esc(day.day_label)} <span class="muted" style="font-weight:500;">(${esc(day.date)})</span></strong>
+              <span class="badge">${slots.length} Video(s)</span>
             </div>
-          `).join("") : `<div class="muted" style="font-size:12px;">Abhi tak koi agent event log nahi hua — upar <b>⚡ Run All Agents Now</b> click karo.</div>`;
-        }
+            <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px;">
+              ${slots.map((s, sIdx) => {
+                const sk = `d${dIdx}_s${sIdx}_${s.niche}`;
+                window._nrPlanTopics[sk] = s;
+                return `
+                  <div class="agent-card" style="cursor:default;padding:11px;">
+                    <div class="row" style="justify-content:space-between;align-items:center;">
+                      <span class="badge">${esc(s.niche)}</span>
+                      <span class="muted" style="font-size:11px;">🕒 ${esc(s.slot_ist)}</span>
+                    </div>
+                    <div style="font-weight:700;font-size:12.5px;line-height:1.35;">${esc(s.topic)}</div>
+                    <div class="muted" style="font-size:11px;">${esc(s.reason)} • 🎞️ ${s.clips_count || 0} • 🖼️ ${s.photos_count || 0}</div>
+                    <button type="button" class="btn btn-primary btn-sm" style="margin-top:auto;" data-slotkey="${esc(sk)}" onclick="nrRenderPlanSlot(this)">▶ Render Now</button>
+                  </div>`;
+              }).join("")}
+            </div>
+          </div>`;
+      }).join("");
+      if ($("nrPlanMeta")) $("nrPlanMeta").textContent = wp.generated_ist ? `Generated ${wp.generated_ist} • Showing ${nk === "all" ? "all 7 niches" : nk}` : "Press ⚡ Run All Agents Now to build fresh 7-day schedule";
+      if ($("nrPlanCountBadge")) $("nrPlanCountBadge").textContent = `${visibleSlots} Planned Slots`;
+      if ($("nrWeeklyGrid")) $("nrWeeklyGrid").innerHTML = daysHtml || `<div class="muted">No weekly slots found for this niche yet.</div>`;
 
-        const packs = d.story_packs || [];
-        window._nrPacks = {};
-        for (const p of packs) {
-          if (p && p.pack_id) window._nrPacks[p.pack_id] = p;
-        }
-
+      // 4. Story Packs (Filtered by Niche)
+      const packs = (d.story_packs || []).filter((p) => nk === "all" || p.niche === nk);
+      window._nrPacks = {};
+      for (const p of packs) if (p && p.pack_id) window._nrPacks[p.pack_id] = p;
+      if ($("nrPacksGrid")) {
         $("nrPacksGrid").innerHTML = packs.length ? packs.map((p) => `
-          <div class="card stack" style="gap:8px;">
+          <div class="agent-card" style="cursor:default;">
             <div class="row" style="justify-content:space-between;align-items:center;">
               <span class="badge">${esc(p.niche)}</span>
               <span class="badge ${p.urgency === "breaking" ? "err" : "ok"}">${esc(p.urgency || "prime")} • ${p.trend_score || 0}</span>
             </div>
-            <div style="font-weight:700;font-size:14px;line-height:1.35;">${esc(p.topic)}</div>
-            <div class="muted" style="font-size:12px;">🎞️ ${(p.vault_clips || []).length} Clips &nbsp;•&nbsp; 🖼️ ${(p.vault_photos || []).length} Vision-Verified Photos</div>
-            <div class="muted" style="font-size:11.5px;">🕒 Auto-Slot: ${esc(p.scheduled_slot_ist || "Auto")} (${esc(p.status)})</div>
+            <div style="font-weight:700;font-size:13.5px;line-height:1.35;">${esc(p.topic)}</div>
+            <div class="muted" style="font-size:11.5px;">🎞️ ${(p.vault_clips || []).length} Clips • 🖼️ ${(p.vault_photos || []).length} Verified Photos • 🕒 ${esc(p.scheduled_slot_ist || "Auto")}</div>
             <div class="row" style="gap:8px;margin-top:auto;">
-              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" data-pid="${esc(p.pack_id)}" onclick="nrHandlePack(this, 'render')">▶ Render Now</button>
+              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" data-pid="${esc(p.pack_id)}" onclick="nrHandlePack(this, 'render')">▶ Render</button>
               <button type="button" class="btn btn-sm" data-pid="${esc(p.pack_id)}" onclick="nrHandlePack(this, 'drop')">🗑 Drop</button>
             </div>
           </div>
-        `).join("") : `<div class="card"><div class="muted">Abhi koi fresh Story Pack queue mein nahi hai — ⚡ Run All Agents Now dabao.</div></div>`;
+        `).join("") : `<div class="muted" style="font-size:12px;">No queued Story Packs for this filter — press ⚡ Run All Agents Now.</div>`;
+      }
 
-        $("nrNichesGrid").innerHTML = (d.niches || []).map((n) => `
-          <div class="card stack" style="gap:8px;">
+      // 5. Completed Videos (Ban Chuka Hai)
+      const vids = (d.recent_videos || []).filter((v) => nk === "all" || (v.niche || "").toLowerCase() === nk);
+      if ($("nrCompletedGrid")) {
+        $("nrCompletedGrid").innerHTML = vids.length ? vids.slice(0, 9).map((v) => `
+          <div class="neu-row stack" style="gap:5px;">
+            <div class="row" style="justify-content:space-between;">
+              <span class="badge">${esc(v.niche || "short")}</span>
+              <span class="badge ok">QA ${v.qa_score || "--"}</span>
+            </div>
+            <div style="font-weight:700;font-size:12.5px;line-height:1.3;">${esc(v.topic || "Rendered Short")}</div>
+            <div class="muted" style="font-size:11px;">Status: ${esc(v.status || "ready")}</div>
+          </div>
+        `).join("") : `<div class="muted" style="font-size:12px;">Open Videos &amp; Vault tab to play &amp; download rendered Shorts.</div>`;
+      }
+
+      // 6. Research, Vault & 7 Niche Brains
+      const niches = (d.niches || []).filter((n) => nk === "all" || n.niche === nk);
+      if ($("nrNichesGrid")) {
+        $("nrNichesGrid").innerHTML = niches.map((n) => `
+          <div class="agent-card" style="cursor:pointer;" onclick="setNrNiche('${esc(n.niche)}');setNrSub('agents');">
             <div class="row" style="justify-content:space-between;">
               <strong>${esc(n.niche)}</strong>
-              <span class="badge ok">${n.agents_count || 12} Agents</span>
+              <span class="badge ok">${n.agents_count || 12} Agents + S00</span>
             </div>
             <div class="muted" style="font-size:12px;">Packs: <b>${n.ready_packs_count}</b> • Clips: <b>${n.vault_clips}</b> • Photos: <b>${n.vault_photos}</b> • QA: <b>${n.avg_qa_score || "--"}</b></div>
-            <div class="muted" style="font-size:11.5px;">${(n.learned_rules || []).slice(-2).map((r) => "• " + esc(r)).join("<br>") || "Learning on next render..."}</div>
+            <div class="neu-row" style="font-size:11.5px;">${(n.learned_rules || []).slice(-2).map((r) => "• " + esc(r)).join("<br>") || "Self-learning updates after each render."}</div>
           </div>
         `).join("");
+      }
+      const intel = (d.intel_stories || []).filter((s) => nk === "all" || (s.niche || "").toLowerCase() === nk);
+      if ($("nrIntelList")) {
+        $("nrIntelList").innerHTML = intel.length ? intel.slice(0, 20).map((s) => `
+          <div class="neu-row row" style="justify-content:space-between;align-items:center;gap:10px;">
+            <div style="min-width:0;">
+              <span class="badge" style="margin-right:6px;">${esc(s.niche || "news")}</span>
+              <span style="font-weight:600;font-size:12.5px;">${esc(s.title || "")}</span>
+            </div>
+            <span class="badge ok" style="white-space:nowrap;">🔥 ${s.heat_score || 0}</span>
+          </div>
+        `).join("") : `<div class="muted" style="font-size:12px;">No recent intel headlines for this filter yet.</div>`;
+      }
 
-        const g = d.growth || {};
-        const conns = (d.health && d.health.connectors) || [];
+      const g = d.growth || {};
+      const conns = (d.health && d.health.connectors) || [];
+      if ($("nrGrowthCard")) {
         $("nrGrowthCard").innerHTML = `
           <div class="row" style="justify-content:space-between;">
-            <h3 class="h3">Agent 12 Growth &amp; Connector Health</h3>
+            <h3 class="h3" style="margin:0;">Agent 12 Growth &amp; Connector Health</h3>
             <span class="badge">${g.total_synced || 0} Synced • ${(g.total_views || 0).toLocaleString()} Views</span>
           </div>
           <div class="stack" style="gap:8px;">
             ${conns.map((c) => `<div class="neu-row row" style="justify-content:space-between;"><span><b>${esc(c.connector)}</b> — <span class="muted">${esc(c.detail)}</span></span><span class="badge ${c.status === "healthy" ? "ok" : "warn"}">${esc(c.status)}</span></div>`).join("")}
+          </div>`;
+      }
+
+      // 7. Live Chronological Event Feed
+      if ($("nrLastCycleBadge")) $("nrLastCycleBadge").textContent = af.last_hourly_cycle_ist ? "Last Cycle: " + af.last_hourly_cycle_ist : "Last Cycle: Pending";
+      const evs = (Array.isArray(af.events) ? af.events : []).filter((e) => nk === "all" || e.niche === nk || e.niche === "all");
+      if ($("nrEventsFeed")) {
+        $("nrEventsFeed").innerHTML = evs.length ? evs.slice(0, 45).map((ev) => `
+          <div class="neu-row" style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;cursor:pointer;" onclick="openAgentXray('${esc(ev.agent_id)}')">
+            <div style="min-width:0;">
+              <span class="badge ${ev.status === "running" || ev.status === "ok" ? "ok" : "warn"}" style="margin-right:6px;">${esc(ev.agent_id)}</span>
+              <b>${esc(ev.agent_name)}</b> <span class="muted">(${esc(ev.niche || "all")})</span>
+              <div style="font-size:12px;margin-top:3px;color:var(--text-2);">${esc(ev.summary)}</div>
+              ${ev.next_target ? `<div class="muted" style="font-size:11px;margin-top:2px;">🎯 Next: ${esc(ev.next_target)}</div>` : ""}
+            </div>
+            <span class="muted" style="font-size:11px;white-space:nowrap;">${esc(ev.ts_ist || "")}</span>
           </div>
-        `;
-        if (!silent) toast("🏛️ Live 12 Agents synced (" + packs.length + " Story Packs)", "ok");
+        `).join("") : `<div class="muted" style="font-size:12px;">No events logged for this filter yet.</div>`;
+      }
+      if ($("nrSubLine")) $("nrSubLine").textContent = `Live ${d.time_ist || ""} • ${nk === "all" ? "All 7 Niches" : nk} • ${visibleSlots} Weekly Slots • ${packs.length} Ready Packs`;
+    }
+
+    async function loadUnifiedNewsroom(silent = false) {
+      try {
+        const d = await api("/api/newsroom?t=" + Date.now());
+        if (!d || !d.ok) {
+          if (!silent) toast("❌ Mission Control API error: " + (d?.error || "unknown"), "err");
+          return;
+        }
+        window._nrData = d;
+        renderMissionControl();
+        if (!silent) toast("🎯 Mission Control synced live!", "ok");
       } catch (e) {
-        toast("❌ Newsroom load error: " + (e?.message || String(e)), "err");
+        if (!silent) toast("❌ Load error: " + (e?.message || String(e)), "err");
       }
     }
+
+    // Boot Mission Control immediately on load + Auto-poll every 20s for true real-time status!
+    setTimeout(() => loadUnifiedNewsroom(true), 250);
+    setInterval(() => {
+      if (state.page === "newsroom") loadUnifiedNewsroom(true);
+    }, 20000);
   </script>
 </body>
 </html>
