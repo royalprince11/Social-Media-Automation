@@ -105,7 +105,7 @@ export async function onRequestGet({ env }) {
       agent_feed: agentFeedRaw || { agents: {}, by_niche: {}, events: [], last_hourly_cycle_ist: '', active_render: null },
       weekly_plan: weeklyPlanRaw || { generated_ist: '', total_slots: 0, days: [] },
       intel_stories: Array.isArray(intelFeedRaw?.stories) ? intelFeedRaw.stories.slice(0, 40) : (Array.isArray(intelFeedRaw?.clusters) ? intelFeedRaw.clusters.slice(0, 40) : []),
-      recent_videos: Array.isArray(recentVidsRes?.videos) ? recentVidsRes.videos.slice(0, 24) : [],
+      recent_videos: (Array.isArray(recentVidsRes?.videos) ? recentVidsRes.videos.slice(0, 24) : []).map((v) => ({ ...v, video_url: v.video_url || (v.tg_file_id ? `/api/tg-media?file_id=${encodeURIComponent(v.tg_file_id)}` : ""), tg_stream_url: v.tg_file_id ? `/api/tg-media?file_id=${encodeURIComponent(v.tg_file_id)}` : "" })),
       connected_channels: credsRes?.ok && Array.isArray(credsRes.data) ? credsRes.data : [],
     });
   } catch (err) {

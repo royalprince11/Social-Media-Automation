@@ -136,6 +136,7 @@ export async function onRequestGet({ request, env }) {
           if (fn && arcMap[fn]?.tg_file_id) {
             v.tg_file_id = arcMap[fn].tg_file_id;
             v.telegram_backed_up = true;
+            v.tg_stream_url = `/api/tg-media?file_id=${encodeURIComponent(arcMap[fn].tg_file_id)}&name=${encodeURIComponent(fn)}`;
           }
         }
         // Add ALL remaining archived/bucket MP4s (recovers all 61+ videos!)
@@ -153,6 +154,7 @@ export async function onRequestGet({ request, env }) {
               created_at: av.created_at || "",
               tg_file_id: av.tg_file_id || "",
               telegram_backed_up: Boolean(av.tg_file_id),
+              tg_stream_url: av.tg_file_id ? `/api/tg-media?file_id=${encodeURIComponent(av.tg_file_id)}&name=${encodeURIComponent(av.filename || "short.mp4")}` : "",
               source_table: "master_archive",
             });
           }
