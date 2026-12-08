@@ -39,7 +39,7 @@ export async function onRequestGet({ env }) {
     const packPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_story_packs/${nk}.json`).then(unwrapSb).catch(() => null));
     const vaultPromises = ALL_NICHES.map((nk) => sbStorageGetJson(env, `_vault_index/${nk}.json`).then(unwrapSb).catch(() => null));
 
-    const [brainsRaw, packsRaw, vaultsRaw, growthRaw, healthRaw, vaultCfg, batchQueue, credsRes] = await Promise.all([
+    const [brainsRaw, packsRaw, vaultsRaw, growthRaw, healthRaw, vaultCfg, batchQueue, credsRes, agentFeedRaw] = await Promise.all([
       Promise.all(brainPromises),
       Promise.all(packPromises),
       Promise.all(vaultPromises),
@@ -48,6 +48,7 @@ export async function onRequestGet({ env }) {
       sbStorageGetJson(env, "_state/tg_vault_config.json").then(unwrapSb).catch(() => null),
       sbStorageGetJson(env, "_state/tg_batch_queue.json").then(unwrapSb).catch(() => null),
       sbRest(env, "channel_credentials?select=key,platform,niche,account_handle,updated_at&limit=30").catch(() => ({ ok: false, data: [] })),
+      sbStorageGetJson(env, "_state/agent_activity_feed.json").then(unwrapSb).catch(() => null),
     ]);
 
     const niches = ALL_NICHES.map((nk, i) => {
@@ -98,6 +99,7 @@ export async function onRequestGet({ env }) {
       story_packs: allPacks.slice(0, 45),
       growth: growthRaw || { total_synced: 0, total_views: 0, avg_engagement_rate: 0, leaderboard: [], agent12_insights: [], part2_auto_queued: [] },
       health: healthRaw || { connectors: [] },
+      agent_feed: agentFeedRaw || { agents: {}, events: [], last_hourly_cycle_ist: '' },
       connected_channels: credsRes?.ok && Array.isArray(credsRes.data) ? credsRes.data : [],
     });
   } catch (err) {
@@ -111,6 +113,27 @@ export async function onRequestPost({ request, env }) {
     const action = String(body.action || "").trim();
     const niche = String(body.niche || "tech_ai").trim().toLowerCase();
     const packId = String(body.pack_id || "").trim();
+
+    if (action === "run_agents_now") {
+      const { token, repo } = getGhDetails(env);
+      if (!token) return jsonResp({ ok: false, error: "GH_PAT missing in Cloudflare env" }, 500);
+      const url = `https://api.github.com/repos/${repo}/actions/workflows/hourly_intel_scout.yml/dispatches`;
+      const ghRes = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/vnd.github+json",
+          "User-Agent": "ShortsEmpire-Studio",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ ref: "main" }),
+      });
+      if (!ghRes.ok) {
+        const errTxt = await ghRes.text().catch(() => "");
+        return jsonResp({ ok: false, error: `GitHub dispatch HTTP ${ghRes.status}: ${errTxt.slice(0, 140)}` }, 502);
+      }
+      return jsonResp({ ok: true, action: "run_agents_now", dispatched_at: istNow().display });
+    }
 
     if (action === "drop_pack" && packId) {
       const path = `_story_packs/${niche}.json`;

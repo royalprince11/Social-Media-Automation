@@ -751,6 +751,12 @@ def main() -> None:
             tot_p += int(res.get("packs_created") or 0)
             tot_a += int(res.get("assets_uploaded") or 0)
         print(f"[Newsroom V14.3 ALL 7 NICHES] StoryPacksCreated={tot_p} | VisionVerifiedAssets={tot_a}")
+        try:
+            from brain.agent_ledger import record_agent_event
+            record_agent_event("A03", f"Harvested {tot_p} fresh Story Pack(s) across 7 niches into Telegram Vault.", status="ok" if tot_p else "warn", niche="all", metrics={"packs": tot_p, "assets": tot_a})
+            record_agent_event("A04", f"Vision-Gate verified {tot_a} clean media asset(s) (watermarks & talking heads filtered).", status="ok" if tot_a else "warn", niche="all", metrics={"verified_assets": tot_a})
+        except Exception:
+            pass
     else:
         ap.print_help()
 

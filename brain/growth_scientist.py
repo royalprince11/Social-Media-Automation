@@ -497,6 +497,12 @@ def run_full_growth_and_health_sync() -> Dict[str, Any]:
         f"[Agent12-Growth] Synced {len(all_metrics)} videos/reels | Views={growth_payload['total_views']} | "
         f"Part2Queued={len(evo['part2_queued'])} | Connectors={len(connectors_health)}"
     )
+    try:
+        from brain.agent_ledger import record_agent_event
+        record_agent_event("A12", f"Synced {len(all_metrics)} video(s), {growth_payload['total_views']} total views, {len(connectors_health)} connector(s) checked.", status="ok", niche="all", metrics={"synced": len(all_metrics), "views": growth_payload["total_views"]})
+        record_agent_event("A11", f"Updated niche self-learning rules & queued {len(evo['part2_queued'])} Part-2 follow-up(s).", status="ok", niche="all", metrics={"part2_queued": len(evo["part2_queued"])})
+    except Exception:
+        pass
     return {"growth": growth_payload, "health": health_payload}
 
 

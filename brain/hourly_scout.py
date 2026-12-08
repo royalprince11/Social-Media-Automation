@@ -506,6 +506,19 @@ def run_hourly_scout(limit_per_niche: int = 0) -> Dict[str, Any]:
         print("  Top 5 Heated Stories:")
         for c in clusters[:5]:
             print(f"   - [Heat {c['heat_score']} | {c['niche']} | {len(c['image_urls'])} imgs | {len(c['sources'])} srcs] {c['title'][:85]}")
+    try:
+        from brain.agent_ledger import record_agent_event
+        top_t = str(clusters[0]["title"])[:70] if clusters else "No stories"
+        record_agent_event(
+            "A01",
+            f"Scanned {feeds_ok}/{len(tasks)} feeds -> {len(clusters)} unique stories ({in_count} India, {with_imgs} w/ media). Top: {top_t}",
+            status="ok" if clusters else "warn",
+            niche="all",
+            metrics={"feeds_ok": feeds_ok, "unique": len(clusters), "india": in_count, "with_media": with_imgs},
+            mark_hourly=True,
+        )
+    except Exception:
+        pass
     return {"stats": stats, "sync": sync_res, "top": clusters[:10]}
 
 

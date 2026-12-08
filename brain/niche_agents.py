@@ -416,6 +416,17 @@ def main() -> None:
     for n in targets:
         results.append(run_specialist_agent(n, execute=bool(args.run and not args.plan_only), custom_topic=args.topic))
     print(f"\n[SpecialistAgents] Completed {len(results)} agent cycle(s) (mode={'EXECUTE' if args.run and not args.plan_only else 'PLAN_ONLY'}).")
+    try:
+        from brain.agent_ledger import record_agent_event
+        record_agent_event(
+            "A02",
+            f"Planned {len(results)} niche cycle(s) ({args.niche}) with no-repeat angle selection.",
+            status="ok",
+            niche=str(args.niche or "all"),
+            metrics={"cycles": len(results)},
+        )
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

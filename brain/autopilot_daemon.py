@@ -389,12 +389,20 @@ def main() -> None:
     ap.add_argument("--remind-pending", action="store_true", help="Send Telegram reminders for pending approval drafts")
     ap.add_argument("--min-hours", type=float, default=2.5, help="Hours before sending approval reminder")
     args = ap.parse_args()
-    if args.drain_queue:
-        drain_batch_queue()
-    if args.dispatch_due:
-        dispatch_due_story_packs()
-    if args.remind_pending:
-        send_pending_approval_reminders(min_age_hours=args.min_hours)
+    r_drain = drain_batch_queue() if args.drain_queue else None
+    r_due = dispatch_due_story_packs() if args.dispatch_due else None
+    r_rem = send_pending_approval_reminders(min_age_hours=args.min_hours) if args.remind_pending else None
+    try:
+        from brain.agent_ledger import record_agent_event
+        record_agent_event(
+            "A10",
+            f"Autopilot check complete | Queue={str(r_drain)[:55]} | Due={str(r_due)[:55]}",
+            status="ok",
+            niche="all",
+            mark_hourly=True,
+        )
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
