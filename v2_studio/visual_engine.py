@@ -630,6 +630,118 @@ def _vision_verify_stock_clip(video_path: Path, subject: str) -> Tuple[bool, str
     return True, "vision_timeout_skip"
 
 
+def _fetch_cloud_safe_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
+    """
+    V15.0 Cloud-IP-Safe Moving HD B-Roll Fetcher (works reliably on GitHub Actions Linux runners!):
+    1. Pexels Video API (if PEXELS_API_KEY configured — crisp 1080p vertical/HD clips)
+    2. Pixabay Video API (if PIXABAY_API_KEY configured)
+    3. Wikimedia Commons Open Video API (100% free, zero API key, unblocked on cloud IPs)
+    Every candidate clip passes _vision_verify_stock_clip() before acceptance!
+    """
+    clean_q = " ".join(re.sub(r"[^A-Za-z0-9\s]", " ", str(query or "")).split()[:4])
+    if len(clean_q) < 3:
+        return False, True, "short_query"
+
+    # 1. Pexels Video API (optional free key)
+    px_key = (os.getenv("PEXELS_API_KEY") or "").strip()
+    if px_key:
+        try:
+            with httpx.Client(timeout=14.0, headers={"Authorization": px_key}, follow_redirects=True) as client:
+                r = client.get("https://api.pexels.com/videos/search", params={"query": clean_q, "per_page": "5", "orientation": "portrait"})
+                if r.status_code == 200:
+                    for vid in (r.json().get("videos") or [])[:4]:
+                        files = [f for f in (vid.get("video_files") or []) if f.get("link") and str(f.get("file_type") or "").endswith("mp4")]
+                        files.sort(key=lambda f: abs(int(f.get("width") or 720) - 720))
+                        if not files:
+                            continue
+                        tmp_v = out_mp4.with_suffix(".pxl.mp4")
+                        try:
+                            vr = client.get(files[0]["link"], timeout=22.0)
+                            if vr.status_code == 200 and 50000 < len(vr.content) < 25 * 1024 * 1024:
+                                tmp_v.write_bytes(vr.content)
+                                ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
+                                if ok_t:
+                                    v_ok, v_why = _vision_verify_stock_clip(out_mp4, query)
+                                    if v_ok:
+                                        return True, is_land, "FOOTAGE • PEXELS"
+                                    print(f"  [Pexels VisionGate REJECT] {v_why}")
+                                    out_mp4.unlink(missing_ok=True)
+                        finally:
+                            tmp_v.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # 2. Pixabay Video API (optional free key)
+    pb_key = (os.getenv("PIXABAY_API_KEY") or "").strip()
+    if pb_key:
+        try:
+            with httpx.Client(timeout=14.0, follow_redirects=True) as client:
+                r = client.get("https://pixabay.com/api/videos/", params={"key": pb_key, "q": clean_q, "per_page": "5"})
+                if r.status_code == 200:
+                    for hit in (r.json().get("hits") or [])[:4]:
+                        vids = hit.get("videos") or {}
+                        u = str((vids.get("medium") or vids.get("small") or {}).get("url") or "")
+                        if not u:
+                            continue
+                        tmp_v = out_mp4.with_suffix(".pbx.mp4")
+                        try:
+                            vr = client.get(u, timeout=22.0)
+                            if vr.status_code == 200 and 50000 < len(vr.content) < 25 * 1024 * 1024:
+                                tmp_v.write_bytes(vr.content)
+                                ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
+                                if ok_t:
+                                    v_ok, v_why = _vision_verify_stock_clip(out_mp4, query)
+                                    if v_ok:
+                                        return True, is_land, "FOOTAGE • PIXABAY"
+                                    print(f"  [Pixabay VisionGate REJECT] {v_why}")
+                                    out_mp4.unlink(missing_ok=True)
+                        finally:
+                            tmp_v.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # 3. Wikimedia Commons Open Video API (Zero API Key, Cloud-IP Unblocked!)
+    try:
+        with httpx.Client(timeout=14.0, headers=UA, follow_redirects=True) as client:
+            r = client.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params={
+                    "action": "query", "generator": "search", "gsrnamespace": "6",
+                    "gsrsearch": f"filetype:video {clean_q}", "gsrlimit": "6",
+                    "prop": "imageinfo", "iiprop": "url|size", "format": "json",
+                },
+            )
+            if r.status_code == 200:
+                pages = (r.json().get("query") or {}).get("pages") or {}
+                for pg in list(pages.values())[:5]:
+                    infos = pg.get("imageinfo") or []
+                    if not infos:
+                        continue
+                    u = str(infos[0].get("url") or "")
+                    sz = int(infos[0].get("size") or 0)
+                    if not u or sz < 80000 or sz > 22 * 1024 * 1024:
+                        continue
+                    if not any(u.lower().endswith(ext) for ext in (".webm", ".mp4", ".ogv")):
+                        continue
+                    tmp_v = out_mp4.with_suffix(".wmc.vid")
+                    try:
+                        vr = client.get(u, timeout=22.0)
+                        if vr.status_code == 200 and len(vr.content) > 60000:
+                            tmp_v.write_bytes(vr.content)
+                            ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
+                            if ok_t:
+                                v_ok, v_why = _vision_verify_stock_clip(out_mp4, query)
+                                if v_ok:
+                                    return True, is_land, "FOOTAGE • ARCHIVE"
+                                print(f"  [Wikimedia VisionGate REJECT] {v_why}")
+                                out_mp4.unlink(missing_ok=True)
+                    finally:
+                        tmp_v.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return False, True, "no_cloud_clip"
+
+
 def _fetch_mixkit_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
     """Zero-API-key direct HD MP4 stock footage from Mixkit (cloud-IP friendly, 720p/1080p)."""
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip().lower()
@@ -685,6 +797,9 @@ def _fetch_mixkit_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.
                         tmp_v.unlink(missing_ok=True)
     except Exception:
         pass
+    ok_c, land_c, lbl_c = _fetch_cloud_safe_video_clip(query, out_mp4, duration_sec=duration_sec)
+    if ok_c:
+        return True, land_c, lbl_c
     return False, True, "no_mixkit_clip"
 
 

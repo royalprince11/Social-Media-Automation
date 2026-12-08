@@ -457,6 +457,7 @@ def _strip_non_latin_caption(text: str) -> str:
 
 
 def _scrub_scraped_ui_noise(text: str) -> str:
+    text = re.sub(r"\(?\s*this\s+article\s+was\s+(?:created|written|generated|translated)\s+with\s+the\s+help\s+of\s+an?\s+(?:artificial\s+intelligence|ai)\s+tool[^.)]*\)?\.?", "", str(text or ""), flags=re.I)
     """Remove webpage chrome/menu leaks like '+ Text Size Small Medium Large Print' from quotes & snippets."""
     t = str(text or "")
     t = re.sub(r"\+?\s*Text\s+Size\s+Small\s+Medium\s+Large(?:\s+Print)?", "", t, flags=re.I)

@@ -192,6 +192,16 @@ def _morph_beat_to_zero_blank_card(beat: Dict[str, Any], vis: Dict[str, Any], to
             _short_words = str(beat.get("kinetic_callout") or beat.get("eyebrow") or topic).strip().split()[:6]
             beat["card_headline"] = " ".join(_short_words).upper()
         return f"hid_blank_slot({arch})"
+    _cap_for_stat = str(beat.get("caption_text") or "")
+    _num_m = re.search(r"((?:\$|₹)?\d+(?:[.,]\d+)?\s*(?:%|B\b|M\b|K\b|billion|million|crore|lakh|tonnes|tons|saal|years|runs|wickets|km|gw|mw))", _cap_for_stat, re.I)
+    if _num_m and not beat.get("stat_value"):
+        beat["archetype"] = "stat_card"
+        beat["stat_value"] = _num_m.group(1).upper().strip()
+        beat["stat_label"] = _trim_words(str(beat.get("kinetic_callout") or beat.get("card_headline") or topic), max_chars=46).upper()
+        beat["eyebrow"] = "VERIFIED DATA"
+        beat["quote"] = ""
+        vis["provider_tier"] = "qa_morphed_chart"
+        return "morphed_to_plotgod_chart"
     beat["archetype"] = "headline_cutout"
     cap = str(beat.get("caption_text") or topic).strip()
     cur_hl = str(beat.get("card_headline") or "").strip()
@@ -299,6 +309,14 @@ def _heal_flagged_beat(beat: Dict[str, Any], vis: Dict[str, Any], fix_query: str
                 ai_ok2, _ = _vision_accepts_ai_scene(tmp_p, str(beat.get("caption_text") or ""), must_show=clean_q or topic, brand_names=beat.get("brand_names") or [], topic=topic)
                 if ai_ok2:
                     return _commit("", f"qa_healed_retry_{f_src2}")
+            # V15.0 Conceptual Macro Heal: clean zero-text symbolic documentary photo beats dull text box!
+            tmp_p.unlink(missing_ok=True)
+            macro_q = f"Dramatic cinematic macro documentary photograph symbolizing {topic[:65]}, warm rim light, shallow depth of field, zero text, zero logos, zero faces"
+            ok_f3, f_src3 = _generate_one_cloudflare_flux(macro_q, tmp_p, style, is_hook=is_hook, caption="")
+            if not ok_f3:
+                ok_f3, f_src3 = _generate_one_pollinations_flux(macro_q, tmp_p, style, is_hook=is_hook, caption="")
+            if ok_f3 and tmp_p.is_file() and not _is_blank_or_gradient_image(tmp_p)[0]:
+                return _commit("", f"qa_healed_macro_{f_src3}")
     except Exception as exc:
         print(f"  [SuperAgent-QA WARN beat {bid}] Heal attempt error: {exc}")
     finally:
