@@ -551,6 +551,84 @@ _MIXKIT_CATEGORY_MAP = {
 }
 
 
+def _vision_verify_stock_clip(video_path: Path, subject: str) -> Tuple[bool, str]:
+    """
+    V14.6 Strict Fact-to-Visual Relevance Gate for stock B-roll clips:
+    Extracts a real frame from video_path via ffmpeg and asks Gemini Vision whether it genuinely matches
+    the beat subject (rejects unrelated art gallery, random sci-fi vortex, plastic toys, watermarks, or talking heads).
+    """
+    import base64 as _b64
+    import io as _io
+    import json as _json
+    import os as _os
+    import re as _re
+    import shutil as _shutil
+    import subprocess as _sp
+    import httpx as _httpx
+    from PIL import Image as _Image
+
+    if not video_path.is_file():
+        return False, "missing_video"
+    raw_keys = (_os.getenv("GEMINI_API_KEYS") or "") + "," + (_os.getenv("GEMINI_API_KEY") or "")
+    keys = list(dict.fromkeys(k.strip() for k in raw_keys.split(",") if len(k.strip()) > 20))
+    if not keys:
+        return True, "no_gemini_key"
+
+    frame_p = video_path.with_suffix(".vgate.jpg")
+    ff = _shutil.which("ffmpeg") or "ffmpeg"
+    try:
+        _sp.run(
+            [ff, "-y", "-ss", "1.2", "-i", str(video_path), "-vframes", "1", "-q:v", "4", str(frame_p)],
+            capture_output=True,
+            timeout=12,
+        )
+        if not frame_p.is_file() or frame_p.stat().st_size < 2000:
+            return True, "frame_extract_skip"
+        with _Image.open(frame_p) as _im:
+            _im = _im.convert("RGB")
+            _im.thumbnail((480, 480))
+            _buf = _io.BytesIO()
+            _im.save(_buf, format="JPEG", quality=76)
+            b64_img = _b64.b64encode(_buf.getvalue()).decode("ascii")
+    except Exception:
+        return True, "encode_skip"
+    finally:
+        frame_p.unlink(missing_ok=True)
+
+    prompt = (
+        f"You are a strict documentary video editor. Does this B-roll video frame genuinely match or visually fit "
+        f"the topic/scene: '{str(subject or '')[:95]}'?\n"
+        f"Return pass=false if it is unrelated filler (e.g. modern art gallery for dinosaurs/history, generic neon sci-fi vortex for real spaceflight, "
+        f"3D plastic toys for fossils, watermarks, talking head, or wrong setting).\n"
+        f"Return ONLY JSON: {{\"pass\": true or false, \"reason\": \"max 6 words\"}}"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}}]}],
+        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 70, "responseMimeType": "application/json"},
+    }
+    for k in keys[:2]:
+        for model in ("gemini-2.5-flash", "gemini-2.0-flash"):
+            try:
+                r = _httpx.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k}",
+                    json=payload,
+                    timeout=12.0,
+                )
+                if r.status_code == 200:
+                    txt = (((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or [{}])[0].get("text") or ""
+                    m = _re.search(r"\{[\s\S]*\}", txt)
+                    if m:
+                        v = _json.loads(m.group(0))
+                        return bool(v.get("pass", True)), str(v.get("reason") or "checked")[:45]
+                elif r.status_code in (400, 404):
+                    continue
+                elif r.status_code == 429:
+                    break
+            except Exception:
+                continue
+    return True, "vision_timeout_skip"
+
+
 def _fetch_mixkit_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.0) -> Tuple[bool, bool, str]:
     """Zero-API-key direct HD MP4 stock footage from Mixkit (cloud-IP friendly, 720p/1080p)."""
     q = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(query or "")).strip().lower()
@@ -596,6 +674,11 @@ def _fetch_mixkit_video_clip(query: str, out_mp4: Path, duration_sec: float = 7.
                         tmp_v.write_bytes(vr.content)
                         ok_t, is_land = _transcode_broll_clip(tmp_v, out_mp4, duration_sec=duration_sec)
                         if ok_t:
+                            _v_ok, _v_why = _vision_verify_stock_clip(out_mp4, query)
+                            if not _v_ok:
+                                print(f"  [Mixkit VisionGate REJECT] {_v_why} | query={query[:40]}")
+                                out_mp4.unlink(missing_ok=True)
+                                continue
                             return True, is_land, "FOOTAGE • MIXKIT"
                     finally:
                         tmp_v.unlink(missing_ok=True)
@@ -1301,7 +1384,7 @@ def _search_ddg_real_images(query: str, max_results: int = 8, topic_anchor: str 
     banned_domains = (
         "pinterest.", "ytimg.com", "youtube.com", "tiktok.com", "shutterstock.",
         "gettyimages.", "istockphoto.", "alamy.", "dreamstime.", "123rf.", "depositphotos.",
-        "vecteezy.", "freepik.", "stockcake.", "slideshare.", "canva.",
+        "vecteezy.", "freepik.", "ftcdn.net", "stock.adobe.", "shutterstock.", "gettyimages.", "istockphoto.", "alamy.", "dreamstime.", "123rf.", "depositphotos.", "stockcake.", "slideshare.", "canva.",
         "quoracdn.", "redd.it/preview", "facebook.com", "fbcdn.",
         "realtor", "realty", "realestate", "housing.", "99acres", "magicbricks",
         "nobroker", "apartments.", "zillow.", "floorplan", "wallpaper",
@@ -1423,7 +1506,7 @@ def _search_bing_real_images(query: str, max_results: int = 8, topic_anchor: str
     banned_domains = (
         "pinterest.", "ytimg.com", "youtube.com", "tiktok.com", "shutterstock.",
         "gettyimages.", "istockphoto.", "alamy.", "dreamstime.", "123rf.", "depositphotos.",
-        "vecteezy.", "freepik.", "craiyon.", "fineartamerica.", "etsystatic.", "etsy.com",
+        "vecteezy.", "freepik.", "ftcdn.net", "stock.adobe.", "shutterstock.", "gettyimages.", "istockphoto.", "alamy.", "dreamstime.", "123rf.", "depositphotos.", "craiyon.", "fineartamerica.", "etsystatic.", "etsy.com",
         "diysprout.", "shotkit.", "utkarsh", "adda247", "testbook", "facebook.", "fbcdn.",
         "instagram.", "cdninstagram.", "threads.", "quora.", "linkedin.",
     )

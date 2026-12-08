@@ -412,7 +412,24 @@ def _is_banned_research_url(url: str, title: str = "", niche: str = "", topic: s
 
 
 
+_HINDI_CAP_NUMS = (
+    (r"\bbaayis\b", "22"), (r"\bbaais\b", "22"), (r"\bsattar\b", "70"),
+    (r"\bpachaas\b", "50"), (r"\bpachas\b", "50"), (r"\bchaalis\b", "40"),
+    (r"\bchalis\b", "40"), (r"\bassii\b", "80"), (r"\bassi\b", "80"),
+    (r"\bnabbe\b", "90"), (r"\bsaathh\b", "60"), (r"\bpachhattar\b", "75"),
+    (r"\bpachchees\b", "25"), (r"\bpachis\b", "25"), (r"\bpandraah\b", "15"),
+)
+
+
+def _normalize_caption_numbers(text: str) -> str:
+    s = str(text or "")
+    for pat, dig in _HINDI_CAP_NUMS:
+        s = re.sub(pat, dig, s, flags=re.I)
+    return s
+
+
 def _strip_non_latin_caption(text: str) -> str:
+    text = _normalize_caption_numbers(text)
     """Permanently block Urdu/Arabic/Devanagari script leaks (e.g. 'CHAار') in Roman-Hinglish on-screen captions."""
     t = str(text or "")
     t = re.sub(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\u0900-\u097F]+", "", t)
@@ -638,6 +655,8 @@ HUMAN VIRAL STORYTELLING (ZERO BORING NEWS-BULLETIN / ZERO AI CLICHES!):
 - 100% INDIAN VOICE LOCK (CRITICAL FOR TTS): In "tts_devanagari", write EVERY SINGLE WORD — including English loanwords like "independent", "testing", "illegal", "confirmed", "bowling", "action" — strictly in DEVANAGARI PHONETICS (e.g. "इंडिपेंडेंट टेस्टिंग लैब ने कन्फर्म किया कि उनका एक्शन इल्लीगल था"). ZERO Roman A-Z letters allowed in "tts_devanagari", and "caption_text" MUST be the exact same spoken sentence word-for-word in Roman Hinglish!
 
 AGENCY RETENTION & SEAMLESS REWATCH LOOP (V14.1 — AVD 105-120% TARGET):
+- NUMERIC CAPTION LOCK (V14.6): In caption_text ALWAYS write clean digits ('22 Million', '70 Billion', '50 Saal', '2026') — NEVER spell numbers as Hindi words like 'Baayis', 'Sattar', or 'Pachaas'.
+- ZERO QUESTION SIGN-OFF: NEVER end Beat 8 with 'Kya aapko lagta hai...' or 'Comments mein batao'. End with a punchy cliffhanger phrase that loops straight into Beat 1!
 - FIRST 2.5s VISUAL-SHOCK HOOK (Beat 1): Open with a shocking fact, number, or visual disruption in 7-10 words MAX — NEVER a slow greeting or dark text wall.
 - SEAMLESS INFINITE REWATCH LOOP (Last Beat -> Beat 1): Write the final beat's last 3-5 words so they flow grammatically right back into Beat 1's opening line when the Short loops (e.g., ending with '...aur isi wajah se' or '...par asli twist tab aata hai jab' -> loops seamlessly into Beat 1!). NEVER end with 'Comments mein batao', 'Thanks for watching', or a flat sign-off.
 - VISUAL PATTERN INTERRUPT LOCK (Every 2.2-3.2s): NEVER place two static text cards (headline_cutout/stat_card/quote) back-to-back. Alternate aggressively: real_video -> stat_card/headline -> real_photo -> brand_collage -> real_video.

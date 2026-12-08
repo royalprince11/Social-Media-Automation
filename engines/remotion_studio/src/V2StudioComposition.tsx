@@ -776,11 +776,12 @@ const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook:
       <AbsoluteFill style={{ overflow: "hidden" }}>
         <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(24px) brightness(0.28) scale(1.12)" }} />
       </AbsoluteFill>
-      <div style={{ position: "absolute", top: isHook ? 450 : 380, left: 38, right: 38, transform: `translateY(${(1 - enter) * 24}px) scale(${0.95 + 0.05 * enter})` }}>
-        <div style={{ width: "100%", height: 565, borderRadius: 24, overflow: "hidden", border: `2.5px solid ${theme.accent}`, boxShadow: "0 30px 84px rgba(0,0,0,0.8)" }}>
+      <div style={{ position: "absolute", top: isHook ? 295 : 215, left: 24, right: 24, transform: `translateY(${(1 - enter) * 24}px) scale(${0.95 + 0.05 * enter})` }}>
+        <div style={{ width: "100%", height: 830, borderRadius: 24, overflow: "hidden", border: `2.5px solid ${theme.accent}`, boxShadow: "0 30px 84px rgba(0,0,0,0.8)" }}>
           <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         </div>
       </div>
+      <AbsoluteFill data-fx="v146-vid-flash" style={{ backgroundColor: "#FFFFFF", pointerEvents: "none", opacity: interpolate(frame, [0, 4], [0.22, 0], { extrapolateRight: "clamp" }) }} />
     </AbsoluteFill>
   );
 };
@@ -791,13 +792,20 @@ const NewsCollageOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook:
   const { fps } = useVideoConfig();
   const dur = Math.max(20, beat.duration_frames);
   const enter = spring({ frame, fps, config: { damping: 14, stiffness: 205, mass: 0.62 } });
-  const innerScale = interpolate(frame, [0, dur], [1.0, 1.04], { extrapolateRight: "clamp" });
+  const innerScale = interpolate(frame, [0, dur], [1.02, 1.11], { extrapolateRight: "clamp" });
 
+  const ambientScale = interpolate(frame, [0, dur], [1.14, 1.24], { extrapolateRight: "clamp" });
+  const flashOp = interpolate(frame, [0, 4], [0.20, 0], { extrapolateRight: "clamp" });
   return (
-    <div style={{ position: "absolute", top: isHook ? 465 : 210, left: 40, right: 40, transform: `rotate(${interpolate(enter, [0, 1], [-2.8, -0.7])}deg) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 4) }}>
+    <AbsoluteFill data-fx="v146-ambient-backdrop">
+      <AbsoluteFill style={{ overflow: "hidden" }}>
+        <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(28px) brightness(0.40) saturate(1.24)", transform: `scale(${ambientScale})` }} />
+        <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.68) 0%, rgba(5,7,14,0.18) 38%, rgba(5,7,14,0.22) 66%, rgba(5,7,14,0.88) 100%)" }} />
+      </AbsoluteFill>
+    <div style={{ position: "absolute", top: isHook ? 295 : 195, left: 26, right: 26, transform: `rotate(${interpolate(enter, [0, 1], [-2.8, -0.7])}deg) scale(${0.93 + 0.07 * enter})`, opacity: Math.min(1, frame / 4) }}>
       <div style={{ position: "absolute", inset: 8, transform: "translate(12px, 14px) rotate(1.6deg)", borderRadius: 20, backgroundColor: theme.accent, opacity: theme.isLight ? 0.85 : 0.45 }} />
       <div style={{ position: "relative", borderRadius: 20, overflow: "hidden", backgroundColor: "#0B0F1A", border: theme.isLight ? "3px solid #0F172A" : "3px solid rgba(255,255,255,0.88)", boxShadow: "0 30px 84px rgba(0,0,0,0.52)" }}>
-        <div style={{ width: "100%", height: Math.max(490, Math.min(720, Math.round(994 / Math.max(1.15, Math.min(1.9, getBeatAspect(beat)))))), overflow: "hidden", position: "relative" }}>
+        <div style={{ width: "100%", height: Math.max(760, Math.min(920, Math.round(994 / Math.max(1.15, Math.min(1.9, getBeatAspect(beat)))))), overflow: "hidden", position: "relative" }}>
           <Img src={resolveMedia(beat.image_url)} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "50% 20%", transform: `scale(${innerScale})` }} />
           {beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? (
             <div style={{ position: "absolute", top: 18, left: 18, padding: "8px 16px", borderRadius: 999, backgroundColor: "rgba(9,11,18,0.88)", border: `1.5px solid ${theme.accent}`, color: "#FFFFFF", fontFamily: FONT_UI, fontSize: 18, fontWeight: 800, letterSpacing: "0.08em" }}>
@@ -819,6 +827,8 @@ const NewsCollageOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook:
         ) : null}
       </div>
     </div>
+      <AbsoluteFill style={{ backgroundColor: "#FFFFFF", pointerEvents: "none", opacity: flashOp }} />
+    </AbsoluteFill>
   );
 };
 
@@ -1296,7 +1306,7 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
 
   if (theme.captionEngine === "clean_stroke") {
     return (
-      <div style={{ position: "absolute", left: 48, right: 138, bottom: 355, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+      <div style={{ position: "absolute", left: 84, right: 84, bottom: 360, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
         <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 16px", transform: `scale(${0.92 + 0.08 * segPop})` }}>
           {seg.words.map((w, idx) => {
             const active = frame >= w.startFrame && frame <= w.endFrame;
@@ -1313,7 +1323,7 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
 
   if (theme.captionEngine === "karaoke_bar") {
     return (
-      <div style={{ position: "absolute", left: 48, right: 138, bottom: 355, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+      <div style={{ position: "absolute", left: 84, right: 84, bottom: 360, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
         <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 12px", padding: "14px 24px", borderRadius: 16, backgroundColor: "rgba(9, 13, 24, 0.90)", boxShadow: "0 16px 42px rgba(0,0,0,0.65)", transform: `scale(${0.94 + 0.06 * segPop})` }}>
           {seg.words.map((w, idx) => {
             const active = frame >= w.startFrame && frame <= w.endFrame;
@@ -1330,7 +1340,7 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
 
   if (theme.captionEngine === "editorial_ribbon") {
     return (
-      <div style={{ position: "absolute", left: 48, right: 138, bottom: 355, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+      <div style={{ position: "absolute", left: 84, right: 84, bottom: 360, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
         <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 15px", padding: "15px 28px", borderRadius: 8, backgroundColor: "#0F172A", borderLeft: `8px solid ${theme.accent}`, boxShadow: "0 16px 42px rgba(0,0,0,0.62)", transform: `translateY(${(1 - segPop) * 14}px)` }}>
           {seg.words.map((w, idx) => {
             const active = frame >= w.startFrame && frame <= w.endFrame;
@@ -1347,7 +1357,7 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
 
   // floating_pill
   return (
-    <div style={{ position: "absolute", left: 48, right: 138, bottom: 355, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+    <div style={{ position: "absolute", left: 84, right: 84, bottom: 360, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
       <div style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: "8px 16px", padding: "16px 30px", borderRadius: 999, backgroundColor: "rgba(8, 12, 22, 0.90)", border: `1.5px solid ${theme.accent}`, boxShadow: "0 18px 46px rgba(0, 0, 0, 0.72)", transform: `scale(${0.92 + 0.08 * segPop})` }}>
         {seg.words.map((w, idx) => {
           const active = frame >= w.startFrame && frame <= w.endFrame;
