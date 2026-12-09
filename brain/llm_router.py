@@ -1,9 +1,10 @@
 """
-Shorts Empire V20.2 — Bulletproof Fast-Failover JSON LLM Router
-Cascade:
-  1. Google Gemini (5 live 2026 Flash models x all GEMINI_API_KEYS, 1 quick retry on 503/429)
-  2. NVIDIA NIM (auto-discovers FAST 8B-72B models only; blocks giant 1T/405B/671B timeout traps!)
-  3. Cloudflare Workers AI (4 models with fast JSON extraction)
+Shorts Empire V20.3 — Bulletproof JSON-Repair Multi-Provider LLM Router
+Fixes:
+  - Full Gemini Flash models FIRST (gemini-flash-latest, gemini-3.8-flash) before flash-lite
+  - 8192 maxOutputTokens floor + compact JSON directive (prevents line-349 truncation on 10-13 beats)
+  - Pure-Python JSON Auto-Repair (fixes unescaped inner quotes, raw newlines & truncated tail beats)
+  - Safe 45s timeouts + fast NVIDIA NIM models (blocks giant 1T/405B/671B traps)
 """
 from __future__ import annotations
 
@@ -16,9 +17,9 @@ from typing import Any, Dict, List, Tuple
 import httpx
 
 GEMINI_MODELS = (
-    "gemini-flash-lite-latest",
     "gemini-flash-latest",
     "gemini-3.8-flash",
+    "gemini-flash-lite-latest",
     "gemini-3.8-flash-lite",
     "gemini-3.7-flash",
 )
@@ -31,9 +32,9 @@ NVIDIA_FALLBACK_MODELS = (
 
 CF_MODELS = (
     "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    "@cf/meta/llama-3.1-8b-instruct",
     "@cf/mistralai/mistral-small-3.1-24b-instruct",
     "@cf/qwen/qwen2.5-coder-32b-instruct",
+    "@cf/meta/llama-3.1-8b-instruct",
 )
 
 
@@ -47,6 +48,106 @@ def _get_gemini_keys() -> List[str]:
     return keys
 
 
+def _sanitize_json_controls(s: str) -> str:
+    """Replace raw newlines/control chars inside JSON string literals with spaces."""
+    out: List[str] = []
+    in_str = False
+    esc = False
+    for ch in s:
+        if in_str:
+            if esc:
+                out.append(ch)
+                esc = False
+            elif ch == "\\":
+                out.append(ch)
+                esc = True
+            elif ch == '"':
+                out.append(ch)
+                in_str = False
+            elif ch in ("\n", "\r") or ord(ch) < 32:
+                out.append(" ")
+            else:
+                out.append(ch)
+        else:
+            if ch == '"':
+                in_str = True
+            out.append(ch)
+    return "".join(out)
+
+
+def _fix_unescaped_inner_quotes(s: str) -> str:
+    """Escape unescaped double quotes inside JSON string values (e.g. 'India ne "Rank 3" lock kiya')."""
+    out: List[str] = []
+    n = len(s)
+    in_str = False
+    esc = False
+    i = 0
+    while i < n:
+        ch = s[i]
+        if in_str:
+            if esc:
+                out.append(ch)
+                esc = False
+            elif ch == "\\":
+                out.append(ch)
+                esc = True
+            elif ch == '"':
+                j = i + 1
+                saw_nl = False
+                while j < n and s[j] in " \t\r\n":
+                    if s[j] in "\r\n":
+                        saw_nl = True
+                    j += 1
+                nxt = s[j] if j < n else ""
+                if nxt in ("", ":", ",", "}", "]") or (saw_nl and nxt == '"'):
+                    out.append('"')
+                    in_str = False
+                else:
+                    out.append('\\"')
+            elif ch in ("\n", "\r") or ord(ch) < 32:
+                out.append(" ")
+            else:
+                out.append(ch)
+        else:
+            if ch == '"':
+                in_str = True
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _salvage_truncated_beats(s: str) -> List[str]:
+    """If a long 10-13 beat JSON truncates on the last beat, cleanly close after the last complete beat object."""
+    cut_positions: List[int] = []
+    stack: List[str] = []
+    in_str = False
+    esc = False
+    for i, ch in enumerate(s):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            stack.append("}")
+        elif ch == "[":
+            stack.append("]")
+        elif ch in ("}", "]"):
+            if stack and stack[-1] == ch:
+                stack.pop()
+                if ch == "}" and stack == ["}", "]"]:
+                    cut_positions.append(i + 1)
+    out: List[str] = []
+    for pos in reversed(cut_positions[-4:]):
+        out.append(s[:pos] + "]}")
+    return out
+
+
 def extract_json_object(raw: str, require_beats: bool = False) -> Dict[str, Any]:
     txt = str(raw or "").strip()
     if not txt:
@@ -54,17 +155,33 @@ def extract_json_object(raw: str, require_beats: bool = False) -> Dict[str, Any]
     txt = re.sub(r"^```(?:json)?\s*", "", txt, flags=re.I)
     txt = re.sub(r"\s*```$", "", txt)
 
-    candidates = [txt]
-    s = txt.find("{")
-    e = txt.rfind("}")
-    if s != -1 and e > s:
-        candidates.append(txt[s : e + 1])
+    base_cands = [txt]
+    s_idx = txt.find("{")
+    e_idx = txt.rfind("}")
+    if s_idx != -1 and e_idx > s_idx:
+        base_cands.append(txt[s_idx : e_idx + 1])
+    elif s_idx != -1:
+        base_cands.append(txt[s_idx:])
+
+    attempts: List[str] = []
+    for c in base_cands:
+        attempts.append(c)
+        c1 = re.sub(r",\s*([}\]])", r"\1", _sanitize_json_controls(c))
+        attempts.append(c1)
+        c2 = re.sub(r",\s*([}\]])", r"\1", _fix_unescaped_inner_quotes(c))
+        attempts.append(c2)
+        if require_beats:
+            for salv in _salvage_truncated_beats(c2):
+                attempts.append(re.sub(r",\s*([}\]])", r"\1", salv))
 
     last_err: Exception = ValueError("No valid JSON object found")
-    for cand in candidates:
-        cleaned = re.sub(r",\s*([}\]])", r"\1", cand)
+    seen = set()
+    for cand in attempts:
+        if not cand or cand in seen:
+            continue
+        seen.add(cand)
         try:
-            obj = json.loads(cleaned)
+            obj = json.loads(cand)
             if isinstance(obj, dict):
                 if require_beats and not (isinstance(obj.get("beats"), list) and len(obj["beats"]) >= 3):
                     last_err = ValueError("JSON missing valid 'beats' array")
@@ -75,12 +192,23 @@ def extract_json_object(raw: str, require_beats: bool = False) -> Dict[str, Any]
     raise ValueError(f"JSON parse failed: {last_err}")
 
 
+def _effective_prompt(system_prompt: str, require_beats: bool) -> str:
+    if require_beats:
+        return (
+            system_prompt
+            + "\nJSON SAFETY: Output strictly valid compact JSON. NEVER use raw unescaped double quotes inside string values (use single quotes inside Hinglish text). Keep JSON concise so it never truncates."
+        )
+    return system_prompt + "\nReturn STRICT valid JSON object ONLY."
+
+
 def _try_gemini(system_prompt: str, user_msg: str, temperature: float, max_tokens: int, require_beats: bool) -> Tuple[Dict[str, Any], str]:
     keys = _get_gemini_keys()
     if not keys:
         raise RuntimeError("No GEMINI_API_KEY(S) configured")
     errs: List[str] = []
-    with httpx.Client(timeout=26.0) as client:
+    eff_sys = _effective_prompt(system_prompt, require_beats)
+    eff_max = max(int(max_tokens), 8192 if require_beats else 4096)
+    with httpx.Client(timeout=45.0) as client:
         for model in GEMINI_MODELS:
             model_dead = False
             for ki, key in enumerate(keys, 1):
@@ -88,11 +216,11 @@ def _try_gemini(system_prompt: str, user_msg: str, temperature: float, max_token
                     break
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
                 payload = {
-                    "system_instruction": {"parts": [{"text": system_prompt}]},
+                    "system_instruction": {"parts": [{"text": eff_sys}]},
                     "contents": [{"role": "user", "parts": [{"text": user_msg}]}],
                     "generationConfig": {
                         "temperature": float(temperature),
-                        "maxOutputTokens": int(max_tokens),
+                        "maxOutputTokens": eff_max,
                         "responseMimeType": "application/json",
                     },
                 }
@@ -118,7 +246,7 @@ def _try_gemini(system_prompt: str, user_msg: str, temperature: float, max_token
                         errs.append(f"k{ki}/{model}:HTTP{r.status_code}")
                         break
                     except Exception as exc:
-                        errs.append(f"k{ki}/{model}:{str(exc)[:60]}")
+                        errs.append(f"k{ki}/{model}:{str(exc)[:65]}")
                         break
     raise RuntimeError("Gemini failed: " + ", ".join(errs[:8]))
 
@@ -153,8 +281,10 @@ def _try_nvidia(system_prompt: str, user_msg: str, temperature: float, max_token
     if not nv_key:
         raise RuntimeError("No NVIDIA_API_KEY")
     errs: List[str] = []
+    eff_sys = _effective_prompt(system_prompt, require_beats)
+    eff_max = max(int(max_tokens), 6000 if require_beats else 4096)
     hdrs = {"Authorization": f"Bearer {nv_key}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=30.0) as client:
+    with httpx.Client(timeout=45.0) as client:
         for model in _discover_nvidia_models(client, hdrs):
             try:
                 r = client.post(
@@ -163,11 +293,11 @@ def _try_nvidia(system_prompt: str, user_msg: str, temperature: float, max_token
                     json={
                         "model": model,
                         "messages": [
-                            {"role": "system", "content": system_prompt + "\nReturn STRICT valid JSON object ONLY."},
+                            {"role": "system", "content": eff_sys},
                             {"role": "user", "content": user_msg},
                         ],
                         "temperature": float(temperature),
-                        "max_tokens": int(max_tokens),
+                        "max_tokens": eff_max,
                     },
                 )
                 if r.status_code == 200:
@@ -176,7 +306,7 @@ def _try_nvidia(system_prompt: str, user_msg: str, temperature: float, max_token
                     return obj, f"nvidia:{model}"
                 errs.append(f"{model}:HTTP{r.status_code}")
             except Exception as exc:
-                errs.append(f"{model}:{str(exc)[:60]}")
+                errs.append(f"{model}:{str(exc)[:65]}")
     raise RuntimeError("NVIDIA failed: " + ", ".join(errs[:5]))
 
 
@@ -186,8 +316,9 @@ def _try_cloudflare(system_prompt: str, user_msg: str, temperature: float, max_t
     if not (acct and tok):
         raise RuntimeError("No Cloudflare AI env")
     errs: List[str] = []
+    eff_sys = _effective_prompt(system_prompt, require_beats)
     hdrs = {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
-    with httpx.Client(timeout=45.0) as client:
+    with httpx.Client(timeout=55.0) as client:
         for model in CF_MODELS:
             try:
                 r = client.post(
@@ -195,11 +326,11 @@ def _try_cloudflare(system_prompt: str, user_msg: str, temperature: float, max_t
                     headers=hdrs,
                     json={
                         "messages": [
-                            {"role": "system", "content": system_prompt + "\nReturn STRICT valid JSON object ONLY."},
+                            {"role": "system", "content": eff_sys},
                             {"role": "user", "content": user_msg},
                         ],
                         "temperature": float(temperature),
-                        "max_tokens": int(min(max_tokens, 4096)),
+                        "max_tokens": 4096,
                     },
                 )
                 if r.status_code == 200:
@@ -214,7 +345,7 @@ def _try_cloudflare(system_prompt: str, user_msg: str, temperature: float, max_t
                 if r.status_code == 429:
                     time.sleep(1.5)
             except Exception as exc:
-                errs.append(f"{model}:{str(exc)[:60]}")
+                errs.append(f"{model}:{str(exc)[:65]}")
     raise RuntimeError("Cloudflare AI failed: " + ", ".join(errs[:4]))
 
 
@@ -229,10 +360,10 @@ def call_json_llm(
     for name, fn in (("gemini", _try_gemini), ("nvidia", _try_nvidia), ("cloudflare", _try_cloudflare)):
         try:
             obj, used = fn(system_prompt, user_msg, temperature, max_tokens, require_beats)
-            print(f"[LLM-Router V20.2 OK] Provider={used}")
+            print(f"[LLM-Router V20.3 OK] Provider={used}")
             return obj, used
         except Exception as exc:
             msg = f"{name}: {str(exc)[:140]}"
             errors.append(msg)
-            print(f"[LLM-Router V20.2 FALLBACK] {msg}")
-    raise RuntimeError("All V20.2 LLM providers failed: " + " | ".join(errors))
+            print(f"[LLM-Router V20.3 FALLBACK] {msg}")
+    raise RuntimeError("All V20.3 LLM providers failed: " + " | ".join(errors))
