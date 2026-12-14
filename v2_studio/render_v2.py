@@ -327,27 +327,46 @@ def render_v2_short(
     props_path = work_dir / "v2_props.json"
     props_path.write_text(json.dumps({"spec": spec}, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # 5. Render Video via Remotion V2ShortStudio
+    # 5. Render Video via Kaggle T4 GPU Queue (with automatic local CPU Remotion fallback)
     raw_mp4 = work_dir / "v2_video_silent.mp4"
     final_mp4 = OUT_DIR / f"v2_final_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{slug[:28]}.mp4"
-    entry = _find_remotion_entry()
-    cmd = [
-        "npx", "remotion", "render",
-        entry, "V2ShortStudio", str(raw_mp4),
-        f"--props={props_path}",
-        "--codec=h264",
-        "--crf=19",
-        "--image-format=jpeg",
-        "--jpeg-quality=95",
-        f"--concurrency={max(1, min(4, os.cpu_count() or 2))}",
-        "--x264-preset=veryfast",
-        "--overwrite",
-    ]
-    print(f"[V2-Remotion] Rendering {audio_info['total_frames']} frames ({audio_info['duration_sec']}s)...")
-    _emit("remotion_render", f"Rendering 1080x1920 Remotion V2ShortStudio ({audio_info['total_frames']} frames)...")
-    res = subprocess.run(cmd, cwd=str(REM_DIR), shell=(os.name == "nt"))
-    if res.returncode != 0 or not raw_mp4.is_file():
-        raise RuntimeError(f"Remotion V2 render failed (exit {res.returncode})")
+    _rendered_on_kaggle = False
+    if os.getenv("RENDER_BACKEND", "").strip().lower() == "kaggle_gpu" and os.getenv("KAGGLE_API_TOKEN", "").strip():
+        try:
+            from v2_studio.kaggle_dispatcher import dispatch_and_wait_kaggle_gpu
+            _emit("remotion_render", f"Offloading {audio_info['total_frames']} frames to Headless Kaggle T4 GPU...")
+            dispatch_and_wait_kaggle_gpu(
+                topic=topic,
+                niche=niche,
+                style=style,
+                props_path=props_path,
+                remotion_public_dir=REM_DIR / "public",
+                out_mp4_path=raw_mp4,
+                meta={"total_frames": audio_info["total_frames"], "duration_sec": audio_info["duration_sec"]},
+            )
+            if raw_mp4.is_file() and raw_mp4.stat().st_size > 80_000:
+                _rendered_on_kaggle = True
+        except Exception as _kg_exc:
+            print(f"[V2-Kaggle WARN] GPU offload failed ({_kg_exc}); falling back to local CPU Remotion...")
+    if not _rendered_on_kaggle:
+        entry = _find_remotion_entry()
+        cmd = [
+            "npx", "remotion", "render",
+            entry, "V2ShortStudio", str(raw_mp4),
+            f"--props={props_path}",
+            "--codec=h264",
+            "--crf=19",
+            "--image-format=jpeg",
+            "--jpeg-quality=95",
+            f"--concurrency={max(1, min(4, os.cpu_count() or 2))}",
+            "--x264-preset=veryfast",
+            "--overwrite",
+        ]
+        print(f"[V2-Remotion] Rendering {audio_info['total_frames']} frames ({audio_info['duration_sec']}s)...")
+        _emit("remotion_render", f"Rendering 1080x1920 Remotion V2ShortStudio ({audio_info['total_frames']} frames)...")
+        res = subprocess.run(cmd, cwd=str(REM_DIR), shell=(os.name == "nt"))
+        if res.returncode != 0 or not raw_mp4.is_file():
+            raise RuntimeError(f"Remotion V2 render failed (exit {res.returncode})")
 
     # 6. Mux Video + Master Voice/BGM/SFX Mix (+ Optional 2.5s Native Clip Ambient Dip!)
     _emit("remotion_render", "Muxing 192k AAC master mix & verifying audio streams...")

@@ -110,7 +110,7 @@ jobs:
       - name: Install V2 Python dependencies (lightweight Linux-safe)
         run: |
           python -m pip install --upgrade pip
-          pip install httpx python-dotenv numpy pillow yt-dlp beautifulsoup4 trafilatura ddgs edge-tts
+          pip install httpx python-dotenv numpy pillow yt-dlp beautifulsoup4 trafilatura ddgs edge-tts kaggle
 
       - name: Setup Node.js 20
         if: github.event.inputs.action != 'daily_scan' && github.event.inputs.action != 'publish_due' && github.event.inputs.action != 'force_sync' && github.event.schedule != '30 2 * * *'
@@ -147,6 +147,8 @@ jobs:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          RENDER_BACKEND: kaggle_gpu
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
