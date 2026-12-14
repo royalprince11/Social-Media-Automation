@@ -2416,7 +2416,7 @@ def generate_v2_visuals(
         clip_q = str(b.get("video_clip_query") or "").strip()
         raw_img_prompt = str(b.get("image_prompt") or f"{q} {b.get('caption_text', '')}")
         person_beat = _is_person_subject(entity, q, raw_img_prompt, b.get("caption_text", ""))
-        allow_photo_lookup = arch in ("real_photo", "news_collage", "headline_cutout", "web_evidence", "proof_card", "stat_card", "split_compare") or is_hook or (bool(entity) and arch == "spec_grid")
+        allow_photo_lookup = arch in ("real_photo", "news_collage", "headline_cutout", "web_evidence", "proof_card", "split_compare") or is_hook or (bool(entity) and arch == "spec_grid")
 
         resolved_logos = [
             {"name": str(bn).strip(), "url": logo_cache.get(str(bn).strip().lower(), "")}
@@ -2424,7 +2424,13 @@ def generate_v2_visuals(
             if str(bn).strip() and logo_cache.get(str(bn).strip().lower(), "")
         ]
 
-        got_visual = False
+        _PURE_CODED_MOTION_V22 = {
+            "tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown",
+            "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle",
+            "true_chart", "radar_sim", "nation_nodes", "world_clock", "calendar_blocks",
+            "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim",
+        }
+        got_visual = arch in _PURE_CODED_MOTION_V22
         video_rel = ""
         is_landscape = False
         src_badge = ""
@@ -2468,7 +2474,7 @@ def generate_v2_visuals(
                                 got_visual = True
                                 clip_count += 1
                                 print(f"  [StoryPack CLIP OK beat {bid}] {src_badge}")
-                elif pack_photos_q and not person_beat:
+                elif False and pack_photos_q and not person_beat:  # V22: Disabled unverified StoryPack photo injection
                     _pp = pack_photos_q.pop(0)
                     _pfid = str(_pp.get("file_id") or "")
                     if _pfid and _pfid not in used_vault_fids:

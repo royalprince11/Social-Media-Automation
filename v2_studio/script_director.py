@@ -766,6 +766,7 @@ Keep "hook_top" <= 18 chars (2-3 COMPLETE English words) and "hook_yellow" <= 20
      * "radar_sim": Missiles/jets/trajectory/speed cross-section.
   4. STRICT ANTI-TRASH LOCK: NEVER output placeholder words like "KEY METRIC", "TIMELESS PAST", "CULTURAL ROOT", "PREV", "AVG", or fake "web_evidence" Chrome windows! Keep "kinetic_callout" strictly 1-3 real words (e.g. "121 KG GOLD", "MACH 3", "RANK #3") or empty string.
 - CONCISE DURATION LOCK (V16.0): Write exactly 7 or 8 tight beats (95-115 spoken words total, ~34-41 seconds) so the final sentence ALWAYS finishes with plenty of room and ZERO audio cutoff!
+- V22 MULTI-FORMAT DATA VARIETY LOCK (MANDATORY): NEVER repeat the same data chart format twice in one video! Match each data type to its EXACT FactTechz 2D/3D scene: Rankings/Leaderboards -> "ranked_table_zoom" (with 4-5 table_rows); Category/Score Levels -> "tier_scale" (4 tier_items); A vs B Comparisons -> "horizontal_bar_vs" or "concept_vs"; Percentages/Shares -> "donut_breakdown"; Dates/Deadlines/Days -> "hand_date_circle" or "calendar_blocks" (NEVER speedometer_gauge for days/ranks!); Multi-year Trends -> "true_chart" (MUST have 3-5 chart_points, NEVER 1 single bar!). Use AT LEAST 3 DIFFERENT FactTechz coded scenes per Short.
 - "stat_card" (1 beat ONLY on real scale/money/percentage number): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit.
 - "split_compare" (1 beat ONLY for real Side A vs Side B / Paksh vs Vipaksh contrast): crisp "split_left_title", "split_left_val", "split_right_title", "split_right_val".
 - "timeline_reveal" (OPTIONAL, max 1 beat): 3 short chronological milestones in "timeline_items".
@@ -1287,7 +1288,8 @@ def generate_v2_script(
     if len(beats) < 6:
         raise RuntimeError(f"Script returned too few beats ({len(beats)}) via {model_used}")
 
-    valid_arches = ("real_video", "real_photo", "news_collage", "web_evidence", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spotlight_anatomy", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spec_grid", "cinematic_scene")
+    FACTTECHZ_CODED = ("tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown", "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle")
+    valid_arches = ("real_video", "real_photo", "news_collage", "web_evidence", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spotlight_anatomy", "spec_grid", "cinematic_scene") + FACTTECHZ_CODED
     motions = ("zoom_in", "pan_right", "zoom_out", "pan_left", "whip_zoom")
     bad_split_vals = {"red", "green", "blue", "yellow", "old", "new"}
 
@@ -1296,6 +1298,8 @@ def generate_v2_script(
     used_brand = False
     used_map = False
     video_beats = 0
+    stat_card_count = 0
+    prev_arch = ""
 
     for idx, b in enumerate(beats[:12]):
         cap_raw = _strip_non_latin_caption(re.sub(r"^screen\s+par\s+", "", BANNED_CREATOR_RE.sub("Industry", re.sub(r"\s+", " ", str(b.get("caption_text") or "")).strip()), flags=re.I))
@@ -1325,8 +1329,9 @@ def generate_v2_script(
         if arch == "map_zoom" and used_map:
             arch = "real_photo"
 
-        is_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spotlight_anatomy", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spec_grid")
-        if is_heavy and prev_heavy and arch not in ("proof_card", "map_zoom", "radar_sim", "nation_nodes", "true_chart", "world_clock", "calendar_blocks", "editorial_highlight"):
+        is_heavy = arch in ("stat_card", "proof_card", "web_evidence", "split_compare", "brand_collage", "map_zoom", "timeline_reveal", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "headline_cutout", "spotlight_anatomy", "spec_grid") or (arch in FACTTECHZ_CODED)
+        _diverse_motion = ("proof_card", "map_zoom", "radar_sim", "nation_nodes", "true_chart", "world_clock", "calendar_blocks", "editorial_highlight") + FACTTECHZ_CODED
+        if is_heavy and prev_heavy and (arch == prev_arch or arch not in _diverse_motion):
             arch = "real_photo"
             is_heavy = False
 
@@ -1376,6 +1381,19 @@ def generate_v2_script(
             if ("%" in v0) != ("%" in v1) or v0 == v1 or abs(clean_bars[0]["pct"] - clean_bars[1]["pct"]) < 6:
                 clean_bars = []
 
+        # V22.0 Multi-Format Data-to-Visual Guard (Zero 1-bar repetition & Zero wrong-unit gauges)
+        if arch == "speedometer_gauge" and re.search(r"\b(day|days|month|months|year|years|week|weeks|rank|place|hour|hours)\b", f"{stat_val} {stat_lbl} {cap}", re.I):
+            arch = "calendar_blocks"
+        if arch == "true_chart":
+            _cp_raw = b.get("chart_points") if isinstance(b.get("chart_points"), list) else []
+            if len(_cp_raw) < 2:
+                arch = "editorial_highlight"
+        if arch == "stat_card":
+            if stat_card_count >= 1:
+                arch = "horizontal_bar_vs" if len(clean_bars) == 2 else "editorial_highlight"
+            else:
+                stat_card_count += 1
+        prev_arch = arch
         if arch == "stat_card" and (not stat_val or re.fullmatch(r"20[0-4][0-9]", stat_val)):
             arch = "real_photo"
         elif arch == "proof_card" and len(quote) < 16:

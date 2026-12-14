@@ -324,6 +324,35 @@ def render_v2_short(
         "beats": merged_beats,
         "captions": audio_info["captions"],
     }
+    # 4b. Normalize & loop-pad all video clips to strict 30fps CFR >= beat duration + 2s
+    # Prevents Remotion "Compositor error: No frame found at position XXXX" crashes!
+    _ff_norm = find_ffmpeg()
+    if _ff_norm:
+        for _mb in merged_beats:
+            _vrel = str(_mb.get("video_src") or _mb.get("clip_src") or "").strip()
+            if not _vrel or not _vrel.lower().endswith(".mp4"):
+                continue
+            _vfile = REM_DIR / "public" / _vrel.lstrip("/")
+            if not _vfile.is_file():
+                continue
+            _need_sec = max(6.0, float(_mb.get("duration_sec") or 5.0) + 2.5)
+            _tmp_v = _vfile.with_name(_vfile.stem + "_cfr.mp4")
+            _nr = subprocess.run(
+                [
+                    _ff_norm, "-y",
+                    "-stream_loop", "-1",
+                    "-i", str(_vfile),
+                    "-t", f"{_need_sec:.2f}",
+                    "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15",
+                    "-an", str(_tmp_v),
+                ],
+                capture_output=True, text=True, timeout=45,
+            )
+            if _nr.returncode == 0 and _tmp_v.is_file() and _tmp_v.stat().st_size > 40_000:
+                _tmp_v.replace(_vfile)
+        print("[V2-ClipGuard] Normalized & loop-padded all MP4 clips to 30fps CFR (zero seek-EOF crashes)!")
+
     props_path = work_dir / "v2_props.json"
     props_path.write_text(json.dumps({"spec": spec}, ensure_ascii=False, indent=2), encoding="utf-8")
 

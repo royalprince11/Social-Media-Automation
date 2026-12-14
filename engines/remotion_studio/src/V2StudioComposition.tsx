@@ -357,37 +357,7 @@ const StanceBadge: React.FC<{ stance?: string; topicTitle?: string }> = ({ stanc
 };
 
 /* Lower-Third Source Attribution Ribbon */
-const SourceAttributionRibbon: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const label =
-    beat.source_credit ||
-    (beat.article_author && beat.publisher ? `${beat.article_author} • ${beat.publisher}` : "") ||
-    (beat.article_domain ? `SOURCE • ${beat.article_domain.toUpperCase()}` : "") ||
-    (beat.source_badge && !beat.source_badge.includes("WEB ARCHIVE") ? beat.source_badge : "");
-  if (!label) return null;
-
-  const slide = spring({ frame: Math.max(0, frame - 3), fps, config: { damping: 16, stiffness: 210, mass: 0.6 } });
-  return (
-    <div style={{ position: "absolute", left: 46, right: 46, bottom: 470, display: "flex", justifyContent: "flex-start", transform: `translateX(${(1 - slide) * -42}px)`, opacity: Math.min(1, frame / 5), pointerEvents: "none" }}>
-      <div
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 11,
-          padding: "9px 18px",
-          borderRadius: theme.arch === "modern_creator" ? 8 : 13,
-          backgroundColor: theme.isLight ? "rgba(15, 23, 42, 0.92)" : "rgba(9, 13, 24, 0.88)",
-          borderLeft: `5px solid ${theme.accent}`,
-          boxShadow: "0 12px 30px rgba(0,0,0,0.50)",
-        }}
-      >
-        {beat.favicon_url ? <Img src={resolveMedia(beat.favicon_url)} style={{ width: 22, height: 22, borderRadius: 5 }} /> : <span style={{ width: 9, height: 9, borderRadius: 99, backgroundColor: theme.accent }} />}
-        <span style={{ fontFamily: FONT_UI, fontSize: 19, fontWeight: 800, color: "#F8FAFC", letterSpacing: "0.05em", textTransform: "uppercase" }}>{label}</span>
-      </div>
-    </div>
-  );
-};
+const SourceAttributionRibbon: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = () => null;
 
 /* Kinetic Impact Stamp Overlay */
 const KineticCalloutStamp: React.FC<{ text: string; theme: ResolvedTheme; isHook: boolean }> = ({ text, theme, isHook }) => {
