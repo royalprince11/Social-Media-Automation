@@ -17,10 +17,10 @@ from typing import Any, Dict, List, Tuple
 import httpx
 
 GEMINI_MODELS = (
-    "gemini-flash-latest",
-    "gemini-3.8-flash",
     "gemini-flash-lite-latest",
     "gemini-3.8-flash-lite",
+    "gemini-flash-latest",
+    "gemini-3.8-flash",
     "gemini-3.7-flash",
 )
 
@@ -208,7 +208,7 @@ def _try_gemini(system_prompt: str, user_msg: str, temperature: float, max_token
     errs: List[str] = []
     eff_sys = _effective_prompt(system_prompt, require_beats)
     eff_max = max(int(max_tokens), 8192 if require_beats else 4096)
-    with httpx.Client(timeout=45.0) as client:
+    with httpx.Client(timeout=24.0) as client:
         for model in GEMINI_MODELS:
             model_dead = False
             for ki, key in enumerate(keys, 1):

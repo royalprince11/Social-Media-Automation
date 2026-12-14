@@ -43,12 +43,14 @@ def load_private_secrets() -> dict:
         if v is not None and str(v).strip():
             os.environ[str(k)] = str(v).strip()
     os.environ["CLOUD_MODE"] = "1"
+    os.environ["PYTHONUNBUFFERED"] = "1"
     os.environ["RENDER_BACKEND"] = "local_cpu"  # Render directly on Kaggle's 4 CPU cores!
     return data
 
 
 def run_cmd(cmd, cwd=None, check=True):
-    print(f"[CMD] {' '.join(cmd)}", flush=True)
+    safe_cmd = " ".join(c if "x-access-token:" not in c else "https://x-access-token:***@github.com/..." for c in cmd)
+    print(f"[CMD] {safe_cmd}", flush=True)
     res = subprocess.run(cmd, cwd=str(cwd) if cwd else None, text=True)
     if check and res.returncode != 0:
         raise RuntimeError(f"Command failed ({res.returncode}): {' '.join(cmd)}")
@@ -184,4 +186,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-# BUILD_NONCE: v22_init
+# BUILD_NONCE: v221_1797263201

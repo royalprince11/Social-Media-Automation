@@ -2966,7 +2966,7 @@ def generate_v2_visuals(
                 pass
 
         results[bid] = {
-            "image_url": f"{rel_prefix}/{fname}",
+            "image_url": (f"{rel_prefix}/{fname}" if out_p.is_file() else ""),
             "video_url": video_rel,
             "ambient_audio_path": str(out_vid.with_suffix(".ambient.wav")) if (video_rel and out_vid.with_suffix(".ambient.wav").is_file()) else "",
             "image_width": img_w,

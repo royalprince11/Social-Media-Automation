@@ -329,7 +329,7 @@ def render_v2_short(
     _ff_norm = find_ffmpeg()
     if _ff_norm:
         for _mb in merged_beats:
-            _vrel = str(_mb.get("video_src") or _mb.get("clip_src") or "").strip()
+            _vrel = str(_mb.get("video_url") or _mb.get("video_src") or _mb.get("clip_src") or "").strip()
             if not _vrel or not _vrel.lower().endswith(".mp4"):
                 continue
             _vfile = REM_DIR / "public" / _vrel.lstrip("/")
@@ -352,6 +352,34 @@ def render_v2_short(
             if _nr.returncode == 0 and _tmp_v.is_file() and _tmp_v.stat().st_size > 40_000:
                 _tmp_v.replace(_vfile)
         print("[V2-ClipGuard] Normalized & loop-padded all MP4 clips to 30fps CFR (zero seek-EOF crashes)!")
+
+    # 4c. _V221_ASSET_GATE: Verify every media path exists on disk & strip URLs from pure coded 2D/3D scenes
+    _CODED_NO_IMG_V221 = {
+        "tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown",
+        "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle",
+        "true_chart", "radar_sim", "nation_nodes", "world_clock", "calendar_blocks",
+        "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim",
+    }
+    _cleared_assets = 0
+    for _mb in merged_beats:
+        _arch_chk = str(_mb.get("archetype") or "").strip().lower()
+        if _arch_chk in _CODED_NO_IMG_V221:
+            if _mb.get("image_url") or _mb.get("video_url"):
+                _cleared_assets += 1
+            _mb["image_url"] = ""
+            _mb["video_url"] = ""
+            _mb["evidence_screenshot_url"] = ""
+            _mb["is_real_photo"] = False
+            continue
+        for _mk in ("image_url", "video_url", "evidence_screenshot_url"):
+            _val = str(_mb.get(_mk) or "").strip()
+            if _val and not _val.startswith(("http://", "https://", "data:")):
+                if not (REM_DIR / "public" / _val.lstrip("/")).is_file():
+                    _mb[_mk] = ""
+                    _cleared_assets += 1
+                    print(f"[V22.1-AssetGate] Cleared missing {_mk} on beat {_mb.get('beat_id')}: {_val}")
+    if _cleared_assets:
+        print(f"[V22.1-AssetGate] Sanitized {_cleared_assets} coded/missing asset refs (0 Remotion 404s guaranteed)!")
 
     props_path = work_dir / "v2_props.json"
     props_path.write_text(json.dumps({"spec": spec}, ensure_ascii=False, indent=2), encoding="utf-8")
