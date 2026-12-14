@@ -78,7 +78,7 @@ def setup_cloud_studio() -> Path:
     run_cmd([
         sys.executable, "-m", "pip", "install", "--quiet",
         "httpx", "python-dotenv", "numpy", "pillow", "yt-dlp",
-        "beautifulsoup4", "trafilatura", "ddgs", "edge-tts",
+        "beautifulsoup4", "trafilatura", "ddgs", "edge-tts", "gradio_client",
     ])
 
     # 3. Clone PRIVATE repo cleanly into /tmp
@@ -186,4 +186,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-# BUILD_NONCE: v241_1797268058
+# BUILD_NONCE: v250_1797270795

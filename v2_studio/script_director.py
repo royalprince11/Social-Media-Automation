@@ -127,19 +127,26 @@ def _v24_is_hinglish_sentence(text: str) -> bool:
     return sum(1 for t in toks if t in _V24_HINGLISH_MARKERS) >= 2
 
 def _v24_detect_places(blob: str) -> list:
+    """Detect places strictly in the order they appear in text (fixes PAKISTAN->JAPAN ordering bug)."""
     low = (blob or "").lower()
-    found = []
+    hits = []
     for kw, label in _V24_PLACE_LIST:
-        if re.search(rf"\b{re.escape(kw)}\b", low) and label not in found:
-            found.append(label)
-    return found
+        m = re.search(rf"\b{re.escape(kw)}\b", low)
+        if m:
+            hits.append((m.start(), label))
+    hits.sort(key=lambda x: x[0])
+    ordered = []
+    for _, label in hits:
+        if label not in ordered:
+            ordered.append(label)
+    return ordered
 
 def _v24_enforce_visual_mix(cleaned: list, topic: str) -> None:
-    """Deterministic V24 Director: Guarantees 3D Model + Glowing Map + Clean English Cards + Zero Duplicate White Cards."""
+    """V25.0 Master Director: 2-3 Real AI 3D Video Clips (Wan 2.2) + 1 Fixed Glowing Map + Diverse 2D Charts + Clean English Cards."""
     if len(cleaned) < 4:
         return
 
-    # 1. Global Year Parity Lock (sync report year across all beats)
+    # 1. Global Year Parity Lock + Retire Empty Wireframe 3D Sphere -> Real AI 3D Video
     t_years = re.findall(r"\b(202[5-9]|203[0-5])\b", topic or "")
     target_year = t_years[0] if t_years else ""
     for b in cleaned:
@@ -148,8 +155,9 @@ def _v24_enforce_visual_mix(cleaned: list, topic: str) -> None:
             tts = b.get("tts_devanagari") or ""
             if not re.search(r"\b(since|baad|pehle|201[0-9]|202[0-3])\b", cap, re.I):
                 b["tts_devanagari"] = re.sub(r"\b2024\b", target_year, tts)
-        # 2. Scrub Hinglish out of English visual cards (quote / highlight_phrase / card_headline)
-        if b.get("archetype") != "real_photo":
+        if b.get("archetype") in ("three_d_globe", "three_d_explainer"):
+            b["archetype"] = "ai_3d_video"
+        if b.get("archetype") not in ("real_photo", "ai_3d_video", "real_video"):
             if _v24_is_hinglish_sentence(b.get("quote", "")):
                 b["quote"] = ""
             if _v24_is_hinglish_sentence(b.get("highlight_phrase", "")):
@@ -157,7 +165,7 @@ def _v24_enforce_visual_mix(cleaned: list, topic: str) -> None:
             if _v24_is_hinglish_sentence(b.get("card_headline", "")):
                 b["card_headline"] = (b.get("stat_label") or "KEY FINDING").upper()
 
-    # 3. Never allow >1 editorial_highlight (kills back-to-back white tilted cards!)
+    # 2. Never allow >1 editorial_highlight (kills back-to-back white tilted cards!)
     eh_seen = 0
     for b in cleaned[1:-1]:
         if b.get("archetype") in ("editorial_highlight", "headline_cutout"):
@@ -166,65 +174,80 @@ def _v24_enforce_visual_mix(cleaned: list, topic: str) -> None:
                 if len(b.get("chart_points") or []) >= 2:
                     b["archetype"] = "horizontal_bar_vs"
                 else:
-                    b["archetype"] = "real_photo"
+                    b["archetype"] = "ai_3d_video"
 
-    # 4. Guarantee 1 Glowing Lightning Tactical Map (map_zoom) on the best geo/city beat!
+    # 3. Guarantee 1 Fixed Glowing Lightning Map (map_zoom) with topic-accurate origin/dest!
     body_idxs = list(range(1, len(cleaned) - 1))
-    has_map = any(cleaned[i].get("archetype") == "map_zoom" for i in body_idxs)
-    if not has_map:
+    _DATA_2D = {"true_chart", "ranked_table_zoom", "tier_scale", "horizontal_bar_vs", "donut_breakdown", "concept_vs", "report_bars_zoom"}
+    map_beats = [i for i in body_idxs if cleaned[i].get("archetype") == "map_zoom"]
+    topic_places = _v24_detect_places(topic)
+
+    def _fix_map_endpoints(b: dict) -> None:
+        beat_places = _v24_detect_places(f"{b.get('caption_text','')} {b.get('card_headline','')}")
+        # Always prioritize India / New Delhi as origin when beat or topic centers on India
+        low_b = f"{b.get('caption_text','')} {topic}".lower()
+        if ("new delhi" in low_b or "delhi" in low_b) and "NEW DELHI" not in beat_places[:1]:
+            beat_places = ["NEW DELHI"] + [p for p in beat_places if p not in ("NEW DELHI", "INDIA")]
+        elif ("india" in low_b or "bharat" in low_b) and not any(p in ("INDIA", "NEW DELHI") for p in beat_places[:1]):
+            beat_places = ["INDIA"] + [p for p in beat_places if p != "INDIA"]
+        merged_p = beat_places + [p for p in topic_places if p not in beat_places]
+        p_from = merged_p[0] if len(merged_p) >= 1 else "NEW DELHI"
+        p_to = next((p for p in merged_p[1:] if p != p_from and not ({p, p_from} <= {"INDIA", "NEW DELHI"})), "INDO-PACIFIC")
+        b["map_from"] = p_from
+        b["map_to"] = p_to
+        b["eyebrow"] = "TACTICAL GEO-LINK"
+        if not b.get("card_headline") or _v24_is_hinglish_sentence(b.get("card_headline", "")):
+            b["card_headline"] = f"{p_from} → {p_to} IMPACT"
+        if not b.get("stat_value"):
+            m_num = re.search(r"(?:rank\s*#?\d+|#\d+|\d+(?:\.\d+)?(?:\s*(?:pts|%|x|bn|tn))?)", f"{b.get('caption_text','')} {topic}", re.I)
+            b["stat_value"] = m_num.group(0).upper() if m_num else "LIVE LINK"
+
+    if map_beats:
+        _fix_map_endpoints(cleaned[map_beats[0]])
+        for extra_mi in map_beats[1:]:
+            cleaned[extra_mi]["archetype"] = "ai_3d_video"
+    else:
         best_i, best_sc = -1, -1
         for i in body_idxs:
             b = cleaned[i]
-            arch = b.get("archetype")
-            if arch in ("true_chart", "ranked_table_zoom", "tier_scale", "horizontal_bar_vs", "donut_breakdown"):
+            if b.get("archetype") in _DATA_2D:
                 continue
-            blob = f"{b.get('caption_text','')} {b.get('card_headline','')} {b.get('stat_label','')}"
+            blob = f"{b.get('caption_text','')} {b.get('card_headline','')}"
             places = _v24_detect_places(blob)
-            geo_bonus = 3 if re.search(r"\b(delhi|indo-pacific|border|diplomatic|kshetra|region|asia|ocean|strait|corridor|global|geopolitic|influence)\b", blob, re.I) else 0
-            arch_bonus = 3 if arch in ("nation_nodes", "real_photo", "editorial_highlight") else 0
-            sc = len(places) * 3 + geo_bonus + arch_bonus
+            geo_bonus = 4 if re.search(r"\b(delhi|indo-pacific|border|diplomatic|kshetra|region|asia|ocean|strait|corridor|global|geopolitic|influence)\b", blob, re.I) else 0
+            sc = len(places) * 3 + geo_bonus + (2 if b.get("archetype") in ("nation_nodes", "real_photo") else 0)
             if sc > best_sc:
                 best_sc, best_i = sc, i
         if best_i >= 0 and best_sc >= 3:
-            b = cleaned[best_i]
-            blob = f"{b.get('caption_text','')} {b.get('card_headline','')} {topic}"
-            places = _v24_detect_places(blob)
-            b["archetype"] = "map_zoom"
-            b["map_from"] = places[0] if len(places) >= 1 else "NEW DELHI"
-            b["map_to"] = places[1] if len(places) >= 2 else ("INDO-PACIFIC" if b["map_from"] in ("NEW DELHI", "INDIA") else "ASIA")
-            b["eyebrow"] = "TACTICAL GEO-LINK"
-            if not b.get("card_headline") or _v24_is_hinglish_sentence(b.get("card_headline", "")):
-                b["card_headline"] = f"{b['map_from']} TO {b['map_to']} INFLUENCE"
-            if not b.get("stat_value"):
-                m_num = re.search(r"(?:#\d+|\d+(?:\.\d+)?(?:\s*(?:pts|%|x|bn|tn))?)", blob, re.I)
-                b["stat_value"] = m_num.group(0).upper() if m_num else "STRATEGIC LINK"
+            cleaned[best_i]["archetype"] = "map_zoom"
+            _fix_map_endpoints(cleaned[best_i])
 
-    # 5. Guarantee 1 Real WebGL 3D Model (three_d_globe or three_d_explainer)!
-    has_3d = any(cleaned[i].get("archetype") in ("three_d_globe", "three_d_explainer") for i in body_idxs)
-    if not has_3d:
-        cand_i = -1
-        for pref_arches in (("nation_nodes", "stat_card"), ("editorial_highlight", "web_evidence"), ("real_photo", "cinematic_scene")):
-            for i in body_idxs:
-                b = cleaned[i]
-                if b.get("archetype") in pref_arches:
-                    cand_i = i
-                    break
-            if cand_i >= 0:
+    # 4. Guarantee 2 to 3 Real AI 3D Video Clips (Professor Of How / Veo Style via Wan 2.2)!
+    #    Spread across Hook (idx 0) or Body + Outro/Mid — never back-to-back, never overwriting 2D data charts or map_zoom!
+    ai3d_idxs = [i for i, b in enumerate(cleaned) if b.get("archetype") == "ai_3d_video"]
+    target_3d = 3 if len(cleaned) >= 7 else 2
+    if len(ai3d_idxs) < target_3d:
+        # Candidate priority: non-data beats (cinematic_scene, nation_nodes, real_photo, stat_card without chart_points)
+        pref_order = [0, len(cleaned) // 2, len(cleaned) - 1] + list(range(1, len(cleaned) - 1))
+        seen_c = set()
+        for ci in pref_order:
+            if len(ai3d_idxs) >= target_3d:
                 break
-        if cand_i >= 0:
-            b = cleaned[cand_i]
-            blob = f"{b.get('caption_text','')} {b.get('card_headline','')} {topic}"
-            places = _v24_detect_places(blob)
-            is_geo = bool(places) or bool(re.search(r"\b(global|world|asia|power|diplomatic|geopolitic|export|trade|nation|country)\b", blob, re.I))
-            b["archetype"] = "three_d_globe" if is_geo else "three_d_explainer"
-            b["location_name"] = places[0] if len(places) >= 1 else "NEW DELHI"
-            b["region_label"] = places[1] if len(places) >= 2 else "INDO-PACIFIC"
-            b["eyebrow"] = "3D GLOBAL POWER MODEL" if is_geo else "3D DATA MODEL"
-            if not b.get("card_headline") or _v24_is_hinglish_sentence(b.get("card_headline", "")):
-                b["card_headline"] = (b.get("stat_label") or f"{b['location_name']} POWER REACH").upper()
-            if not b.get("stat_value"):
-                m_num = re.search(r"(?:rank\s*#?\d+|\d+\.\d+|\d+%)", blob, re.I)
-                b["stat_value"] = m_num.group(0).upper() if m_num else "3D INTEL"
+            if ci in seen_c or ci < 0 or ci >= len(cleaned):
+                continue
+            seen_c.add(ci)
+            b = cleaned[ci]
+            arch = b.get("archetype")
+            if arch in _DATA_2D or arch in ("map_zoom", "ai_3d_video", "real_video", "web_evidence", "ai_search_highlight"):
+                continue
+            # Avoid back-to-back ai_3d_video where possible
+            if any(abs(ci - prev_i) == 1 for prev_i in ai3d_idxs):
+                continue
+            b["archetype"] = "ai_3d_video"
+            ai3d_idxs.append(ci)
+    elif len(ai3d_idxs) > 3:
+        for extra_i in ai3d_idxs[3:]:
+            cleaned[extra_i]["archetype"] = "real_photo"
 
 def _unwrap_script_plan(obj: Any) -> Dict[str, Any]:
     """Normalize alternate LLM JSON wrappers (script/data/result, scenes/segments, narration->caption_text)."""
@@ -918,7 +941,7 @@ Keep "hook_top" <= 18 chars (2-3 COMPLETE English words) and "hook_yellow" <= 20
 - V23.0 UNIFIED STRUCTURE, 3D/2D MIX & FACT-PARITY LOCK (CRITICAL):
   * Write 9 to 10 crisp beats (~130-150 spoken Hinglish words, ~42-48 seconds total) in ONE clean pass.
   * STRICT YEAR & NUMBER PARITY: Every year (e.g. 2026) and every score/number in "tts_devanagari" MUST match "caption_text" and all visual cards 100% identically — NEVER write 2026 on screen while speaking 2024, and NEVER contradict the same country/entity score across beats!
-  * MANDATORY 3D + 2D + RAW REAL MIX: Include AT LEAST 1 genuine 3D scene ("three_d_globe" for geopolitical/regional power & global routes with "location_name" + "region_label" + "stat_value", OR "three_d_explainer" for tech/defense hardware spotlight), 3-4 DIFFERENT FactTechz 2D data scenes with REAL populated JSON arrays (NEVER empty arrays!), and 3-4 clean raw "real_photo"/"real_video" beats.
+  * MANDATORY 3D + 2D + RAW REAL MIX: Include 2-3 "ai_3d_video" beats (Professor Of How / Unreal Engine 5 animated 3D diorama scenes generated via Wan 2.2 AI Video! Give each a vivid, text-free 3D diorama "image_prompt" matching that exact fact), 1 "map_zoom" glowing tactical map, 3-4 DIFFERENT FactTechz 2D data scenes with REAL populated JSON arrays (NEVER empty arrays!), and 3-4 clean raw "real_photo"/"real_video" beats.
 - V22 MULTI-FORMAT DATA VARIETY LOCK (MANDATORY): NEVER repeat the same data chart format twice in one video! Match each data type to its EXACT FactTechz 2D/3D scene: Rankings/Leaderboards -> "ranked_table_zoom" (with 4-5 table_rows); Category/Score Levels -> "tier_scale" (4 tier_items); A vs B Comparisons -> "horizontal_bar_vs" or "concept_vs"; Percentages/Shares -> "donut_breakdown"; Dates/Deadlines/Days -> "hand_date_circle" or "calendar_blocks" (NEVER speedometer_gauge for days/ranks!); Multi-year Trends -> "true_chart" (MUST have 3-5 chart_points, NEVER 1 single bar!). Use AT LEAST 3 DIFFERENT FactTechz coded scenes per Short.
 - "stat_card" (1 beat ONLY on real scale/money/percentage number): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit.
 - "split_compare" (1 beat ONLY for real Side A vs Side B / Paksh vs Vipaksh contrast): crisp "split_left_title", "split_left_val", "split_right_title", "split_right_val".

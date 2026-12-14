@@ -74,7 +74,7 @@ export interface V2Beat {
     | "radar_sim"
     | "nation_nodes"
     | "true_chart"
-    | "editorial_highlight" | "tier_scale" | "concept_vs" | "ai_search_highlight" | "donut_breakdown" | "horizontal_bar_vs" | "ranked_table_zoom" | "report_bars_zoom" | "hand_date_circle" | "three_d_globe" | "three_d_explainer";
+    | "editorial_highlight" | "tier_scale" | "concept_vs" | "ai_search_highlight" | "donut_breakdown" | "horizontal_bar_vs" | "ranked_table_zoom" | "report_bars_zoom" | "hand_date_circle" | "three_d_globe" | "three_d_explainer" | "ai_3d_video";
   stance?: "support" | "oppose" | "neutral" | string;
   caption_text: string;
   image_url: string;

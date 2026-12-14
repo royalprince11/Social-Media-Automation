@@ -2375,6 +2375,7 @@ def generate_v2_visuals(
     verified_entity_cache: Dict[str, Dict[str, Any]] = {}
     entity_reuse_counts: Dict[str, int] = {}
     clip_count = 0
+    ai_3d_count = 0
     entity_count = 0
     news_count = 0
     web_img_count = 0
@@ -2438,13 +2439,78 @@ def generate_v2_visuals(
             "tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown",
             "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle",
             "true_chart", "radar_sim", "nation_nodes", "world_clock", "calendar_blocks",
-            "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim", "three_d_globe", "three_d_explainer", "map_zoom", "stat_card", "web_evidence", "proof_card",
+            "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim", "map_zoom", "stat_card", "web_evidence", "proof_card",
         }
         got_visual = arch in _PURE_CODED_MOTION_V22
         video_rel = ""
         is_landscape = False
         src_badge = ""
         f_src = "backdrop"
+
+        # --- LAYER 0-3D: V25.0 REAL AI 3D VIDEO CREATOR (Professor Of How Diorama -> Wan 2.2 / LTX ZeroGPU) ---
+        if not got_visual and arch in ("ai_3d_video", "three_d_globe", "three_d_explainer"):
+            try:
+                from v2_studio.ai_3d_video import (
+                    animate_3d_keyframe_to_video as _animate_3d_vid,
+                    build_3d_diorama_prompt as _build_3d_prompt,
+                    build_3d_motion_prompt as _build_3d_motion,
+                )
+                _p3d = _build_3d_prompt(
+                    raw_img_prompt,
+                    caption=str(b.get("caption_text") or ""),
+                    topic=topic_str,
+                    must_show=beat_must_show,
+                    entity=entity,
+                )
+                _ok_k, _k_src = _generate_one_cloudflare_flux(
+                    _p3d, out_p, style,
+                    is_hook=is_hook,
+                    caption=b.get("caption_text", ""),
+                    entity_name=entity,
+                    brand_names=b.get("brand_names") or [],
+                    allow_human_face=False,
+                )
+                if not _ok_k and nv_key:
+                    _ok_k, _k_src = _generate_one_flux(
+                        _p3d, out_p, style, nv_key,
+                        is_hook=is_hook,
+                        caption=b.get("caption_text", ""),
+                        entity_name=entity,
+                        brand_names=b.get("brand_names") or [],
+                        allow_human_face=False,
+                    )
+                if not _ok_k:
+                    _ok_k, _k_src = _generate_one_pollinations_flux(
+                        _p3d, out_p, style,
+                        is_hook=is_hook,
+                        caption=b.get("caption_text", ""),
+                        entity_name=entity,
+                        brand_names=b.get("brand_names") or [],
+                        allow_human_face=False,
+                    )
+                if _ok_k and out_p.is_file():
+                    if ai_3d_count < 3:
+                        _m3d = _build_3d_motion(str(b.get("caption_text") or ""), beat_must_show)
+                        _ok_v3d, _v3d_src = _animate_3d_vid(out_p, _m3d, out_vid, duration_sec=3.5)
+                        if _ok_v3d and out_vid.is_file():
+                            video_rel = f"{rel_prefix}/{vid_fname}"
+                            is_landscape = False
+                            src_badge = ""
+                            f_src = f"ai_3d_{_v3d_src}"
+                            got_visual = True
+                            clip_count += 1
+                            ai_3d_count += 1
+                            print(f"  [V25 AI-3D-VIDEO OK beat {bid}] Real Animated 3D Clip ({_v3d_src})!")
+                    if not got_visual:
+                        # Clean 3D Diorama Still Fallback (zero random stock photos!)
+                        flux_count += 1
+                        is_landscape = False
+                        src_badge = ""
+                        f_src = f"ai_3d_diorama_{_k_src}"
+                        got_visual = True
+                        print(f"  [V25 3D-Diorama Still OK beat {bid}] Clean 9:16 3D Keyframe ({_k_src})")
+            except Exception as _a3d_exc:
+                print(f"  [V25 AI-3D-VIDEO WARN beat {bid}] {_a3d_exc}")
 
         # --- LAYER 00: CREATOR-PROVIDED PRIORITY MEDIA (Photos / Clips sent via Telegram!) ---
         if not got_visual and user_media_queue and arch in ("real_photo", "real_video", "news_collage", "cinematic_scene", "headline_cutout", "stat_card"):
