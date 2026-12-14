@@ -1,3 +1,4 @@
+import { ThreeDExplainerShot } from "./components/ThreeDExplainerShot";
 import { TierScaleScene, ConceptVsScene, AiSearchHighlightScene, DonutBreakdownScene, HorizontalBarVsScene, RankedTableZoomScene, ReportBarsZoomScene, HandDateCircleScene } from "./scenes/FactTechzScenePack";
 import { WorldClockScene, CalendarBlocksScene, RadarCrossSectionScene, NationNodesScene, TrueChartScene, EditorialHighlightScene, ScenePoint } from "./scenes/MotionScenePack";
 import React from "react";
@@ -73,7 +74,7 @@ export interface V2Beat {
     | "radar_sim"
     | "nation_nodes"
     | "true_chart"
-    | "editorial_highlight" | "tier_scale" | "concept_vs" | "ai_search_highlight" | "donut_breakdown" | "horizontal_bar_vs" | "ranked_table_zoom" | "report_bars_zoom" | "hand_date_circle";
+    | "editorial_highlight" | "tier_scale" | "concept_vs" | "ai_search_highlight" | "donut_breakdown" | "horizontal_bar_vs" | "ranked_table_zoom" | "report_bars_zoom" | "hand_date_circle" | "three_d_globe" | "three_d_explainer";
   stance?: "support" | "oppose" | "neutral" | string;
   caption_text: string;
   image_url: string;
@@ -1754,10 +1755,7 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
         // V6.2 ZERO-CROP GOLDEN RULE: ANY non-vertical photo (aspect > 0.88) ALWAYS uses an exact aspect-matched frame template!
         // True vertical 9:16 photos (aspect <= 0.88) render full-bleed edge-to-edge with zero cutoff!
         const beatAspect = getBeatAspect(beat);
-        const useEditorialFrame =
-          !hasRealVideo &&
-          beatAspect > 0.88 &&
-          (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene" || beat.archetype === "spotlight_anatomy");
+        const useEditorialFrame = false; // V23.0: Raw full-bleed real photos (zero taped polaroid frames or stickers)
         const isEvidenceCard = false; // V20.0: Fake Chrome tavily.com browser permanently disabled -> routed to AiSearchHighlightScene
         const blurredBg =
           useEditorialFrame ||
@@ -1788,7 +1786,9 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
           beat.archetype === "horizontal_bar_vs" ||
           beat.archetype === "ranked_table_zoom" ||
           beat.archetype === "report_bars_zoom" ||
-          beat.archetype === "hand_date_circle";
+          beat.archetype === "hand_date_circle" ||
+          beat.archetype === "three_d_globe" ||
+          beat.archetype === "three_d_explainer";
 
         return (
           <Sequence key={beat.beat_id} from={beat.start_frame} durationInFrames={beat.duration_frames}>
@@ -1891,6 +1891,37 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
                 subtitle={beat.stat_label || ""}
               />
             )}
+            {beat.archetype === "three_d_globe" && (
+              <ThreeDExplainerShot
+                mode="three_d_globe"
+                showOverlay={true}
+                headline={beat.card_headline || beat.stat_label || spec.title}
+                subHeadline={beat.quote || ""}
+                badgeText={beat.eyebrow || "3D GEO BRIEF"}
+                metricNumber={beat.stat_value || beat.kinetic_callout || ""}
+                metricLabel={beat.stat_label || ""}
+                locationName={(beat as any).location_name || beat.map_from || "INDIA"}
+                regionLabel={(beat as any).region_label || beat.map_to || "INDO-PACIFIC"}
+                primaryColor={theme.accent}
+                secondaryColor={theme.secondary}
+                skinBg={theme.bgBase}
+              />
+            )}
+            {beat.archetype === "three_d_explainer" && (
+              <ThreeDExplainerShot
+                mode="three_d_explainer"
+                showOverlay={true}
+                headline={beat.card_headline || beat.stat_label || ""}
+                subHeadline={beat.quote || ""}
+                badgeText={beat.eyebrow || "3D SPOTLIGHT"}
+                mediaUrl={beat.image_url || undefined}
+                metricNumber={beat.stat_value || beat.kinetic_callout || ""}
+                metricLabel={beat.stat_label || ""}
+                primaryColor={theme.accent}
+                secondaryColor={theme.secondary}
+                skinBg={theme.bgBase}
+              />
+            )}
 
             {beat.kinetic_callout && (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene" || beat.archetype === "news_collage") ? (
               <KineticCalloutStamp text={beat.kinetic_callout} theme={theme} isHook={idx === 0} />
@@ -1904,10 +1935,7 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
       {/* Retention Top Progress Bar */}
       {/* V14.1 Cinema Finishing Pass: Subtle Film Grain + Vignette */}
       <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 90, background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 62%, rgba(0,0,0,0.34) 100%)" }} />
-      <svg width="1080" height="1920" style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 91, opacity: 0.032, mixBlendMode: "overlay" }}>
-        <filter id="v14-cinema-grain"><feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="2" stitchTiles="stitch" /></filter>
-        <rect width="100%" height="100%" filter="url(#v14-cinema-grain)" />
-      </svg>
+      {/* V23.0: Removed heavy per-frame SVG feTurbulence filter for 2x faster Remotion CPU renders */}
       <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: 6, backgroundColor: theme.isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.10)" }}>
         <div style={{ width: `${progressPct}%`, height: "100%", background: `linear-gradient(90deg, ${theme.secondary}, ${theme.accent})` }} />
       </div>

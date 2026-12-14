@@ -2416,7 +2416,7 @@ def generate_v2_visuals(
         clip_q = str(b.get("video_clip_query") or "").strip()
         raw_img_prompt = str(b.get("image_prompt") or f"{q} {b.get('caption_text', '')}")
         person_beat = _is_person_subject(entity, q, raw_img_prompt, b.get("caption_text", ""))
-        allow_photo_lookup = arch in ("real_photo", "news_collage", "headline_cutout", "web_evidence", "proof_card", "split_compare") or is_hook or (bool(entity) and arch == "spec_grid")
+        allow_photo_lookup = arch in ("real_photo", "news_collage", "headline_cutout", "web_evidence", "proof_card", "split_compare", "three_d_explainer") or is_hook or (bool(entity) and arch == "spec_grid")
 
         resolved_logos = [
             {"name": str(bn).strip(), "url": logo_cache.get(str(bn).strip().lower(), "")}
@@ -2428,7 +2428,7 @@ def generate_v2_visuals(
             "tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown",
             "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle",
             "true_chart", "radar_sim", "nation_nodes", "world_clock", "calendar_blocks",
-            "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim",
+            "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim", "three_d_globe",
         }
         got_visual = arch in _PURE_CODED_MOTION_V22
         video_rel = ""
@@ -2509,7 +2509,11 @@ def generate_v2_visuals(
                     limit=3,
                     entity_hint=entity,
                 )
+                _topic_toks = {w for w in re.findall(r'[a-z0-9]{4,}', f'{topic_str} {q}'.lower()) if w not in {'india', 'indian', 'world', 'global', 'report', 'index', 'video', 'short', 'news', '2025', '2026'}}
                 for _vh in _v_hits:
+                    _vh_txt = f"{_vh.get('topic', '')} {_vh.get('tags', '')} {_vh.get('query', '')}".lower()
+                    if _topic_toks and len({w for w in _topic_toks if w in _vh_txt}) < 2:
+                        continue  # V23: Block off-topic TelegramVault leaks (e.g. UAE port in Asia Power Index)
                     _vfid = str(_vh.get("file_id") or "")
                     _vmtype = str(_vh.get("media_type") or "photo")
                     if _vmtype == "video" and clip_count < 6:

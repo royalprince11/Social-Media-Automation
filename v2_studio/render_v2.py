@@ -358,7 +358,7 @@ def render_v2_short(
         "tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown",
         "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle",
         "true_chart", "radar_sim", "nation_nodes", "world_clock", "calendar_blocks",
-        "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim",
+        "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim", "three_d_globe",
     }
     _cleared_assets = 0
     for _mb in merged_beats:
@@ -412,11 +412,12 @@ def render_v2_short(
             entry, "V2ShortStudio", str(raw_mp4),
             f"--props={props_path}",
             "--codec=h264",
-            "--crf=19",
+            "--crf=20",
             "--image-format=jpeg",
-            "--jpeg-quality=95",
+            "--jpeg-quality=86",
             f"--concurrency={max(1, min(4, os.cpu_count() or 2))}",
             "--x264-preset=veryfast",
+            *(["--gl=swangle"] if os.name != "nt" else []),
             "--overwrite",
         ]
         print(f"[V2-Remotion] Rendering {audio_info['total_frames']} frames ({audio_info['duration_sec']}s)...")

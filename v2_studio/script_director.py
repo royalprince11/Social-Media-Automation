@@ -76,6 +76,33 @@ def _devanagari_to_roman(text: str) -> str:
     return re.sub(r"\s+", " ", "".join(out)).strip()
 
 
+
+_DEV_DIGIT_MAP = str.maketrans("०१२३४५६७८९", "0123456789")
+
+def _v23_sync_tts_parity(cap: str, tts: str, topic: str = "") -> str:
+    """Deterministic Audio-Caption Number & Year Parity Lock (fixes 2024 spoken vs 2026 shown)."""
+    if not cap or not tts:
+        return tts
+    tts_norm = tts.translate(_DEV_DIGIT_MAP)
+    cap_years = re.findall(r"\b(20[1-3][0-9])\b", cap)
+    tts_years = re.findall(r"\b(20[1-3][0-9])\b", tts_norm)
+    topic_years = re.findall(r"\b(20[1-3][0-9])\b", topic or "")
+    # Sync mismatched 4-digit years (e.g. caption says 2026, TTS hallucinated 2024)
+    if cap_years and tts_years and cap_years[0] != tts_years[0]:
+        if tts_years[0] not in cap_years:
+            tts_norm = re.sub(rf"\b{re.escape(tts_years[0])}\b", cap_years[0], tts_norm, count=1)
+    elif topic_years and tts_years and not cap_years:
+        if tts_years[0] != topic_years[0] and int(tts_years[0]) >= 2023:
+            tts_norm = re.sub(rf"\b{re.escape(tts_years[0])}\b", topic_years[0], tts_norm, count=1)
+    # Sync decimal/score numbers when exact count matches (e.g. 40.5 vs 39.1)
+    cap_nums = re.findall(r"\b\d+\.\d+\b", cap)
+    tts_nums = re.findall(r"\b\d+\.\d+\b", tts_norm)
+    if cap_nums and len(cap_nums) == len(tts_nums):
+        for cn, tn in zip(cap_nums, tts_nums):
+            if cn != tn:
+                tts_norm = tts_norm.replace(tn, cn, 1)
+    return tts_norm
+
 def _unwrap_script_plan(obj: Any) -> Dict[str, Any]:
     """Normalize alternate LLM JSON wrappers (script/data/result, scenes/segments, narration->caption_text)."""
     if not isinstance(obj, dict):
@@ -765,7 +792,10 @@ Keep "hook_top" <= 18 chars (2-3 COMPLETE English words) and "hook_yellow" <= 20
      * "hand_date_circle": Exact historic/breaking date -> provide "stat_value": "26 Nov 2026", "eyebrow": "HISTORIC DAY", "stat_label": "short punch".
      * "radar_sim": Missiles/jets/trajectory/speed cross-section.
   4. STRICT ANTI-TRASH LOCK: NEVER output placeholder words like "KEY METRIC", "TIMELESS PAST", "CULTURAL ROOT", "PREV", "AVG", or fake "web_evidence" Chrome windows! Keep "kinetic_callout" strictly 1-3 real words (e.g. "121 KG GOLD", "MACH 3", "RANK #3") or empty string.
-- CONCISE DURATION LOCK (V16.0): Write exactly 7 or 8 tight beats (95-115 spoken words total, ~34-41 seconds) so the final sentence ALWAYS finishes with plenty of room and ZERO audio cutoff!
+- V23.0 UNIFIED STRUCTURE, 3D/2D MIX & FACT-PARITY LOCK (CRITICAL):
+  * Write 9 to 10 crisp beats (~130-150 spoken Hinglish words, ~42-48 seconds total) in ONE clean pass.
+  * STRICT YEAR & NUMBER PARITY: Every year (e.g. 2026) and every score/number in "tts_devanagari" MUST match "caption_text" and all visual cards 100% identically — NEVER write 2026 on screen while speaking 2024, and NEVER contradict the same country/entity score across beats!
+  * MANDATORY 3D + 2D + RAW REAL MIX: Include AT LEAST 1 genuine 3D scene ("three_d_globe" for geopolitical/regional power & global routes with "location_name" + "region_label" + "stat_value", OR "three_d_explainer" for tech/defense hardware spotlight), 3-4 DIFFERENT FactTechz 2D data scenes with REAL populated JSON arrays (NEVER empty arrays!), and 3-4 clean raw "real_photo"/"real_video" beats.
 - V22 MULTI-FORMAT DATA VARIETY LOCK (MANDATORY): NEVER repeat the same data chart format twice in one video! Match each data type to its EXACT FactTechz 2D/3D scene: Rankings/Leaderboards -> "ranked_table_zoom" (with 4-5 table_rows); Category/Score Levels -> "tier_scale" (4 tier_items); A vs B Comparisons -> "horizontal_bar_vs" or "concept_vs"; Percentages/Shares -> "donut_breakdown"; Dates/Deadlines/Days -> "hand_date_circle" or "calendar_blocks" (NEVER speedometer_gauge for days/ranks!); Multi-year Trends -> "true_chart" (MUST have 3-5 chart_points, NEVER 1 single bar!). Use AT LEAST 3 DIFFERENT FactTechz coded scenes per Short.
 - "stat_card" (1 beat ONLY on real scale/money/percentage number): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit.
 - "split_compare" (1 beat ONLY for real Side A vs Side B / Paksh vs Vipaksh contrast): crisp "split_left_title", "split_left_val", "split_right_title", "split_right_val".
@@ -1288,7 +1318,7 @@ def generate_v2_script(
     if len(beats) < 6:
         raise RuntimeError(f"Script returned too few beats ({len(beats)}) via {model_used}")
 
-    FACTTECHZ_CODED = ("tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown", "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle")
+    FACTTECHZ_CODED = ("tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown", "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle", "three_d_globe", "three_d_explainer")
     valid_arches = ("real_video", "real_photo", "news_collage", "web_evidence", "brand_collage", "map_zoom", "stat_card", "proof_card", "split_compare", "timeline_reveal", "headline_cutout", "trajectory_sim", "speedometer_gauge", "flow_blueprint", "world_clock", "calendar_blocks", "radar_sim", "nation_nodes", "true_chart", "editorial_highlight", "spotlight_anatomy", "spec_grid", "cinematic_scene") + FACTTECHZ_CODED
     motions = ("zoom_in", "pan_right", "zoom_out", "pan_left", "whip_zoom")
     bad_split_vals = {"red", "green", "blue", "yellow", "old", "new"}
@@ -1300,12 +1330,13 @@ def generate_v2_script(
     video_beats = 0
     stat_card_count = 0
     prev_arch = ""
+    used_data_arches = set()
 
     for idx, b in enumerate(beats[:12]):
         cap_raw = _strip_non_latin_caption(re.sub(r"^screen\s+par\s+", "", BANNED_CREATOR_RE.sub("Industry", re.sub(r"\s+", " ", str(b.get("caption_text") or "")).strip()), flags=re.I))
         cap_raw = re.sub(r"\s*(?:(?:humein|hamein|aap|ab\s+aap)\s+)?(?:apni\s+raay\s+|apna\s+opinion\s+)?(?:neeche\s+|niche\s+)?(?:comments?\s+(?:box\s+)?(?:mein|me|karke)\s+(?:zaroor\s+|jarur\s+|jaldi\s+)?bata(?:o|yein|iye|na)[.!?]*)", "", cap_raw, flags=re.I).strip()
         cap = _devanagari_to_roman(cap_raw)
-        tts = _clean_caps_in_devanagari(b.get("tts_devanagari") or cap_raw)
+        tts = _v23_sync_tts_parity(cap, _clean_caps_in_devanagari(b.get("tts_devanagari") or cap_raw), topic)
         if not cap:
             continue
 
@@ -1381,18 +1412,126 @@ def generate_v2_script(
             if ("%" in v0) != ("%" in v1) or v0 == v1 or abs(clean_bars[0]["pct"] - clean_bars[1]["pct"]) < 6:
                 clean_bars = []
 
-        # V22.0 Multi-Format Data-to-Visual Guard (Zero 1-bar repetition & Zero wrong-unit gauges)
+        # V23.0 REAL DATA EXTRACTION + ZERO-DUMMY + UNIQUE-FORMAT GUARD
+        def _num_val(x):
+            try:
+                m = re.search(r"-?\d+(?:\.\d+)?", str(x or "").replace(",", ""))
+                return float(m.group(0)) if m else None
+            except Exception:
+                return None
+
+        clean_chart_points = []
+        for _cp in (b.get("chart_points") if isinstance(b.get("chart_points"), list) else [])[:6]:
+            if isinstance(_cp, dict):
+                _cl = _sanitize_english(_cp.get("label"), "", 24)
+                _cv = _num_val(_cp.get("value"))
+                if _cl and _cv is not None:
+                    _item = {"label": _cl, "value": _cv}
+                    _cu = _sanitize_english(_cp.get("unit"), "", 10)
+                    if _cu:
+                        _item["unit"] = _cu
+                    clean_chart_points.append(_item)
+        # Fallback: convert clean_bars into chart_points for horizontal_bar_vs / true_chart
+        if len(clean_chart_points) < 2 and len(clean_bars) >= 2:
+            for _cb in clean_bars:
+                _cv = _num_val(_cb.get("value"))
+                if _cv is not None:
+                    clean_chart_points.append({"label": _cb["label"], "value": _cv})
+
+        clean_table_rows = []
+        for _tr in (b.get("table_rows") if isinstance(b.get("table_rows"), list) else [])[:6]:
+            if isinstance(_tr, dict):
+                _tn = _sanitize_english(_tr.get("name"), "", 26)
+                _ts = _sanitize_english(_tr.get("score"), "", 18)
+                if _tn and _ts:
+                    clean_table_rows.append({
+                        "rank": _tr.get("rank") or (len(clean_table_rows) + 1),
+                        "name": _tn,
+                        "score": _ts,
+                        "delta": _sanitize_english(_tr.get("delta"), "", 14),
+                        "highlight": bool(_tr.get("highlight", False)),
+                    })
+
+        clean_tier_items = []
+        for _ti in (b.get("tier_items") if isinstance(b.get("tier_items"), list) else [])[:4]:
+            if isinstance(_ti, dict):
+                _tl = _sanitize_english(_ti.get("label"), "", 20)
+                if _tl:
+                    _trow = {"label": _tl.upper(), "range": _sanitize_english(_ti.get("range"), "", 18)}
+                    if _ti.get("color"):
+                        _trow["color"] = str(_ti.get("color"))[:16]
+                    clean_tier_items.append(_trow)
+        clean_active_tier = int(b.get("active_tier_index") or 2) if str(b.get("active_tier_index") or "").isdigit() else 2
+
+        clean_compare_items = []
+        _raw_ci = b.get("compare_items") if isinstance(b.get("compare_items"), list) else (b.get("vs_items") if isinstance(b.get("vs_items"), list) else [])
+        for _ci in _raw_ci[:2]:
+            if isinstance(_ci, dict):
+                _cl = _sanitize_english(_ci.get("label"), "", 24)
+                _cv = _sanitize_english(_ci.get("value") or _ci.get("sub"), "", 42)
+                if _cl and _cv:
+                    clean_compare_items.append({"label": _cl, "value": _cv})
+        if len(clean_compare_items) < 2 and sp_lt and sp_rt and sp_lv and sp_rv:
+            clean_compare_items = [{"label": sp_lt, "value": sp_lv}, {"label": sp_rt, "value": sp_rv}]
+
+        clean_donut = []
+        for _ds in (b.get("donut_segments") if isinstance(b.get("donut_segments"), list) else [])[:4]:
+            if isinstance(_ds, dict):
+                _dl = _sanitize_english(_ds.get("label"), "", 22)
+                _dv = _num_val(_ds.get("value"))
+                if _dl and _dv is not None and _dv > 0:
+                    clean_donut.append({"label": _dl, "value": _dv, "highlight": bool(_ds.get("highlight", False))})
+        if len(clean_donut) < 2 and len(clean_chart_points) >= 2 and arch == "donut_breakdown":
+            clean_donut = [{"label": p["label"], "value": abs(p["value"])} for p in clean_chart_points[:4] if p["value"] > 0]
+
+        clean_flow = []
+        for _fs in (b.get("flow_steps") if isinstance(b.get("flow_steps"), list) else [])[:4]:
+            if isinstance(_fs, dict):
+                _ft = _sanitize_english(_fs.get("title"), "", 22)
+                _fd = _sanitize_english(_fs.get("detail"), "", 52)
+                if _ft and _fd:
+                    clean_flow.append({"title": _ft, "detail": _fd})
+
+        # Strict Zero-Dummy Downgrades (NEVER render hardcoded HDI / 1x-10x / single-year bars!)
         if arch == "speedometer_gauge" and re.search(r"\b(day|days|month|months|year|years|week|weeks|rank|place|hour|hours)\b", f"{stat_val} {stat_lbl} {cap}", re.I):
             arch = "calendar_blocks"
-        if arch == "true_chart":
-            _cp_raw = b.get("chart_points") if isinstance(b.get("chart_points"), list) else []
-            if len(_cp_raw) < 2:
+        if arch == "ranked_table_zoom" and len(clean_table_rows) < 3:
+            arch = "editorial_highlight"
+        if arch == "tier_scale" and len(clean_tier_items) < 3:
+            arch = "editorial_highlight"
+        if arch == "horizontal_bar_vs" and len(clean_chart_points) < 2:
+            arch = "editorial_highlight"
+        if arch == "donut_breakdown" and len(clean_donut) < 2:
+            arch = "editorial_highlight"
+        if arch == "concept_vs" and len(clean_compare_items) < 2:
+            arch = "editorial_highlight"
+        if arch in ("true_chart", "report_bars_zoom"):
+            _all_years = bool(clean_chart_points) and all(1990 <= p["value"] <= 2035 and float(p["value"]).is_integer() for p in clean_chart_points)
+            if len(clean_chart_points) < 2 or _all_years:
                 arch = "editorial_highlight"
         if arch == "stat_card":
             if stat_card_count >= 1:
-                arch = "horizontal_bar_vs" if len(clean_bars) == 2 else "editorial_highlight"
+                arch = "horizontal_bar_vs" if len(clean_chart_points) >= 2 else "editorial_highlight"
             else:
                 stat_card_count += 1
+
+        # Unique-Format Variety Lock: never repeat the exact same data/3D template twice in 1 Short!
+        _UNIQUE_V23_ARCHES = {
+            "true_chart", "ranked_table_zoom", "tier_scale", "horizontal_bar_vs",
+            "donut_breakdown", "concept_vs", "report_bars_zoom", "hand_date_circle",
+            "stat_card", "speedometer_gauge", "calendar_blocks", "world_clock",
+            "radar_sim", "nation_nodes", "three_d_globe", "three_d_explainer", "flow_blueprint",
+        }
+        if arch in _UNIQUE_V23_ARCHES:
+            if arch in used_data_arches:
+                if len(clean_chart_points) >= 2 and "horizontal_bar_vs" not in used_data_arches:
+                    arch = "horizontal_bar_vs"
+                elif len(clean_compare_items) >= 2 and "concept_vs" not in used_data_arches:
+                    arch = "concept_vs"
+                else:
+                    arch = "editorial_highlight"
+            if arch in _UNIQUE_V23_ARCHES:
+                used_data_arches.add(arch)
         prev_arch = arch
         if arch == "stat_card" and (not stat_val or re.fullmatch(r"20[0-4][0-9]", stat_val)):
             arch = "real_photo"
@@ -1488,6 +1627,21 @@ def generate_v2_script(
             "split_right_val": sp_rv,
             "timeline_items": clean_tl,
             "spec_items": clean_specs,
+            "chart_points": clean_chart_points,
+            "table_rows": clean_table_rows,
+            "tier_items": clean_tier_items,
+            "active_tier_index": clean_active_tier,
+            "compare_items": clean_compare_items,
+            "donut_segments": clean_donut,
+            "flow_steps": clean_flow,
+            "sim_mode": _sanitize_english(b.get("sim_mode"), "", 24),
+            "sim_label": _sanitize_english(b.get("sim_label"), "", 24),
+            "gauge_value": _num_val(b.get("gauge_value")),
+            "gauge_max": _num_val(b.get("gauge_max")),
+            "gauge_unit": _sanitize_english(b.get("gauge_unit"), "", 14),
+            "gauge_benchmark": _sanitize_english(b.get("gauge_benchmark"), "", 44),
+            "location_name": _sanitize_english(b.get("location_name"), "", 32),
+            "region_label": _sanitize_english(b.get("region_label"), "", 32),
             "source_credit": _sanitize_english(b.get("source_credit"), "", 44),
             "kinetic_callout": _sanitize_english(b.get("kinetic_callout"), "", 24).upper(),
             "stance": str(b.get("stance") or "neutral").strip().lower()[:16],
