@@ -412,11 +412,11 @@ def render_v2_short(
             entry, "V2ShortStudio", str(raw_mp4),
             f"--props={props_path}",
             "--codec=h264",
-            "--crf=20",
+            "--crf=21",
             "--image-format=jpeg",
             "--jpeg-quality=86",
             f"--concurrency={max(1, min(4, os.cpu_count() or 2))}",
-            "--x264-preset=ultrafast",
+            "--x264-preset=veryfast",
             *(["--gl=swangle"] if os.name != "nt" else []),
             "--overwrite",
         ]
@@ -483,6 +483,24 @@ def render_v2_short(
         print(f"[V2-AudioGate] Verified streams: {streams_txt}")
         if "audio" not in streams_txt:
             raise RuntimeError(f"Audio Verification Gate FAILED on {final_mp4}: {streams_txt}")
+
+    # _V241_SIZE_GUARD: Keep MP4 safely under Supabase & Telegram 50 MB upload cap!
+    if final_mp4.is_file() and final_mp4.stat().st_size > 38 * 1024 * 1024:
+        _mb_before = round(final_mp4.stat().st_size / (1024 * 1024), 2)
+        _shrunk = final_mp4.with_name(final_mp4.stem + "_shrunk.mp4")
+        _sr = subprocess.run(
+            [
+                ff, "-y", "-i", str(final_mp4),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-maxrate", "5500k", "-bufsize", "11000k", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", str(_shrunk),
+            ],
+            capture_output=True, text=True, timeout=180,
+        )
+        if _sr.returncode == 0 and _shrunk.is_file() and _shrunk.stat().st_size > 100_000:
+            _shrunk.replace(final_mp4)
+            _mb_after = round(final_mp4.stat().st_size / (1024 * 1024), 2)
+            print(f"[V24.1-SizeGuard] Compressed {_mb_before} MB -> {_mb_after} MB (safe under 50 MB limit)!")
 
     try:
         raw_mp4.unlink(missing_ok=True)
