@@ -358,7 +358,7 @@ def render_v2_short(
         "tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown",
         "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle",
         "true_chart", "radar_sim", "nation_nodes", "world_clock", "calendar_blocks",
-        "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim", "three_d_globe",
+        "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim", "three_d_globe", "three_d_explainer", "map_zoom", "stat_card", "web_evidence", "proof_card",
     }
     _cleared_assets = 0
     for _mb in merged_beats:
@@ -416,7 +416,7 @@ def render_v2_short(
             "--image-format=jpeg",
             "--jpeg-quality=86",
             f"--concurrency={max(1, min(4, os.cpu_count() or 2))}",
-            "--x264-preset=veryfast",
+            "--x264-preset=ultrafast",
             *(["--gl=swangle"] if os.name != "nt" else []),
             "--overwrite",
         ]

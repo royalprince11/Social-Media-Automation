@@ -103,6 +103,129 @@ def _v23_sync_tts_parity(cap: str, tts: str, topic: str = "") -> str:
                 tts_norm = tts_norm.replace(tn, cn, 1)
     return tts_norm
 
+
+_V24_HINGLISH_MARKERS = {
+    "mein", "hai", "hain", "ki", "ka", "ke", "ko", "se", "par", "aur", "nahi",
+    "kya", "gaya", "gayi", "diya", "sthan", "pichhe", "chhod", "aage", "bharat",
+    "duniya", "sabse", "bada", "raha", "rahi", "hoga", "kiye", "liye", "pehle",
+    "doosre", "teesre", "solahvein", "kshetra", "sanket", "ban", "ab", "sirf",
+}
+
+_V24_PLACE_LIST = [
+    ("new delhi", "NEW DELHI"), ("delhi", "NEW DELHI"), ("mumbai", "MUMBAI"),
+    ("bengaluru", "BENGALURU"), ("indo-pacific", "INDO-PACIFIC"), ("tokyo", "TOKYO"),
+    ("japan", "JAPAN"), ("islamabad", "ISLAMABAD"), ("pakistan", "PAKISTAN"),
+    ("beijing", "BEIJING"), ("china", "CHINA"), ("washington", "WASHINGTON"),
+    ("united states", "USA"), ("america", "USA"), ("usa", "USA"),
+    ("singapore", "SINGAPORE"), ("taiwan", "TAIWAN"), ("russia", "RUSSIA"),
+    ("dubai", "DUBAI"), ("london", "LONDON"), ("europe", "EUROPE"),
+    ("australia", "AUSTRALIA"), ("asia", "ASIA"), ("india", "INDIA"),
+]
+
+def _v24_is_hinglish_sentence(text: str) -> bool:
+    toks = re.findall(r"[a-z]+", (text or "").lower())
+    return sum(1 for t in toks if t in _V24_HINGLISH_MARKERS) >= 2
+
+def _v24_detect_places(blob: str) -> list:
+    low = (blob or "").lower()
+    found = []
+    for kw, label in _V24_PLACE_LIST:
+        if re.search(rf"\b{re.escape(kw)}\b", low) and label not in found:
+            found.append(label)
+    return found
+
+def _v24_enforce_visual_mix(cleaned: list, topic: str) -> None:
+    """Deterministic V24 Director: Guarantees 3D Model + Glowing Map + Clean English Cards + Zero Duplicate White Cards."""
+    if len(cleaned) < 4:
+        return
+
+    # 1. Global Year Parity Lock (sync report year across all beats)
+    t_years = re.findall(r"\b(202[5-9]|203[0-5])\b", topic or "")
+    target_year = t_years[0] if t_years else ""
+    for b in cleaned:
+        if target_year:
+            cap = b.get("caption_text") or ""
+            tts = b.get("tts_devanagari") or ""
+            if not re.search(r"\b(since|baad|pehle|201[0-9]|202[0-3])\b", cap, re.I):
+                b["tts_devanagari"] = re.sub(r"\b2024\b", target_year, tts)
+        # 2. Scrub Hinglish out of English visual cards (quote / highlight_phrase / card_headline)
+        if b.get("archetype") != "real_photo":
+            if _v24_is_hinglish_sentence(b.get("quote", "")):
+                b["quote"] = ""
+            if _v24_is_hinglish_sentence(b.get("highlight_phrase", "")):
+                b["highlight_phrase"] = b.get("stat_value") or ""
+            if _v24_is_hinglish_sentence(b.get("card_headline", "")):
+                b["card_headline"] = (b.get("stat_label") or "KEY FINDING").upper()
+
+    # 3. Never allow >1 editorial_highlight (kills back-to-back white tilted cards!)
+    eh_seen = 0
+    for b in cleaned[1:-1]:
+        if b.get("archetype") in ("editorial_highlight", "headline_cutout"):
+            eh_seen += 1
+            if eh_seen > 1:
+                if len(b.get("chart_points") or []) >= 2:
+                    b["archetype"] = "horizontal_bar_vs"
+                else:
+                    b["archetype"] = "real_photo"
+
+    # 4. Guarantee 1 Glowing Lightning Tactical Map (map_zoom) on the best geo/city beat!
+    body_idxs = list(range(1, len(cleaned) - 1))
+    has_map = any(cleaned[i].get("archetype") == "map_zoom" for i in body_idxs)
+    if not has_map:
+        best_i, best_sc = -1, -1
+        for i in body_idxs:
+            b = cleaned[i]
+            arch = b.get("archetype")
+            if arch in ("true_chart", "ranked_table_zoom", "tier_scale", "horizontal_bar_vs", "donut_breakdown"):
+                continue
+            blob = f"{b.get('caption_text','')} {b.get('card_headline','')} {b.get('stat_label','')}"
+            places = _v24_detect_places(blob)
+            geo_bonus = 3 if re.search(r"\b(delhi|indo-pacific|border|diplomatic|kshetra|region|asia|ocean|strait|corridor|global|geopolitic|influence)\b", blob, re.I) else 0
+            arch_bonus = 3 if arch in ("nation_nodes", "real_photo", "editorial_highlight") else 0
+            sc = len(places) * 3 + geo_bonus + arch_bonus
+            if sc > best_sc:
+                best_sc, best_i = sc, i
+        if best_i >= 0 and best_sc >= 3:
+            b = cleaned[best_i]
+            blob = f"{b.get('caption_text','')} {b.get('card_headline','')} {topic}"
+            places = _v24_detect_places(blob)
+            b["archetype"] = "map_zoom"
+            b["map_from"] = places[0] if len(places) >= 1 else "NEW DELHI"
+            b["map_to"] = places[1] if len(places) >= 2 else ("INDO-PACIFIC" if b["map_from"] in ("NEW DELHI", "INDIA") else "ASIA")
+            b["eyebrow"] = "TACTICAL GEO-LINK"
+            if not b.get("card_headline") or _v24_is_hinglish_sentence(b.get("card_headline", "")):
+                b["card_headline"] = f"{b['map_from']} TO {b['map_to']} INFLUENCE"
+            if not b.get("stat_value"):
+                m_num = re.search(r"(?:#\d+|\d+(?:\.\d+)?(?:\s*(?:pts|%|x|bn|tn))?)", blob, re.I)
+                b["stat_value"] = m_num.group(0).upper() if m_num else "STRATEGIC LINK"
+
+    # 5. Guarantee 1 Real WebGL 3D Model (three_d_globe or three_d_explainer)!
+    has_3d = any(cleaned[i].get("archetype") in ("three_d_globe", "three_d_explainer") for i in body_idxs)
+    if not has_3d:
+        cand_i = -1
+        for pref_arches in (("nation_nodes", "stat_card"), ("editorial_highlight", "web_evidence"), ("real_photo", "cinematic_scene")):
+            for i in body_idxs:
+                b = cleaned[i]
+                if b.get("archetype") in pref_arches:
+                    cand_i = i
+                    break
+            if cand_i >= 0:
+                break
+        if cand_i >= 0:
+            b = cleaned[cand_i]
+            blob = f"{b.get('caption_text','')} {b.get('card_headline','')} {topic}"
+            places = _v24_detect_places(blob)
+            is_geo = bool(places) or bool(re.search(r"\b(global|world|asia|power|diplomatic|geopolitic|export|trade|nation|country)\b", blob, re.I))
+            b["archetype"] = "three_d_globe" if is_geo else "three_d_explainer"
+            b["location_name"] = places[0] if len(places) >= 1 else "NEW DELHI"
+            b["region_label"] = places[1] if len(places) >= 2 else "INDO-PACIFIC"
+            b["eyebrow"] = "3D GLOBAL POWER MODEL" if is_geo else "3D DATA MODEL"
+            if not b.get("card_headline") or _v24_is_hinglish_sentence(b.get("card_headline", "")):
+                b["card_headline"] = (b.get("stat_label") or f"{b['location_name']} POWER REACH").upper()
+            if not b.get("stat_value"):
+                m_num = re.search(r"(?:rank\s*#?\d+|\d+\.\d+|\d+%)", blob, re.I)
+                b["stat_value"] = m_num.group(0).upper() if m_num else "3D INTEL"
+
 def _unwrap_script_plan(obj: Any) -> Dict[str, Any]:
     """Normalize alternate LLM JSON wrappers (script/data/result, scenes/segments, narration->caption_text)."""
     if not isinstance(obj, dict):
@@ -1657,6 +1780,7 @@ def generate_v2_script(
         drop_cands = [i for i in range(2, len(cleaned) - 2) if cleaned[i]["archetype"] in ("real_photo", "cinematic_scene")]
         cleaned.pop(drop_cands[-1] if drop_cands else (len(cleaned) - 2))
 
+    _v24_enforce_visual_mix(cleaned, topic)
     for new_id, item in enumerate(cleaned, 1):
         item["beat_id"] = new_id
 

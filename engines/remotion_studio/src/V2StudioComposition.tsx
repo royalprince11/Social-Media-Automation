@@ -1,4 +1,4 @@
-import { ThreeDExplainerShot } from "./components/ThreeDExplainerShot";
+import { V24ThreeDScene } from "./scenes/V24ThreeDScene";
 import { TierScaleScene, ConceptVsScene, AiSearchHighlightScene, DonutBreakdownScene, HorizontalBarVsScene, RankedTableZoomScene, ReportBarsZoomScene, HandDateCircleScene } from "./scenes/FactTechzScenePack";
 import { WorldClockScene, CalendarBlocksScene, RadarCrossSectionScene, NationNodesScene, TrueChartScene, EditorialHighlightScene, ScenePoint } from "./scenes/MotionScenePack";
 import React from "react";
@@ -1139,48 +1139,177 @@ const pickLatLon = (label: string, fallback: [number, number]): [number, number]
 const MapZoomOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const dur = Math.max(20, beat.duration_frames);
-  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 180, mass: 0.7 } });
-  const arcProgress = interpolate(frame, [8, Math.min(52, dur - 6)], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const dur = Math.max(24, beat.duration_frames);
+  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 160, mass: 0.7 } });
+  const arcProgress = interpolate(frame, [6, Math.min(48, dur - 6)], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
 
-  const ll1 = pickLatLon(beat.map_from || "INDIA", [78.9, 22.5]);
-  const ll2 = pickLatLon(beat.map_to || "TAIWAN", [121.0, 23.7]);
+  const V24_CITY_COORDS: Record<string, [number, number]> = {
+    "NEW DELHI": [77.21, 28.61], "DELHI": [77.21, 28.61], "INDIA": [78.96, 21.5],
+    "MUMBAI": [72.88, 19.08], "BENGALURU": [77.59, 12.97], "TOKYO": [139.69, 35.69],
+    "JAPAN": [138.25, 36.2], "ISLAMABAD": [73.05, 33.68], "PAKISTAN": [69.35, 30.37],
+    "BEIJING": [116.4, 39.9], "CHINA": [104.2, 35.86], "WASHINGTON": [-77.03, 38.9],
+    "USA": [-95.7, 37.1], "UNITED STATES": [-95.7, 37.1], "INDO-PACIFIC": [115.0, 14.0],
+    "SINGAPORE": [103.82, 1.35], "ASIA": [100.6, 28.0], "TAIWAN": [121.0, 23.7],
+    "MOSCOW": [37.62, 55.75], "RUSSIA": [105.3, 61.5], "DUBAI": [55.27, 25.2],
+    "LONDON": [-0.12, 51.5], "EUROPE": [15.2, 50.1], "AUSTRALIA": [133.7, -25.2],
+  };
+  const fromLbl = String(beat.map_from || "NEW DELHI").trim().toUpperCase();
+  const toLbl = String(beat.map_to || "INDO-PACIFIC").trim().toUpperCase();
+  const resolveLL = (name: string, fb: [number, number]): [number, number] => {
+    for (const [k, v] of Object.entries(V24_CITY_COORDS)) {
+      if (name === k || name.includes(k)) return v;
+    }
+    return pickLatLon(name, fb);
+  };
+  const ll1 = resolveLL(fromLbl, [77.21, 28.61]);
+  const ll2 = resolveLL(toLbl, [138.25, 36.2]);
   const [x1, y1] = projectMiller(ll1[0], ll1[1]);
   const [x2, y2] = projectMiller(ll2[0], ll2[1]);
   const midX = (x1 + x2) / 2, midY = (y1 + y2) / 2;
-  const span = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1) * 1.4, 120);
-  const targetScale = Math.max(1.25, Math.min(2.6, 560 / span));
-  const curScale = interpolate(frame, [0, dur], [Math.max(1.08, targetScale * 0.84), targetScale], { extrapolateRight: "clamp" });
-  const camTx = 450 - midX * curScale, camTy = 250 - midY * curScale;
-  const cx = (x1 + x2) / 2, cy = Math.min(y1, y2) - Math.min(95, span * 0.34);
-  const approxLen = Math.hypot(x2 - x1, y2 - y1) * 1.35 + 60;
-  const pulseR = 7 + 12 * ((frame % 24) / 24), pulseOp = 0.85 * (1 - (frame % 24) / 24);
-  const indiaActive = /INDIA|MUMBAI|DELHI|GUJARAT|LADAKH|BENGALURU/i.test(`${beat.map_from || ""} ${beat.map_to || ""}`);
+  const span = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1) * 1.45, 115);
+  const targetScale = Math.max(1.45, Math.min(3.1, 590 / span));
+  const curScale = interpolate(frame, [0, dur], [Math.max(1.15, targetScale * 0.80), targetScale], { extrapolateRight: "clamp" });
+  const camTx = 450 - midX * curScale, camTy = 265 - midY * curScale;
+  const cx = (x1 + x2) / 2, cy = Math.min(y1, y2) - Math.min(115, span * 0.38);
+  const approxLen = Math.hypot(x2 - x1, y2 - y1) * 1.45 + 80;
+
+  // Flying electric spark orb along quadratic Bezier arc
+  const t = arcProgress;
+  const sparkX = (1 - t) * (1 - t) * x1 + 2 * (1 - t) * t * cx + t * t * x2;
+  const sparkY = (1 - t) * (1 - t) * y1 + 2 * (1 - t) * t * cy + t * t * y2;
+  const pulse1 = (frame % 26) / 26;
+  const pulse2 = ((frame + 13) % 26) / 26;
+  const scanY = ((frame * 9) % 540);
+  const indiaActive = /INDIA|MUMBAI|DELHI|GUJARAT|LADAKH|BENGALURU/i.test(`${fromLbl} ${toLbl}`);
 
   return (
-    <div style={{ position: "absolute", top: 225, left: 42, right: 42, display: "flex", flexDirection: "column", alignItems: "center", gap: 18, transform: `scale(${0.97 + 0.03 * enter})` }}>
-      <div style={{ fontFamily: FONT_DISPLAY, fontSize: 50, color: theme.ink, textAlign: "center", textTransform: "uppercase" }}>
-        {beat.card_headline || `${beat.map_from || "INDIA"} TO ${beat.map_to || "GLOBAL"}`}
+    <AbsoluteFill style={{ background: "radial-gradient(circle at 50% 42%, #0A1E3D 0%, #040B18 65%, #02050D 100%)", padding: "175px 40px 465px 40px", justifyContent: "center", alignItems: "center" }}>
+      <div style={{ width: "100%", display: "flex", flexDirection: "column", alignItems: "center", gap: 18, transform: `scale(${0.96 + 0.04 * enter})` }}>
+        <div style={{ padding: "7px 20px", borderRadius: 999, background: "rgba(56, 189, 248, 0.16)", border: "1.5px solid #38BDF8", color: "#BAE6FD", fontFamily: FONT_UI, fontSize: 19, fontWeight: 900, letterSpacing: "0.14em", textTransform: "uppercase" }}>
+          {beat.eyebrow || "LIVE TACTICAL GEO-LINK"}
+        </div>
+        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 48, color: "#FFFFFF", textAlign: "center", textTransform: "uppercase", lineHeight: 1.12, textShadow: "0 6px 26px rgba(56,189,248,0.45)" }}>
+          {beat.card_headline || `${fromLbl} → ${toLbl}`}
+        </div>
+
+        {/* 3D Tilted Glowing Lightning Map Frame */}
+        <div
+          style={{
+            width: "100%",
+            height: 770,
+            borderRadius: 28,
+            overflow: "hidden",
+            position: "relative",
+            background: "radial-gradient(circle at 50% 45%, #0E294D 0%, #050E1E 82%, #02060E 100%)",
+            border: "2.5px solid rgba(56, 189, 248, 0.72)",
+            boxShadow: "0 0 55px rgba(56, 189, 248, 0.28), 0 32px 84px rgba(0,0,0,0.75)",
+            transform: "perspective(1200px) rotateX(8deg)",
+          }}
+        >
+          <svg viewBox="0 0 900 540" preserveAspectRatio="xMidYMid slice" style={{ width: "100%", height: "100%" }}>
+            <defs>
+              <filter id="v24-lightning-glow" x="-40%" y="-40%" width="180%" height="180%">
+                <feGaussianBlur stdDeviation="5.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+              <filter id="v24-pin-glow" x="-50%" y="-50%" width="200%" height="200%">
+                <feGaussianBlur stdDeviation="3.2" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+              <linearGradient id="v24-arc-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#FACC15" />
+                <stop offset="50%" stopColor="#FFFFFF" />
+                <stop offset="100%" stopColor="#38BDF8" />
+              </linearGradient>
+              <pattern id="v24-tac-grid" width="36" height="36" patternUnits="userSpaceOnUse">
+                <path d="M 36 0 L 0 0 0 36" fill="none" stroke="rgba(56, 189, 248, 0.14)" strokeWidth="1" />
+              </pattern>
+            </defs>
+
+            {/* Neon Grid + Scanning Radar Line */}
+            <rect width="900" height="540" fill="url(#v24-tac-grid)" />
+            <line x1="0" y1={scanY} x2="900" y2={scanY} stroke="rgba(56, 189, 248, 0.35)" strokeWidth="3" />
+
+            <g transform={`translate(${camTx}, ${camTy}) scale(${curScale})`}>
+              {(Array.isArray(WORLD_COUNTRY_PATHS) ? WORLD_COUNTRY_PATHS : []).map((c, idx) => (
+                <path key={c?.id || idx} d={c?.d || ""} fill="#0F2340" stroke="#28588F" strokeWidth={0.95 / curScale} strokeLinejoin="round" />
+              ))}
+              {INDIA_OFFICIAL_PATH ? (
+                <path
+                  d={INDIA_OFFICIAL_PATH}
+                  fill={indiaActive ? "rgba(250, 204, 21, 0.38)" : "#16355C"}
+                  stroke={indiaActive ? "#FACC15" : "#38BDF8"}
+                  strokeWidth={(indiaActive ? 2.6 : 1.4) / curScale}
+                  strokeLinejoin="round"
+                  filter={indiaActive ? "url(#v24-pin-glow)" : undefined}
+                />
+              ) : null}
+
+              {/* Glowing Lightning Outer Halo + White-Gold Electric Core Arc */}
+              <path
+                d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`}
+                fill="none"
+                stroke="#38BDF8"
+                strokeWidth={9.5 / curScale}
+                strokeLinecap="round"
+                opacity={0.48}
+                strokeDasharray={approxLen}
+                strokeDashoffset={approxLen * (1 - arcProgress)}
+                filter="url(#v24-lightning-glow)"
+              />
+              <path
+                d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`}
+                fill="none"
+                stroke="url(#v24-arc-grad)"
+                strokeWidth={4.2 / curScale}
+                strokeLinecap="round"
+                strokeDasharray={approxLen}
+                strokeDashoffset={approxLen * (1 - arcProgress)}
+                filter="url(#v24-pin-glow)"
+              />
+
+              {/* Flying Electric Spark Orb */}
+              <circle cx={sparkX} cy={sparkY} r={8.5 / curScale} fill="#FFFFFF" filter="url(#v24-lightning-glow)" />
+              <circle cx={sparkX} cy={sparkY} r={4.2 / curScale} fill="#FACC15" />
+
+              {/* Dual Concentric Pulsing Radar Rings at Origin */}
+              <circle cx={x1} cy={y1} r={(8 + 26 * pulse1) / curScale} fill="none" stroke="#FACC15" strokeWidth={2.4 / curScale} opacity={0.9 * (1 - pulse1)} />
+              <circle cx={x1} cy={y1} r={(8 + 26 * pulse2) / curScale} fill="none" stroke="#38BDF8" strokeWidth={2.0 / curScale} opacity={0.75 * (1 - pulse2)} />
+              <circle cx={x1} cy={y1} r={7.5 / curScale} fill="#FACC15" filter="url(#v24-pin-glow)" />
+              <circle cx={x1} cy={y1} r={3.2 / curScale} fill="#FFFFFF" />
+              <text x={x1} y={y1 + 24 / curScale} fill="#FACC15" fontSize={19 / curScale} fontWeight={900} textAnchor="middle" fontFamily={FONT_UI} stroke="#040B18" strokeWidth={4 / curScale} paintOrder="stroke">
+                {fromLbl}
+              </text>
+
+              {/* Destination Glowing Beacon */}
+              <circle cx={x2} cy={y2} r={(6 + 20 * pulse2) / curScale} fill="none" stroke="#38BDF8" strokeWidth={2.0 / curScale} opacity={Math.max(0, arcProgress) * (1 - pulse2)} />
+              <circle cx={x2} cy={y2} r={7.0 / curScale} fill="#38BDF8" opacity={Math.max(0.45, arcProgress)} filter="url(#v24-pin-glow)" />
+              <circle cx={x2} cy={y2} r={3.0 / curScale} fill="#FFFFFF" opacity={Math.max(0.45, arcProgress)} />
+              <text x={x2} y={y2 - 16 / curScale} fill="#7DD3FC" fontSize={19 / curScale} fontWeight={900} textAnchor="middle" fontFamily={FONT_UI} stroke="#040B18" strokeWidth={4 / curScale} paintOrder="stroke">
+                {toLbl}
+              </text>
+            </g>
+          </svg>
+
+          {/* Tactical Bottom Coordinates HUD */}
+          <div style={{ position: "absolute", bottom: 18, left: 22, right: 22, display: "flex", justifyContent: "space-between", alignItems: "center", padding: "10px 18px", borderRadius: 12, background: "rgba(4, 11, 24, 0.82)", border: "1px solid rgba(56, 189, 248, 0.35)" }}>
+            <span style={{ fontFamily: FONT_UI, fontSize: 18, fontWeight: 800, color: "#7DD3FC", letterSpacing: "0.08em" }}>
+              {`${Math.abs(ll1[1]).toFixed(1)}°N ${Math.abs(ll1[0]).toFixed(1)}°E  ⚡  ${fromLbl} — ${toLbl}`}
+            </span>
+            <span style={{ fontFamily: FONT_UI, fontSize: 18, fontWeight: 900, color: "#FACC15" }}>
+              {beat.stat_value || "LIVE LINK"}
+            </span>
+          </div>
+        </div>
       </div>
-      <div style={{ width: "100%", height: 710, borderRadius: 26, overflow: "hidden", background: "radial-gradient(circle at 50% 45%, #0D1B30 0%, #050A14 100%)", border: `2.5px solid ${theme.accent}`, boxShadow: "0 28px 78px rgba(0,0,0,0.52)" }}>
-        <svg viewBox="0 0 900 480" preserveAspectRatio="xMidYMid slice" style={{ width: "100%", height: "100%" }}>
-          <g transform={`translate(${camTx}, ${camTy}) scale(${curScale})`}>
-            {(Array.isArray(WORLD_COUNTRY_PATHS) ? WORLD_COUNTRY_PATHS : []).map((c, idx) => (
-              <path key={c?.id || idx} d={c?.d || ""} fill="#152742" stroke="#2A4A73" strokeWidth={0.8 / curScale} strokeLinejoin="round" />
-            ))}
-            {INDIA_OFFICIAL_PATH ? (
-              <path d={INDIA_OFFICIAL_PATH} fill={indiaActive ? "rgba(250, 204, 21, 0.34)" : "#1A3254"} stroke={indiaActive ? theme.accent : "#38BDF8"} strokeWidth={(indiaActive ? 1.9 : 1.1) / curScale} strokeLinejoin="round" />
-            ) : null}
-            <path d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`} fill="none" stroke={theme.accent} strokeWidth={4.2 / curScale} strokeLinecap="round" strokeDasharray={approxLen} strokeDashoffset={approxLen * (1 - arcProgress)} />
-            <circle cx={x1} cy={y1} r={pulseR / curScale} fill="none" stroke={theme.accent} strokeWidth={2.2 / curScale} opacity={pulseOp} />
-            <circle cx={x1} cy={y1} r={6.5 / curScale} fill={theme.accent} />
-            <text x={x1} y={y1 + 22 / curScale} fill="#FFFFFF" fontSize={18 / curScale} fontWeight={900} textAnchor="middle" fontFamily={FONT_UI}>{beat.map_from || "INDIA"}</text>
-            <circle cx={x2} cy={y2} r={6.5 / curScale} fill="#38BDF8" opacity={Math.max(0.35, arcProgress)} />
-            <text x={x2} y={y2 - 14 / curScale} fill="#7DD3FC" fontSize={18 / curScale} fontWeight={900} textAnchor="middle" fontFamily={FONT_UI}>{beat.map_to || "GLOBAL"}</text>
-          </g>
-        </svg>
-      </div>
-    </div>
+    </AbsoluteFill>
   );
 };
 
@@ -1248,16 +1377,18 @@ const _extractPoints = (beat: V2Beat): ScenePoint[] => {
 };
 
 const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ beat, theme }) => {
-  const accentHex = theme.isLight ? "#E5484D" : (theme.accent || "#4DE1FF");
-  const secHex = theme.secondary || "#FF7A59";
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const accentHex = theme.isLight ? "#E5484D" : (theme.accent || "#FACC15");
+  const secHex = theme.secondary || "#38BDF8";
   const rawVal = String(beat.stat_value || "").trim();
   const titleTxt = String(beat.stat_label || beat.card_headline || "KEY DATA").trim();
   const ctxBlob = `${rawVal} ${titleTxt} ${beat.eyebrow || ""} ${beat.caption_text || ""}`.toLowerCase();
-  const cleanSub = (beat.quote && beat.quote.toLowerCase() !== (beat.caption_text || "").toLowerCase()) ? beat.quote.slice(0, 72) : "";
+  const cleanSub = (beat.quote && beat.quote.toLowerCase() !== (beat.caption_text || "").toLowerCase()) ? beat.quote.slice(0, 78) : "";
 
   const shared = {
     title: titleTxt,
-    eyebrow: beat.eyebrow || "LIVE DATA",
+    eyebrow: beat.eyebrow || "VERIFIED DATA",
     metricValue: rawVal,
     metricUnit: beat.gauge_unit || "",
     subtitle: cleanSub,
@@ -1268,22 +1399,44 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ bea
     highlightPhrase: beat.highlight_phrase || rawVal,
   };
 
-  if (/\b(hour|hours|hr|hrs|ist|est|timezone|23\/5|24\/7|clock|timing|am|pm)\b/.test(ctxBlob) && !/(\$|₹|%|gdp|crore|billion)/.test(ctxBlob)) {
+  if (/\b(hour|hours|hr|hrs|ist|est|timezone|23\/5|24\/7|clock|timing)\b/.test(ctxBlob) && !/(\$|₹|%|gdp|crore|billion|score|rank)/.test(ctxBlob)) {
     return <WorldClockScene {...shared} metricUnit="hrs" />;
   }
-  if (/\b(day|days|din|week|weeks|month|months|year|years|saal|hospital|stay|observation)\b/.test(ctxBlob) && !/(\$|₹|%|gdp|growth|profit|revenue)/.test(ctxBlob)) {
-    return <CalendarBlocksScene {...shared} metricUnit={/year|saal/i.test(ctxBlob) ? "years" : /month/i.test(ctxBlob) ? "months" : "days"} />;
-  }
-  if (/\b(nation|nations|country|countries|eu|states|members|allies|partners)\b/.test(ctxBlob) && !/(\$|₹|%|gdp)/.test(ctxBlob)) {
-    return <NationNodesScene {...shared} metricUnit="nations" />;
+  if (/\b(day|days|din|week|weeks|month|months|saal)\b/.test(ctxBlob) && !/(\$|₹|%|gdp|growth|profit|revenue|score|rank)/.test(ctxBlob)) {
+    return <CalendarBlocksScene {...shared} metricUnit={/month/i.test(ctxBlob) ? "months" : "days"} />;
   }
   if (/\b(mach|km\/h|kmph|mph|speed|velocity|pace|yorker|radar|missile)\b/.test(ctxBlob)) {
     return <RadarCrossSectionScene {...shared} isLight={false} projectile={_detectProjectile(beat)} />;
   }
 
   const pts = _extractPoints(beat);
-  const chartMode = pts.length === 2 ? "vs_split" : (pts.length >= 4 ? "line" : "bar");
-  return <TrueChartScene {...shared} mode={chartMode} points={pts} />;
+  if (pts.length >= 2) {
+    const chartMode = pts.length === 2 ? "vs_split" : (pts.length >= 4 ? "line" : "bar");
+    return <TrueChartScene {...shared} mode={chartMode} points={pts} />;
+  }
+
+  // V24.0 Sleek Big Stat Hero Card (NEVER hijacks US score into "79 nations" or a 1-bar red chart!)
+  const pop = spring({ frame, fps, config: { damping: 14, stiffness: 130 } });
+  return (
+    <AbsoluteFill style={{ background: "radial-gradient(circle at 50% 38%, #162238 0%, #090E1A 100%)", justifyContent: "center", alignItems: "center", padding: "180px 56px 475px 56px" }}>
+      <div style={{ width: "100%", borderRadius: 32, padding: "54px 44px", background: "rgba(15, 23, 42, 0.90)", border: `2.5px solid ${accentHex}`, boxShadow: "0 28px 80px rgba(0,0,0,0.65)", display: "flex", flexDirection: "column", alignItems: "center", gap: 22, transform: `scale(${0.92 + 0.08 * pop})` }}>
+        <div style={{ padding: "8px 22px", borderRadius: 999, background: `${accentHex}22`, border: `1.5px solid ${accentHex}`, color: accentHex, fontFamily: FONT_UI, fontSize: 21, fontWeight: 900, letterSpacing: "0.14em", textTransform: "uppercase" }}>
+          {beat.eyebrow || "KEY METRIC"}
+        </div>
+        <div style={{ fontFamily: FONT_DISPLAY, fontSize: 126, fontWeight: 900, color: "#FFFFFF", lineHeight: 1.0, textShadow: `0 0 42px ${accentHex}66`, textAlign: "center" }}>
+          {rawVal || "TOP"}
+        </div>
+        <div style={{ fontFamily: FONT_UI, fontSize: 36, fontWeight: 900, color: "#E2E8F0", textAlign: "center", textTransform: "uppercase", lineHeight: 1.2 }}>
+          {titleTxt}
+        </div>
+        {cleanSub ? (
+          <div style={{ fontFamily: FONT_UI, fontSize: 25, fontWeight: 600, color: "#94A3B8", textAlign: "center", lineHeight: 1.35 }}>
+            {cleanSub}
+          </div>
+        ) : null}
+      </div>
+    </AbsoluteFill>
+  );
 };
 
 /* Split Compare (Paksh vs Vipaksh / Side A vs Side B) */
@@ -1892,34 +2045,30 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
               />
             )}
             {beat.archetype === "three_d_globe" && (
-              <ThreeDExplainerShot
+              <V24ThreeDScene
                 mode="three_d_globe"
-                showOverlay={true}
                 headline={beat.card_headline || beat.stat_label || spec.title}
-                subHeadline={beat.quote || ""}
-                badgeText={beat.eyebrow || "3D GEO BRIEF"}
-                metricNumber={beat.stat_value || beat.kinetic_callout || ""}
+                eyebrow={beat.eyebrow || "3D GLOBAL POWER MODEL"}
+                metricValue={beat.stat_value || beat.kinetic_callout || ""}
                 metricLabel={beat.stat_label || ""}
-                locationName={(beat as any).location_name || beat.map_from || "INDIA"}
+                locationName={(beat as any).location_name || beat.map_from || "NEW DELHI"}
                 regionLabel={(beat as any).region_label || beat.map_to || "INDO-PACIFIC"}
-                primaryColor={theme.accent}
-                secondaryColor={theme.secondary}
-                skinBg={theme.bgBase}
+                accent={theme.isLight ? "#F59E0B" : (theme.accent || "#FACC15")}
+                secondary={theme.secondary || "#38BDF8"}
+                durationFrames={beat.duration_frames}
               />
             )}
             {beat.archetype === "three_d_explainer" && (
-              <ThreeDExplainerShot
+              <V24ThreeDScene
                 mode="three_d_explainer"
-                showOverlay={true}
-                headline={beat.card_headline || beat.stat_label || ""}
-                subHeadline={beat.quote || ""}
-                badgeText={beat.eyebrow || "3D SPOTLIGHT"}
-                mediaUrl={beat.image_url || undefined}
-                metricNumber={beat.stat_value || beat.kinetic_callout || ""}
+                headline={beat.card_headline || beat.stat_label || spec.title}
+                eyebrow={beat.eyebrow || "3D DATA MODEL"}
+                metricValue={beat.stat_value || beat.kinetic_callout || ""}
                 metricLabel={beat.stat_label || ""}
-                primaryColor={theme.accent}
-                secondaryColor={theme.secondary}
-                skinBg={theme.bgBase}
+                points={(beat as any).chart_points}
+                accent={theme.isLight ? "#F59E0B" : (theme.accent || "#FACC15")}
+                secondary={theme.secondary || "#38BDF8"}
+                durationFrames={beat.duration_frames}
               />
             )}
 

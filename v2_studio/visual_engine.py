@@ -26,6 +26,16 @@ from PIL import Image, ImageDraw, ImageFilter
 
 from v2_studio.voice_engine import find_ffmpeg
 
+def _open_image_exif(*args, **kwargs):
+    """Open PIL image and auto-apply EXIF orientation so 180-deg/90-deg photos never render upside down."""
+    from PIL import Image as _PILImage, ImageOps as _PILImageOps
+    _im = _PILImage.open(*args, **kwargs)
+    try:
+        return _PILImageOps.exif_transpose(_im)
+    except Exception:
+        return _im
+
+
 CF_FLUX_URL_TMPL = "https://api.cloudflare.com/client/v4/accounts/{acc_id}/ai/run/@cf/black-forest-labs/flux-1-schnell"
 NV_FLUX_SCHNELL_URL = "https://ai.api.nvidia.com/v1/genai/black-forest-labs/flux.1-schnell"
 UA = {"User-Agent": "ShortsEmpireStudio/3.0 (https://github.com/royalprince11/Social-Media-Automation)"}
@@ -100,7 +110,7 @@ _CF_FLUX_EXHAUSTED = False
 
 def _compute_dhash(image_path: Path) -> Optional[int]:
     try:
-        with Image.open(image_path) as im:
+        with _open_image_exif(image_path) as im:
             gray = im.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
             px = list(gray.getdata())
         bits = 0
@@ -384,7 +394,7 @@ def _gemini_vision_accepts(
     if not g_key or not image_path.is_file():
         return True, "no_key_pass"
     try:
-        with Image.open(image_path) as im:
+        with _open_image_exif(image_path) as im:
             im = im.convert("RGB")
             im.thumbnail((448, 448))
             buf = BytesIO()
@@ -524,7 +534,7 @@ def _transcode_broll_clip(
         is_land = True
         if poster_p.is_file():
             try:
-                with Image.open(poster_p) as _im:
+                with _open_image_exif(poster_p) as _im:
                     w, h = _im.size
                     is_land = (w / float(max(1, h))) > 1.05
             except Exception:
@@ -1283,7 +1293,7 @@ def _validate_and_save_real_photo(url: str, out_path: Path, force_916_if_portrai
         tmp_p = out_path.with_suffix(".tmp.dl")
         tmp_p.write_bytes(r.content)
         try:
-            with Image.open(tmp_p) as im:
+            with _open_image_exif(tmp_p) as im:
                 im = im.convert("RGB")
                 w, h = im.size
                 if w < 380 or h < 320:
@@ -1888,7 +1898,7 @@ def _save_cropped_916(raw_bytes: bytes, out_path: Path) -> None:
     tmp_p = out_path.with_suffix(".tmp.img")
     tmp_p.write_bytes(raw_bytes)
     try:
-        with Image.open(tmp_p) as im:
+        with _open_image_exif(tmp_p) as im:
             im = im.convert("RGB")
             w, h = im.size
             target_ratio = 9.0 / 16.0
@@ -2064,7 +2074,7 @@ def _vision_accepts_ai_scene(
     if not img_path.is_file() or img_path.stat().st_size < 4500:
         return False, "missing_ai_img"
     try:
-        with Image.open(img_path) as im:
+        with _open_image_exif(img_path) as im:
             im = im.convert("RGB")
             im.thumbnail((512, 512))
             buf = BytesIO()
@@ -2280,7 +2290,7 @@ def _apply_creator_media_slot(
                 is_land = False
                 if out_p.is_file():
                     try:
-                        with Image.open(out_p) as _im:
+                        with _open_image_exif(out_p) as _im:
                             w, h = _im.size
                             is_land = (w / float(max(1, h))) > 1.08
                     except Exception:
@@ -2428,7 +2438,7 @@ def generate_v2_visuals(
             "tier_scale", "concept_vs", "ai_search_highlight", "donut_breakdown",
             "horizontal_bar_vs", "ranked_table_zoom", "report_bars_zoom", "hand_date_circle",
             "true_chart", "radar_sim", "nation_nodes", "world_clock", "calendar_blocks",
-            "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim", "three_d_globe",
+            "editorial_highlight", "speedometer_gauge", "flow_blueprint", "trajectory_sim", "three_d_globe", "three_d_explainer", "map_zoom", "stat_card", "web_evidence", "proof_card",
         }
         got_visual = arch in _PURE_CODED_MOTION_V22
         video_rel = ""
@@ -2962,7 +2972,7 @@ def generate_v2_visuals(
         img_w, img_h, img_aspect = 1080, 1920, 0.5625
         if out_p.is_file():
             try:
-                with Image.open(out_p) as _dim_im:
+                with _open_image_exif(out_p) as _dim_im:
                     img_w, img_h = _dim_im.size
                     img_aspect = round(img_w / float(max(1, img_h)), 3)
                     is_landscape = img_aspect > 1.05
