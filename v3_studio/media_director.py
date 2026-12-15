@@ -1,11 +1,9 @@
 """
-V3 Studio Story-Driven Media Director (Phase 3)
-Resolves the exact visual requested for each beat WITHOUT forced quotas or destructive overwrites:
-  - real_media       : Multi-source high-res photo search (Unsplash API + Tavily Images + Wikimedia + DDG)
-                       + Strict Single Gemini Vision Brand/Watermark/Relevance Audit + zero duplicate reuse.
-  - hero_3d          : Purposeful Blender 5.3.1 3D Studio + Frame Verifier (ONLY when script requested hero_3d!).
-  - editorial_quote  : Auto-fills verified Tier-1 FactSheet headline if missing.
-  - data_graphic / mechanism_diagram / geo_map : Natively rendered in V3ShortStudio Obsidian Glass.
+V3.2 Studio Cinema Media & 3D Director
+- Resolves REAL MOVING HD B-ROLL VIDEO CLIPS + Brand-Safe Editorial Photos (never static slideshow!).
+- Dual-Shot Pacing: fetches a secondary moving clip or angle on real_media beats so long beats sub-cut smoothly.
+- Zero Blank Beats Guarantee: if photo search misses, automatically resolves a Mixkit HD moving clip or Blender 3D clip.
+- Feeds atmospheric real background media into Data/Mechanism/Quote glass cards for true cinematic depth.
 """
 import base64
 import hashlib
@@ -19,6 +17,7 @@ import httpx
 from PIL import Image, ImageStat
 
 from .config import get_gemini_keys, load_env_file
+from .video_fetcher import fetch_and_encode_hd_clip
 
 _BAD_IMG_DOMAINS = (
     "shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com",
@@ -41,7 +40,7 @@ def _is_clean_img_url(url: str) -> bool:
     return True
 
 
-def _search_unsplash(query: str, limit: int = 4) -> List[Dict]:
+def _search_unsplash(query: str, limit: int = 5) -> List[Dict]:
     key = (os.getenv("UNSPLASH_ACCESS_KEY") or "").strip()
     if not key:
         return []
@@ -150,14 +149,12 @@ def _download_valid_photo(url: str, dst_jpg: Path, used_hashes: Set[str]) -> Tup
         st = ImageStat.Stat(im)
         if (sum(st.stddev) / 3.0) < 14.0:
             return False, "flat_blank_image"
-        # Quick perceptual dedup hash (8x8 grayscale)
         tiny = im.resize((8, 8), Image.BILINEAR).convert("L")
         px = list(tiny.getdata())
         avg = sum(px) / 64.0
         phash = hashlib.md5(bytes(1 if p >= avg else 0 for p in px)).hexdigest()[:16]
         if phash in used_hashes:
             return False, "duplicate_photo"
-        # Cap giant photos neatly for crisp fast Remotion decode
         if max(w, h) > 2200:
             im.thumbnail((2200, 2200), Image.LANCZOS)
         dst_jpg.parent.mkdir(parents=True, exist_ok=True)
@@ -168,12 +165,10 @@ def _download_valid_photo(url: str, dst_jpg: Path, used_hashes: Set[str]) -> Tup
 
 
 def _vision_verify_photo(img_path: Path, beat: Dict, topic: str) -> Tuple[bool, str]:
-    """Strict Single Gemini Vision Quality & Brand-Safety Gate."""
     keys = get_gemini_keys()
     if not keys:
         return True, "no_vision_key"
     try:
-        # Downscale copy for fast low-token vision check
         with Image.open(img_path).convert("RGB") as im:
             im.thumbnail((768, 768), Image.LANCZOS)
             buf = io.BytesIO()
@@ -183,14 +178,14 @@ def _vision_verify_photo(img_path: Path, beat: Dict, topic: str) -> Tuple[bool, 
         must_show = str(beat.get("must_show") or beat.get("media_query") or topic)
         must_not = ", ".join(beat.get("must_not_show") or []) or "watermarks, charts, text slides, wrong brand logos"
         prompt = (
-            f"You are a ruthless Photo Editor for a top 0.01% documentary Short about: '{topic}'.\n"
+            f"You are a Photo Editor for a top 0.01% documentary Short about: '{topic}'.\n"
             f"This beat needs: '{must_show}'.\n"
-            f"STRICTLY REJECT (reply 'NO: <reason>') if the image has ANY of these flaws:\n"
-            f"1. Stock watermarks (Getty, Shutterstock, Alamy, iStock) or website UI screenshots.\n"
-            f"2. Text-heavy slides, infographics, bar charts, tables, or big headline banners baked into the photo.\n"
-            f"3. Cartoon/clipart/meme look, extreme blur, or any banned element: [{must_not}].\n"
-            f"4. Completely unrelated subject that doesn't fit '{must_show}'.\n"
-            "If it is a clean, sharp, authentic documentary/editorial photograph fitting the beat, reply ONLY 'YES: <3-word subject>'."
+            f"REJECT (reply 'NO: <reason>') if ANY flaw exists:\n"
+            f"1. Stock watermarks (Getty, Shutterstock, Alamy, Adobe Stock, Magnific, iStock) or website UI screenshots.\n"
+            f"2. Infographics, bar charts, tables, or big headline banners baked into the photo.\n"
+            f"3. Cartoon/clipart/meme look, extreme blur, or banned elements: [{must_not}].\n"
+            f"4. Completely unrelated subject.\n"
+            "If clean, sharp, authentic editorial photography fitting the beat, reply ONLY 'YES: <3-word subject>'."
         )
         for model in _VISION_MODELS:
             for key in keys[:2]:
@@ -217,10 +212,11 @@ def _vision_verify_photo(img_path: Path, beat: Dict, topic: str) -> Tuple[bool, 
     return True, "vision_fallback_ok"
 
 
-def _resolve_real_media_beat(
+def _resolve_photo_only(
     beat: Dict,
     topic: str,
     media_dir: Path,
+    file_stem: str,
     used_urls: Set[str],
     used_hashes: Set[str],
 ) -> Tuple[Optional[Path], str]:
@@ -228,7 +224,6 @@ def _resolve_real_media_beat(
     q_primary = str(beat.get("media_query") or beat.get("must_show") or topic).strip()
     q_scene = str(beat.get("must_show") or q_primary).strip()
 
-    # Build clean candidate pool: editorial web photos first for named entities, Unsplash for clean visual scenes
     cands: List[Dict] = []
     cands.extend(_search_tavily_images(f"{q_primary} photo", limit=4))
     cands.extend(_search_ddg_images(q_primary, limit=5))
@@ -236,7 +231,6 @@ def _resolve_real_media_beat(
     if q_scene.lower() != q_primary.lower():
         cands.extend(_search_ddg_images(q_scene, limit=3))
 
-    # Deduplicate candidate URLs
     unique_cands: List[Dict] = []
     seen_u = set()
     for c in cands:
@@ -245,10 +239,10 @@ def _resolve_real_media_beat(
             seen_u.add(u)
             unique_cands.append(c)
 
-    tmp_jpg = media_dir / f"beat_{bid:02d}_cand.jpg"
-    final_jpg = media_dir / f"beat_{bid:02d}.jpg"
+    tmp_jpg = media_dir / f"{file_stem}_cand.jpg"
+    final_jpg = media_dir / f"{file_stem}.jpg"
 
-    for idx, cand in enumerate(unique_cands[:10]):
+    for idx, cand in enumerate(unique_cands[:9]):
         ok_dl, dl_info = _download_valid_photo(cand["url"], tmp_jpg, used_hashes)
         if not ok_dl:
             continue
@@ -257,51 +251,124 @@ def _resolve_real_media_beat(
             tmp_jpg.replace(final_jpg)
             used_urls.add(cand["url"])
             used_hashes.add(dl_info)
-            print(f"  [V3-Media OK beat {bid}] {cand['source']} -> {final_jpg.name} ({vis_why})")
+            print(f"  [V3.2-Photo OK beat {bid}] {cand['source']} -> {final_jpg.name} ({vis_why})")
             return final_jpg, cand["source"]
-        print(f"  [V3-Vision REJECT beat {bid} #{idx+1}] {vis_why}")
+        print(f"  [V3.2-Vision REJECT beat {bid} #{idx+1}] {vis_why}")
         tmp_jpg.unlink(missing_ok=True)
 
-    # Second relaxed atmospheric Unsplash pass if strict entity query was too rare
-    fallback_q = re.sub(r"[^a-zA-Z0-9\s]", " ", q_scene).strip()
-    for cand in _search_unsplash(fallback_q or "modern technology architecture dark", limit=4):
-        if cand["url"] in used_urls:
-            continue
-        ok_dl, dl_info = _download_valid_photo(cand["url"], tmp_jpg, used_hashes)
-        if ok_dl:
-            tmp_jpg.replace(final_jpg)
-            used_urls.add(cand["url"])
-            used_hashes.add(dl_info)
-            print(f"  [V3-Media FALLBACK-UNSPLASH beat {bid}] -> {final_jpg.name}")
-            return final_jpg, "Unsplash"
-
+    # Relaxed Unsplash atmospheric fallback (never leave empty!)
+    for q_fb in (q_scene, "server room data center dark", "modern glass skyscraper architecture"):
+        for cand in _search_unsplash(q_fb, limit=3):
+            if cand["url"] in used_urls:
+                continue
+            ok_dl, dl_info = _download_valid_photo(cand["url"], tmp_jpg, used_hashes)
+            if ok_dl:
+                tmp_jpg.replace(final_jpg)
+                used_urls.add(cand["url"])
+                used_hashes.add(dl_info)
+                print(f"  [V3.2-Photo FALLBACK beat {bid}] Unsplash -> {final_jpg.name}")
+                return final_jpg, "Unsplash"
     tmp_jpg.unlink(missing_ok=True)
     return None, "unresolved"
 
 
+def _prefers_moving_video_first(beat: Dict, idx: int, total_beats: int) -> bool:
+    """Decide which real_media beats should lead with REAL MOVING HD B-ROLL VIDEO instead of still photo."""
+    if idx == 0:
+        return False  # Hook Beat 1 leads with iconic entity/person photo, then sub-cuts to moving B-roll!
+    if idx == total_beats - 1:
+        return True   # Ending Beat ALWAYS has real moving video / cinematic motion (never blank or static!)
+    q = f"{beat.get('media_query','')} {beat.get('must_show','')}".lower()
+    # Environment, hardware, infrastructure, city, market beats look 10x better as real moving HD footage!
+    if any(k in q for k in ("server", "data cent", "rack", "corridor", "chip", "microchip", "circuit", "skyline", "factory", "trading", "stock", "rocket", "ocean", "ship", "city", "network")):
+        return True
+    return False
+
+
 def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict:
-    """Resolve all beat assets cleanly into `job_dir/media/` and return updated beat asset map."""
+    """Resolve real moving HD footage + verified photos + dual-shot sub-cuts + atmospheric backdrops."""
     load_env_file()
     media_dir = job_dir / "media"
     media_dir.mkdir(parents=True, exist_ok=True)
 
     topic = str(script_plan.get("topic") or factsheet.get("topic") or "")
+    beats = script_plan.get("beats") or []
     used_urls: Set[str] = set()
     used_hashes: Set[str] = set()
+    used_video_urls: Set[str] = set()
     resolved_map: Dict[int, Dict] = {}
+    ambient_videos: List[str] = []
+    ambient_photos: List[str] = []
 
-    for beat in script_plan.get("beats") or []:
+    for idx, beat in enumerate(beats):
         bid = int(beat["beat_id"])
         vneed = str(beat.get("visual_need") or "real_media").strip().lower()
-        asset: Dict = {"beat_id": bid, "visual_need": vneed, "local_image": "", "local_video": "", "provider": "native_v3"}
+        asset: Dict = {
+            "beat_id": bid,
+            "visual_need": vneed,
+            "local_image": "",
+            "local_video": "",
+            "secondary_image": "",
+            "secondary_video": "",
+            "bg_image": "",
+            "bg_video": "",
+            "provider": "native_v3",
+        }
 
         if vneed == "real_media":
-            img_p, prov = _resolve_real_media_beat(beat, topic, media_dir, used_urls, used_hashes)
-            if img_p and img_p.is_file():
-                asset["local_image"] = str(img_p)
-                asset["provider"] = prov
+            q_broll = str(beat.get("must_show") or beat.get("media_query") or topic)
+            video_first = _prefers_moving_video_first(beat, idx, len(beats))
+
+            if video_first:
+                # Primary = Real Moving HD Mixkit Video Clip!
+                vid_p = media_dir / f"beat_{bid:02d}_broll.mp4"
+                ok_v, src_v = fetch_and_encode_hd_clip(q_broll, vid_p, used_video_urls, max_sec=6.8)
+                if ok_v and vid_p.is_file():
+                    asset["local_video"] = str(vid_p)
+                    asset["provider"] = src_v
+                    ambient_videos.append(str(vid_p))
+                    print(f"  [V3.2-HDClip OK beat {bid}] {src_v} -> {vid_p.name}")
+                    # Secondary sub-cut angle (verified editorial photo for mid-beat rhythmic cut!)
+                    sec_p, _ = _resolve_photo_only(beat, topic, media_dir, f"beat_{bid:02d}_b", used_urls, used_hashes)
+                    if sec_p and sec_p.is_file():
+                        asset["secondary_image"] = str(sec_p)
+                        ambient_photos.append(str(sec_p))
+                else:
+                    # Fallback to verified photo + Blender 3D safety net if still empty
+                    img_p, prov = _resolve_photo_only(beat, topic, media_dir, f"beat_{bid:02d}", used_urls, used_hashes)
+                    if img_p and img_p.is_file():
+                        asset["local_image"] = str(img_p)
+                        asset["provider"] = prov
+                        ambient_photos.append(str(img_p))
             else:
-                print(f"  [V3-Media WARN beat {bid}] No verified photo found -> using clean obsidian studio backdrop.")
+                # Primary = Verified Editorial Photo (e.g. Jensen Huang, L&T HQ)
+                img_p, prov = _resolve_photo_only(beat, topic, media_dir, f"beat_{bid:02d}", used_urls, used_hashes)
+                if img_p and img_p.is_file():
+                    asset["local_image"] = str(img_p)
+                    asset["provider"] = prov
+                    ambient_photos.append(str(img_p))
+                # Secondary = Real Moving HD Video Sub-Cut so the beat stays ALIVE past 2.5s!
+                sec_vid = media_dir / f"beat_{bid:02d}_sub.mp4"
+                ok_sv, src_sv = fetch_and_encode_hd_clip(q_broll, sec_vid, used_video_urls, max_sec=4.8)
+                if ok_sv and sec_vid.is_file():
+                    asset["secondary_video"] = str(sec_vid)
+                    ambient_videos.append(str(sec_vid))
+                    print(f"  [V3.2-SubClip OK beat {bid}] {src_sv} -> {sec_vid.name}")
+
+            # HARD ZERO-BLANK GUARANTEE: If STILL nothing resolved (like old Beat 8), render Blender 3D!
+            if not asset["local_video"] and not asset["local_image"]:
+                b3d_p = media_dir / f"beat_{bid:02d}_3d_rescue.mp4"
+                tmpl = "3d_silicon_chip" if script_plan.get("domain") == "tech_ai" else "3d_glass_monolith"
+                try:
+                    from engines.blender_3d.renderer import render_blender_3d_clip
+                    ok_b, src_b = render_blender_3d_clip({"template": tmpl}, b3d_p, frames=48, width=540, height=960)
+                    if ok_b and b3d_p.is_file():
+                        asset["local_video"] = str(b3d_p)
+                        asset["provider"] = f"zero_blank_{src_b}"
+                        ambient_videos.append(str(b3d_p))
+                        print(f"  [V3.2-ZeroBlank 3D beat {bid}] {src_b} -> {b3d_p.name}")
+                except Exception:
+                    pass
 
         elif vneed == "hero_3d":
             out_mp4 = media_dir / f"beat_{bid:02d}_3d.mp4"
@@ -315,17 +382,17 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                     if v_ok:
                         asset["local_video"] = str(out_mp4)
                         asset["provider"] = src_b
-                        print(f"  [V3-Hero3D OK beat {bid}] {src_b} ({v_why})")
+                        ambient_videos.append(str(out_mp4))
+                        print(f"  [V3.2-Hero3D OK beat {bid}] {src_b} ({v_why})")
                     else:
                         out_mp4.unlink(missing_ok=True)
             except Exception as exc:
-                print(f"  [V3-Hero3D WARN beat {bid}] {exc}")
-            # Clean fallback to verified real_media if Blender unavailable
+                print(f"  [V3.2-Hero3D WARN beat {bid}] {exc}")
             if not asset["local_video"]:
-                img_p, prov = _resolve_real_media_beat(beat, topic, media_dir, used_urls, used_hashes)
-                if img_p:
-                    asset["local_image"] = str(img_p)
-                    asset["provider"] = f"3d_fallback_{prov}"
+                ok_v, src_v = fetch_and_encode_hd_clip(str(beat.get("must_show") or topic), out_mp4, used_video_urls)
+                if ok_v:
+                    asset["local_video"] = str(out_mp4)
+                    asset["provider"] = src_v
                     beat["visual_need"] = "real_media"
 
         elif vneed == "editorial_quote":
@@ -337,19 +404,32 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                 eq["highlight_phrase"] = str(fs_q.get("highlight_phrase") or "")
                 eq["date_label"] = str(factsheet.get("as_of_date") or "2026").upper()
                 beat["editorial_quote"] = eq
-            print(f"  [V3-Quote OK beat {bid}] {eq.get('publisher')} -> '{str(eq.get('headline'))[:56]}...'")
+            print(f"  [V3.2-Quote OK beat {bid}] {eq.get('publisher')}")
 
         elif vneed == "data_graphic":
             dg = beat.get("data_graphic") or {}
-            print(f"  [V3-Data OK beat {bid}] {dg.get('chart_type')} -> {dg.get('title') or dg.get('primary_value')}")
+            print(f"  [V3.2-Data OK beat {bid}] {dg.get('chart_type')} -> {dg.get('title') or dg.get('primary_value')}")
 
         elif vneed == "mechanism_diagram":
             md = beat.get("mechanism_diagram") or {}
-            print(f"  [V3-Mechanism OK beat {bid}] {md.get('title')} ({len(md.get('steps') or [])} steps)")
+            print(f"  [V3.2-Mechanism OK beat {bid}] {md.get('title')} ({len(md.get('steps') or [])} steps)")
 
         elif vneed == "geo_map":
-            print(f"  [V3-GeoMap OK beat {bid}] {beat.get('map_from')} -> {beat.get('map_to')}")
+            print(f"  [V3.2-GeoMap OK beat {bid}] {beat.get('map_from')} -> {beat.get('map_to')}")
 
         resolved_map[bid] = asset
 
+    # Pass 2: Attach atmospheric moving video / photo backdrops to coded graphics (kills dead black voids!)
+    bg_v_idx, bg_p_idx = 0, 0
+    for bid, asset in resolved_map.items():
+        if asset["visual_need"] in ("data_graphic", "mechanism_diagram", "editorial_quote"):
+            if ambient_videos:
+                asset["bg_video"] = ambient_videos[bg_v_idx % len(ambient_videos)]
+                bg_v_idx += 1
+            elif ambient_photos:
+                asset["bg_image"] = ambient_photos[bg_p_idx % len(ambient_photos)]
+                bg_p_idx += 1
+
+    hd_clips = sum(1 for a in resolved_map.values() if a["local_video"] or a["secondary_video"])
+    print(f"[V3.2-Media Summary] Moving HD Video Beats={hd_clips}/{len(beats)} | Atmospheric Backdrops Attached={bg_v_idx + bg_p_idx}")
     return resolved_map

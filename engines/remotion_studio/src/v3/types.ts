@@ -55,6 +55,10 @@ export interface V3Beat {
   duration_frames: number;
   image_url?: string;
   video_url?: string;
+  secondary_image_url?: string;
+  secondary_video_url?: string;
+  bg_image_url?: string;
+  bg_video_url?: string;
   lower_third_tag?: string;
   source_credit?: string;
   hero_3d_template?: string;

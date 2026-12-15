@@ -124,18 +124,22 @@ def _stage_media_to_remotion(job_dir: Path, script_plan: Dict, resolved_map: Dic
     for b, (sf, ef) in zip(script_plan.get("beats") or [], ranges):
         bid = int(b["beat_id"])
         ast_info = resolved_map.get(bid) or {}
-        img_url = ""
-        vid_url = ""
-        if ast_info.get("local_image") and Path(ast_info["local_image"]).is_file():
-            src_i = Path(ast_info["local_image"])
-            dst_i = stage_dir / src_i.name
-            shutil.copy2(src_i, dst_i)
-            img_url = f"{stage_rel}/{dst_i.name}"
-        if ast_info.get("local_video") and Path(ast_info["local_video"]).is_file():
-            src_v = Path(ast_info["local_video"])
-            dst_v = stage_dir / src_v.name
-            shutil.copy2(src_v, dst_v)
-            vid_url = f"{stage_rel}/{dst_v.name}"
+        def _stage_file(key: str) -> str:
+            raw_p = ast_info.get(key)
+            if raw_p and Path(str(raw_p)).is_file():
+                src_f = Path(str(raw_p))
+                dst_f = stage_dir / src_f.name
+                if not dst_f.exists():
+                    shutil.copy2(src_f, dst_f)
+                return f"{stage_rel}/{dst_f.name}"
+            return ""
+
+        img_url = _stage_file("local_image")
+        vid_url = _stage_file("local_video")
+        sec_img_url = _stage_file("secondary_image")
+        sec_vid_url = _stage_file("secondary_video")
+        bg_img_url = _stage_file("bg_image")
+        bg_vid_url = _stage_file("bg_video")
 
         spec_beats.append({
             "beat_id": bid,
@@ -147,6 +151,10 @@ def _stage_media_to_remotion(job_dir: Path, script_plan: Dict, resolved_map: Dic
             "duration_frames": max(15, ef - sf),
             "image_url": img_url,
             "video_url": vid_url,
+            "secondary_image_url": sec_img_url,
+            "secondary_video_url": sec_vid_url,
+            "bg_image_url": bg_img_url,
+            "bg_video_url": bg_vid_url,
             "lower_third_tag": b.get("lower_third_tag", ""),
             "source_credit": b.get("source_credit", ""),
             "hero_3d_template": b.get("hero_3d_template", ""),
