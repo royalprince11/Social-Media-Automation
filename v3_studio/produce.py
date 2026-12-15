@@ -43,16 +43,22 @@ def main():
 
     if args.resume:
         job_dir = Path(args.resume)
-        assert (job_dir / "factsheet.json").is_file() and (job_dir / "script_v3.json").is_file(), f"Invalid resume dir: {job_dir}"
+        assert (job_dir / "factsheet.json").is_file(), f"Missing factsheet.json in resume dir: {job_dir}"
         factsheet = json.loads((job_dir / "factsheet.json").read_text(encoding="utf-8"))
-        plan = json.loads((job_dir / "script_v3.json").read_text(encoding="utf-8"))
+        if (job_dir / "script_v3.json").is_file():
+            plan = json.loads((job_dir / "script_v3.json").read_text(encoding="utf-8"))
+        else:
+            print(f"[V3-Produce] Resuming from saved FactSheet: {job_dir.name}")
+            plan = write_v3_script(factsheet)
+            (job_dir / "script_v3.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
         if (job_dir / "voice_timeline.json").is_file():
             voice_tl = json.loads((job_dir / "voice_timeline.json").read_text(encoding="utf-8"))
             voice_meta = json.loads((job_dir / "voice_meta.json").read_text(encoding="utf-8")) if (job_dir / "voice_meta.json").is_file() else {}
         else:
             voice_meta = synthesize_v3_voice(plan, job_dir, speaker=args.speaker)
             voice_tl = json.loads((job_dir / "voice_timeline.json").read_text(encoding="utf-8"))
-        print(f"[V3-Produce] Resuming Phase 1 bundle: {job_dir.name}")
+            print_editorial_review(factsheet, plan, voice_meta, job_dir)
+        print(f"[V3-Produce] Ready for Phase 3/4: {job_dir.name}")
     else:
         chosen_topic = (args.topic or "").strip()
         if args.trending and not chosen_topic:

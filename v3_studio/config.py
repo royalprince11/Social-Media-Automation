@@ -4,6 +4,7 @@ V3 Studio Configuration, .env Loader, Rotating Gemini JSON Client, & Strict Sour
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -113,44 +114,99 @@ def extract_json_payload(text: str) -> Any:
     raise ValueError(f"Could not parse JSON from LLM output: {raw[:220]}")
 
 
+def _call_nvidia_nim_json(
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float = 0.25,
+    max_tokens: int = 3600,
+    timeout: int = 45,
+) -> Tuple[Any, str]:
+    import httpx
+    load_env_file()
+    nv_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
+    if not nv_key:
+        raise RuntimeError("No NVIDIA_API_KEY available for fallback")
+    models = ("meta/llama-3.3-70b-instruct", "qwen/qwen2.5-72b-instruct")
+    last_err = ""
+    for m in models:
+        try:
+            r = httpx.post(
+                "https://integrate.api.nvidia.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {nv_key}", "Content-Type": "application/json"},
+                json={
+                    "model": m,
+                    "messages": [
+                        {"role": "system", "content": system_prompt + "\n\nCRITICAL: Output ONLY valid raw JSON."},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                },
+                timeout=timeout,
+            )
+            if r.status_code == 200:
+                txt = r.json()["choices"][0]["message"]["content"]
+                return extract_json_payload(txt), f"nvidia_nim:{m}"
+            last_err = f"{m}:HTTP{r.status_code}"
+        except Exception as exc:
+            last_err = f"{m}:{str(exc)[:100]}"
+    raise RuntimeError(f"NVIDIA NIM fallback failed ({last_err})")
+
+
 def call_gemini_json(
     system_prompt: str,
     user_prompt: str,
     temperature: float = 0.25,
     max_tokens: int = 3200,
-    timeout: int = 35,
+    timeout: int = 40,
 ) -> Tuple[Any, str]:
-    """Rotate across available Gemini keys & models to reliably return structured JSON."""
+    """Rotate across Gemini keys/models with 503/429 backoff + automatic NVIDIA NIM fallback."""
     import httpx
 
     keys = get_gemini_keys()
-    if not keys:
-        raise RuntimeError("No GEMINI_API_KEY / GEMINI_API_KEYS found in .env!")
+    models = (
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest",
+    )
+    last_err = "no_gemini_keys"
 
-    last_err = ""
-    for model in GEMINI_TEXT_MODELS:
-        for idx, key in enumerate(keys[:4], 1):
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-            body = {
-                "system_instruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"parts": [{"text": user_prompt}]}],
-                "generationConfig": {
-                    "temperature": temperature,
-                    "maxOutputTokens": max_tokens,
-                    "responseMimeType": "application/json",
-                },
-            }
-            try:
-                r = httpx.post(url, json=body, timeout=timeout)
-                if r.status_code == 200:
-                    data = r.json()
-                    txt = data["candidates"][0]["content"]["parts"][0]["text"]
-                    parsed = extract_json_payload(txt)
-                    return parsed, f"{model}#k{idx}"
-                last_err = f"{model}#k{idx}:HTTP{r.status_code}"
-                if r.status_code in (400, 404):
-                    break  # Try next model
-            except Exception as exc:
-                last_err = f"{model}#k{idx}:{str(exc)[:100]}"
-                continue
-    raise RuntimeError(f"All Gemini keys/models failed ({last_err})")
+    for attempt in range(2):
+        if attempt > 0:
+            print("  [V3-LLM] Gemini transient overload (503/429) -> retrying after 3s backoff...")
+            time.sleep(3.0)
+        for model in models:
+            for idx, key in enumerate(keys[:4], 1):
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+                body = {
+                    "system_instruction": {"parts": [{"text": system_prompt}]},
+                    "contents": [{"parts": [{"text": user_prompt}]}],
+                    "generationConfig": {
+                        "temperature": temperature,
+                        "maxOutputTokens": max_tokens,
+                        "responseMimeType": "application/json",
+                    },
+                }
+                try:
+                    r = httpx.post(url, json=body, timeout=timeout)
+                    if r.status_code == 200:
+                        data = r.json()
+                        txt = data["candidates"][0]["content"]["parts"][0]["text"]
+                        return extract_json_payload(txt), f"{model}#k{idx}"
+                    last_err = f"{model}#k{idx}:HTTP{r.status_code}"
+                    if r.status_code in (400, 404):
+                        break
+                    if r.status_code in (500, 502, 503, 504):
+                        time.sleep(0.8)
+                except Exception as exc:
+                    last_err = f"{model}#k{idx}:{str(exc)[:100]}"
+                    continue
+
+    # Seamless fallback to NVIDIA NIM if Gemini is completely overloaded
+    try:
+        print(f"  [V3-LLM] Gemini unavailable ({last_err}) -> switching seamlessly to NVIDIA NIM Llama-3.3-70B...")
+        return _call_nvidia_nim_json(system_prompt, user_prompt, temperature=temperature, max_tokens=max_tokens, timeout=timeout + 15)
+    except Exception as nv_exc:
+        raise RuntimeError(f"All LLM providers failed (Gemini={last_err} | NVIDIA={nv_exc})")
