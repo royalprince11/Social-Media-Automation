@@ -304,30 +304,38 @@ const DataGraphicStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat
               boxShadow: `0 28px 80px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.08)`,
             }}
           >
-            <div style={{ position: "relative", width: 420, height: 420, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <svg width={420} height={420} style={{ position: "absolute", top: 0, left: 0, transform: "rotate(-90deg)" }}>
-                <circle cx={210} cy={210} r={184} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={18} />
+            {(() => {
+              const pStr = String(dg.primary_value || "14.04%");
+              const pctM = pStr.match(/(\d+(?:\.\d+)?)\s*%/);
+              const arcFrac = pctM ? Math.max(0.18, Math.min(0.92, parseFloat(pctM[1]) / 100)) : 0.72;
+              const circ = 1345;
+              const targetOff = Math.round(circ * (1 - arcFrac));
+              const fSize = pStr.length >= 7 ? 78 : pStr.length >= 5 ? 92 : 114;
+              return (
+            <div style={{ position: "relative", width: 480, height: 480, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <svg width={480} height={480} style={{ position: "absolute", top: 0, left: 0, transform: "rotate(-90deg)" }}>
+                <circle cx={240} cy={240} r={214} fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth={16} />
                 <circle
-                  cx={210}
-                  cy={210}
-                  r={184}
+                  cx={240}
+                  cy={240}
+                  r={214}
                   fill="none"
                   stroke={palette.accent}
-                  strokeWidth={18}
+                  strokeWidth={16}
                   strokeLinecap="round"
-                  strokeDasharray={1156}
-                  strokeDashoffset={interpolate(frame, [4, 34], [1156, 310], {
+                  strokeDasharray={circ}
+                  strokeDashoffset={interpolate(frame, [4, 34], [circ, targetOff], {
                     extrapolateLeft: "clamp",
                     extrapolateRight: "clamp",
                     easing: Easing.out(Easing.cubic),
                   })}
                 />
               </svg>
-              <div style={{ textAlign: "center", padding: "0 24px" }}>
+              <div style={{ textAlign: "center", padding: "0 52px" }}>
                 <div
                   style={{
                     fontFamily: FONT_DISPLAY,
-                    fontSize: (dg.primary_value || "").length > 6 ? 98 : 126,
+                    fontSize: fSize,
                     lineHeight: 1,
                     color: palette.inkPrimary,
                     textShadow: `0 0 36px ${palette.accentGlow}`,
@@ -350,6 +358,8 @@ const DataGraphicStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat
                 </div>
               </div>
             </div>
+              );
+            })()}
             {dg.sub_badge && (
               <div
                 style={{
@@ -710,7 +720,7 @@ const GeoMapStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
     const midLon = (p1[0] + p2[0]) / 2;
     const midLat = Math.max(-35, Math.min(55, (p1[1] + p2[1]) / 2));
     const span = Math.max(Math.abs(p1[0] - p2[0]), Math.abs(p1[1] - p2[1]), 18);
-    const scale = Math.max(220, Math.min(980, 14500 / (span + 18)));
+    const scale = Math.max(320, Math.min(1350, 21500 / (span + 14)));
     const proj = geoMercator().center([midLon, midLat]).scale(scale).translate([540, 880]);
     const pathGen = geoPath().projection(proj);
     const paths = (fc.features || []).map((f, idx) => ({
@@ -739,7 +749,7 @@ const GeoMapStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
     <AbsoluteFill style={{ backgroundColor: "#040812" }}>
       <svg width={1080} height={1920} style={{ transform: `scale(${zoom})`, transformOrigin: "540px 880px" }}>
         {mapData.paths.map((c) => (
-          <path key={c.id} d={c.d} fill="#0F1B2E" stroke="#223759" strokeWidth={1.2} />
+          <path key={c.id} d={c.d} fill="#172844" stroke="#315282" strokeWidth={1.4} />
         ))}
         {/* Glowing Route Halo + Core Arc */}
         <path d={arcD} fill="none" stroke={palette.accent} strokeWidth={12} opacity={0.25} strokeDasharray={1400} strokeDashoffset={1400 * (1 - arcProg)} />
@@ -752,8 +762,8 @@ const GeoMapStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
           <g key={idx}>
             <circle cx={pt.xy[0]} cy={pt.xy[1]} r={24 + (frame % 24) * 0.6} fill="none" stroke={pt.col} strokeWidth={2} opacity={0.55 - (frame % 24) * 0.02} />
             <circle cx={pt.xy[0]} cy={pt.xy[1]} r={10} fill={pt.col} stroke="#040812" strokeWidth={3} />
-            <rect x={pt.xy[0] - 86} y={pt.xy[1] + 20} width={172} height={38} rx={10} fill="rgba(6,11,20,0.9)" stroke={pt.col} strokeWidth={1.5} />
-            <text x={pt.xy[0]} y={pt.xy[1] + 46} textAnchor="middle" fill="#F8FAFC" fontFamily={FONT_UI} fontWeight={800} fontSize={20}>
+            <rect x={pt.xy[0] - 86} y={idx === 0 ? pt.xy[1] + 24 : pt.xy[1] - 64} width={172} height={38} rx={10} fill="rgba(6,11,20,0.92)" stroke={pt.col} strokeWidth={1.5} />
+            <text x={pt.xy[0]} y={idx === 0 ? pt.xy[1] + 50 : pt.xy[1] - 38} textAnchor="middle" fill="#F8FAFC" fontFamily={FONT_UI} fontWeight={800} fontSize={20}>
               {pt.lbl.slice(0, 12)}
             </text>
           </g>
