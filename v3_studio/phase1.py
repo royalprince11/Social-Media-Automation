@@ -39,7 +39,7 @@ def print_editorial_review(factsheet: Dict, plan: Dict, voice_meta: Dict, out_di
     print(f"SOURCES     : {rm.get('source_count', 0)} filtered (Tier-1={rm.get('tier1_count', 0)}) | Editor Score={sm.get('editor_score')}/100")
     print(f"VISUAL MIX  : {sm.get('visual_mix')} | Words={plan.get('total_words')}")
     if voice_meta:
-        print(f"STUDIO VOICE: {voice_meta.get('provider')} | {voice_meta.get('duration_sec')}s | {voice_meta.get('caption_count')} captions")
+        print(f"STUDIO VOICE: {voice_meta.get('provider')} | {voice_meta.get('duration_sec')}s | {voice_meta.get('caption_count')} captions | audio={voice_meta.get('audio_path')}")
     print("\n--- VERIFIED NUMBERS USED ---")
     for n in (factsheet.get("verified_numbers") or [])[:6]:
         print(f"  * {n.get('entity')}: {n.get('value')} ({n.get('metric')}, {n.get('period')}) [{n.get('source')}]")
@@ -50,7 +50,7 @@ def print_editorial_review(factsheet: Dict, plan: Dict, voice_meta: Dict, out_di
         extra = ""
         if vn == "data_graphic":
             dg = b.get("data_graphic") or {}
-            extra = f" | chart={dg.get('chart_type')} ({len(dg.get('points') or [])} pts)"
+            extra = f" | chart={dg.get('chart_type')} ({dg.get('primary_value') or str(len(dg.get('points') or [])) + ' pts'})"
         elif vn == "mechanism_diagram":
             steps = [s.get("text", "") for s in (b.get("mechanism_diagram") or {}).get("steps") or []]
             extra = f" | steps={steps}"
@@ -79,6 +79,7 @@ def main():
     ap.add_argument("--pick", type=int, default=0, help="If >0 with --trending, auto-run Phase 1 on ranked idea #N")
     ap.add_argument("--topic", default="", help="Run Phase 1 on ANY custom topic")
     ap.add_argument("--speaker", default="aditya", help="Studio voice speaker preset")
+    ap.add_argument("--from-factsheet", default="", help="Reuse an existing factsheet.json path (skip web research)")
     ap.add_argument("--no-voice", action="store_true", help="Skip TTS audio generation (fast research+script check)")
     args = ap.parse_args()
 
@@ -97,16 +98,21 @@ def main():
         elif not chosen_topic:
             return
 
-    if not chosen_topic:
-        ap.print_help()
-        return
-
-    job_id = f"v3_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}_{_slug(chosen_topic)}"
-    out_dir = V3_OUTPUT_DIR / job_id
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    factsheet = build_verified_factsheet(chosen_topic)
-    (out_dir / "factsheet.json").write_text(json.dumps(factsheet, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.from_factsheet:
+        fs_path = Path(args.from_factsheet)
+        if not fs_path.is_file():
+            raise SystemExit(f"Factsheet not found: {fs_path}")
+        factsheet = json.loads(fs_path.read_text(encoding="utf-8"))
+        out_dir = fs_path.parent
+    else:
+        if not chosen_topic:
+            ap.print_help()
+            return
+        job_id = f"v3_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}_{_slug(chosen_topic)}"
+        out_dir = V3_OUTPUT_DIR / job_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        factsheet = build_verified_factsheet(chosen_topic)
+        (out_dir / "factsheet.json").write_text(json.dumps(factsheet, ensure_ascii=False, indent=2), encoding="utf-8")
 
     plan = write_v3_script(factsheet)
     (out_dir / "script_v3.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")

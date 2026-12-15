@@ -1,9 +1,8 @@
 """
-V3 Studio 2-Pass Top-0.01% Universal Script Writer & Story-Driven Visual Director
-- Works for ANY domain (zero hardcoded niche templates!).
-- Zero forced 3D / map / chart quotas: every beat gets the single visual that serves that exact line best.
-- Pass 1: Master Documentary Storyteller (Hook -> Setup -> Twist -> Mechanism -> Proof -> Mic-Drop).
-- Pass 2: Ruthless Editor + Math Verifier + Indian Hinglish / Devanagari Pronunciation Lock (fixes CUDA->क्यूडा etc.).
+V3.1 Studio Top-0.01% Universal Script Writer & Story-Driven Visual Director
+- Strict 1:1 Spoken Hinglish parity between `caption_text` (Roman + crisp digits) and `tts_devanagari` (natural Hindi phonetics).
+- Zero forced 3D/map/chart quotas; supports `stat_focus` for single standout verified metrics.
+- Zero blank `must_show` fields, zero spelled-out caption numbers, zero filler beats.
 """
 import json
 import re
@@ -12,10 +11,7 @@ from typing import Dict, List, Tuple
 
 from .config import call_gemini_json
 
-# Technical & global pronunciation fixes so Hindi TTS NEVER misreads loanwords (e.g. CUDA != कूड़ा!)
 DEVANAGARI_PRONUNCIATION_FIXES = [
-    (r"कूड़ा", "क्यूडा"),
-    (r"कूड़ा", "क्यूडा"),
     (r"\bCUDA\b", "क्यूडा"),
     (r"\bNvidia\b", "एनवीडिया"),
     (r"\bNVIDIA\b", "एनवीडिया"),
@@ -45,46 +41,70 @@ DEVANAGARI_PRONUNCIATION_FIXES = [
 ]
 
 VALID_VISUAL_NEEDS = (
-    "real_media",        # Verified real photo or HD footage (default for real-world subjects)
-    "data_graphic",      # Dark obsidian leaderboard / bar_compare / trend_line (ONLY with verified numbers)
-    "mechanism_diagram", # Clean Manim vector flow (ONLY when explaining HOW/WHY — 3 distinct steps)
-    "geo_map",           # Glowing tactical map (ONLY when topic is genuinely geographic)
-    "hero_3d",           # Purposeful high-craft 3D (ONLY if 3D genuinely elevates the beat; can be 0!)
-    "editorial_quote",   # Verified Tier-1 press headline highlight (max 1 per Short)
+    "real_media",
+    "data_graphic",
+    "mechanism_diagram",
+    "geo_map",
+    "hero_3d",
+    "editorial_quote",
 )
 
 BANNED_PLACEHOLDERS = ("KEY METRIC", "VERIFIED DATA", "VERIFIED IMPACT", "TIMELESS PAST", "FOLLOWERS", "PLACEHOLDER")
 
+_HINGLISH_MARKERS = {
+    "ne", "mein", "me", "ke", "ka", "ki", "ko", "se", "par", "pe", "hai", "hain",
+    "tha", "thi", "the", "aur", "par", "lekin", "kyunki", "isliye", "yeh", "ye",
+    "woh", "wo", "ab", "sirf", "bhi", "kya", "nahi", "nahin", "kar", "kiya", "kiye",
+    "raha", "rahi", "rahe", "hoga", "hogi", "diya", "diye", "liya", "liye", "apna",
+    "apne", "apni", "inka", "inke", "unke", "puri", "poori", "tarah", "seedha",
+    "sidha", "bada", "badi", "sabse", "baat", "aaj", "kal", "saal", "crore", "lakh",
+    "yani", "yaani", "matlab", "asli", "khel", "lagbhag", "kareeb", "duniya", "bharat",
+}
+
+_SPELLED_NUM_PAT = re.compile(
+    r"\b(twenty[-\s]?four|fourteen\s+point|twenty[-\s]?five|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred\s+and)\b",
+    re.I,
+)
+
 
 def _clean_caption_text(txt: str) -> str:
     s = re.sub(r"\s+", " ", (txt or "").strip())
-    # Fix doubled syllable stutter typos like "Prprasiddh" -> "Prasiddh"
     s = re.sub(r"\b([A-Za-z]{2})\1([a-z]{3,})\b", r"\1\2", s, flags=re.I)
     return s
 
 
 def _apply_pronunciation_lock(dev_text: str) -> str:
     s = unicodedata.normalize("NFC", (dev_text or "").strip())
+    # Fix CUDA mis-transliteration & common Hindi typos
     s = s.replace("\u0915\u0942\u0921\u093c\u093e", "\u0915\u094d\u092f\u0942\u0921\u093e")
     s = s.replace("\u0915\u0942\u095c\u093e", "\u0915\u094d\u092f\u0942\u0921\u093e")
+    s = s.replace("\u091d\u0947\u0902\u0915", "\u091d\u094b\u0902\u0915")
     for pat, repl in DEVANAGARI_PRONUNCIATION_FIXES:
         s = re.sub(pat, repl, s, flags=re.I)
     return s
 
 
+def _is_hinglish_sentence(caption: str) -> bool:
+    toks = re.findall(r"[a-z]+", (caption or "").lower())
+    if not toks:
+        return False
+    hits = sum(1 for t in toks if t in _HINGLISH_MARKERS)
+    return hits >= 2
+
+
 def _audit_script_deterministic(plan: Dict, factsheet: Dict) -> Tuple[List[str], Dict]:
-    """Deterministic perfection checks: Beat 1 hook, math sanity, no placeholders, no duplicate steps, no forced maps."""
     issues: List[str] = []
     beats = plan.get("beats") or []
     is_geo = bool(factsheet.get("is_geographic"))
 
-    if not (7 <= len(beats) <= 11):
-        issues.append(f"Beat count {len(beats)} outside ideal 7-11 range")
+    if not (7 <= len(beats) <= 10):
+        issues.append(f"Beat count {len(beats)} outside ideal 7-10 range")
 
     total_words = 0
     prev_visual = ""
     eq_count = 0
     h3d_count = 0
+    non_hinglish_beats = []
 
     for idx, b in enumerate(beats):
         b["beat_id"] = idx + 1
@@ -93,47 +113,63 @@ def _audit_script_deterministic(plan: Dict, factsheet: Dict) -> Tuple[List[str],
         words = b["caption_text"].split()
         total_words += len(words)
 
-        if len(words) < 5 or len(words) > 22:
-            issues.append(f"Beat {idx+1} word count={len(words)} (target 8-18 words)")
+        if len(words) < 6 or len(words) > 22:
+            issues.append(f"Beat {idx+1} word count={len(words)} (target 9-17 words)")
 
-        # Check Devanagari purity (allow digits/punctuation, warn if stray long English words remain)
+        if not _is_hinglish_sentence(b["caption_text"]):
+            non_hinglish_beats.append(idx + 1)
+
+        if _SPELLED_NUM_PAT.search(b["caption_text"]):
+            issues.append(f"Beat {idx+1} spells out numbers in caption_text instead of using crisp digits ($24M, 14.04%)")
+
         stray_en = re.findall(r"\b[A-Za-z]{3,}\b", b["tts_devanagari"])
         if stray_en:
-            issues.append(f"Beat {idx+1} tts_devanagari contains Roman words: {stray_en[:3]}")
+            issues.append(f"Beat {idx+1} tts_devanagari has Roman words: {stray_en[:3]}")
 
         vneed = str(b.get("visual_need") or "real_media").strip().lower()
         if vneed not in VALID_VISUAL_NEEDS:
             vneed = "real_media"
 
-        # Beat 1 MUST always be clean real_media under the Hook Badge (zero graphic overlap!)
         if idx == 0 and vneed != "real_media":
             vneed = "real_media"
 
-        # Non-geographic stories NEVER get geo_map
         if vneed == "geo_map" and not is_geo:
             vneed = "real_media"
 
-        # Editorial quote max 1
         if vneed == "editorial_quote":
             eq_count += 1
             if eq_count > 1:
                 vneed = "real_media"
 
-        # Hero 3D max 2 (never forced — 0 is completely fine!)
         if vneed == "hero_3d":
             h3d_count += 1
             if h3d_count > 2:
                 vneed = "real_media"
 
-        # Validate data_graphic math & points
         if vneed == "data_graphic":
             dg = b.get("data_graphic") or {}
+            ctype = str(dg.get("chart_type") or "").strip().lower()
             pts = dg.get("points") or []
-            if len(pts) < 2:
-                issues.append(f"Beat {idx+1} data_graphic has <2 points -> downgraded to real_media")
-                vneed = "real_media"
+            if ctype == "stat_focus":
+                if not str(dg.get("primary_value") or "").strip():
+                    if pts:
+                        dg["primary_value"] = str(pts[0].get("display") or pts[0].get("value") or "")
+                        dg["primary_label"] = str(pts[0].get("label") or dg.get("title") or "")
+                    else:
+                        issues.append(f"Beat {idx+1} stat_focus missing primary_value -> downgraded to real_media")
+                        vneed = "real_media"
+                b["data_graphic"] = dg
+            elif len(pts) < 2:
+                # Auto-upgrade clean 1-point numeric highlight to stat_focus instead of dropping to blank real_media!
+                if len(pts) == 1 and str(pts[0].get("display") or pts[0].get("value") or "").strip():
+                    dg["chart_type"] = "stat_focus"
+                    dg["primary_value"] = str(pts[0].get("display") or pts[0].get("value"))
+                    dg["primary_label"] = str(pts[0].get("label") or dg.get("title") or "")
+                    b["data_graphic"] = dg
+                else:
+                    issues.append(f"Beat {idx+1} data_graphic empty -> downgraded to real_media")
+                    vneed = "real_media"
             else:
-                # Catch broken "Total" bars where sum of earlier items != Total
                 labels = [str(p.get("label") or "").strip().lower() for p in pts]
                 if "total" in labels and len(pts) >= 3:
                     ti = labels.index("total")
@@ -141,41 +177,49 @@ def _audit_script_deterministic(plan: Dict, factsheet: Dict) -> Tuple[List[str],
                         others_sum = sum(float(pts[k]["value"]) for k in range(len(pts)) if k != ti)
                         tot_v = float(pts[ti]["value"])
                         if abs(others_sum - tot_v) > max(1.0, tot_v * 0.08):
-                            pts.pop(ti)  # Remove mismatched Total bar cleanly!
+                            pts.pop(ti)
                     except Exception:
                         pass
                 dg["points"] = pts
                 b["data_graphic"] = dg
 
-        # Validate mechanism_diagram has 3 genuinely DISTINCT steps
         if vneed == "mechanism_diagram":
             md = b.get("mechanism_diagram") or {}
             steps = md.get("steps") or []
             texts = [str(st.get("text") or "").strip().upper() for st in steps if isinstance(st, dict)]
             if len(texts) != 3 or len(set(texts)) != 3 or any(t in BANNED_PLACEHOLDERS or len(t) < 4 for t in texts):
-                issues.append(f"Beat {idx+1} mechanism_diagram steps invalid/duplicate -> downgraded to real_media")
+                issues.append(f"Beat {idx+1} mechanism_diagram invalid/duplicate -> downgraded to real_media")
                 vneed = "real_media"
 
-        # Scrub banned placeholder strings
         for fld in ("lower_third_tag", "headline", "eyebrow"):
             if str(b.get(fld) or "").strip().upper() in BANNED_PLACEHOLDERS:
                 b[fld] = ""
 
-        # Never repeat the exact same coded graphic back-to-back
         if vneed in ("data_graphic", "mechanism_diagram", "hero_3d", "geo_map") and vneed == prev_visual:
             vneed = "real_media"
+
+        # Guarantee EVERY real_media beat has a concrete non-empty media_query & must_show
+        if vneed == "real_media":
+            if not str(b.get("must_show") or "").strip():
+                b["must_show"] = str(b.get("media_query") or b.get("visual_rationale") or factsheet.get("topic", ""))[:70]
+            if not str(b.get("media_query") or "").strip():
+                b["media_query"] = b["must_show"][:60]
 
         b["visual_need"] = vneed
         prev_visual = vneed
 
-    # Ban cheap engagement-bait endings
+    if non_hinglish_beats:
+        issues.append(
+            f"CRITICAL LANGUAGE MISMATCH: Beats {non_hinglish_beats} wrote pure English in caption_text instead of spoken Roman Hinglish matching tts_devanagari!"
+        )
+
     if beats:
         last_low = beats[-1]["caption_text"].lower()
         if any(bad in last_low for bad in ("comment mein", "comments mein", "like share", "subscribe", "aapki kya raay")):
             issues.append("Final beat uses generic engagement bait instead of a mic-drop takeaway")
 
-    if total_words < 95 or total_words > 185:
-        issues.append(f"Total word count={total_words} (ideal 115-155 words for 38-48s Short)")
+    if total_words < 95 or total_words > 180:
+        issues.append(f"Total word count={total_words} (ideal 115-150 words for 38-46s Short)")
 
     plan["total_words"] = total_words
     plan["beats"] = beats
@@ -183,59 +227,49 @@ def _audit_script_deterministic(plan: Dict, factsheet: Dict) -> Tuple[List[str],
 
 
 def write_v3_script(factsheet: Dict) -> Dict:
-    """2-Pass Top-0.01% Universal Script Writer + Ruthless Fact/Craft Critic."""
     topic = factsheet["topic"]
     domain = factsheet.get("domain", "general")
     is_geo = bool(factsheet.get("is_geographic"))
 
     sys_writer = (
-        "You are the Head Writer & Visual Director of a TOP 0.01% YouTube Shorts / Instagram Reels documentary channel "
-        "(combining Johnny Harris's storytelling clarity, Vox's visual restraint, and FactTechz's crisp Hinglish pacing).\n\n"
-        "CORE PHILOSOPHY:\n"
-        "- NEVER force 3D, maps, or charts where the story doesn't need them. Every visual must EARN its screen time.\n"
-        "- Use ONLY facts and numbers from the provided FactSheet. ZERO invented figures, ZERO LinkedIn followers.\n\n"
-        "STORYTELLING RULES (PEAK RETENTION):\n"
-        "1. Write 8 to 9 tight beats (~120 to 150 spoken Hinglish words total -> crisp 40-46 second Short).\n"
-        "2. BEAT 1 (HOOK, 8-12 words): Open on the CRAZY PARADOX, SHOCKING STAKE, or UNEXPECTED TWIST — NEVER a boring news anchor intro!\n"
-        "3. BODY (Beats 2-7): Escalate naturally in conversational Indian Hinglish (Setup -> Tension/Twist -> Hidden Mechanism -> Hard Proof).\n"
-        "4. FINAL BEAT (MIC-DROP ENDING, 9-14 words): End on a sharp, complete, memorable insight. NEVER say 'comment mein batao' or 'like share subscribe'.\n"
-        "5. CAPTION & VOICE PARITY:\n"
-        "   - `caption_text`: Conversational Roman Hinglish using clean digits ('88%', '$115.8B', '2026'). NEVER spell out numbers as Hindi words.\n"
-        "   - `tts_devanagari`: Exact same spoken sentence word-for-word in 100% PURE Devanagari script (ZERO Roman A-Z letters!). "
-        "Write English/tech loanwords accurately in Devanagari phonetics (e.g., CUDA -> 'क्यूडा', Nvidia -> 'एनवीडिया', AI -> 'एआई', GPU -> 'जीपीयू').\n\n"
-        "STORY-DRIVEN VISUAL DIRECTOR RULES:\n"
-        "Choose the SINGLE best `visual_need` per beat strictly from:\n"
-        "- `real_media`: Verified real-world photo or HD footage (ALWAYS use on Beat 1 Hook, and whenever showing real people, buildings, factories, cities, products). Provide exact `media_query`, `must_show`, `must_not_show` (ban rival brands/wrong subjects!), and crisp 2-3 word English `lower_third_tag`.\n"
-        "- `data_graphic`: ONLY when the beat explicitly discusses verified numbers/rankings/trends. Provide `data_graphic`: {\"chart_type\": \"leaderboard\"|\"bar_compare\"|\"trend_line\", \"title\": \"MAX 26 CHARS\", \"unit\": \"%|$B|pts\", \"points\": [{\"label\":\"SHORT\",\"value\":88.0,\"display\":\"88%\",\"highlight\":true}]}. Math MUST be 100% consistent!\n"
-        "- `mechanism_diagram`: ONLY when explaining HOW/WHY a system works (max 1-2 beats). Provide `mechanism_diagram`: {\"title\": \"MAX 24 CHARS\", \"steps\": [{\"tag\":\"01 CAUSE\",\"text\":\"MAX 22 CHARS\"},{\"tag\":\"02 SHIFT\",\"text\":\"DIFFERENT TEXT\"},{\"tag\":\"03 RESULT\",\"text\":\"DIFFERENT TEXT\"}]}. All 3 steps MUST be genuinely DIFFERENT!\n"
-        "- `geo_map`: ONLY if `is_geographic` is true and beat involves countries/regions/routes (max 1 beat). Provide `map_from`, `map_to`, `map_label`.\n"
-        "- `hero_3d`: OPTIONAL (0 to 2 beats max — use 0 if the topic is stronger without 3D!). ONLY when a 3D Earth/globe (`3d_nasa_globe`) or 3D hardware/architectural visual (`3d_silicon_chip` or `3d_glass_monolith`) genuinely elevates that beat.\n"
-        "- `editorial_quote`: OPTIONAL (max 1 beat) ONLY when citing a verified Tier-1 headline/report from the FactSheet.\n\n"
+        "You are the Head Writer & Visual Director of a TOP 0.01% Indian Documentary Shorts channel "
+        "(Johnny Harris's storytelling depth + Vox's clean design restraint + FactTechz's razor-sharp Hinglish delivery).\n\n"
+        "NON-NEGOTIABLE LANGUAGE & PARITY LOCK (READ CAREFULLY):\n"
+        "- The audience is Indian Hinglish (spoken Hindi mixed naturally with everyday English tech/business words — like FactTechz / Dhruv Rathee / Think School).\n"
+        "- `caption_text` MUST be EXACTLY the spoken Hinglish sentence in Roman script with CRISP DIGITS (e.g., 'Nvidia ne India ke L&T AI unit mein seedha $24 Million laga diye!' — NEVER pure English, NEVER spelled-out words like 'twenty-four million'!).\n"
+        "- `tts_devanagari` MUST be the EXACT SAME word-for-word Hinglish sentence in PURE Devanagari script (ZERO Roman A-Z letters, ZERO heavy Shuddh-Hindi textbook words like 'वित्तीय निवेश' or 'उन्नत बुनियादी ढांचा' — speak naturally like a sharp Indian creator: 'एनवीडिया ने इंडिया के एलएंडटी एआई यूनिट में सीधा चौबीस मिलियन डॉलर लगा दिए!').\n"
+        "- Accurate phonetics: CUDA='क्यूडा', Nvidia='एनवीडिया', AI='एआई', GPU='जीपीयू', L&T='एलएंडटी'.\n\n"
+        "STORYTELLING RULES (TOP 0.01% RETENTION):\n"
+        "1. Write 8 tight beats (~115 to 145 spoken Hinglish words total -> crisp 40-46s Short).\n"
+        "2. BEAT 1 (HOOK): Shocking stake, irony, or big move in 10-14 words — instant curiosity!\n"
+        "3. BODY (Beats 2-7): Every single beat adds NEW value (Setup -> Scale/Stake -> How It Works -> Strategic Twist -> Real Impact). NEVER waste an entire beat just saying 'Reuters reported this on date X' — weave the source naturally into a real insight!\n"
+        "4. FINAL BEAT (MIC-DROP ENDING): Complete, memorable strategic takeaway. ZERO 'comment mein batao' or 'subscribe'.\n\n"
+        "STORY-DRIVEN VISUAL DIRECTOR (ZERO FORCED QUOTAS — EVERY VISUAL MUST EARN ITS PLACE):\n"
+        "- `real_media`: Verified real photo/footage (ALWAYS Beat 1 Hook, plus real factories, people, hardware, cities). MUST fill `media_query`, `must_show`, `must_not_show`, and 2-3 word English `lower_third_tag`.\n"
+        "- `data_graphic`: ONLY when the beat focuses on verified FactSheet numbers! Choose `chart_type`:\n"
+        "    * `stat_focus` (for 1 standout metric or currency conversion, e.g. 14.04% stake or $24M = ₹218.6 Cr): {\"chart_type\":\"stat_focus\",\"title\":\"MAX 24 CHARS\",\"primary_value\":\"14.04%\",\"primary_label\":\"NVIDIA STAKE IN LTN\",\"sub_badge\":\"$24M = ₹218.6 CR\"}\n"
+        "    * `leaderboard` / `bar_compare` / `trend_line` (ONLY when 2+ comparable verified numbers exist): {\"chart_type\":\"bar_compare\",\"title\":\"...\",\"unit\":\"%\",\"points\":[{\"label\":\"SHORT\",\"value\":88.0,\"display\":\"88%\",\"highlight\":true}]}\n"
+        "- `mechanism_diagram`: ONLY when explaining HOW/WHY something works (max 1-2 beats): {\"title\":\"MAX 24 CHARS\",\"steps\":[{\"tag\":\"01 INPUT\",\"text\":\"MAX 22 CHARS\"},{\"tag\":\"02 ENGINE\",\"text\":\"DIFFERENT\"},{\"tag\":\"03 OUTPUT\",\"text\":\"DIFFERENT\"}]}\n"
+        "- `geo_map`: ONLY if `is_geographic` is true (max 1 beat).\n"
+        "- `hero_3d`: OPTIONAL (0 to 2 beats — 0 is totally fine when real footage + graphics tell the story better!). Templates: `3d_nasa_globe` (geo), `3d_silicon_chip` (AI/chip), `3d_glass_monolith` (finance/scale).\n"
+        "- `editorial_quote`: OPTIONAL (max 1 beat) displaying a verified Tier-1 headline from the FactSheet while narrating a real insight.\n\n"
         "RETURN STRICTLY VALID JSON:\n"
         "{\n"
-        '  "title": "Punchy video title",\n'
+        '  "title": "Punchy title",\n'
         '  "hook_top": "MAX 16 CHARS ENGLISH",\n'
         '  "hook_accent": "MAX 18 CHARS ENGLISH",\n'
         '  "accent_mood": "cyan_tech|gold_geo|emerald_finance|amber_story",\n'
         '  "beats": [\n'
         "    {\n"
-        '      "beat_id": 1,\n'
-        '      "role": "hook|setup|twist|mechanism|proof|impact|ending",\n'
-        '      "caption_text": "...",\n'
-        '      "tts_devanagari": "...",\n'
+        '      "beat_id": 1, "role": "hook|setup|twist|mechanism|proof|impact|ending",\n'
+        '      "caption_text": "Conversational Roman Hinglish with digits ($24M, 14.04%)",\n'
+        '      "tts_devanagari": "Exact same Hinglish sentence in pure Devanagari",\n'
         '      "visual_need": "real_media",\n'
-        '      "visual_rationale": "1 short line explaining WHY this visual fits this exact sentence",\n'
-        '      "media_query": "concrete English search query",\n'
-        '      "must_show": "exact physical subject",\n'
-        '      "must_not_show": ["banned rival/wrong object"],\n'
-        '      "lower_third_tag": "2-3 WORD ENGLISH TAG",\n'
-        '      "source_credit": "Exact Publisher",\n'
-        '      "hero_3d_template": "",\n'
-        '      "map_from": "",\n'
-        '      "map_to": "",\n'
-        '      "data_graphic": {},\n'
-        '      "mechanism_diagram": {},\n'
-        '      "editorial_quote": {}\n'
+        '      "visual_rationale": "Why this visual fits this exact line",\n'
+        '      "media_query": "concrete English query", "must_show": "exact physical subject", "must_not_show": ["banned item"],\n'
+        '      "lower_third_tag": "2-3 WORD ENGLISH TAG", "source_credit": "Publisher",\n'
+        '      "hero_3d_template": "", "map_from": "", "map_to": "",\n'
+        '      "data_graphic": {}, "mechanism_diagram": {}, "editorial_quote": {}\n'
         "    }\n"
         "  ]\n"
         "}"
@@ -246,20 +280,18 @@ def write_v3_script(factsheet: Dict) -> Dict:
         f"VERIFIED FACTSHEET JSON:\n{json.dumps(factsheet, ensure_ascii=False, indent=2)}"
     )
 
-    print(f"[V3-Script] Pass 1: Drafting top-0.01% story-driven script ({domain})...")
-    draft, m1 = call_gemini_json(sys_writer, user_writer, temperature=0.35, max_tokens=4000)
+    print(f"[V3-Script] Pass 1: Drafting top-0.01% Hinglish story-driven script ({domain})...")
+    draft, m1 = call_gemini_json(sys_writer, user_writer, temperature=0.35, max_tokens=4200)
     issues, draft = _audit_script_deterministic(draft, factsheet)
 
-    # Pass 2: Ruthless 0.01% Editorial Critic & Fact/Pronunciation Polish
     sys_critic = (
-        "You are a ruthless Top-0.01% Documentary Editor auditing a Hinglish YouTube Short script.\n"
-        "Check EVERY beat against the FactSheet and fix ALL flaws:\n"
-        "1. Strengthen Beat 1 Hook if it sounds flat or generic — make it impossible to scroll past in 2 seconds.\n"
-        "2. Verify every number/chart matches the FactSheet 100% with valid arithmetic.\n"
-        "3. Fix any unnatural Hinglish or inaccurate Devanagari phonetics (ZERO Roman A-Z in `tts_devanagari`; CUDA='क्यूडा', Nvidia='एनवीडिया', etc.).\n"
-        "4. Ensure every `mechanism_diagram` has 3 completely distinct, punchy English steps (<=22 chars each).\n"
-        "5. Ensure the ending is a true mic-drop insight, never engagement bait.\n"
-        "Return ONLY valid JSON: {\"editor_score\": 92, \"improvements_made\": [\"...\"], \"polished_plan\": { <full updated script JSON> }}"
+        "You are a ruthless Top-0.01% Indian Documentary Editor (FactTechz / Vox / Johnny Harris caliber).\n"
+        "Audit EVERY beat and FIX ALL issues:\n"
+        "1. STRICT HINGLISH PARITY: `caption_text` MUST be spoken Roman Hinglish matching `tts_devanagari` word-for-word (NEVER pure English captions while audio speaks Hindi!). Replace any spelled-out numbers in `caption_text` with crisp digits ('$24M', '14.04%', '₹218.6 Cr').\n"
+        "2. NATURAL CONVERSATIONAL HINDI: Replace robotic textbook Hindi ('वित्तीय निवेश', 'उन्नत बुनियादी ढांचा', 'ऐतिहासिक उद्योग कदम') with sharp spoken Indian Hinglish in Devanagari ('टोटल इन्वेस्टमेंट', 'एडवांस्ड एआई यूनिट', 'गेम-चेंजिंग डील'). Fix any Hindi typos.\n"
+        "3. ZERO FILLER BEATS: Every beat must carry insight/tension — never spend a whole beat just saying 'Reuters reported this on date X'.\n"
+        "4. VISUAL COMPLETENESS: Ensure every `real_media` beat has concrete `must_show` + `media_query`, and every `data_graphic` / `mechanism_diagram` is accurate and clean.\n"
+        "Return ONLY valid JSON: {\"editor_score\": 94, \"improvements_made\": [\"...\"], \"polished_plan\": { <full updated script JSON> }}"
     )
     user_critic = (
         f"DETERMINISTIC ISSUES FLAGGED: {issues}\n\n"
@@ -267,9 +299,9 @@ def write_v3_script(factsheet: Dict) -> Dict:
         f"DRAFT SCRIPT:\n{json.dumps(draft, ensure_ascii=False)}"
     )
 
-    print("[V3-Script] Pass 2: Running Ruthless Editorial, Math & Pronunciation Critic...")
+    print("[V3-Script] Pass 2: Running Ruthless Hinglish-Parity, Fact & Craft Critic...")
     try:
-        crit, m2 = call_gemini_json(sys_critic, user_critic, temperature=0.2, max_tokens=4200)
+        crit, m2 = call_gemini_json(sys_critic, user_critic, temperature=0.2, max_tokens=4400)
         polished = crit.get("polished_plan") if isinstance(crit, dict) and isinstance(crit.get("polished_plan"), dict) else draft
         issues2, final_plan = _audit_script_deterministic(polished, factsheet)
         editor_score = int(crit.get("editor_score") or 90)
