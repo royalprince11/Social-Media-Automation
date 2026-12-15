@@ -80,16 +80,17 @@ def render_blender_3d_clip(
             return False, f"blender_rc_{r.returncode}"
 
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
-        fc = (
-            "[0:v]scale=1080:1920:flags=lanczos,unsharp=5:5:0.4:3:3:0.0,setsar=1,split=2[v0][v1];"
-            "[v1]reverse[vr];"
-            "[v0][vr]concat=n=2:v=1:a=0,setpts=N/30/TB,format=yuv420p[out]"
+        # Smooth continuous forward camera glide (ZERO reverse ping-pong shrink!)
+        vf = (
+            "scale=1080:1920:flags=lanczos,unsharp=5:5:0.4:3:3:0.0,setsar=1,"
+            "setpts=2.2*PTS,fps=30,tpad=stop_mode=clone:stop_duration=2.0,"
+            "setpts=N/30/TB,format=yuv420p"
         )
         ff_cmd = [
             ff, "-y", "-framerate", "24",
             "-i", str(frames_dir / "frame_%04d.jpg"),
-            "-filter_complex", fc, "-map", "[out]",
-            "-t", "6.20", "-r", "30", "-an",
+            "-vf", vf,
+            "-t", "6.00", "-r", "30", "-an",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
             "-g", "15", "-keyint_min", "15", "-bf", "0",
             "-video_track_timescale", "30000", "-movflags", "+faststart",

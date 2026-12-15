@@ -941,7 +941,7 @@ Keep "hook_top" <= 18 chars (2-3 COMPLETE English words) and "hook_yellow" <= 20
 - V23.0 UNIFIED STRUCTURE, 3D/2D MIX & FACT-PARITY LOCK (CRITICAL):
   * Write 9 to 10 crisp beats (~130-150 spoken Hinglish words, ~42-48 seconds total) in ONE clean pass.
   * STRICT YEAR & NUMBER PARITY: Every year (e.g. 2026) and every score/number in "tts_devanagari" MUST match "caption_text" and all visual cards 100% identically — NEVER write 2026 on screen while speaking 2024, and NEVER contradict the same country/entity score across beats!
-  * MANDATORY 3D + 2D + RAW REAL MIX: Include 2-3 "ai_3d_video" beats (Professor Of How / Unreal Engine 5 animated 3D diorama scenes generated via Wan 2.2 AI Video! Give each a vivid, text-free 3D diorama "image_prompt" matching that exact fact), 1 "map_zoom" glowing tactical map, 3-4 DIFFERENT FactTechz 2D data scenes with REAL populated JSON arrays (NEVER empty arrays!), and 3-4 clean raw "real_photo"/"real_video" beats.
+  * MANDATORY 3D + 2D + RAW REAL MIX: Include 2-3 FactTechz data scenes ("ranked_table_zoom", "horizontal_bar_vs", "true_chart") with REAL populated JSON numbers (NEVER LinkedIn follower counts or empty arrays!), 1 "map_zoom" glowing tactical map, 3-4 DIFFERENT FactTechz 2D data scenes with REAL populated JSON arrays (NEVER empty arrays!), and 3-4 clean raw "real_photo"/"real_video" beats.
 - V22 MULTI-FORMAT DATA VARIETY LOCK (MANDATORY): NEVER repeat the same data chart format twice in one video! Match each data type to its EXACT FactTechz 2D/3D scene: Rankings/Leaderboards -> "ranked_table_zoom" (with 4-5 table_rows); Category/Score Levels -> "tier_scale" (4 tier_items); A vs B Comparisons -> "horizontal_bar_vs" or "concept_vs"; Percentages/Shares -> "donut_breakdown"; Dates/Deadlines/Days -> "hand_date_circle" or "calendar_blocks" (NEVER speedometer_gauge for days/ranks!); Multi-year Trends -> "true_chart" (MUST have 3-5 chart_points, NEVER 1 single bar!). Use AT LEAST 3 DIFFERENT FactTechz coded scenes per Short.
 - "stat_card" (1 beat ONLY on real scale/money/percentage number): "stat_value", "stat_label", "eyebrow", and 2 "compare_bars" comparing TWO DIFFERENT values in the SAME unit.
 - "split_compare" (1 beat ONLY for real Side A vs Side B / Paksh vs Vipaksh contrast): crisp "split_left_title", "split_left_val", "split_right_title", "split_right_val".
@@ -1823,13 +1823,13 @@ def generate_v2_script(
         upgraded = False
         for b in cleaned[1:-1]:
             if b["archetype"] in ("proof_card", "headline_cutout"):
-                b["archetype"] = "web_evidence"
+                b["archetype"] = "real_photo"  # V27.1: web_evidence permanently disabled
                 upgraded = True
                 break
         if not upgraded and len(cleaned) >= 4 and articles_meta:
             tgt = cleaned[3]
             a0 = articles_meta[0]
-            tgt["archetype"] = "web_evidence"
+            tgt["archetype"] = "real_photo"  # V27.1: web_evidence permanently disabled
             tgt["publisher"] = a0.get("publisher") or "News Report"
             tgt["card_headline"] = _sanitize_english(a0.get("title"), topic, 54)
             snip_c = _strip_markdown(a0.get("snippet") or "")

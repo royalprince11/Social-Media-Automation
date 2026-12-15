@@ -779,30 +779,29 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
 /* Real Moving Video Clip Layer */
 const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook: boolean }> = ({ beat, theme, isHook }) => {
   const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 200, mass: 0.65 } });
   const src = resolveMedia(beat.video_url);
   if (!src) return null;
 
-  if (!beat.is_landscape) {
+  const isCodedStudio = beat.archetype === "manim_explainer" || beat.archetype === "blender_3d_scene";
+  if (isCodedStudio) {
+    // Crisp 1:1 uncropped playback for Manim CE & Blender 5.3.1 studio MP4s (zero zoom crop, zero dark crush!)
     return (
-      <AbsoluteFill>
-        <Video src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${isHook ? interpolate(frame, [0, 14], [1.14, 1.02], { extrapolateRight: "clamp" }) : interpolate(frame, [0, 140], [1.02, 1.07], { extrapolateRight: "clamp" })})`, filter: "contrast(1.07) saturate(1.10)" }} />
-        <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.68) 0%, rgba(5,7,14,0.06) 24%, rgba(5,7,14,0.12) 68%, rgba(5,7,14,0.90) 100%)" }} />
+      <AbsoluteFill style={{ backgroundColor: "#071122" }}>
+        <Video src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.0) 0%, rgba(5,7,14,0.0) 76%, rgba(5,7,14,0.72) 100%)", pointerEvents: "none" }} />
       </AbsoluteFill>
     );
   }
+
+  // Full-bleed 9:16 documentary B-roll (zero tacky yellow border box on blurry backdrop!)
+  const zScale = isHook
+    ? interpolate(frame, [0, 16], [1.10, 1.02], { extrapolateRight: "clamp" })
+    : interpolate(frame, [0, 140], [1.02, 1.08], { extrapolateRight: "clamp" });
+
   return (
     <AbsoluteFill>
-      <AbsoluteFill style={{ overflow: "hidden" }}>
-        <Video src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(24px) brightness(0.28) scale(1.12)" }} />
-      </AbsoluteFill>
-      <div style={{ position: "absolute", top: isHook ? 295 : 215, left: 24, right: 24, transform: `translateY(${(1 - enter) * 24}px) scale(${0.95 + 0.05 * enter})` }}>
-        <div style={{ width: "100%", height: 830, borderRadius: 24, overflow: "hidden", border: `2.5px solid ${theme.accent}`, boxShadow: "0 30px 84px rgba(0,0,0,0.8)" }}>
-          <Video src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-        </div>
-      </div>
-      <AbsoluteFill data-fx="v146-vid-flash" style={{ backgroundColor: "#FFFFFF", pointerEvents: "none", opacity: interpolate(frame, [0, 4], [0.22, 0], { extrapolateRight: "clamp" }) }} />
+      <Video src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${zScale})`, filter: "contrast(1.06) saturate(1.08)" }} />
+      <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.60) 0%, rgba(5,7,14,0.08) 24%, rgba(5,7,14,0.12) 70%, rgba(5,7,14,0.88) 100%)", pointerEvents: "none" }} />
     </AbsoluteFill>
   );
 };

@@ -2455,7 +2455,7 @@ def generate_v2_visuals(
                 _b_spec = dict(b.get("blender_payload") or {})
                 _b_spec.setdefault("template", str(b.get("blender_template") or "3d_podium_rank"))
                 _b_spec.setdefault("headline", str(b.get("card_headline") or b.get("stat_label") or topic_str)[:22])
-                _ok_b, _b_src = _render_b3d(_b_spec, out_vid, frames=45, width=540, height=960)
+                _ok_b, _b_src = _render_b3d(_b_spec, out_vid, frames=54, width=540, height=960)
                 if _ok_b and out_vid.is_file():
                     _v_ok, _v_why = _v27_verify(out_vid, str(b.get("caption_text") or ""), clip_kind="blender3d", run_vision=False)
                     if _v_ok:
