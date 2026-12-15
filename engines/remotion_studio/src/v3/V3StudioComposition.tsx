@@ -817,7 +817,7 @@ const EditorialQuoteStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ b
         <span
           style={{
             display: "inline",
-            color: palette.inkBadge,
+            color: hlSweep > 45 ? palette.inkBadge : palette.inkPrimary,
             backgroundImage: `linear-gradient(90deg, ${palette.accent} ${hlSweep}%, transparent ${hlSweep}%)`,
             padding: "2px 10px",
             borderRadius: 8,

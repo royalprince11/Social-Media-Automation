@@ -376,7 +376,18 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
             try:
                 from engines.blender_3d.renderer import render_blender_3d_clip
                 from engines.v27_agents.verifier import verify_video_clip_frames
-                ok_b, src_b = render_blender_3d_clip({"template": tmpl}, out_mp4, frames=48, width=540, height=960)
+                _b_payload = {"template": tmpl}
+                if tmpl in ("3d_nasa_globe", "3d_relief_globe"):
+                    try:
+                        from engines.v27_agents.prompt_engineer import detect_places_with_coords
+                        _pls = detect_places_with_coords(f"{beat.get('map_from','')} {beat.get('map_to','')} {beat.get('caption_text','')} {topic}")
+                        if len(_pls) >= 1:
+                            _b_payload["origin_ll"] = [_pls[0][1][0], _pls[0][1][1]]
+                        if len(_pls) >= 2:
+                            _b_payload["dest_ll"] = [_pls[1][1][0], _pls[1][1][1]]
+                    except Exception:
+                        pass
+                ok_b, src_b = render_blender_3d_clip(_b_payload, out_mp4, frames=48, width=540, height=960)
                 if ok_b and out_mp4.is_file():
                     v_ok, v_why = verify_video_clip_frames(out_mp4, beat.get("caption_text", ""), clip_kind="blender3d", run_vision=False)
                     if v_ok:
