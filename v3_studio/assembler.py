@@ -164,6 +164,7 @@ def _stage_media_to_remotion(job_dir: Path, script_plan: Dict, resolved_map: Dic
             "data_graphic": b.get("data_graphic") or {},
             "mechanism_diagram": b.get("mechanism_diagram") or {},
             "editorial_quote": b.get("editorial_quote") or {},
+            "explainer_3d": b.get("explainer_3d") or {},
         })
 
     spec = {

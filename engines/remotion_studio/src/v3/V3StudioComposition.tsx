@@ -683,12 +683,108 @@ const GeoMapStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
 // MODULE 5: PURPOSEFUL HERO 3D
 // ---------------------------------------------------------------------------
 const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, palette }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const dur = Math.max(45, beat.duration_frames || 150);
   const vidSrc = resolveMediaSrc(beat.video_url);
   if (!vidSrc) return <RealMediaStage beat={beat} palette={palette} isHook={false} />;
+
+  const ex = beat.explainer_3d || {};
+  const eyebrow = (ex.eyebrow || "3D VISUAL EXPLAINER").toUpperCase();
+  const title = (ex.title || beat.lower_third_tag || "").toUpperCase();
+  const callouts = (ex.callouts || []).slice(0, 3);
+  const headSpring = spring({ frame, fps, config: { damping: 16, stiffness: 170, mass: 0.7 } });
+
+  // Staggered voice-synced HUD callout reveals across the 3D fly-through!
+  const triggers = [10, Math.round(dur * 0.32), Math.round(dur * 0.58)];
+  const activeIdx = callouts.length >= 3
+    ? (frame >= triggers[2] ? 2 : frame >= triggers[1] ? 1 : 0)
+    : Math.min(callouts.length - 1, frame >= triggers[1] ? 1 : 0);
+
   return (
     <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
-      <Video src={vidSrc} muted loop style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-      <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(4,7,14,0.18) 0%, rgba(4,7,14,0) 20%, rgba(4,7,14,0) 74%, rgba(4,7,14,0.88) 100%)", pointerEvents: "none" }} />
+      {/* Uncropped 1:1 High-Craft Blender 5.3.1 3D Studio Render */}
+      <Video src={vidSrc} muted loop style={{ width: "100%", height: "100%", objectFit: "cover", filter: "contrast(1.06) saturate(1.08)" }} />
+
+      {/* Subtle Top & Bottom Editorial Scrim (Center 3D Hero Remains 100% Crystal Clear!) */}
+      <AbsoluteFill
+        style={{
+          background:
+            "linear-gradient(180deg, rgba(4,7,14,0.78) 0%, rgba(4,7,14,0.14) 24%, rgba(4,7,14,0.0) 56%, rgba(4,7,14,0.45) 74%, rgba(4,7,14,0.92) 100%)",
+          pointerEvents: "none",
+        }}
+      />
+
+      {/* Top 3D Explainer Technical Title Bar (Strictly Inside Top Safe Zone — Never Covers 3D Subject!) */}
+      {title && (
+        <div
+          style={{
+            position: "absolute",
+            top: 108,
+            left: SAFE_ZONES.SIDE_PAD,
+            right: SAFE_ZONES.SIDE_PAD,
+            opacity: headSpring,
+            transform: `translateY(${(1 - headSpring) * -18}px)`,
+            pointerEvents: "none",
+          }}
+        >
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 10, padding: "7px 16px", borderRadius: 999, backgroundColor: "rgba(6,11,20,0.78)", border: `1.5px solid ${palette.glassBorder}`, marginBottom: 12 }}>
+            <div style={{ width: 9, height: 9, borderRadius: 99, backgroundColor: palette.accent, boxShadow: `0 0 12px ${palette.accent}` }} />
+            <span style={{ fontFamily: FONT_UI, fontWeight: 800, fontSize: 18, letterSpacing: 2, color: palette.accent }}>{eyebrow}</span>
+          </div>
+          <div style={{ fontFamily: FONT_DISPLAY, fontSize: 56, lineHeight: 1.04, letterSpacing: 1.2, color: "#FFFFFF", textShadow: "0 6px 24px rgba(0,0,0,0.85)" }}>
+            {title}
+          </div>
+        </div>
+      )}
+
+      {/* Synced 3D Callout Telemetry Strip (Anchored Cleanly Above Bottom Captions at y=1265..1480) */}
+      {callouts.length > 0 && (
+        <div
+          style={{
+            position: "absolute",
+            top: 1280,
+            left: 44,
+            right: 44,
+            display: "flex",
+            flexDirection: "row",
+            gap: 14,
+            pointerEvents: "none",
+          }}
+        >
+          {callouts.map((co, idx) => {
+            const tr = triggers[idx] ?? idx * 20;
+            const cSpring = spring({ frame: Math.max(0, frame - tr), fps, config: { damping: 16, stiffness: 160, mass: 0.7 } });
+            const revealed = frame >= tr;
+            const isAct = idx === activeIdx;
+            const isLast = idx === callouts.length - 1;
+            const col = isLast ? palette.secondary : palette.accent;
+            return (
+              <div
+                key={idx}
+                style={{
+                  flex: 1,
+                  backgroundColor: isAct ? "rgba(12, 24, 44, 0.92)" : "rgba(7, 13, 25, 0.76)",
+                  border: `1.5px solid ${isAct ? col : "rgba(255,255,255,0.14)"}`,
+                  borderTop: `4px solid ${col}`,
+                  borderRadius: 18,
+                  padding: "16px 16px",
+                  opacity: revealed ? Math.max(0.35, cSpring) : 0.14,
+                  transform: `translateY(${revealed ? (1 - cSpring) * 20 : 20}px) scale(${isAct ? 1.03 : 0.98})`,
+                  boxShadow: isAct ? `0 16px 38px rgba(0,0,0,0.72), 0 0 24px ${palette.accentGlow}` : "0 10px 26px rgba(0,0,0,0.55)",
+                }}
+              >
+                <div style={{ fontFamily: FONT_UI, fontWeight: 800, fontSize: 16, letterSpacing: 1.5, color: col, textTransform: "uppercase", marginBottom: 6 }}>
+                  {co.tag}
+                </div>
+                <div style={{ fontFamily: FONT_UI, fontWeight: 800, fontSize: 22, lineHeight: 1.18, color: "#F8FAFC" }}>
+                  {co.label}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </AbsoluteFill>
   );
 };

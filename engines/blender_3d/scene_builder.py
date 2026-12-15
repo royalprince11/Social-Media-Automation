@@ -349,6 +349,168 @@ def build_glass_monolith(spec, cam, target, num_frames):
     animate_camera_glide(cam, target, num_frames, r_start=7.4, r_end=5.8, z_start=3.3, z_end=2.4, deg_start=-26, deg_end=24, target_z=1.75)
 
 
+
+def build_ecosystem_flow(spec, cam, target, num_frames):
+    """Universal 3-Station 3D Isometric Pipeline: Node 1 -> Glowing Conduit -> Node 2 -> Conduit -> Node 3!"""
+    obsidian = make_mat("EcoObsidian", (0.045, 0.068, 0.12), metallic=0.82, roughness=0.18)
+    gold_glow = make_mat("EcoGold", (1.0, 0.80, 0.14), metallic=0.88, roughness=0.15, emission=(1.0, 0.78, 0.14), emission_strength=1.9)
+    cyan_glow = make_mat("EcoCyan", (0.18, 0.78, 1.0), metallic=0.75, roughness=0.18, emission=(0.18, 0.78, 1.0), emission_strength=1.8)
+    neon_glow = make_mat("EcoNeon", (0.16, 0.96, 0.56), metallic=0.65, roughness=0.16, emission=(0.16, 0.96, 0.56), emission_strength=2.2)
+
+    stations = [
+        (-2.85, 0.65, 1.15, gold_glow),   # Node 1: Capital / Catalyst
+        (0.0,   0.0,  1.65, cyan_glow),   # Node 2: Build / Infrastructure
+        (2.85, -0.65, 2.20, neon_glow),   # Node 3: Compute / Outcome
+    ]
+
+    for idx, (sx, sy, sh, mat_accent) in enumerate(stations):
+        # Hexagonal heavy base pad + glowing rim
+        bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=1.08, depth=0.22, location=(sx, sy, 0.11))
+        bpy.context.active_object.data.materials.append(obsidian)
+        bpy.ops.mesh.primitive_torus_add(major_radius=1.08, minor_radius=0.032, location=(sx, sy, 0.23))
+        bpy.context.active_object.data.materials.append(mat_accent)
+
+        # Sculpted main tower / hardware core per station
+        if idx == 0:
+            # Stacked capital / energy discs rotating slowly
+            for k in range(3):
+                bpy.ops.mesh.primitive_cylinder_add(vertices=32, radius=0.62 - k * 0.08, depth=0.18, location=(sx, sy, 0.42 + k * 0.30))
+                bpy.context.active_object.data.materials.append(gold_glow if k == 2 else obsidian)
+        elif idx == 1:
+            # Industrial Twin Data-Center Architecture Blocks with glowing bands
+            for ox in (-0.34, 0.34):
+                bpy.ops.mesh.primitive_cube_add(size=1.0, location=(sx + ox, sy, 0.22 + sh / 2.0))
+                tw = bpy.context.active_object
+                tw.scale = (0.52, 0.72, sh)
+                tw.data.materials.append(obsidian)
+                bv = tw.modifiers.new(name="Bevel", type="BEVEL")
+                bv.width = 0.04
+                bv.segments = 2
+            for band_z in (0.65, 1.15, 1.65):
+                bpy.ops.mesh.primitive_cube_add(size=1.0, location=(sx, sy, band_z))
+                bd = bpy.context.active_object
+                bd.scale = (1.28, 0.78, 0.05)
+                bd.data.materials.append(cyan_glow)
+        else:
+            # Raised AI Compute Super-Core + Orbiting Halo Ring
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(sx, sy, 0.22 + 0.75))
+            base_c = bpy.context.active_object
+            base_c.scale = (0.95, 0.95, 1.50)
+            base_c.data.materials.append(obsidian)
+            bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=0.46, location=(sx, sy, 2.25))
+            orb = bpy.context.active_object
+            orb.data.materials.append(neon_glow)
+            bpy.ops.mesh.primitive_torus_add(major_radius=0.82, minor_radius=0.032, location=(sx, sy, 2.25), rotation=(math.radians(64), 0, 0))
+            hl = bpy.context.active_object
+            hl.data.materials.append(cyan_glow)
+            hl.rotation_euler = (math.radians(64), 0, 0)
+            hl.keyframe_insert("rotation_euler", frame=1)
+            hl.rotation_euler = (math.radians(64), 0, math.radians(180))
+            hl.keyframe_insert("rotation_euler", frame=num_frames)
+
+    # 3D Glowing Conduits + Animated Energy Pulses Traveling Node 1 -> Node 2 -> Node 3!
+    segs = [
+        (Vector((-2.85, 0.65, 0.55)), Vector((0.0, 0.0, 0.95)), gold_glow, 1, num_frames // 2),
+        (Vector((0.0, 0.0, 0.95)), Vector((2.85, -0.65, 1.55)), cyan_glow, num_frames // 3, num_frames),
+    ]
+    for p_start, p_end, mat_c, f_s, f_e in segs:
+        mid = (p_start + p_end) * 0.5 + Vector((0, 0, 0.55))
+        cd = bpy.data.curves.new("FlowPipe", type="CURVE")
+        cd.dimensions = "3D"
+        cd.bevel_depth = 0.05
+        sp = cd.splines.new("BEZIER")
+        sp.bezier_points.add(2)
+        for bp, co in zip(sp.bezier_points, (p_start, mid, p_end)):
+            bp.co = co
+            bp.handle_left_type = "AUTO"
+            bp.handle_right_type = "AUTO"
+        po = bpy.data.objects.new("FlowPipeObj", cd)
+        bpy.context.collection.objects.link(po)
+        po.data.materials.append(mat_c)
+
+        # Animated energy orb riding smoothly along the Bezier conduit!
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=12, radius=0.14, location=p_start)
+        pulse = bpy.context.active_object
+        pulse.data.materials.append(neon_glow)
+        for k in range(7):
+            u = k / 6.0
+            pos = ((1 - u) ** 2) * p_start + 2 * (1 - u) * u * mid + (u ** 2) * p_end
+            fr = max(1, min(num_frames, int(f_s + (f_e - f_s) * u)))
+            pulse.location = pos
+            pulse.keyframe_insert("location", frame=fr)
+
+    # Sweeping Camera Fly-Along from Node 1 -> Node 2 -> Node 3!
+    for k in range(7):
+        t = k / 6.0
+        fr = max(1, min(num_frames, int(1 + (num_frames - 1) * t)))
+        tx = -2.2 + 4.4 * t
+        ty = 0.45 - 0.90 * t
+        target.location = (tx, ty, 1.25)
+        target.keyframe_insert("location", frame=fr)
+        cam.location = (tx - 1.6 + 2.2 * t, -6.4 + 0.9 * t, 3.85 - 0.85 * t)
+        cam.keyframe_insert("location", frame=fr)
+
+
+def build_datacenter_cluster(spec, cam, target, num_frames):
+    """High-Craft 3D AI Supercomputer Server Corridor Tracking Shot (Liquid-Cooled Racks + Pulsing Arrays)."""
+    rack_mat = make_mat("RackMetal", (0.035, 0.048, 0.075), metallic=0.86, roughness=0.22)
+    cyan_led = make_mat("RackCyan", (0.16, 0.80, 1.0), metallic=0.3, roughness=0.15, emission=(0.16, 0.80, 1.0), emission_strength=2.5)
+    gold_led = make_mat("RackGold", (1.0, 0.78, 0.14), metallic=0.3, roughness=0.15, emission=(1.0, 0.78, 0.14), emission_strength=2.2)
+    neon_led = make_mat("RackNeon", (0.14, 0.95, 0.52), metallic=0.3, roughness=0.15, emission=(0.14, 0.95, 0.52), emission_strength=2.2)
+
+    # Reflective dark glass aisle floor strip
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 4.0, 0.04))
+    aisle = bpy.context.active_object
+    aisle.scale = (2.6, 16.0, 0.08)
+    aisle.data.materials.append(make_mat("AisleGlass", (0.015, 0.035, 0.068), metallic=0.90, roughness=0.08))
+
+    # Glowing floor guide rails
+    for sx in (-1.22, 1.22):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(sx, 4.0, 0.09))
+        rl = bpy.context.active_object
+        rl.scale = (0.05, 16.0, 0.03)
+        rl.data.materials.append(cyan_led)
+
+    # Twin rows of 6 high-density AI liquid-cooled GPU server racks
+    for row_i in range(6):
+        y = -1.5 + row_i * 2.15
+        for side in (-1, 1):
+            x = side * 2.05
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(x, y, 1.65))
+            cab = bpy.context.active_object
+            cab.scale = (1.35, 1.75, 3.25)
+            cab.data.materials.append(rack_mat)
+            bv = cab.modifiers.new(name="Bevel", type="BEVEL")
+            bv.width = 0.04
+            bv.segments = 2
+
+            # Glowing GPU blade strips facing the aisle
+            face_x = x - side * 0.69
+            for slot_k in range(6):
+                z = 0.45 + slot_k * 0.46
+                bpy.ops.mesh.primitive_cube_add(size=1.0, location=(face_x, y, z))
+                st = bpy.context.active_object
+                st.scale = (0.04, 1.38, 0.08)
+                st.data.materials.append(neon_led if (row_i + slot_k) % 4 == 0 else (gold_led if slot_k == 5 else cyan_led))
+
+        # Overhead illuminated cooling & power bridge arch
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, y, 3.45))
+        arch = bpy.context.active_object
+        arch.scale = (3.4, 0.14, 0.08)
+        arch.data.materials.append(cyan_led if row_i % 2 == 0 else gold_led)
+
+    # Smooth Cinematic Dolly Forward Down the AI Supercomputer Aisle!
+    target.location = (0, 9.5, 1.65)
+    target.keyframe_insert("location", frame=1)
+    target.location = (0, 12.5, 1.55)
+    target.keyframe_insert("location", frame=num_frames)
+
+    cam.location = (0.0, -4.6, 1.45)
+    cam.keyframe_insert("location", frame=1)
+    cam.location = (0.18, 2.2, 1.62)
+    cam.keyframe_insert("location", frame=num_frames)
+
+
 def main():
     spec_path, frames_dir = parse_args()
     os.makedirs(frames_dir, exist_ok=True)
@@ -365,6 +527,10 @@ def main():
         build_nasa_globe(spec, cam, target, num_frames)
     elif tmpl in ("3d_silicon_chip", "3d_tech_chip"):
         build_silicon_chip(spec, cam, target, num_frames)
+    elif tmpl in ("3d_ecosystem_flow", "3d_mechanism", "3d_pipeline"):
+        build_ecosystem_flow(spec, cam, target, num_frames)
+    elif tmpl in ("3d_datacenter_cluster", "3d_server_hall", "3d_supercomputer"):
+        build_datacenter_cluster(spec, cam, target, num_frames)
     else:
         build_glass_monolith(spec, cam, target, num_frames)
 

@@ -38,6 +38,17 @@ export interface V3MechanismDiagram {
   steps?: V3MechanismStep[];
 }
 
+export interface V3Explainer3DCallout {
+  tag: string;
+  label: string;
+}
+
+export interface V3Explainer3D {
+  eyebrow?: string;
+  title?: string;
+  callouts?: V3Explainer3DCallout[];
+}
+
 export interface V3EditorialQuote {
   publisher?: string;
   headline?: string;
@@ -68,6 +79,7 @@ export interface V3Beat {
   data_graphic?: V3DataGraphic;
   mechanism_diagram?: V3MechanismDiagram;
   editorial_quote?: V3EditorialQuote;
+  explainer_3d?: V3Explainer3D;
 }
 
 export interface V3CaptionWord {

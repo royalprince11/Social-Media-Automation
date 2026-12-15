@@ -91,6 +91,41 @@ def search_mixkit_hd_videos(query: str, limit: int = 6) -> List[str]:
     return found
 
 
+
+def _vision_check_clip(mp4_path: Path, query: str) -> bool:
+    """Fast 1-frame Gemini Vision check so irrelevant stock (like glasses on a microchip beat!) is rejected."""
+    import base64
+    from .config import get_gemini_keys
+    keys = get_gemini_keys()
+    ff = _find_ffmpeg()
+    if not keys or not ff:
+        return True
+    tmp_j = mp4_path.with_suffix(".qa.jpg")
+    try:
+        subprocess.run([ff, "-y", "-ss", "1.5", "-i", str(mp4_path), "-frames:v", "1", "-q:v", "4", str(tmp_j)], capture_output=True, timeout=15)
+        if not tmp_j.is_file():
+            return True
+        b64 = base64.b64encode(tmp_j.read_bytes()).decode("ascii")
+        prompt = (
+            f"Does this video frame reasonably depict or fit the scene '{query}' for a documentary? "
+            "Reject (reply NO) if it shows a completely wrong subject (e.g., closeup of human eyeglasses/face when hardware/servers were requested, "
+            "or unrelated lifestyle/nature). Reply ONLY 'YES' or 'NO: reason'."
+        )
+        for key in keys[:2]:
+            r = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key={key}",
+                json={"contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": "image/jpeg", "data": b64}}]}], "generationConfig": {"temperature": 0.1, "maxOutputTokens": 40}},
+                timeout=14,
+            )
+            if r.status_code == 200:
+                ans = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip().upper()
+                return not ans.startswith("NO")
+    except Exception:
+        return True
+    finally:
+        tmp_j.unlink(missing_ok=True)
+    return True
+
 def fetch_and_encode_hd_clip(
     query: str,
     out_mp4: Path,
@@ -144,7 +179,7 @@ def fetch_and_encode_hd_clip(
                 if rf.returncode == 0 and out_mp4.is_file() and out_mp4.stat().st_size > 80_000:
                     from engines.v27_agents.verifier import verify_video_clip_frames
                     v_ok, v_why = verify_video_clip_frames(out_mp4, query, clip_kind="broll", run_vision=False)
-                    if v_ok:
+                    if v_ok and _vision_check_clip(out_mp4, query):
                         used_video_urls.add(u)
                         clip_id = u.rsplit("/", 1)[-1]
                         return True, f"mixkit_hd:{clip_id}"

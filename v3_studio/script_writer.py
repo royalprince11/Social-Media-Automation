@@ -259,7 +259,7 @@ def write_v3_script(factsheet: Dict) -> Dict:
         "    * `leaderboard` / `bar_compare` / `trend_line` (ONLY when 2+ comparable verified numbers exist): {\"chart_type\":\"bar_compare\",\"title\":\"...\",\"unit\":\"%\",\"points\":[{\"label\":\"SHORT\",\"value\":88.0,\"display\":\"88%\",\"highlight\":true}]}\n"
         "- `mechanism_diagram`: ONLY when explaining HOW/WHY something works (max 1-2 beats): {\"title\":\"MAX 24 CHARS\",\"steps\":[{\"tag\":\"01 INPUT\",\"text\":\"MAX 22 CHARS\"},{\"tag\":\"02 ENGINE\",\"text\":\"DIFFERENT\"},{\"tag\":\"03 OUTPUT\",\"text\":\"DIFFERENT\"}]}\n"
         "- `geo_map`: ONLY if `is_geographic` is true (max 1 beat).\n"
-        "- `hero_3d`: OPTIONAL (0 to 2 beats — 0 is totally fine when real footage + graphics tell the story better!). Templates: `3d_nasa_globe` (geo), `3d_silicon_chip` (AI/chip), `3d_glass_monolith` (finance/scale).\n"
+        "- `hero_3d` (TRUE 3D EXPLANATION — Professor Of How style): Use on 1-2 beats WHENEVER a beat explains physical hardware, an infrastructure build, a 3-stage system/ecosystem mechanism, or a global corridor (use 0 ONLY on pure opinion/celebrity stories where 3D adds no clarity). Choose exact `hero_3d_template` from: `3d_silicon_chip` (chips/GPUs/hardware), `3d_ecosystem_flow` (ANY 3-step business/tech/finance pipeline!), `3d_datacenter_cluster` (data centers/servers/cloud scale), `3d_nasa_globe` (global/geo routes), `3d_glass_monolith` (finance/scale). ALWAYS include `explainer_3d`: {\"eyebrow\":\"3D BREAKDOWN\",\"title\":\"MAX 24 CHARS\",\"callouts\":[{\"tag\":\"01 STEP\",\"label\":\"MAX 22 CHARS\"},{\"tag\":\"02 STEP\",\"label\":\"...\"},{\"tag\":\"03 STEP\",\"label\":\"...\"}]}.\n"
         "- `editorial_quote`: OPTIONAL (max 1 beat) displaying a verified Tier-1 headline from the FactSheet while narrating a real insight.\n\n"
         "RETURN STRICTLY VALID JSON:\n"
         "{\n"
@@ -277,7 +277,7 @@ def write_v3_script(factsheet: Dict) -> Dict:
         '      "media_query": "concrete English query", "must_show": "exact physical subject", "must_not_show": ["banned item"],\n'
         '      "lower_third_tag": "2-3 WORD ENGLISH TAG", "source_credit": "Publisher",\n'
         '      "hero_3d_template": "", "map_from": "", "map_to": "",\n'
-        '      "data_graphic": {}, "mechanism_diagram": {}, "editorial_quote": {}\n'
+        '      "data_graphic": {}, "mechanism_diagram": {}, "editorial_quote": {}, "explainer_3d": {}\n'
         "    }\n"
         "  ]\n"
         "}"
