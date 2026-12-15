@@ -38,6 +38,14 @@ DEVANAGARI_PRONUNCIATION_FIXES = [
     (r"\bSaaS\b", "सैस"),
     (r"\bEV\b", "ईवी"),
     (r"\b5G\b", "फाइव जी"),
+    (r"\bLTN\b", "एलटीएन"),
+    (r"\bCompute\b", "कंप्यूट"),
+    (r"\bLarsen\b", "लार्सन"),
+    (r"\bToubro\b", "टुब्रो"),
+    (r"\bL&T\b", "एलएंडटी"),
+    (r"\bReuters\b", "रॉयटर्स"),
+    (r"\bBloomberg\b", "ब्लूमबर्ग"),
+    (r"\bBlackwell\b", "ब्लैकवेल"),
 ]
 
 VALID_VISUAL_NEEDS = (

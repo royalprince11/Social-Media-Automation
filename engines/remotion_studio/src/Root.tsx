@@ -1,5 +1,7 @@
 import React from "react";
 import { V2StudioComposition } from "./V2StudioComposition";
+import { V3StudioComposition, DEFAULT_V3_SPEC } from "./v3/V3StudioComposition";
+import type { V3SceneSpec } from "./v3/types";
 import { Composition, Sequence, Freeze, useCurrentFrame } from "remotion";
 import "@fontsource/anton/400.css";
 import "@fontsource/poppins/600.css";
@@ -565,6 +567,22 @@ export const RemotionRoot: React.FC = () => {
         }}
         defaultProps={{ spec: undefined as any }}
       />
-    </>
+          <Composition
+        id="V3ShortStudio"
+        component={V3StudioComposition}
+        durationInFrames={300}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={{ spec: DEFAULT_V3_SPEC }}
+        calculateMetadata={({ props }: { props: { spec?: V3SceneSpec } }) => {
+          const sp = props?.spec;
+          return {
+            durationInFrames: Math.max(60, Math.min(3600, Math.round(sp?.total_frames || 300))),
+            fps: sp?.fps || 30,
+          };
+        }}
+      />
+</>
   );
 };
