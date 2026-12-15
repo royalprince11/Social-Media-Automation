@@ -48,3 +48,8 @@ engines/remotion_studio/public/v2_assets/
 engines/remotion_studio/src/data/*.tmp
 engines/remotion_studio/src/data/*.cache.json
 data/fact_vaults/
+
+engines\remotion_studio\_tmp_bundle_check
+engines/blender_bin/
+engines/vendor_repos/
+assets/3d_textures/

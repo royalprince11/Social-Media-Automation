@@ -155,7 +155,7 @@ def _v24_enforce_visual_mix(cleaned: list, topic: str) -> None:
             tts = b.get("tts_devanagari") or ""
             if not re.search(r"\b(since|baad|pehle|201[0-9]|202[0-3])\b", cap, re.I):
                 b["tts_devanagari"] = re.sub(r"\b2024\b", target_year, tts)
-        if b.get("archetype") in ("three_d_globe", "three_d_explainer"):
+        if b.get("archetype") in ("three_d_globe", "three_d_explainer", "ai_3d_video", "blender_3d_scene", "manim_explainer"):
             b["archetype"] = "ai_3d_video"
         if b.get("archetype") not in ("real_photo", "ai_3d_video", "real_video"):
             if _v24_is_hinglish_sentence(b.get("quote", "")):
@@ -1788,6 +1788,9 @@ def generate_v2_script(
             "gauge_benchmark": _sanitize_english(b.get("gauge_benchmark"), "", 44),
             "location_name": _sanitize_english(b.get("location_name"), "", 32),
             "region_label": _sanitize_english(b.get("region_label"), "", 32),
+            "blender_template": str(b.get("blender_template") or ""),
+            "blender_payload": b.get("blender_payload") if isinstance(b.get("blender_payload"), dict) else {},
+            "manim_payload": b.get("manim_payload") if isinstance(b.get("manim_payload"), dict) else {},
             "source_credit": _sanitize_english(b.get("source_credit"), "", 44),
             "kinetic_callout": _sanitize_english(b.get("kinetic_callout"), "", 24).upper(),
             "stance": str(b.get("stance") or "neutral").strip().lower()[:16],
@@ -1803,7 +1806,8 @@ def generate_v2_script(
         drop_cands = [i for i in range(2, len(cleaned) - 2) if cleaned[i]["archetype"] in ("real_photo", "cinematic_scene")]
         cleaned.pop(drop_cands[-1] if drop_cands else (len(cleaned) - 2))
 
-    _v24_enforce_visual_mix(cleaned, topic)
+    from engines.v27_agents.arranger import arrange_v27_timeline as _v27_arrange
+    _v27_arrange(cleaned, topic)
     for new_id, item in enumerate(cleaned, 1):
         item["beat_id"] = new_id
 

@@ -226,11 +226,13 @@ def main() -> None:
     ap.add_argument("--niche", default="tech_ai", help="Target niche / custom category")
     ap.add_argument("--topic", default="", help="Optional custom topic override for --auto mode")
     ap.add_argument("--style", default="auto", help="Optional style override for --auto mode")
+    ap.add_argument("--mode", default="hybrid_ab", choices=["broadcast_a", "blender_3d", "hybrid_ab"], help="Studio visual mode: broadcast_a (Option A), blender_3d (Option B), hybrid_ab (A+B Flagship)")
     ap.add_argument("--speaker", default="", help="Optional speaker override")
     ap.add_argument("--draft-id", type=int, default=0, help="Target draft_id for revise/publish")
     ap.add_argument("--run-config-json", default="", help="Optional JSON string of per-run overrides")
     ap.add_argument("--bot", action="store_true", help="Run interactive Telegram Command Center")
     args = ap.parse_args()
+    os.environ["SHORTS_STUDIO_MODE"] = args.mode
 
     run_cfg: Dict[str, Any] = {}
     raw_cfg = (args.run_config_json or os.getenv("RUN_CONFIG_JSON") or "").strip()

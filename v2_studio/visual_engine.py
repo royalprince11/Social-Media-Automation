@@ -2447,6 +2447,57 @@ def generate_v2_visuals(
         src_badge = ""
         f_src = "backdrop"
 
+        # --- LAYER 0-V27: BLENDER 5.3.1 3D + MANIM CE 9:16 + FRAME VERIFIER ---
+        if not got_visual and arch == "blender_3d_scene":
+            try:
+                from engines.blender_3d.renderer import render_blender_3d_clip as _render_b3d
+                from engines.v27_agents.verifier import verify_video_clip_frames as _v27_verify
+                _b_spec = dict(b.get("blender_payload") or {})
+                _b_spec.setdefault("template", str(b.get("blender_template") or "3d_podium_rank"))
+                _b_spec.setdefault("headline", str(b.get("card_headline") or b.get("stat_label") or topic_str)[:22])
+                _ok_b, _b_src = _render_b3d(_b_spec, out_vid, frames=45, width=540, height=960)
+                if _ok_b and out_vid.is_file():
+                    _v_ok, _v_why = _v27_verify(out_vid, str(b.get("caption_text") or ""), clip_kind="blender3d", run_vision=False)
+                    if _v_ok:
+                        video_rel = f"{rel_prefix}/{vid_fname}"
+                        is_landscape = False
+                        src_badge = ""
+                        f_src = _b_src
+                        got_visual = True
+                        clip_count += 1
+                        print(f"  [V27 Blender3D VERIFIED beat {bid}] {_b_src} ({_v_why})")
+                    else:
+                        print(f"  [V27 FrameQA REJECT Blender beat {bid}] {_v_why} -> rebuilding via Manim!")
+                        out_vid.unlink(missing_ok=True)
+                        arch = "manim_explainer"
+            except Exception as _b3d_exc:
+                print(f"  [V27 Blender3D WARN beat {bid}] {_b3d_exc} -> falling back to Manim!")
+                arch = "manim_explainer"
+
+        if not got_visual and arch == "manim_explainer":
+            try:
+                from engines.manim_studio.renderer import render_manim_explainer_clip as _render_manim
+                from engines.v27_agents.verifier import verify_video_clip_frames as _v27_verify
+                _m_spec = dict(b.get("manim_payload") or {})
+                _m_spec.setdefault("template", "concept_flow")
+                _m_spec.setdefault("headline", str(b.get("card_headline") or b.get("stat_label") or topic_str)[:28])
+                _ok_m, _m_src = _render_manim(_m_spec, out_vid, allow_llm_codegen=False)
+                if _ok_m and out_vid.is_file():
+                    _vm_ok, _vm_why = _v27_verify(out_vid, str(b.get("caption_text") or ""), clip_kind="manim", run_vision=False)
+                    if _vm_ok:
+                        video_rel = f"{rel_prefix}/{vid_fname}"
+                        is_landscape = False
+                        src_badge = ""
+                        f_src = _m_src
+                        got_visual = True
+                        clip_count += 1
+                        print(f"  [V27 ManimStudio VERIFIED beat {bid}] {_m_src} ({_vm_why})")
+                    else:
+                        print(f"  [V27 FrameQA REJECT Manim beat {bid}] {_vm_why}")
+                        out_vid.unlink(missing_ok=True)
+            except Exception as _m_exc:
+                print(f"  [V27 ManimStudio WARN beat {bid}] {_m_exc}")
+
         # --- LAYER 0-3D: V25.0 REAL AI 3D VIDEO CREATOR (Professor Of How Diorama -> Wan 2.2 / LTX ZeroGPU) ---
         if not got_visual and arch in ("ai_3d_video", "three_d_globe", "three_d_explainer"):
             try:
@@ -2489,7 +2540,13 @@ def generate_v2_visuals(
                         allow_human_face=False,
                     )
                 if _ok_k and out_p.is_file():
-                    if ai_3d_count < 3:
+                    _vg3d_ok, _vg3d_why = _gemini_vision_accepts(out_p, str(b.get('caption_text') or ''), 'clean photorealistic documentary scene without any text, letters, gibberish, cartoons, or animals', is_person=False)
+                    if not _vg3d_ok:
+                        print(f'  [V26 Pre-Wan VisionGate REJECT beat {bid}] {_vg3d_why} -> falling back to verified real photo!')
+                        out_p.unlink(missing_ok=True)
+                        _ok_k = False
+                if _ok_k and out_p.is_file():
+                    if ai_3d_count < 2:
                         _m3d = _build_3d_motion(str(b.get("caption_text") or ""), beat_must_show)
                         _ok_v3d, _v3d_src = _animate_3d_vid(out_p, _m3d, out_vid, duration_sec=3.5)
                         if _ok_v3d and out_vid.is_file():

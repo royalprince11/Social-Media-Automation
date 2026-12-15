@@ -6,7 +6,7 @@ import { WORLD_COUNTRY_PATHS, INDIA_OFFICIAL_PATH } from "./data/worldMapPaths";
 import {
   AbsoluteFill,
   Img,
-  OffthreadVideo,
+  OffthreadVideo, Video,
   Sequence,
   interpolate,
   spring,
@@ -74,7 +74,7 @@ export interface V2Beat {
     | "radar_sim"
     | "nation_nodes"
     | "true_chart"
-    | "editorial_highlight" | "tier_scale" | "concept_vs" | "ai_search_highlight" | "donut_breakdown" | "horizontal_bar_vs" | "ranked_table_zoom" | "report_bars_zoom" | "hand_date_circle" | "three_d_globe" | "three_d_explainer" | "ai_3d_video";
+    | "editorial_highlight" | "tier_scale" | "concept_vs" | "ai_search_highlight" | "donut_breakdown" | "horizontal_bar_vs" | "ranked_table_zoom" | "report_bars_zoom" | "hand_date_circle" | "three_d_globe" | "three_d_explainer" | "ai_3d_video" | "blender_3d_scene" | "manim_explainer";
   stance?: "support" | "oppose" | "neutral" | string;
   caption_text: string;
   image_url: string;
@@ -787,7 +787,7 @@ const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook:
   if (!beat.is_landscape) {
     return (
       <AbsoluteFill>
-        <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${isHook ? interpolate(frame, [0, 14], [1.14, 1.02], { extrapolateRight: "clamp" }) : interpolate(frame, [0, 140], [1.02, 1.07], { extrapolateRight: "clamp" })})`, filter: "contrast(1.07) saturate(1.10)" }} />
+        <Video src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", transform: `scale(${isHook ? interpolate(frame, [0, 14], [1.14, 1.02], { extrapolateRight: "clamp" }) : interpolate(frame, [0, 140], [1.02, 1.07], { extrapolateRight: "clamp" })})`, filter: "contrast(1.07) saturate(1.10)" }} />
         <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(5,7,14,0.68) 0%, rgba(5,7,14,0.06) 24%, rgba(5,7,14,0.12) 68%, rgba(5,7,14,0.90) 100%)" }} />
       </AbsoluteFill>
     );
@@ -795,11 +795,11 @@ const RealVideoClipLayer: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook:
   return (
     <AbsoluteFill>
       <AbsoluteFill style={{ overflow: "hidden" }}>
-        <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(24px) brightness(0.28) scale(1.12)" }} />
+        <Video src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(24px) brightness(0.28) scale(1.12)" }} />
       </AbsoluteFill>
       <div style={{ position: "absolute", top: isHook ? 295 : 215, left: 24, right: 24, transform: `translateY(${(1 - enter) * 24}px) scale(${0.95 + 0.05 * enter})` }}>
         <div style={{ width: "100%", height: 830, borderRadius: 24, overflow: "hidden", border: `2.5px solid ${theme.accent}`, boxShadow: "0 30px 84px rgba(0,0,0,0.8)" }}>
-          <OffthreadVideo src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          <Video src={src} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         </div>
       </div>
       <AbsoluteFill data-fx="v146-vid-flash" style={{ backgroundColor: "#FFFFFF", pointerEvents: "none", opacity: interpolate(frame, [0, 4], [0.22, 0], { extrapolateRight: "clamp" }) }} />

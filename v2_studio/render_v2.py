@@ -312,6 +312,14 @@ def render_v2_short(
         })
 
     _seal_zero_gap_beats(merged_beats, 0)
+    def _v27_sanitize_captions(caps):
+        _num_words = {"shunya":"0","ek":"1","do":"2","teen":"3","chaar":"4","char":"4","paanch":"5","panch":"5","chhe":"6","saat":"7","aath":"8","nau":"9","das":"10","solah":"16","bees":"20","tees":"30","chaalis":"40","chalis":"40"}
+        for _c in (caps or []):
+            _t = str(_c.get("text") or "")
+            _t = re.sub(r"\b([A-Za-z]{2})\1([a-z]{3,})\b", r"\1\2", _t, flags=re.I)
+            _t = re.sub(r"\b(tees|bees|chalis)\s+(bees|tees|paanch|chhe)\s+point\b", lambda m: f"{_num_words.get(m.group(1).lower(), m.group(1))}.", _t, flags=re.I)
+            _c["text"] = _t
+    _v27_sanitize_captions(audio_info.get("captions"))
     spec = {
         "title": script_plan["title"],
         "style": style,
@@ -344,7 +352,7 @@ def render_v2_short(
                     "-i", str(_vfile),
                     "-t", f"{_need_sec:.2f}",
                     "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15",
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-g", "15", "-keyint_min", "15", "-bf", "0", "-video_track_timescale", "30000", "-g", "15",
                     "-an", str(_tmp_v),
                 ],
                 capture_output=True, text=True, timeout=45,
@@ -415,6 +423,8 @@ def render_v2_short(
             "--crf=21",
             "--image-format=jpeg",
             "--jpeg-quality=86",
+            "--offthreadvideo-cache-size-in-bytes=1073741824",
+            "--offthreadvideo-video-threads=1",
             f"--concurrency={max(1, min(4, os.cpu_count() or 2))}",
             "--x264-preset=veryfast",
             *(["--gl=swangle"] if os.name != "nt" else []),
@@ -555,5 +565,7 @@ if __name__ == "__main__":
     ap.add_argument("--style", default="auto")
     ap.add_argument("--speaker", default="shubh")
     ap.add_argument("--niche", default="")
+    ap.add_argument("--mode", default="hybrid_ab", choices=["broadcast_a", "blender_3d", "hybrid_ab"])
     args = ap.parse_args()
+    os.environ["SHORTS_STUDIO_MODE"] = args.mode
     render_v2_short(args.topic, style=args.style, speaker=args.speaker, niche=args.niche)
