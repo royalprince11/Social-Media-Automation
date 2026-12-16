@@ -24,6 +24,8 @@ from .immersive_3d import render_immersive_3d_pov
 from .depth3d_engine import render_photorealistic_3d_explainer, render_depth3d_from_image, generate_photorealistic_scene
 from .wan_zerogpu import render_wan22_3d_explainer
 from .dynamic_anim_explainer import render_custom_gsap_explainer
+from .manim_engine import render_manim_beat
+from .blender_3d_engine import render_blender_3d_beat
 
 _BAD_IMG_DOMAINS = (
     "shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com",
@@ -399,29 +401,45 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
 
             else:
                 # V5.0 PRIMARY: Bespoke H200 Wan2.2 3D Cinema with shared visual_style_bible (+ cache reuse on resume!)
-                if out_mp4.is_file() and out_mp4.stat().st_size > 150_000:
-                    asset["local_video"] = str(out_mp4)
-                    asset["native_labels"] = False
-                    asset["provider"] = "v50_cached_wan22"
-                    ambient_videos.append(str(out_mp4))
-                    print(f"  [V5.0-Cached 3D OK beat {bid}] {out_mp4.name}")
-                else:
-                    ok_w, src_w = render_wan22_3d_explainer(tmpl, beat, topic, out_mp4, style_bible=style_bible)
-                    if ok_w and out_mp4.is_file():
+                # V6.0 REPO-FIRST 3D ROUTER (0 API Tokens, Unlimited Scale):
+                # 1. Geographic beats -> Real Three.js 3D Relief World Map (ZERO fake AI maps!)
+                # 2. Cutaway/Action beats -> Local Blender 3D Engine -> Smooth Mipmapped Depth-3D fallback
+                geo_words = ("map", "strait", "corridor", "border", "route", "region", "territory", "coast", "gulf", "canal")
+                beat_blob = f"{beat.get('visual_rationale','')} {beat.get('caption_text','')}".lower()
+                if any(gw in beat_blob for gw in geo_words) and factsheet.get("places_involved"):
+                    places = factsheet.get("places_involved") or ["HORMUZ", "PERSIAN GULF"]
+                    m_from = str(beat.get("map_from") or places[0])
+                    m_to = str(beat.get("map_to") or (places[1] if len(places) > 1 else "OMAN"))
+                    ok_g3, src_g3 = render_threejs_world_corridor(
+                        from_name=m_from, to_name=m_to,
+                        title=str(ex.get("title") or beat.get("lower_third_tag") or f"{m_from} CORRIDOR"),
+                        badge=str(script_plan.get("hook_top") or "3D GEO INTEL"),
+                        out_mp4=out_mp4, mood=mood,
+                    )
+                    if ok_g3 and out_mp4.is_file():
+                        asset["local_video"] = str(out_mp4)
+                        asset["native_labels"] = True
+                        asset["provider"] = f"v60_threejs_geomap({m_from}->{m_to})"
+                        ambient_videos.append(str(out_mp4))
+                        print(f"  [V6.0-ThreeJS 3D GeoMap OK beat {bid}] {m_from}->{m_to}")
+
+                if not asset["local_video"] and any(cw in beat_blob for cw in ("cutaway", "mine", "hull", "engine", "reactor", "mechanism", "core", "inside", "cross-section")):
+                    ok_b3, src_b3 = render_blender_3d_beat(beat, topic, out_mp4, mood=mood, duration_sec=6.0)
+                    if ok_b3 and out_mp4.is_file():
                         asset["local_video"] = str(out_mp4)
                         asset["native_labels"] = False
-                        asset["provider"] = src_w
+                        asset["provider"] = src_b3
                         ambient_videos.append(str(out_mp4))
-                        print(f"  [V5.0-Wan2.2 H200 3D OK beat {bid}] {src_w}")
-                    else:
-                        print(f"  [V5.0-Wan2.2 WARN beat {bid}] {src_w} -> falling back to Depth-3D")
-                        ok_d, src_d = render_photorealistic_3d_explainer(tmpl, beat, topic, out_mp4, mood=mood, duration_sec=5.8)
-                        if ok_d and out_mp4.is_file():
-                            asset["local_video"] = str(out_mp4)
-                            asset["native_labels"] = True
-                            asset["provider"] = src_d
-                            ambient_videos.append(str(out_mp4))
-                            print(f"  [V5.0-Fallback Depth-3D OK beat {bid}] {src_d}")
+                        print(f"  [V6.0-Blender 3D Cutaway OK beat {bid}] {src_b3}")
+
+                if not asset["local_video"]:
+                    ok_d, src_d = render_photorealistic_3d_explainer(tmpl, beat, topic, out_mp4, mood=mood, duration_sec=6.0)
+                    if ok_d and out_mp4.is_file():
+                        asset["local_video"] = str(out_mp4)
+                        asset["native_labels"] = True
+                        asset["provider"] = f"v60_{src_d}"
+                        ambient_videos.append(str(out_mp4))
+                        print(f"  [V6.0-Mipmapped Depth3D OK beat {bid}] {src_d}")
 
         elif vneed == "data_graphic":
             dg = beat.get("data_graphic") or {}
@@ -436,7 +454,9 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                     asset["provider"] = f"v50_{src_g}"
                     print(f"  [V5.0-GSAP Dark Graph OK beat {bid}] {dg.get('title')}")
             if not asset["local_video"]:
-                ok_da, src_da = render_custom_gsap_explainer(beat, topic, out_g, mood=mood, duration_sec=5.4)
+                ok_da, src_da = render_manim_beat(beat, topic, out_g, mood=mood, duration_sec=6.0)
+                if not ok_da:
+                    ok_da, src_da = render_custom_gsap_explainer(beat, topic, out_g, mood=mood, duration_sec=6.0)
                 if ok_da and out_g.is_file():
                     asset["local_video"] = str(out_g)
                     asset["native_labels"] = True
@@ -445,7 +465,9 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
 
         elif vneed == "mechanism_diagram":
             out_m = media_dir / f"beat_{bid:02d}_anim_mech.mp4"
-            ok_m, src_m = render_custom_gsap_explainer(beat, topic, out_m, mood=mood, duration_sec=5.4)
+            ok_m, src_m = render_manim_beat(beat, topic, out_m, mood=mood, duration_sec=6.0)
+            if not ok_m:
+                ok_m, src_m = render_custom_gsap_explainer(beat, topic, out_m, mood=mood, duration_sec=6.0)
             if ok_m and out_m.is_file():
                 asset["local_video"] = str(out_m)
                 asset["native_labels"] = True

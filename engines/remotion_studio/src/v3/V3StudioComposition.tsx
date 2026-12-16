@@ -706,7 +706,7 @@ const GeoMapStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
 // ---------------------------------------------------------------------------
 // MODULE 5: PURPOSEFUL HERO 3D
 // ---------------------------------------------------------------------------
-const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, palette }) => {
+const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette; isHook?: boolean }> = ({ beat, palette, isHook = false }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const vidSrc = resolveMediaSrc(beat.video_url);
@@ -738,7 +738,7 @@ const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
         <div
           style={{
             position: "absolute",
-            top: 102,
+            top: isHook ? 236 : 102,
             left: 56,
             right: 56,
             opacity: headerIn,
@@ -803,6 +803,8 @@ const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
 };
 
 const EditorialQuoteStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, palette }) => {
+  const eqFrame = useCurrentFrame();
+  const eqDrift = 1 + (eqFrame / Math.max(1, beat.duration_frames)) * 0.055;
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const dur = Math.max(40, beat.duration_frames || 150);
@@ -990,9 +992,9 @@ export const V3StudioComposition: React.FC<{ spec?: V3SceneSpec }> = ({ spec }) 
               ) : beat.visual_need === "geo_map" ? (
                 <GeoMapStage beat={beat} palette={palette} />
               ) : beat.visual_need === "hero_3d" ? (
-                <Hero3DStage beat={beat} palette={palette} />
+                <Hero3DStage beat={beat} palette={palette} isHook={isHook} />
               ) : beat.visual_need === "editorial_quote" ? (
-                <EditorialQuoteStage beat={beat} palette={palette} />
+                <AbsoluteFill style={{ transform: "scale(1.03)" }}><EditorialQuoteStage beat={beat} palette={palette} /></AbsoluteFill>
               ) : (
                 <RealMediaStage beat={beat} palette={palette} isHook={isHook} />
               )}
