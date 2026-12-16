@@ -16,7 +16,7 @@ import numpy as np
 from PIL import Image
 
 from .config import get_gemini_keys, load_env_file
-from .threejs_explainer import MOOD_ACCENTS, _find_ffmpeg, _render_hyperframes_template
+from .threejs_explainer import KIT_DIR, MOOD_ACCENTS, _find_ffmpeg, _render_hyperframes_template
 
 _CACHED_TEXT_MODELS: List[str] = []
 
@@ -312,6 +312,8 @@ def render_custom_gsap_explainer(
     duration_sec: float = 6.2,
 ) -> Tuple[bool, str]:
     """Generate and render a bespoke, topic-specific SVG+GSAP animated schematic."""
+    if not (KIT_DIR / "anim.py").is_file():
+        return False, "kit_not_installed"
     accent, sec = MOOD_ACCENTS.get(mood, ("#38BDF8", "#FACC15"))
     ex = beat.get("explainer_3d") if isinstance(beat.get("explainer_3d"), dict) else {}
     md = beat.get("mechanism_diagram") if isinstance(beat.get("mechanism_diagram"), dict) else {}
