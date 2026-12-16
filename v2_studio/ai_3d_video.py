@@ -20,32 +20,32 @@ def build_3d_diorama_prompt(
     must_show: str = "",
     entity: str = "",
 ) -> str:
-    """Turn a factual beat into a rich Professor-Of-How / Pixar / UE5 3D diorama keyframe prompt (ZERO text)."""
-    core = (must_show or raw_prompt or caption or topic).strip()
-    core = re.sub(r"\b(chart|graph|bar chart|table|headline|text|caption|watermark|logo)\b", "3D miniature scale model", core, flags=re.I)
-    subj = f"{entity}, {core}" if entity and entity.lower() not in core.lower() else core
+    """Option A Strict Photorealistic Documentary Prompt (ZERO Pixar/cartoon/diorama hallucinations, ZERO text)."""
+    ctx = f"{entity} {must_show} {raw_prompt} {caption} {topic}".lower()
+    if any(k in ctx for k in ("delhi", "india", "parliament", "diplomat", "bharat")):
+        concrete = "cinematic golden-hour aerial drone photograph of New Delhi Raisina Hill and Kartavya Path government boulevard"
+    elif any(k in ctx for k in ("tokyo", "japan")):
+        concrete = "cinematic dusk aerial photograph of Tokyo financial district skyline and Tokyo Bay bridges"
+    elif any(k in ctx for k in ("pakistan", "islamabad")):
+        concrete = "cinematic documentary aerial view of Islamabad Margalla Hills and Faisal Mosque avenue at dusk"
+    elif any(k in ctx for k in ("china", "beijing", "shanghai")):
+        concrete = "cinematic wide aerial shot of Shanghai Pudong skyline and cargo port terminals at twilight"
+    elif any(k in ctx for k in ("military", "defense", "navy", "carrier", "jet", "missile")):
+        concrete = "photorealistic documentary wide shot of an aircraft carrier naval fleet sailing through open ocean waves"
+    else:
+        core = re.sub(r"\b(chart|graph|table|rank|score|index|pixar|cartoon|diorama|miniature|3d|text|headline)\b", "", (must_show or raw_prompt or topic), flags=re.I).strip()
+        concrete = f"photorealistic National Geographic documentary aerial photograph of {core[:140]}"
     return (
-        f"Unreal Engine 5 and Blender Cycles 3D isometric diorama explainer scene depicting {subj[:210]}, "
-        "Professor of How and Pixar documentary miniature style, tactile clay-and-glass materials, "
-        "dramatic volumetric golden rim lighting, deep atmospheric shadows, ultra-clean studio render, "
-        "vertical 9:16 composition, strictly ZERO text, NO letters, NO numbers, NO watermarks, NO UI labels"
+        f"{concrete}, shot on ARRI Alexa 35mm cinema lens, natural dramatic lighting, crisp architectural detail, "
+        "vertical 9:16 framing, strictly ZERO text, NO letters, NO numbers, NO watermarks, NO cartoons, NO animals, NO sci-fi"
     )
 
 
 def build_3d_motion_prompt(caption: str = "", must_show: str = "") -> str:
-    """Build smooth physical 3D camera + lighting animation prompt for Wan 2.2 / LTX Image-to-Video."""
-    ctx = f"{must_show} {caption}".lower()
-    if any(k in ctx for k in ("rank", "rise", "growth", "economy", "power", "pillar", "gdp", "score")):
-        action = "3D miniature structures and golden light beams smoothly rising upward with glowing energy particles"
-    elif any(k in ctx for k in ("missile", "jet", "defense", "navy", "military", "war", "radar", "ship")):
-        action = "miniature 3D defense craft gliding smoothly across the diorama with glowing tactical radar pulses"
-    elif any(k in ctx for k in ("map", "asia", "delhi", "indo-pacific", "global", "diplomacy", "trade")):
-        action = "glowing golden energy lines flowing smoothly across the 3D relief terrain with dynamic studio shadows"
-    else:
-        action = "subtle realistic 3D mechanical movement, floating volumetric dust particles, shifting studio rim lights"
+    """Subtle, realistic drone/cinema camera push for Option A photoreal Wan 2.2 B-roll."""
     return (
-        f"Smooth cinematic 3D camera orbit and gentle push-in zoom, {action}, "
-        "crisp Pixar and Unreal Engine 5 3D animation, steady framerate, high detail, no text, no distortion"
+        "Smooth slow cinematic aerial drone push-in forward, subtle natural clouds and city traffic lights moving realistically, "
+        "steady tripod-grade documentary cinematography, sharp focus, strictly no text, no morphing, no distortion"
     )
 
 
@@ -61,26 +61,27 @@ def _extract_gradio_video_path(res) -> Optional[Path]:
     return None
 
 
-def _upscale_to_1080x1920_30fps(src_mp4: Path, dst_mp4: Path, target_sec: float = 5.5) -> bool:
-    """Crisp Lanczos upscale + subtle sharpen + loop-pad to 1080x1920 30fps CFR yuv420p."""
+def _upscale_to_1080x1920_30fps(src_mp4: Path, dst_mp4: Path, target_sec: float = 6.5) -> bool:
+    """Remotion-proof Lanczos 1080x1920 30fps CFR ping-pong loop (0 B-frames, 0-based PTS, keyframe every 0.5s)."""
     ff = shutil.which("ffmpeg")
     if not ff:
         shutil.copy2(src_mp4, dst_mp4)
         return dst_mp4.is_file()
-    vf = (
-        "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-        "crop=1080:1920,"
-        "unsharp=5:5:0.45:3:3:0.0,"
-        "fps=30,format=yuv420p"
+    fc = (
+        "[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+        "crop=1080:1920,unsharp=5:5:0.45:3:3:0.0,setsar=1,split=2[v0][v1];"
+        "[v1]reverse[vr];"
+        "[v0][vr]concat=n=2:v=1:a=0,setpts=N/30/TB,format=yuv420p[out]"
     )
     cmd = [
-        ff, "-y",
-        "-stream_loop", "-1",
+        ff, "-y", "-fflags", "+genpts",
         "-i", str(src_mp4),
-        "-t", f"{max(3.5, target_sec):.2f}",
-        "-vf", vf,
-        "-an",
+        "-filter_complex", fc, "-map", "[out]",
+        "-t", f"{max(6.0, target_sec):.2f}",
+        "-r", "30", "-an",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-g", "15", "-keyint_min", "15", "-bf", "0",
+        "-video_track_timescale", "30000",
         "-movflags", "+faststart",
         str(dst_mp4),
     ]
