@@ -70,6 +70,7 @@ export interface V3Beat {
   secondary_video_url?: string;
   bg_image_url?: string;
   bg_video_url?: string;
+  native_labels?: boolean;
   lower_third_tag?: string;
   source_credit?: string;
   hero_3d_template?: string;

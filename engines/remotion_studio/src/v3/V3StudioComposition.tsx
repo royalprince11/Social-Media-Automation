@@ -269,6 +269,14 @@ const RealMediaStage: React.FC<{ beat: V3Beat; palette: V3Palette; isHook: boole
 // MODULE 2: BROADCAST DATA GRAPHIC (3D Camera Float + Live Counter + Moving Backdrop)
 // ---------------------------------------------------------------------------
 const DataGraphicStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, palette }) => {
+  const vidSrc = resolveMediaSrc(beat.video_url);
+  if (vidSrc) {
+    return (
+      <AbsoluteFill style={{ backgroundColor: "#000000" }}>
+        <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      </AbsoluteFill>
+    );
+  }
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const dur = Math.max(30, beat.duration_frames || 120);
@@ -500,7 +508,7 @@ const MechanismStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, 
   if (vidSrc) {
     return (
       <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
-        <Video src={vidSrc} muted loop style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        <Video src={vidSrc} muted loop={!beat.native_labels} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(6,11,20,0) 74%, rgba(6,11,20,0.82) 100%)", pointerEvents: "none" }} />
       </AbsoluteFill>
     );
@@ -618,6 +626,14 @@ const MechanismStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, 
 // MODULE 4: GLOWING TACTICAL GEO MAP
 // ---------------------------------------------------------------------------
 const GeoMapStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, palette }) => {
+  const vidSrc = resolveMediaSrc(beat.video_url);
+  if (vidSrc) {
+    return (
+      <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
+        <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      </AbsoluteFill>
+    );
+  }
   const frame = useCurrentFrame();
   const fromName = (beat.map_from || "INDIA").toUpperCase();
   const toName = (beat.map_to || "HORMUZ").toUpperCase();
@@ -690,6 +706,13 @@ const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
   const dur = Math.max(45, beat.duration_frames || 150);
   const vidSrc = resolveMediaSrc(beat.video_url);
   if (!vidSrc) return <RealMediaStage beat={beat} palette={palette} isHook={false} />;
+  if (beat.native_labels) {
+    return (
+      <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
+        <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      </AbsoluteFill>
+    );
+  }
 
   const ex = beat.explainer_3d || {};
   const eyebrow = (ex.eyebrow || "3D VISUAL EXPLAINER").toUpperCase();

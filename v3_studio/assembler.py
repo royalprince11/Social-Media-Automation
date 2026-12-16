@@ -155,6 +155,7 @@ def _stage_media_to_remotion(job_dir: Path, script_plan: Dict, resolved_map: Dic
             "secondary_video_url": sec_vid_url,
             "bg_image_url": bg_img_url,
             "bg_video_url": bg_vid_url,
+            "native_labels": bool(ast_info.get("native_labels")),
             "lower_third_tag": b.get("lower_third_tag", ""),
             "source_credit": b.get("source_credit", ""),
             "hero_3d_template": b.get("hero_3d_template", ""),

@@ -18,6 +18,7 @@ from PIL import Image, ImageStat
 
 from .config import get_gemini_keys, load_env_file
 from .video_fetcher import fetch_and_encode_hd_clip
+from .threejs_explainer import render_threejs_world_corridor, render_threejs_mechanism_breakdown, render_gsap_dark_graph
 
 _BAD_IMG_DOMAINS = (
     "shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com",
@@ -312,6 +313,7 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
             "secondary_video": "",
             "bg_image": "",
             "bg_video": "",
+            "native_labels": False,
             "provider": "native_v3",
         }
 
@@ -372,33 +374,58 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
 
         elif vneed == "hero_3d":
             out_mp4 = media_dir / f"beat_{bid:02d}_3d.mp4"
-            tmpl = str(beat.get("hero_3d_template") or ("3d_nasa_globe" if script_plan.get("is_geographic") else "3d_silicon_chip")).strip()
-            try:
-                from engines.blender_3d.renderer import render_blender_3d_clip
-                from engines.v27_agents.verifier import verify_video_clip_frames
-                _b_payload = {"template": tmpl}
-                if tmpl in ("3d_nasa_globe", "3d_relief_globe"):
-                    try:
-                        from engines.v27_agents.prompt_engineer import detect_places_with_coords
-                        _pls = detect_places_with_coords(f"{beat.get('map_from','')} {beat.get('map_to','')} {beat.get('caption_text','')} {topic}")
-                        if len(_pls) >= 1:
-                            _b_payload["origin_ll"] = [_pls[0][1][0], _pls[0][1][1]]
-                        if len(_pls) >= 2:
-                            _b_payload["dest_ll"] = [_pls[1][1][0], _pls[1][1][1]]
-                    except Exception:
-                        pass
-                ok_b, src_b = render_blender_3d_clip(_b_payload, out_mp4, frames=48, width=540, height=960)
-                if ok_b and out_mp4.is_file():
-                    v_ok, v_why = verify_video_clip_frames(out_mp4, beat.get("caption_text", ""), clip_kind="blender3d", run_vision=False)
-                    if v_ok:
-                        asset["local_video"] = str(out_mp4)
-                        asset["provider"] = src_b
-                        ambient_videos.append(str(out_mp4))
-                        print(f"  [V3.2-Hero3D OK beat {bid}] {src_b} ({v_why})")
-                    else:
-                        out_mp4.unlink(missing_ok=True)
-            except Exception as exc:
-                print(f"  [V3.2-Hero3D WARN beat {bid}] {exc}")
+            tmpl = str(beat.get("hero_3d_template") or ("3d_nasa_globe" if script_plan.get("is_geographic") else "3d_ecosystem_flow")).strip()
+            mood = str(script_plan.get("accent_mood") or "cyan_tech")
+            ex = beat.get("explainer_3d") if isinstance(beat.get("explainer_3d"), dict) else {}
+
+            if tmpl in ("3d_nasa_globe", "3d_relief_globe"):
+                m_from = str(beat.get("map_from") or (factsheet.get("places_involved") or ["INDIA"])[0])
+                m_to = str(beat.get("map_to") or ((factsheet.get("places_involved") or ["INDIA", "USA"])[1] if len(factsheet.get("places_involved") or []) > 1 else "USA"))
+                ok_t, src_t = render_threejs_world_corridor(
+                    from_name=m_from, to_name=m_to,
+                    title=str(ex.get("title") or beat.get("map_label") or f"{m_from} ↔ {m_to}"),
+                    badge=str(script_plan.get("hook_top") or f"{m_from} ↔ {m_to}"),
+                    out_mp4=out_mp4, mood=mood,
+                )
+                if ok_t and out_mp4.is_file():
+                    asset["local_video"] = str(out_mp4)
+                    asset["native_labels"] = True
+                    asset["provider"] = f"v35_{src_t}"
+                    ambient_videos.append(str(out_mp4))
+                    print(f"  [V3.5-ThreeJS Geo3D OK beat {bid}] {m_from}->{m_to}")
+
+            elif tmpl in ("3d_ecosystem_flow", "3d_mechanism", "3d_glass_monolith", "3d_pipeline"):
+                callouts = ex.get("callouts") or (beat.get("mechanism_diagram") or {}).get("steps") or []
+                ok_t, src_t = render_threejs_mechanism_breakdown(
+                    title=str(ex.get("title") or beat.get("lower_third_tag") or "HOW IT WORKS"),
+                    steps=callouts,
+                    out_mp4=out_mp4,
+                    eyebrow=str(ex.get("eyebrow") or "3D SYSTEM BREAKDOWN"),
+                    mood=mood,
+                )
+                if ok_t and out_mp4.is_file():
+                    asset["local_video"] = str(out_mp4)
+                    asset["native_labels"] = True
+                    asset["provider"] = f"v35_{src_t}"
+                    ambient_videos.append(str(out_mp4))
+                    print(f"  [V3.5-ThreeJS 3D Breakdown OK beat {bid}] {ex.get('title') or tmpl}")
+
+            if not asset["local_video"]:
+                try:
+                    from engines.blender_3d.renderer import render_blender_3d_clip
+                    from engines.v27_agents.verifier import verify_video_clip_frames
+                    ok_b, src_b = render_blender_3d_clip({"template": tmpl}, out_mp4, frames=48, width=540, height=960)
+                    if ok_b and out_mp4.is_file():
+                        v_ok, v_why = verify_video_clip_frames(out_mp4, beat.get("caption_text", ""), clip_kind="blender3d", run_vision=False)
+                        if v_ok:
+                            asset["local_video"] = str(out_mp4)
+                            asset["provider"] = src_b
+                            ambient_videos.append(str(out_mp4))
+                            print(f"  [V3.5-Blender3D OK beat {bid}] {src_b} ({v_why})")
+                        else:
+                            out_mp4.unlink(missing_ok=True)
+                except Exception as exc:
+                    print(f"  [V3.5-Blender3D WARN beat {bid}] {exc}")
             if not asset["local_video"]:
                 ok_v, src_v = fetch_and_encode_hd_clip(str(beat.get("must_show") or topic), out_mp4, used_video_urls)
                 if ok_v:
@@ -419,14 +446,59 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
 
         elif vneed == "data_graphic":
             dg = beat.get("data_graphic") or {}
-            print(f"  [V3.2-Data OK beat {bid}] {dg.get('chart_type')} -> {dg.get('title') or dg.get('primary_value')}")
+            ctype = str(dg.get("chart_type") or "").lower()
+            pts = dg.get("points") or []
+            if ctype == "trend_line" and len(pts) >= 2:
+                out_g = media_dir / f"beat_{bid:02d}_gsap_graph.mp4"
+                ok_g, src_g = render_gsap_dark_graph(str(dg.get("title") or "TREND"), pts, out_g, unit=str(dg.get("unit") or ""))
+                if ok_g and out_g.is_file():
+                    asset["local_video"] = str(out_g)
+                    asset["native_labels"] = True
+                    asset["provider"] = f"v35_{src_g}"
+                    print(f"  [V3.5-GSAP Graph OK beat {bid}] {dg.get('title')}")
+                else:
+                    print(f"  [V3.5-Data Native beat {bid}] {ctype} ({src_g})")
+            else:
+                print(f"  [V3.5-Data OK beat {bid}] {ctype} -> {dg.get('title') or dg.get('primary_value')}")
 
         elif vneed == "mechanism_diagram":
-            md = beat.get("mechanism_diagram") or {}
-            print(f"  [V3.2-Mechanism OK beat {bid}] {md.get('title')} ({len(md.get('steps') or [])} steps)")
+            md_obj = beat.get("mechanism_diagram") or {}
+            out_m = media_dir / f"beat_{bid:02d}_3d_mech.mp4"
+            ok_m, src_m = render_threejs_mechanism_breakdown(
+                title=str(md_obj.get("title") or "HOW IT WORKS"),
+                steps=md_obj.get("steps") or [],
+                out_mp4=out_m,
+                eyebrow=str(md_obj.get("eyebrow") or "3D MECHANISM"),
+                mood=str(script_plan.get("accent_mood") or "cyan_tech"),
+            )
+            if ok_m and out_m.is_file():
+                asset["local_video"] = str(out_m)
+                asset["native_labels"] = True
+                asset["provider"] = f"v35_{src_m}"
+                print(f"  [V3.5-ThreeJS Mechanism OK beat {bid}] {md_obj.get('title')}")
+            else:
+                print(f"  [V3.5-Mechanism Native beat {bid}] {md_obj.get('title')} ({src_m})")
 
         elif vneed == "geo_map":
-            print(f"  [V3.2-GeoMap OK beat {bid}] {beat.get('map_from')} -> {beat.get('map_to')}")
+            m_from = str(beat.get("map_from") or (factsheet.get("places_involved") or ["INDIA"])[0])
+            m_to = str(beat.get("map_to") or ((factsheet.get("places_involved") or ["INDIA", "USA"])[1] if len(factsheet.get("places_involved") or []) > 1 else "USA"))
+            out_geo = media_dir / f"beat_{bid:02d}_3d_corridor.mp4"
+            ok_geo, src_geo = render_threejs_world_corridor(
+                from_name=m_from,
+                to_name=m_to,
+                title=str(beat.get("map_label") or f"{m_from} ↔ {m_to}"),
+                badge=str(script_plan.get("hook_top") or f"{m_from} ↔ {m_to}"),
+                out_mp4=out_geo,
+                mood=str(script_plan.get("accent_mood") or "gold_geo"),
+            )
+            if ok_geo and out_geo.is_file():
+                asset["local_video"] = str(out_geo)
+                asset["native_labels"] = True
+                asset["provider"] = f"v35_{src_geo}"
+                ambient_videos.append(str(out_geo))
+                print(f"  [V3.5-ThreeJS 3D Corridor OK beat {bid}] {m_from} -> {m_to}")
+            else:
+                print(f"  [V3.5-GeoMap Native beat {bid}] {m_from} -> {m_to} ({src_geo})")
 
         resolved_map[bid] = asset
 
