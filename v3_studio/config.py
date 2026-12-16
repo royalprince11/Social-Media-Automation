@@ -114,21 +114,60 @@ def extract_json_payload(text: str) -> Any:
     raise ValueError(f"Could not parse JSON from LLM output: {raw[:220]}")
 
 
+_NIM_LIVE_CACHE: List[str] = []
+
+
+def _discover_nim_models(nv_key: str) -> List[str]:
+    global _NIM_LIVE_CACHE
+    if _NIM_LIVE_CACHE:
+        return _NIM_LIVE_CACHE
+    import httpx
+    preferred = [
+        "meta/llama-3.3-70b-instruct",
+        "meta/llama-3.1-70b-instruct",
+        "nvidia/llama-3.1-nemotron-70b-instruct",
+        "mistralai/mistral-large-2-instruct",
+        "qwen/qwen2.5-coder-32b-instruct",
+    ]
+    try:
+        r = httpx.get(
+            "https://integrate.api.nvidia.com/v1/models",
+            headers={"Authorization": f"Bearer {nv_key}"},
+            timeout=10,
+        )
+        if r.status_code == 200:
+            live_ids = [str(m.get("id") or "") for m in (r.json().get("data") or []) if m.get("id")]
+            live_set = set(live_ids)
+            picked = [m for m in preferred if m in live_set]
+            for m in live_ids:
+                ml = m.lower()
+                if m not in picked and any(k in ml for k in ("llama-3.3", "llama-3.1-70b", "qwen3", "qwen2.5", "mistral-large", "deepseek-v3")) and "embed" not in ml and "guard" not in ml:
+                    picked.append(m)
+                if len(picked) >= 6:
+                    break
+            if picked:
+                _NIM_LIVE_CACHE = picked
+                return _NIM_LIVE_CACHE
+    except Exception:
+        pass
+    return preferred
+
+
 def _call_nvidia_nim_json(
     system_prompt: str,
     user_prompt: str,
     temperature: float = 0.25,
-    max_tokens: int = 3600,
-    timeout: int = 45,
+    max_tokens: int = 3800,
+    timeout: int = 55,
 ) -> Tuple[Any, str]:
     import httpx
     load_env_file()
     nv_key = (os.getenv("NVIDIA_API_KEY") or "").strip()
     if not nv_key:
-        raise RuntimeError("No NVIDIA_API_KEY available for fallback")
-    models = ("meta/llama-3.3-70b-instruct", "qwen/qwen2.5-72b-instruct")
+        raise RuntimeError("No NVIDIA_API_KEY in .env")
+    models = _discover_nim_models(nv_key)
     last_err = ""
-    for m in models:
+    for m in models[:4]:
         try:
             r = httpx.post(
                 "https://integrate.api.nvidia.com/v1/chat/completions",
@@ -136,7 +175,7 @@ def _call_nvidia_nim_json(
                 json={
                     "model": m,
                     "messages": [
-                        {"role": "system", "content": system_prompt + "\n\nCRITICAL: Output ONLY valid raw JSON."},
+                        {"role": "system", "content": system_prompt + "\n\nCRITICAL: Return ONLY raw valid JSON, no markdown prose."},
                         {"role": "user", "content": user_prompt},
                     ],
                     "temperature": temperature,
@@ -150,33 +189,79 @@ def _call_nvidia_nim_json(
             last_err = f"{m}:HTTP{r.status_code}"
         except Exception as exc:
             last_err = f"{m}:{str(exc)[:100]}"
-    raise RuntimeError(f"NVIDIA NIM fallback failed ({last_err})")
+    raise RuntimeError(f"NVIDIA NIM failed ({last_err})")
+
+
+def _call_cloudflare_ai_json(
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float = 0.25,
+    max_tokens: int = 3800,
+    timeout: int = 55,
+) -> Tuple[Any, str]:
+    import httpx
+    load_env_file()
+    acc = (os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip()
+    tok = (os.getenv("CLOUDFLARE_API_TOKEN") or "").strip()
+    if not acc or not tok:
+        raise RuntimeError("No Cloudflare Workers AI credentials in .env")
+    cf_models = (
+        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "@cf/meta/llama-3.1-70b-instruct",
+        "@cf/qwen/qwen2.5-coder-32b-instruct",
+    )
+    last_err = ""
+    for m in cf_models:
+        try:
+            r = httpx.post(
+                f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/{m}",
+                headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                json={
+                    "messages": [
+                        {"role": "system", "content": system_prompt + "\n\nCRITICAL: Return ONLY raw valid JSON."},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                },
+                timeout=timeout,
+            )
+            if r.status_code == 200:
+                res = (r.json().get("result") or {}).get("response")
+                if isinstance(res, (dict, list)):
+                    return res, f"cloudflare:{m}"
+                if isinstance(res, str) and res.strip():
+                    return extract_json_payload(res), f"cloudflare:{m}"
+            last_err = f"{m}:HTTP{r.status_code}"
+        except Exception as exc:
+            last_err = f"{m}:{str(exc)[:100]}"
+    raise RuntimeError(f"Cloudflare AI failed ({last_err})")
 
 
 def call_gemini_json(
     system_prompt: str,
     user_prompt: str,
     temperature: float = 0.25,
-    max_tokens: int = 3200,
-    timeout: int = 40,
+    max_tokens: int = 3600,
+    timeout: int = 45,
 ) -> Tuple[Any, str]:
-    """Rotate across Gemini keys/models with 503/429 backoff + automatic NVIDIA NIM fallback."""
+    """3-Tier Resilient LLM Router: Priority Gemini -> Dynamic Live NVIDIA NIM -> Cloudflare Workers AI 70B."""
     import httpx
 
     keys = get_gemini_keys()
+    # Try fastest live models FIRST so we don't burn 16 calls on overloaded/deprecated models!
     models = (
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-        "gemini-flash-latest",
         "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
     )
-    last_err = "no_gemini_keys"
+    errs: List[str] = []
 
     for attempt in range(2):
         if attempt > 0:
-            print("  [V3-LLM] Gemini transient overload (503/429) -> retrying after 3s backoff...")
-            time.sleep(3.0)
+            print("  [V3-LLM] Gemini transient 503/429 -> retrying after 2.5s backoff...")
+            time.sleep(2.5)
         for model in models:
             for idx, key in enumerate(keys[:4], 1):
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
@@ -195,18 +280,27 @@ def call_gemini_json(
                         data = r.json()
                         txt = data["candidates"][0]["content"]["parts"][0]["text"]
                         return extract_json_payload(txt), f"{model}#k{idx}"
-                    last_err = f"{model}#k{idx}:HTTP{r.status_code}"
+                    errs.append(f"{model}#k{idx}:HTTP{r.status_code}")
                     if r.status_code in (400, 404):
                         break
                     if r.status_code in (500, 502, 503, 504):
-                        time.sleep(0.8)
+                        time.sleep(0.6)
                 except Exception as exc:
-                    last_err = f"{model}#k{idx}:{str(exc)[:100]}"
+                    errs.append(f"{model}#k{idx}:{str(exc)[:60]}")
                     continue
 
-    # Seamless fallback to NVIDIA NIM if Gemini is completely overloaded
+    # Tier 2: Dynamic Live NVIDIA NIM
     try:
-        print(f"  [V3-LLM] Gemini unavailable ({last_err}) -> switching seamlessly to NVIDIA NIM Llama-3.3-70B...")
-        return _call_nvidia_nim_json(system_prompt, user_prompt, temperature=temperature, max_tokens=max_tokens, timeout=timeout + 15)
+        print(f"  [V3-LLM] Gemini busy ({errs[-1] if errs else 'none'}) -> failing over to Live NVIDIA NIM...")
+        return _call_nvidia_nim_json(system_prompt, user_prompt, temperature=temperature, max_tokens=max_tokens)
     except Exception as nv_exc:
-        raise RuntimeError(f"All LLM providers failed (Gemini={last_err} | NVIDIA={nv_exc})")
+        errs.append(str(nv_exc))
+
+    # Tier 3: Cloudflare Workers AI 70B
+    try:
+        print("  [V3-LLM] NVIDIA NIM unavailable -> failing over to Cloudflare Workers AI (Llama-3.3-70B)...")
+        return _call_cloudflare_ai_json(system_prompt, user_prompt, temperature=temperature, max_tokens=max_tokens)
+    except Exception as cf_exc:
+        errs.append(str(cf_exc))
+
+    raise RuntimeError("All 3 LLM tiers failed: " + " | ".join(errs[-4:]))
