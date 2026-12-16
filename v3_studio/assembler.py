@@ -182,6 +182,65 @@ def _stage_media_to_remotion(job_dir: Path, script_plan: Dict, resolved_map: Dic
     return spec, stage_dir
 
 
+
+def _v50_sanitize_staged_videos(props_dict: dict, remotion_public: Path) -> None:
+    """Pre-render ffprobe + faststart sanitizer: guarantees Remotion NEVER crashes on a corrupt/short clip."""
+    import shutil as _sh
+    import subprocess as _sp
+    ff = _sh.which("ffmpeg")
+    fp = _sh.which("ffprobe")
+    if not ff:
+        try:
+            from v2_studio.voice_engine import find_ffmpeg
+            ff = find_ffmpeg()
+        except Exception:
+            ff = None
+    if not fp and ff:
+        cand = Path(ff).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+        if cand.is_file():
+            fp = str(cand)
+
+    for b in (props_dict.get("beats") or []):
+        for key in ("video_url", "bg_video_url"):
+            rel = str(b.get(key) or "").strip().lstrip("/")
+            if not rel:
+                continue
+            if rel.startswith("public/"):
+                rel = rel[7:]
+            fpath = remotion_public / rel
+            if not fpath.is_file() or fpath.stat().st_size < 20_000:
+                print(f"  [V5.0-Sanitizer] Clearing missing/empty {key}: {rel}", flush=True)
+                b[key] = ""
+                continue
+            # Clean monotonic-PTS remux in place
+            if ff:
+                tmp_out = fpath.with_suffix(".san.mp4")
+                r_remux = _sp.run(
+                    [ff, "-y", "-fflags", "+genpts", "-i", str(fpath), "-c", "copy", "-movflags", "+faststart", str(tmp_out)],
+                    capture_output=True, text=True, timeout=45,
+                )
+                if r_remux.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 20_000:
+                    tmp_out.replace(fpath)
+                else:
+                    tmp_out.unlink(missing_ok=True)
+            # Verify readable video stream & duration >= 1.2s
+            if fp:
+                r_pr = _sp.run(
+                    [fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,duration", "-of", "json", str(fpath)],
+                    capture_output=True, text=True, timeout=20,
+                )
+                ok_v = False
+                if r_pr.returncode == 0:
+                    try:
+                        streams = (json.loads(r_pr.stdout).get("streams") or [])
+                        if streams and int(streams[0].get("width") or 0) >= 320 and float(streams[0].get("duration") or 2.0) >= 1.2:
+                            ok_v = True
+                    except Exception:
+                        ok_v = False
+                if not ok_v:
+                    print(f"  [V5.0-Sanitizer] Dropping corrupt clip {rel} -> safe fallback!", flush=True)
+                    b[key] = ""
+
 def render_v3_storyboard_and_video(
     job_dir: Path,
     script_plan: Dict,

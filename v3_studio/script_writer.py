@@ -141,7 +141,7 @@ def _audit_script_deterministic(plan: Dict, factsheet: Dict, mode: str = 'balanc
         if vneed not in VALID_VISUAL_NEEDS:
             vneed = "real_media"
 
-        if idx == 0 and vneed != "real_media":
+        if idx == 0 and mode != "explainer3d" and vneed != "real_media":
             vneed = "real_media"
 
         if vneed == "geo_map" and not is_geo:
@@ -290,30 +290,36 @@ def write_v3_script(factsheet: Dict, mode: str = 'balanced') -> Dict:
     )
 
     story_craft = (
-        "\n\nSTORYTELLING & RETENTION MANDATE (TOP 0.01% DOCUMENTARY STANDARD — JOHNNY HARRIS / PROFESSOR OF HOW / VOX):\n"
-        "- NEVER write a flat news bulletin ('X hua, phir Y hua, phir Z hua'). Build a GRIPPING 8-beat mini-documentary arc (145 to 175 Hinglish words total, ~48-55s):\n"
-        "    * Beat 1 (CURIOSITY HOOK — OPEN LOOP): Do NOT spoil the whole story in sentence 1! Open with a jaw-dropping paradox, ticking clock, or sensory hook that forces viewers to keep watching.\n"
-        "    * Beat 2-3 (SCALE & STAKES): Show WHY this is extraordinary or urgent using verified facts & real physical/human scale.\n"
-        "    * Beat 4-5 (THE DEEP HOW / MECHANISM): Explain the exact science, engineering, strategy, or hidden chain reaction step-by-step — make the viewer feel smarter.\n"
-        "    * Beat 6-7 (THE PLOT TWIST / TURNING POINT): Reveal the surprising catch, breakthrough, or counter-intuitive truth from the research.\n"
-        "    * Beat 8 (MEMORABLE PAYOFF): End with one sharp, quotable insight that stays in the viewer's head (zero generic endings).\n"
-        "- STRICT ROMAN CAPTION LOCK: ZERO Devanagari Unicode characters inside `caption_text` (100% clean Roman Hinglish)."
+        "\n\nSTORYTELLING & RETENTION MANDATE (V5.0 — FACTTECHZ MYSTERY + PROFESSOR OF HOW DEPTH):\n"
+        "- NEVER write a dry Wikipedia/news summary! Build an ADDICTIVE 8-beat mini-documentary (145 to 172 Hinglish words total, ~48-54s):\n"
+        "    * Beat 1 (MIND-BLOWING MYSTERY HOOK — OPEN LOOP): NEVER spoil the answer or read a boring headline! Start with a shocking paradox, bizarre physical event, or 'Wait — how is that even possible?' hook.\n"
+        "    * Beat 2 (STAKES & REAL PROOF): Reveal who uncovered it or why the stakes are massive (verified Tier-1 source).\n"
+        "    * Beat 3 (IMMERSION INTO THE SCENE): Pull the viewer directly inside the physical world/scale of the story.\n"
+        "    * Beat 4 (THE DEEP 'HOW' MECHANISM): Explain the hidden scientific/technical/strategic mechanism step-by-step.\n"
+        "    * Beat 5 (THE UNDENIABLE NUMBER PROOF): Show the jaw-dropping verified number/comparison that blows minds.\n"
+        "    * Beat 6 (THE PLOT TWIST): Drop the counter-intuitive catch or shocking hidden truth from the research.\n"
+        "    * Beat 7 (THE REAL-WORLD CONSEQUENCE): Show how this changes the real world right now.\n"
+        "    * Beat 8 (MIC-DROP PAYOFF): End with 1 unforgettable, quotable punchline.\n"
+        "- STRICT TTS & CAPTION RULES:\n"
+        "    * `caption_text`: 100% Roman Hinglish ASCII (ZERO Devanagari Unicode characters!).\n"
+        "    * `tts_devanagari`: 100% pure Devanagari script — transliterate ALL English/brand/acronyms phonetically (e.g. write 'नमपाय' not 'NumPy', 'प्लॉस वन' not 'PLOS One', 'नासा' not 'NASA').\n"
+        "- INCLUDE top-level field `visual_style_bible`: 1 concise English sentence locking a unified Unreal Engine 5 / Blender Cycles 3D documentary aesthetic, color palette, and cinema lighting across ALL 3D beats."
     )
     mode_directive = story_craft
     if mode == "explainer3d":
         mode_directive += (
-            "\n\nPRODUCTION MODE = UNIVERSAL 3D CINEMA EXPLAINER (ANY CATEGORY — SPACE, SCIENCE, BIOLOGY, TECH, HISTORY, FINANCE, ENGINEERING):\n"
-            "- Design 4 to 5 beats as TRUE ANIMATED 3D EXPLAINER SCENES + 3 to 4 beats as Verified Real Photos / Data / Map / Quote.\n"
-            "- Beat 1 (Hook): Use `hero_3d` (`3d_cinematic_scene`) OR `real_media` — whichever delivers the stronger immediate visual shock.\n"
-            "- For EVERY `hero_3d` beat, choose the exact template that fits THIS topic:\n"
-            "    * `3d_cinematic_scene` (DEFAULT FOR ALL REAL-WORLD 3D EXPLANATIONS — renders live animated 3D video on H200 GPU!):\n"
-            "      ALWAYS include BOTH bespoke prompts tailored specifically to THIS topic & beat:\n"
-            "      - `scene_3d_prompt`: 1 vivid sentence describing the exact UE5/Blender-Cycles 3D scene (subjects, cutaway/environment, lighting, depth — ZERO text in image).\n"
-            "      - `motion_3d_prompt`: 1 vivid sentence describing exact continuous camera move + physical action (e.g. 'Camera glides inside the spacecraft engine as plasma ignites and shockwaves pulse outward').\n"
-            "    * `3d_ecosystem_flow`: ONLY when explaining an abstract 3-layer business/system architecture.\n"
-            "  For EVERY `hero_3d` beat, include `explainer_3d`: {\"eyebrow\":\"3D VISUALIZATION\",\"title\":\"MAX 24 CHARS\",\"callouts\":[{\"tag\":\"SHORT TAG (NO NUMBERS)\",\"label\":\"MAX 22 CHARS\"},{\"tag\":\"...\",\"label\":\"...\"},{\"tag\":\"...\",\"label\":\"...\"}]}.\n"
-            "- If the story involves 2+ places/countries/cities, include 1 `geo_map` beat (`map_from`, `map_to`, `map_label`).\n"
-            "- If verified numbers show a trend or comparison, include 1 `data_graphic` beat (`trend_line` renders as Dark GSAP Kinetic Graph!)."
+            "\n\nV5.0 VISUAL ARCHITECTURE LOCK (EXACT 8-BEAT MIX — ZERO COPY-PASTE TEMPLATES, ZERO RANDOM STOCK!):\n"
+            "- Design EXACTLY:\n"
+            "    * 5 beats as `hero_3d` (`hero_3d_template='3d_cinematic_scene'` -> Bespoke H200 Wan2.2 Animated 3D Cinema!):\n"
+            "      Use `hero_3d` for Beat 1 (Hook), Beat 3 (Immersion), Beat 6 (Twist), Beat 7 (Consequence), and Beat 8 (Ending)!\n"
+            "      For EVERY `hero_3d` beat, write TWO bespoke topic-specific English prompts (ZERO generic cubes/slabs!):\n"
+            "        - `scene_3d_prompt`: 1 vivid visual sentence describing the exact physical 3D scene (subjects, cutaway, environment, lighting — NO text in image).\n"
+            "        - `motion_3d_prompt`: 1 vivid sentence describing the continuous 3D camera move + physical action (characters moving, machine working, fluid/fire/particles animating).\n"
+            "      Include `explainer_3d`: {\"eyebrow\":\"3D SIMULATION\",\"title\":\"MAX 24 CHARS\",\"callouts\":[{\"tag\":\"SHORT TAG\",\"label\":\"MAX 22 CHARS\"}]}.\n"
+            "    * 2 beats as CUSTOM ANIMATED PROOF (`mechanism_diagram` on Beat 4 + `data_graphic` on Beat 5 — or 1 `geo_map` if 2+ countries/cities are central!):\n"
+            "      These render as custom topic-tailored SVG+GSAP animated proofs (live code, schematics, gauges, comparison bars — NEVER copy-paste slabs!).\n"
+            "    * 1 beat as `editorial_quote` (Beat 2) showing a verified Tier-1 source quote/headline.\n"
+            "- NEVER rely on generic `real_media` stock searches for abstract concepts!"
         )
     user_writer = (
         f"TOPIC: {topic}\nDOMAIN: {domain}\nIS_GEOGRAPHIC: {is_geo}{mode_directive}\n\n"
