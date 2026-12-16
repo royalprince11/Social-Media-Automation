@@ -99,14 +99,14 @@ def _encode_smooth_30fps_1080p(src_vid: Path, out_mp4: Path, slow_factor: float 
         f"minterpolate=fps=30:mi_mode=mci:mc_mode=obmc:me_mode=bidir:vsbmc=1,"
         f"scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
         f"crop=1080:1920,unsharp=5:5:0.42:5:5:0.0,"
-        f"tpad=stop_mode=clone:stop_duration=2.5,format=yuv420p"
+        f"format=yuv420p"
     )
     vf_blend = (
         f"setpts={slow_factor:.3f}*PTS,"
         f"minterpolate=fps=30:mi_mode=blend,"
         f"scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
         f"crop=1080:1920,unsharp=5:5:0.42:5:5:0.0,"
-        f"tpad=stop_mode=clone:stop_duration=2.5,format=yuv420p"
+        f"format=yuv420p"
     )
 
     for vf in (vf_mci, vf_blend):

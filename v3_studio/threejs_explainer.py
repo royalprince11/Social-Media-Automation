@@ -66,7 +66,7 @@ def _transcode_cfr30(src_mp4: Path, dst_mp4: Path) -> bool:
     dst_mp4.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
         ff, "-y", "-i", str(src_mp4),
-        "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#060B14,fps=30,tpad=stop_mode=clone:stop_duration=2.5,format=yuv420p",
+        "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#060B14,fps=30,format=yuv420p",
         "-r", "30", "-an",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
         "-g", "15", "-keyint_min", "15", "-bf", "0",
