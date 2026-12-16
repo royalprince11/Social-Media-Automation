@@ -199,6 +199,8 @@ def build_verified_factsheet(topic: str) -> Dict:
         '  "domain": "...",\n'
         '  "as_of_date": "...",\n'
         '  "is_geographic": false,\n'
+        '  "hidden_twist": "Most surprising, counter-intuitive, or little-known fact verified in sources",\n'
+        '  "why_it_matters": "Concrete real-world scientific, human, or economic stakes for viewers",\n'
         '  "core_hook_angle": "1-sentence high-stakes hook fact",\n'
         '  "core_mechanism": "1-2 sentence explanation of WHY/HOW this happens",\n'
         '  "key_entities": ["Entity1", "Entity2"],\n'

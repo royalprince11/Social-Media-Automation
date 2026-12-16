@@ -379,7 +379,7 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                     ambient_videos.append(str(out_mp4))
                     print(f"  [V3.5-ThreeJS Geo3D OK beat {bid}] {m_from}->{m_to}")
 
-            elif tmpl in ("3d_underground_shaft", "3d_blast_impact", "3d_rescue_bypass", "underground_shaft", "blast_impact", "rescue_bypass"):
+            elif tmpl not in ("3d_nasa_globe", "3d_relief_globe", "3d_ecosystem_flow", "3d_mechanism", "3d_glass_monolith", "3d_pipeline"):
                 # V4.2 PRIMARY: Real Moving 3D Cinema on Headless H200 ZeroGPU (FLUX + Wan2.2-I2V-A14B)
                 ok_w, src_w = render_wan22_3d_explainer(
                     mode=tmpl,

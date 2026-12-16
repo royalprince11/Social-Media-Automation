@@ -289,22 +289,31 @@ def write_v3_script(factsheet: Dict, mode: str = 'balanced') -> Dict:
         "}"
     )
 
-    mode_directive = ""
+    story_craft = (
+        "\n\nSTORYTELLING & RETENTION MANDATE (TOP 0.01% DOCUMENTARY STANDARD — JOHNNY HARRIS / PROFESSOR OF HOW / VOX):\n"
+        "- NEVER write a flat news bulletin ('X hua, phir Y hua, phir Z hua'). Build a GRIPPING 8-beat mini-documentary arc (145 to 175 Hinglish words total, ~48-55s):\n"
+        "    * Beat 1 (CURIOSITY HOOK — OPEN LOOP): Do NOT spoil the whole story in sentence 1! Open with a jaw-dropping paradox, ticking clock, or sensory hook that forces viewers to keep watching.\n"
+        "    * Beat 2-3 (SCALE & STAKES): Show WHY this is extraordinary or urgent using verified facts & real physical/human scale.\n"
+        "    * Beat 4-5 (THE DEEP HOW / MECHANISM): Explain the exact science, engineering, strategy, or hidden chain reaction step-by-step — make the viewer feel smarter.\n"
+        "    * Beat 6-7 (THE PLOT TWIST / TURNING POINT): Reveal the surprising catch, breakthrough, or counter-intuitive truth from the research.\n"
+        "    * Beat 8 (MEMORABLE PAYOFF): End with one sharp, quotable insight that stays in the viewer's head (zero generic endings).\n"
+        "- STRICT ROMAN CAPTION LOCK: ZERO Devanagari Unicode characters inside `caption_text` (100% clean Roman Hinglish)."
+    )
+    mode_directive = story_craft
     if mode == "explainer3d":
-        mode_directive = (
-            "\n\nPRODUCTION MODE = EXPLAINER_3D (3D-FIRST HYBRID DOCUMENTARY — ZACK D. FILMS + REAL NEWS):\n"
-            "- Make this video 3D-EXPLANATION-HEAVY (4 to 5 visual beats in 3D/Map + 3 to 4 Real News/Data beats!).\n"
-            "- Beat 1 (Hook): ALWAYS `real_media` (real on-ground breaking news photo/footage for authentic human stakes).\n"
-            "- Middle Beats (Explain HOW/WHERE/WHY in 3D): Use DIFFERENT 3D templates across beats (NEVER repeat the same template twice):\n"
-            "    * `geo_map` (with `map_from`='INDIA' or 'NEW DELHI', `map_to`='<exact city/state>') -> 3D Relief Map Zoom!\n"
-            "    * `hero_3d` with `hero_3d_template='3d_underground_shaft'` -> 3D Sliced Earth Cross-Section showing levels, depth, shaft & trapped zone!\n"
-            "    * `hero_3d` with `hero_3d_template='3d_blast_impact'` -> 3D Chamber Shockwave + Collapsed Debris Blockage + Toxic Gas Plume!\n"
-            "    * `hero_3d` with `hero_3d_template='3d_rescue_bypass'` -> 3D Blocked Route (Red) vs Fresh-Air Base & Alternative Rescue Corridor (Green/Cyan)!\n"
-            "    * `hero_3d` with `hero_3d_template='3d_ecosystem_flow'` -> 3D PBR Exploded Architecture for safety lapses/system breakdown!\n"
-            "  For EVERY `hero_3d` beat, provide crisp `explainer_3d`: {\"eyebrow\":\"3D CROSS-SECTION\",\"title\":\"MAX 24 CHARS\",\"callouts\":[{\"tag\":\"SHORT TAG (NO NUMBERS!)\",\"label\":\"MAX 22 CHARS\"},{\"tag\":\"...\",\"label\":\"...\"},{\"tag\":\"...\",\"label\":\"...\"}]}.\n"
-            "- If the FactSheet has multi-year trend numbers (e.g., 2022 -> 2024 -> 2025), include 1 `data_graphic` with `chart_type='trend_line'` (renders as Dark GSAP Kinetic Graph!).\n"
-            "- Ending Beat: Real-world impact (`real_media` or `editorial_quote`) with a powerful takeaway.\n"
-            "- STRICT ROMAN CAPTION LOCK: ZERO Devanagari Unicode characters inside `caption_text`! (e.g. write 'bawajood', never 'bawजूद')."
+        mode_directive += (
+            "\n\nPRODUCTION MODE = UNIVERSAL 3D CINEMA EXPLAINER (ANY CATEGORY — SPACE, SCIENCE, BIOLOGY, TECH, HISTORY, FINANCE, ENGINEERING):\n"
+            "- Design 4 to 5 beats as TRUE ANIMATED 3D EXPLAINER SCENES + 3 to 4 beats as Verified Real Photos / Data / Map / Quote.\n"
+            "- Beat 1 (Hook): Use `hero_3d` (`3d_cinematic_scene`) OR `real_media` — whichever delivers the stronger immediate visual shock.\n"
+            "- For EVERY `hero_3d` beat, choose the exact template that fits THIS topic:\n"
+            "    * `3d_cinematic_scene` (DEFAULT FOR ALL REAL-WORLD 3D EXPLANATIONS — renders live animated 3D video on H200 GPU!):\n"
+            "      ALWAYS include BOTH bespoke prompts tailored specifically to THIS topic & beat:\n"
+            "      - `scene_3d_prompt`: 1 vivid sentence describing the exact UE5/Blender-Cycles 3D scene (subjects, cutaway/environment, lighting, depth — ZERO text in image).\n"
+            "      - `motion_3d_prompt`: 1 vivid sentence describing exact continuous camera move + physical action (e.g. 'Camera glides inside the spacecraft engine as plasma ignites and shockwaves pulse outward').\n"
+            "    * `3d_ecosystem_flow`: ONLY when explaining an abstract 3-layer business/system architecture.\n"
+            "  For EVERY `hero_3d` beat, include `explainer_3d`: {\"eyebrow\":\"3D VISUALIZATION\",\"title\":\"MAX 24 CHARS\",\"callouts\":[{\"tag\":\"SHORT TAG (NO NUMBERS)\",\"label\":\"MAX 22 CHARS\"},{\"tag\":\"...\",\"label\":\"...\"},{\"tag\":\"...\",\"label\":\"...\"}]}.\n"
+            "- If the story involves 2+ places/countries/cities, include 1 `geo_map` beat (`map_from`, `map_to`, `map_label`).\n"
+            "- If verified numbers show a trend or comparison, include 1 `data_graphic` beat (`trend_line` renders as Dark GSAP Kinetic Graph!)."
         )
     user_writer = (
         f"TOPIC: {topic}\nDOMAIN: {domain}\nIS_GEOGRAPHIC: {is_geo}{mode_directive}\n\n"

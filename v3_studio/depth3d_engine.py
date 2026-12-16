@@ -164,35 +164,17 @@ def generate_photorealistic_scene(prompt: str, out_jpg: Path) -> Tuple[bool, str
 
 
 def build_cinematic_3d_prompt(beat: Dict, topic: str, mode: str) -> str:
-    """Turn ANY beat + topic into a vivid, physically grounded first-person 3D scene description."""
-    cap = str(beat.get("caption_text") or "")
-    rat = str(beat.get("visual_rationale") or "")
+    """Turn ANY beat + topic (Space, Biology, Tech, History, Finance, Disaster) into a vivid 3D scene prompt."""
+    custom = str(beat.get("scene_3d_prompt") or "").strip()
+    cap = str(beat.get("caption_text") or "").strip()
+    rat = str(beat.get("visual_rationale") or "").strip()
     ex = beat.get("explainer_3d") if isinstance(beat.get("explainer_3d"), dict) else {}
-    ex_title = str(ex.get("title") or "")
-    norm = (mode or "").replace("3d_", "").lower()
-
-    if norm == "blast_impact":
-        return (
-            f"Dramatic first-person view deep inside the real environment of '{topic}' ({ex_title}, {rat}). "
-            "Moment of underground methane ignition and pressure shockwave inside a dark damp rocky coal mine gallery, "
-            "heavy steel arch support beams in immediate foreground, fiery orange-amber light burst illuminating rough jagged coal walls, "
-            "billowing dust and smoke rolling down the tunnel toward the camera, cinematic documentary realism"
-        )
-    if norm == "rescue_bypass":
-        return (
-            f"Dramatic first-person documentary view of the underground rescue operation for '{topic}' ({ex_title}, {rat}). "
-            "Indian rescue team engineers in high-visibility gear and oxygen breathing apparatus advancing through a reinforced narrow underground emergency bypass tunnel "
-            "with bright LED work floodlights cutting through cool mist, heavy ventilation pipes and steel supports in crisp foreground depth, rocky rubble barrier visible to one side"
-        )
-    if norm == "underground_shaft":
-        return (
-            f"First-person eye-level view looking straight down a deep inclined underground coal mine haulage shaft for '{topic}' ({ex_title}, {rat}). "
-            "Jagged wet dark rock walls, rusted steel arch ribs receding into deep misty darkness, wet wooden sleepers and steel mine rails disappearing down the slope, "
-            "warm industrial hanging cage lamps casting realistic soft light pools through humid underground haze, distant faint headlamp glow far below"
-        )
+    ex_title = str(ex.get("title") or "").strip()
+    core = custom or rat or ex_title or cap or topic
     return (
-        f"Hyper-realistic first-person cinematic documentary scene depicting '{topic}': {rat or ex_title or cap}. "
-        "Strong foreground object framing, rich middle ground, deep atmospheric background for strong 3D parallax depth"
+        f"Hyper-realistic first-person 3D documentary scene for '{topic}': {core}. "
+        "Strong foreground depth framing, vivid detailed hero subject in midground, dramatic volumetric lighting, "
+        "sharp physical textures for strong 3D camera parallax."
     )
 
 

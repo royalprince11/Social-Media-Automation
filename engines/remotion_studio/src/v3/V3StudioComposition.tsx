@@ -5,7 +5,7 @@ import {
   Easing,
   Img,
   Sequence,
-  Video,
+  OffthreadVideo,
   interpolate,
   spring,
   staticFile,
@@ -65,10 +65,9 @@ const ObsidianBackdrop: React.FC<{ palette: V3Palette; bgVideoUrl?: string; bgIm
     <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
       {/* Real Atmospheric Moving Video or Photo behind Glass Cards */}
       {vSrc ? (
-        <Video
+        <OffthreadVideo
           src={vSrc}
           muted
-          loop
           style={{
             width: "100%",
             height: "100%",
@@ -167,10 +166,9 @@ const RealMediaStage: React.FC<{ beat: V3Beat; palette: V3Palette; isHook: boole
   const renderMedia = (v: string, im: string, sc: number, px: number) => {
     if (v) {
       return (
-        <Video
+        <OffthreadVideo
           src={v}
           muted
-          loop={!beat.native_labels}
           style={{
             width: "100%",
             height: "100%",
@@ -273,7 +271,7 @@ const DataGraphicStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat
   if (vidSrc) {
     return (
       <AbsoluteFill style={{ backgroundColor: "#000000" }}>
-        <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        <OffthreadVideo src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
       </AbsoluteFill>
     );
   }
@@ -508,7 +506,7 @@ const MechanismStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, 
   if (vidSrc) {
     return (
       <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
-        <Video src={vidSrc} muted loop={!beat.native_labels} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        <OffthreadVideo src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
         <AbsoluteFill style={{ background: "linear-gradient(180deg, rgba(6,11,20,0) 74%, rgba(6,11,20,0.82) 100%)", pointerEvents: "none" }} />
       </AbsoluteFill>
     );
@@ -630,7 +628,7 @@ const GeoMapStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
   if (vidSrc) {
     return (
       <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
-        <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        <OffthreadVideo src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
       </AbsoluteFill>
     );
   }
@@ -709,7 +707,7 @@ const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
   if (beat.native_labels) {
     return (
       <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
-        <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        <OffthreadVideo src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
       </AbsoluteFill>
     );
   }
@@ -729,7 +727,7 @@ const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat, pal
   return (
     <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
       {/* Uncropped 1:1 High-Craft Blender 5.3.1 3D Studio Render */}
-      <Video src={vidSrc} muted loop style={{ width: "100%", height: "100%", objectFit: "cover", filter: "contrast(1.06) saturate(1.08)" }} />
+      <OffthreadVideo src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover", filter: "contrast(1.06) saturate(1.08)" }} />
 
       {/* Subtle Top & Bottom Editorial Scrim (Center 3D Hero Remains 100% Crystal Clear!) */}
       <AbsoluteFill
