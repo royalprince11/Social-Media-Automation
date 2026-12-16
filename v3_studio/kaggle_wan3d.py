@@ -80,6 +80,11 @@ def dispatch_wan3d_batch(
             last_status = msg
         if "complete" in low and "incomplete" not in low:
             break
+        if "queued" in low and elapsed >= 120:
+            raise RuntimeError(
+                "Kaggle API batch GPU is stuck in QUEUED >120s (active Kaggle backend queue outage). "
+                "Switch to Modal Serverless GPU or Kaggle Interactive Tunnel!"
+            )
         if "error" in low or "cancel" in low:
             # Pull failure log immediately for exact diagnostics
             log_dir = target_dir / "_err_log"
