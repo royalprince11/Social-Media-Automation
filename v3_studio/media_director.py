@@ -20,6 +20,7 @@ from .config import get_gemini_keys, load_env_file
 from .video_fetcher import fetch_and_encode_hd_clip
 from .threejs_explainer import render_threejs_world_corridor, render_threejs_mechanism_breakdown, render_gsap_dark_graph
 from .threejs_cutaway import render_threejs_cutaway_explainer
+from .immersive_3d import render_immersive_3d_pov
 
 _BAD_IMG_DOMAINS = (
     "shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com",
@@ -151,12 +152,13 @@ def _download_valid_photo(url: str, dst_jpg: Path, used_hashes: Set[str]) -> Tup
         st = ImageStat.Stat(im)
         if (sum(st.stddev) / 3.0) < 14.0:
             return False, "flat_blank_image"
-        tiny = im.resize((8, 8), Image.BILINEAR).convert("L")
+        tiny = im.resize((9, 8), Image.BILINEAR).convert("L")
         px = list(tiny.getdata())
-        avg = sum(px) / 64.0
-        phash = hashlib.md5(bytes(1 if p >= avg else 0 for p in px)).hexdigest()[:16]
-        if phash in used_hashes:
-            return False, "duplicate_photo"
+        bits = "".join("1" if px[r * 9 + c] > px[r * 9 + c + 1] else "0" for r in range(8) for c in range(8))
+        for prev_b in used_hashes:
+            if len(prev_b) == 64 and sum(ch1 != ch2 for ch1, ch2 in zip(bits, prev_b)) <= 10:
+                return False, "near_duplicate_photo"
+        phash = bits
         if max(w, h) > 2200:
             im.thumbnail((2200, 2200), Image.LANCZOS)
         dst_jpg.parent.mkdir(parents=True, exist_ok=True)
@@ -397,7 +399,7 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
 
             elif tmpl in ("3d_underground_shaft", "3d_blast_impact", "3d_rescue_bypass", "underground_shaft", "blast_impact", "rescue_bypass"):
                 callouts = ex.get("callouts") or (beat.get("mechanism_diagram") or {}).get("steps") or []
-                ok_t, src_t = render_threejs_cutaway_explainer(
+                ok_t, src_t = render_immersive_3d_pov(
                     mode=tmpl,
                     title=str(ex.get("title") or beat.get("lower_third_tag") or "3D CROSS-SECTION"),
                     steps=callouts,
