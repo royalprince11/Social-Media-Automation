@@ -1,7 +1,7 @@
 """
-V6.0 Real Local Manim Engine (Manim Community v0.22.1 -> 1080x1920 @ 30fps MP4)
-- 100% local deterministic vector & data animation (ZERO API tokens, ZERO quotas, unlimited videos/day).
-- Populated strictly from verified script_plan steps and data_graphic numbers (zero hallucinated stats).
+V6.1 Real Local Manim Engine (Manim Community v0.22.1 -> 1080x1920 @ 30fps MP4)
+- 100% local deterministic vector & data animation (0 API tokens, unlimited videos/day).
+- Explicit (x, y) placement verified for zero overlap + native 8.0s duration (zero concat reset flash!).
 """
 import json
 import re
@@ -26,7 +26,6 @@ def _find_manim() -> Optional[str]:
 
 MANIM_SCENE_TEMPLATE = r'''
 import json
-import math
 from manim import *
 
 config.pixel_width = 1080
@@ -46,19 +45,19 @@ class V6ManimExplainer(Scene):
         eyebrow = PAYLOAD.get("eyebrow", "VERIFIED BREAKDOWN")
         title = PAYLOAD.get("title", "HOW IT WORKS")
         mode = PAYLOAD.get("mode", "steps")
-        dur = float(PAYLOAD.get("duration", 5.8))
+        dur = max(7.8, float(PAYLOAD.get("duration", 8.0)))
 
-        # Subtle background grid
+        # Subtle architectural grid
         grid = NumberPlane(
             x_range=[-5, 5, 1],
             y_range=[-8, 8, 1],
-            background_line_style={"stroke_color": "#1E293B", "stroke_width": 1, "stroke_opacity": 0.45},
+            background_line_style={"stroke_color": "#1E293B", "stroke_width": 1, "stroke_opacity": 0.42},
             axis_config={"stroke_opacity": 0},
         )
         self.add(grid)
 
-        # Top Broadcast Header (safe zone y = +4.8 to +6.4, clear of top hook badge & bottom captions)
-        pill_txt = Text(eyebrow[:28], font="Consolas", font_size=22, color=accent, weight=BOLD)
+        # Top Broadcast Header (safe zone y = +4.6 to +6.4)
+        pill_txt = Text(eyebrow[:26], font="Consolas", font_size=22, color=accent, weight=BOLD)
         pill_bg = RoundedRectangle(
             corner_radius=0.22,
             width=pill_txt.width + 0.65,
@@ -68,14 +67,15 @@ class V6ManimExplainer(Scene):
             stroke_color=accent,
             stroke_width=2,
         )
-        pill = VGroup(pill_bg, pill_txt).move_to([0, 6.15, 0])
-        pill.align_to([-3.95, 0, 0], LEFT)
+        pill = VGroup(pill_bg, pill_txt)
+        pill.move_to([-3.95 + pill.width / 2.0, 6.25, 0])
 
         title_lines = self._wrap_text(title, 20)
-        title_mob = Text(title_lines, font="Arial", font_size=46, color="#F8FAFC", weight=BOLD, line_spacing=1.05)
-        title_mob.next_to(pill, DOWN, buff=0.24).align_to(pill, LEFT)
+        title_mob = Text(title_lines, font="Arial", font_size=46, color="#F8FAFC", weight=BOLD, line_spacing=1.06)
+        title_mob.next_to(pill, DOWN, buff=0.22)
+        title_mob.shift(RIGHT * (-3.95 - title_mob.get_left()[0]))
 
-        self.play(FadeIn(pill, shift=DOWN * 0.15), FadeIn(title_mob, shift=UP * 0.2), run_time=0.55)
+        self.play(FadeIn(pill, shift=DOWN * 0.15), FadeIn(title_mob, shift=UP * 0.2), run_time=0.5)
 
         if mode == "stat":
             self._build_stat_scene(accent, sec)
@@ -83,7 +83,7 @@ class V6ManimExplainer(Scene):
             self._build_steps_scene(accent, sec)
 
         elapsed = self.renderer.time
-        rem = max(0.6, dur - elapsed)
+        rem = max(0.8, dur - elapsed)
         self.wait(rem)
 
     def _wrap_text(self, s: str, width: int) -> str:
@@ -100,26 +100,25 @@ class V6ManimExplainer(Scene):
         return "\n".join(lines[:3])
 
     def _build_stat_scene(self, accent: str, sec: str):
-        val_str = str(PAYLOAD.get("primary_value", "65%"))[:12]
-        sub_str = str(PAYLOAD.get("subtitle", "VERIFIED IMPACT"))[:30]
+        sub_str = str(PAYLOAD.get("subtitle", "VERIFIED IMPACT"))[:26]
         ctx_str = str(PAYLOAD.get("context", ""))[:68]
         num_val = float(PAYLOAD.get("numeric_value", 65.0))
         suffix = str(PAYLOAD.get("suffix", "%"))[:4]
         prefix = str(PAYLOAD.get("prefix", ""))[:3]
 
-        # Glowing concentric radar + animated progress arc
-        outer_ring = DashedVMobject(Circle(radius=2.55, color=accent, stroke_width=3, stroke_opacity=0.35), num_dashes=36)
-        inner_disk = Circle(radius=2.05, fill_color="#091326", fill_opacity=0.96, stroke_color=sec, stroke_width=3)
-        center_grp = VGroup(outer_ring, inner_disk).move_to([0, 1.35, 0])
+        cy = 1.45
+        outer_ring = DashedVMobject(Circle(radius=2.50, color=accent, stroke_width=3, stroke_opacity=0.38), num_dashes=36).move_to([0, cy, 0])
+        inner_disk = Circle(radius=2.02, fill_color="#091326", fill_opacity=0.96, stroke_color=sec, stroke_width=3).move_to([0, cy, 0])
+        center_grp = VGroup(outer_ring, inner_disk)
 
         frac = min(0.92, max(0.18, abs(num_val) / 100.0 if "%" in suffix else 0.78))
         arc = Arc(
-            radius=2.28,
+            radius=2.26,
             start_angle=PI / 2,
             angle=-TAU * frac,
             color=accent,
             stroke_width=16,
-        ).move_arc_center_to([0, 1.35, 0])
+        ).move_arc_center_to([0, cy, 0])
 
         tracker = ValueTracker(0.0)
         is_int = abs(num_val - round(num_val)) < 0.05
@@ -127,49 +126,56 @@ class V6ManimExplainer(Scene):
         def _make_num():
             v = tracker.get_value()
             txt = f"{prefix}{int(round(v))}{suffix}" if is_int else f"{prefix}{v:.1f}{suffix}"
-            return Text(txt, font="Arial", font_size=86, color="#F8FAFC", weight=BOLD).move_to([0, 1.52, 0])
+            return Text(txt, font="Arial", font_size=88, color="#F8FAFC", weight=BOLD).move_to([0, cy + 0.25, 0])
 
         num_mob = always_redraw(_make_num)
-        sub_mob = Text(sub_str.upper(), font="Consolas", font_size=24, color=sec, weight=BOLD).move_to([0, 0.58, 0])
+        sub_mob = Text(self._wrap_text(sub_str.upper(), 18), font="Consolas", font_size=21, color=sec, weight=BOLD, line_spacing=1.1).move_to([0, cy - 0.85, 0])
 
-        self.play(FadeIn(center_grp, scale=0.85), run_time=0.45)
+        self.play(FadeIn(center_grp, scale=0.86), run_time=0.45)
         self.add(num_mob)
         self.play(
             Create(arc),
             tracker.animate.set_value(num_val),
-            FadeIn(sub_mob, shift=UP * 0.15),
+            FadeIn(sub_mob, shift=UP * 0.12),
             run_time=1.35,
             rate_func=smooth,
         )
 
-        # Bottom verified takeaway card (safe above captions y = -2.35)
+        # Bottom verified takeaway card — EXPLICIT (x, y) coordinates so ZERO overlap with circle!
+        card_y = -2.45
         card_bg = RoundedRectangle(
             corner_radius=0.28,
             width=7.9,
-            height=1.85,
+            height=2.05,
             fill_color="#0B162C",
             fill_opacity=0.96,
             stroke_color=accent,
-            stroke_width=2.5,
-        ).move_to([0, -2.15, 0])
-        bar = RoundedRectangle(corner_radius=0.06, width=0.14, height=1.45, fill_color=sec, fill_opacity=1, stroke_width=0)
-        bar.align_to(card_bg, LEFT).shift(RIGHT * 0.22)
-        c_tag = Text("VERIFIED METRIC", font="Consolas", font_size=20, color=accent, weight=BOLD)
-        c_tag.next_to(bar, RIGHT, buff=0.25).align_to(bar, UP).shift(DOWN * 0.06)
-        c_body = Text(self._wrap_text(ctx_str.upper(), 30), font="Arial", font_size=28, color="#F8FAFC", weight=BOLD, line_spacing=1.1)
-        c_body.next_to(c_tag, DOWN, buff=0.16).align_to(c_tag, LEFT)
-        card = VGroup(card_bg, bar, c_tag, c_body)
+            stroke_width=2.8,
+        ).move_to([0, card_y, 0])
 
-        self.play(FadeIn(card, shift=UP * 0.35), run_time=0.55)
-        self.play(Rotate(outer_ring, angle=PI / 3), run_time=1.6, rate_func=linear)
+        bar = RoundedRectangle(
+            corner_radius=0.06,
+            width=0.14,
+            height=1.50,
+            fill_color=sec,
+            fill_opacity=1,
+            stroke_width=0,
+        ).move_to([card_bg.get_left()[0] + 0.34, card_y, 0])
+
+        text_x_left = bar.get_right()[0] + 0.28
+        c_tag = Text("VERIFIED METRIC", font="Consolas", font_size=20, color=accent, weight=BOLD)
+        c_tag.move_to([text_x_left + c_tag.width / 2.0, card_y + 0.56, 0])
+
+        c_body = Text(self._wrap_text(ctx_str.upper(), 28), font="Arial", font_size=27, color="#F8FAFC", weight=BOLD, line_spacing=1.12)
+        c_body.move_to([text_x_left + c_body.width / 2.0, card_y - 0.16, 0])
+
+        card = VGroup(card_bg, bar, c_tag, c_body)
+        self.play(FadeIn(card, shift=UP * 0.32), run_time=0.55)
+        self.play(Rotate(outer_ring, angle=PI / 2), run_time=3.2, rate_func=linear)
 
     def _build_steps_scene(self, accent: str, sec: str):
         steps = PAYLOAD.get("steps") or []
-        ys = [2.65, 0.15, -2.35][: len(steps)]
-        spine_top = [0, ys[0] + 0.4, 0]
-        spine_bot = [0, ys[-1] - 0.4, 0]
-        spine = Line(spine_top, spine_bot, color=accent, stroke_width=6, stroke_opacity=0.55)
-        self.play(Create(spine), run_time=0.45)
+        ys = [2.60, 0.05, -2.50][: len(steps)]
 
         cards = []
         for idx, (st, y) in enumerate(zip(steps, ys)):
@@ -180,40 +186,41 @@ class V6ManimExplainer(Scene):
             box = RoundedRectangle(
                 corner_radius=0.26,
                 width=7.9,
-                height=1.92,
+                height=1.96,
                 fill_color="#0B162C",
                 fill_opacity=0.96,
                 stroke_color=col,
                 stroke_width=2.8,
             ).move_to([0, y, 0])
 
-            badge_c = Circle(radius=0.42, fill_color="#060D1A", fill_opacity=1, stroke_color=col, stroke_width=4)
-            badge_c.align_to(box, LEFT).shift(RIGHT * 0.32)
-            badge_n = Text(f"0{idx+1}", font="Consolas", font_size=26, color=col, weight=BOLD).move_to(badge_c)
+            # EXPLICIT [x, y, 0] placement -> every card gets its own centered numbered badge!
+            bx = box.get_left()[0] + 0.78
+            badge_c = Circle(radius=0.42, fill_color="#060D1A", fill_opacity=1, stroke_color=col, stroke_width=4).move_to([bx, y, 0])
+            badge_n = Text(f"0{idx+1}", font="Consolas", font_size=26, color=col, weight=BOLD).move_to([bx, y, 0])
 
+            tx_left = badge_c.get_right()[0] + 0.34
             t_tag = Text(tag, font="Consolas", font_size=21, color=col, weight=BOLD)
-            t_tag.next_to(badge_c, RIGHT, buff=0.28).align_to(box, UP).shift(DOWN * 0.28)
+            t_tag.move_to([tx_left + t_tag.width / 2.0, y + 0.52, 0])
 
-            t_body = Text(self._wrap_text(txt, 26), font="Arial", font_size=30, color="#F8FAFC", weight=BOLD, line_spacing=1.08)
-            t_body.next_to(t_tag, DOWN, buff=0.14).align_to(t_tag, LEFT)
+            t_body = Text(self._wrap_text(txt, 25), font="Arial", font_size=29, color="#F8FAFC", weight=BOLD, line_spacing=1.08)
+            t_body.move_to([tx_left + t_body.width / 2.0, y - 0.16, 0])
 
             grp = VGroup(box, badge_c, badge_n, t_tag, t_body)
             cards.append((grp, box, col))
-            self.play(FadeIn(grp, shift=RIGHT * 0.4), run_time=0.55)
+            self.play(FadeIn(grp, shift=RIGHT * 0.38), run_time=0.55)
             if idx < len(steps) - 1:
                 arrow = Arrow(
-                    start=[0, y - 1.0, 0],
-                    end=[0, ys[idx + 1] + 1.0, 0],
+                    start=[0, y - 0.98, 0],
+                    end=[0, ys[idx + 1] + 0.98, 0],
                     color=col,
-                    buff=0.05,
+                    buff=0.04,
                     stroke_width=6,
-                    max_tip_length_to_length_ratio=0.32,
+                    max_tip_length_to_length_ratio=0.35,
                 )
                 self.play(GrowArrow(arrow), run_time=0.32)
 
-        # Highlight final payoff card
         if cards:
-            last_grp, last_box, last_col = cards[-1]
+            _, last_box, _ = cards[-1]
             self.play(Indicate(last_box, color=sec, scale_factor=1.03), run_time=0.65)
 '''
 
@@ -223,7 +230,7 @@ def render_manim_beat(
     topic: str,
     out_mp4: Path,
     mood: str = "cyan_tech",
-    duration_sec: float = 5.8,
+    duration_sec: float = 8.0,
 ) -> Tuple[bool, str]:
     """Render a true 1080x1920 @ 30fps Manim animation locally with zero API tokens."""
     manim_bin = _find_manim()
@@ -252,7 +259,7 @@ def render_manim_beat(
         "sec": sec,
         "eyebrow": eyebrow,
         "title": title,
-        "duration": float(duration_sec),
+        "duration": max(8.0, float(duration_sec)),
     }
 
     if dg and not clean_steps:
@@ -299,7 +306,7 @@ def render_manim_beat(
             str(scene_py),
             "V6ManimExplainer",
         ]
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=150)
         if r.returncode != 0:
             return False, f"manim_rc={r.returncode}:{(r.stderr or r.stdout)[-180:]}"
 
@@ -321,5 +328,5 @@ def render_manim_beat(
             shutil.copy2(rendered[0], out_mp4)
 
     if out_mp4.is_file() and out_mp4.stat().st_size > 40_000:
-        return True, f"v60_manim_local({payload['mode']})"
+        return True, f"v61_manim_local({payload['mode']})"
     return False, "manim_empty_output"

@@ -424,7 +424,7 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                         print(f"  [V6.0-ThreeJS 3D GeoMap OK beat {bid}] {m_from}->{m_to}")
 
                 if not asset["local_video"] and any(cw in beat_blob for cw in ("cutaway", "mine", "hull", "engine", "reactor", "mechanism", "core", "inside", "cross-section")):
-                    ok_b3, src_b3 = render_blender_3d_beat(beat, topic, out_mp4, mood=mood, duration_sec=6.0)
+                    ok_b3, src_b3 = render_blender_3d_beat(beat, topic, out_mp4, mood=mood, duration_sec=8.0)
                     if ok_b3 and out_mp4.is_file():
                         asset["local_video"] = str(out_mp4)
                         asset["native_labels"] = False
@@ -454,7 +454,7 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                     asset["provider"] = f"v50_{src_g}"
                     print(f"  [V5.0-GSAP Dark Graph OK beat {bid}] {dg.get('title')}")
             if not asset["local_video"]:
-                ok_da, src_da = render_manim_beat(beat, topic, out_g, mood=mood, duration_sec=6.0)
+                ok_da, src_da = render_manim_beat(beat, topic, out_g, mood=mood, duration_sec=8.0)
                 if not ok_da:
                     ok_da, src_da = render_custom_gsap_explainer(beat, topic, out_g, mood=mood, duration_sec=6.0)
                 if ok_da and out_g.is_file():
@@ -465,7 +465,7 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
 
         elif vneed == "mechanism_diagram":
             out_m = media_dir / f"beat_{bid:02d}_anim_mech.mp4"
-            ok_m, src_m = render_manim_beat(beat, topic, out_m, mood=mood, duration_sec=6.0)
+            ok_m, src_m = render_manim_beat(beat, topic, out_m, mood=mood, duration_sec=8.0)
             if not ok_m:
                 ok_m, src_m = render_custom_gsap_explainer(beat, topic, out_m, mood=mood, duration_sec=6.0)
             if ok_m and out_m.is_file():
