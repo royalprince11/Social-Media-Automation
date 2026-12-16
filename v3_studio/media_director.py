@@ -19,6 +19,7 @@ from PIL import Image, ImageStat
 from .config import get_gemini_keys, load_env_file
 from .video_fetcher import fetch_and_encode_hd_clip
 from .threejs_explainer import render_threejs_world_corridor, render_threejs_mechanism_breakdown, render_gsap_dark_graph
+from .threejs_cutaway import render_threejs_cutaway_explainer
 
 _BAD_IMG_DOMAINS = (
     "shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com",
@@ -393,6 +394,23 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                     asset["provider"] = f"v35_{src_t}"
                     ambient_videos.append(str(out_mp4))
                     print(f"  [V3.5-ThreeJS Geo3D OK beat {bid}] {m_from}->{m_to}")
+
+            elif tmpl in ("3d_underground_shaft", "3d_blast_impact", "3d_rescue_bypass", "underground_shaft", "blast_impact", "rescue_bypass"):
+                callouts = ex.get("callouts") or (beat.get("mechanism_diagram") or {}).get("steps") or []
+                ok_t, src_t = render_threejs_cutaway_explainer(
+                    mode=tmpl,
+                    title=str(ex.get("title") or beat.get("lower_third_tag") or "3D CROSS-SECTION"),
+                    steps=callouts,
+                    out_mp4=out_mp4,
+                    eyebrow=str(ex.get("eyebrow") or "3D VISUAL EXPLAINER"),
+                    mood=mood,
+                )
+                if ok_t and out_mp4.is_file():
+                    asset["local_video"] = str(out_mp4)
+                    asset["native_labels"] = True
+                    asset["provider"] = f"v36_{tmpl}"
+                    ambient_videos.append(str(out_mp4))
+                    print(f"  [V3.6-ThreeJS 3D Cutaway OK beat {bid}] {tmpl} -> {ex.get('title') or tmpl}")
 
             elif tmpl in ("3d_ecosystem_flow", "3d_mechanism", "3d_glass_monolith", "3d_pipeline"):
                 callouts = ex.get("callouts") or (beat.get("mechanism_diagram") or {}).get("steps") or []

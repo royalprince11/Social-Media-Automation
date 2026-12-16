@@ -100,7 +100,7 @@ def _is_hinglish_sentence(caption: str) -> bool:
     return hits >= 2
 
 
-def _audit_script_deterministic(plan: Dict, factsheet: Dict) -> Tuple[List[str], Dict]:
+def _audit_script_deterministic(plan: Dict, factsheet: Dict, mode: str = 'balanced') -> Tuple[List[str], Dict]:
     issues: List[str] = []
     beats = plan.get("beats") or []
     is_geo = bool(factsheet.get("is_geographic"))
@@ -123,6 +123,9 @@ def _audit_script_deterministic(plan: Dict, factsheet: Dict) -> Tuple[List[str],
 
         if len(words) < 6 or len(words) > 22:
             issues.append(f"Beat {idx+1} word count={len(words)} (target 9-17 words)")
+
+        if re.search(r"[\u0900-\u097F]", b["caption_text"]):
+            issues.append(f"Beat {idx+1} caption_text mixes Devanagari chars inside Roman caption_text — rewrite 100% Roman ASCII!")
 
         if not _is_hinglish_sentence(b["caption_text"]):
             non_hinglish_beats.append(idx + 1)
@@ -151,7 +154,8 @@ def _audit_script_deterministic(plan: Dict, factsheet: Dict) -> Tuple[List[str],
 
         if vneed == "hero_3d":
             h3d_count += 1
-            if h3d_count > 2:
+            max_3d = 5 if mode == 'explainer3d' else 2
+            if h3d_count > max_3d:
                 vneed = "real_media"
 
         if vneed == "data_graphic":
@@ -203,7 +207,9 @@ def _audit_script_deterministic(plan: Dict, factsheet: Dict) -> Tuple[List[str],
             if str(b.get(fld) or "").strip().upper() in BANNED_PLACEHOLDERS:
                 b[fld] = ""
 
-        if vneed in ("data_graphic", "mechanism_diagram", "hero_3d", "geo_map") and vneed == prev_visual:
+        if vneed in ("data_graphic", "mechanism_diagram", "geo_map") and vneed == prev_visual:
+            vneed = "real_media"
+        elif vneed == "hero_3d" and prev_visual == "hero_3d" and mode != "explainer3d":
             vneed = "real_media"
 
         # Guarantee EVERY real_media beat has a concrete non-empty media_query & must_show
@@ -234,7 +240,7 @@ def _audit_script_deterministic(plan: Dict, factsheet: Dict) -> Tuple[List[str],
     return issues, plan
 
 
-def write_v3_script(factsheet: Dict) -> Dict:
+def write_v3_script(factsheet: Dict, mode: str = 'balanced') -> Dict:
     topic = factsheet["topic"]
     domain = factsheet.get("domain", "general")
     is_geo = bool(factsheet.get("is_geographic"))
@@ -283,14 +289,31 @@ def write_v3_script(factsheet: Dict) -> Dict:
         "}"
     )
 
+    mode_directive = ""
+    if mode == "explainer3d":
+        mode_directive = (
+            "\n\nPRODUCTION MODE = EXPLAINER_3D (3D-FIRST HYBRID DOCUMENTARY — ZACK D. FILMS + REAL NEWS):\n"
+            "- Make this video 3D-EXPLANATION-HEAVY (4 to 5 visual beats in 3D/Map + 3 to 4 Real News/Data beats!).\n"
+            "- Beat 1 (Hook): ALWAYS `real_media` (real on-ground breaking news photo/footage for authentic human stakes).\n"
+            "- Middle Beats (Explain HOW/WHERE/WHY in 3D): Use DIFFERENT 3D templates across beats (NEVER repeat the same template twice):\n"
+            "    * `geo_map` (with `map_from`='INDIA' or 'NEW DELHI', `map_to`='<exact city/state>') -> 3D Relief Map Zoom!\n"
+            "    * `hero_3d` with `hero_3d_template='3d_underground_shaft'` -> 3D Sliced Earth Cross-Section showing levels, depth, shaft & trapped zone!\n"
+            "    * `hero_3d` with `hero_3d_template='3d_blast_impact'` -> 3D Chamber Shockwave + Collapsed Debris Blockage + Toxic Gas Plume!\n"
+            "    * `hero_3d` with `hero_3d_template='3d_rescue_bypass'` -> 3D Blocked Route (Red) vs Fresh-Air Base & Alternative Rescue Corridor (Green/Cyan)!\n"
+            "    * `hero_3d` with `hero_3d_template='3d_ecosystem_flow'` -> 3D PBR Exploded Architecture for safety lapses/system breakdown!\n"
+            "  For EVERY `hero_3d` beat, provide crisp `explainer_3d`: {\"eyebrow\":\"3D CROSS-SECTION\",\"title\":\"MAX 24 CHARS\",\"callouts\":[{\"tag\":\"SHORT TAG (NO NUMBERS!)\",\"label\":\"MAX 22 CHARS\"},{\"tag\":\"...\",\"label\":\"...\"},{\"tag\":\"...\",\"label\":\"...\"}]}.\n"
+            "- If the FactSheet has multi-year trend numbers (e.g., 2022 -> 2024 -> 2025), include 1 `data_graphic` with `chart_type='trend_line'` (renders as Dark GSAP Kinetic Graph!).\n"
+            "- Ending Beat: Real-world impact (`real_media` or `editorial_quote`) with a powerful takeaway.\n"
+            "- STRICT ROMAN CAPTION LOCK: ZERO Devanagari Unicode characters inside `caption_text`! (e.g. write 'bawajood', never 'bawजूद')."
+        )
     user_writer = (
-        f"TOPIC: {topic}\nDOMAIN: {domain}\nIS_GEOGRAPHIC: {is_geo}\n\n"
+        f"TOPIC: {topic}\nDOMAIN: {domain}\nIS_GEOGRAPHIC: {is_geo}{mode_directive}\n\n"
         f"VERIFIED FACTSHEET JSON:\n{json.dumps(factsheet, ensure_ascii=False, indent=2)}"
     )
 
     print(f"[V3-Script] Pass 1: Drafting top-0.01% Hinglish story-driven script ({domain})...")
     draft, m1 = call_gemini_json(sys_writer, user_writer, temperature=0.35, max_tokens=4200)
-    issues, draft = _audit_script_deterministic(draft, factsheet)
+    issues, draft = _audit_script_deterministic(draft, factsheet, mode=mode)
 
     sys_critic = (
         "You are a ruthless Top-0.01% Indian Documentary Editor (FactTechz / Vox / Johnny Harris caliber).\n"
@@ -311,7 +334,7 @@ def write_v3_script(factsheet: Dict) -> Dict:
     try:
         crit, m2 = call_gemini_json(sys_critic, user_critic, temperature=0.2, max_tokens=4400)
         polished = crit.get("polished_plan") if isinstance(crit, dict) and isinstance(crit.get("polished_plan"), dict) else draft
-        issues2, final_plan = _audit_script_deterministic(polished, factsheet)
+        issues2, final_plan = _audit_script_deterministic(polished, factsheet, mode=mode)
         editor_score = int(crit.get("editor_score") or 90)
         improvements = crit.get("improvements_made") or []
     except Exception as exc:

@@ -29,7 +29,7 @@ MOOD_ACCENTS = {
 
 PLACE_LATLON: Dict[str, Tuple[float, float]] = {
     "INDIA": (21.5, 78.96), "NEW DELHI": (28.61, 77.21), "MUMBAI": (19.08, 72.88),
-    "BENGALURU": (12.97, 77.59), "USA": (38.9, -96.5), "UNITED STATES": (38.9, -96.5),
+    "BENGALURU": (12.97, 77.59), "ASANSOL": (23.68, 86.95), "WEST BENGAL": (23.5, 87.3), "KOLKATA": (22.57, 88.36), "RANIGANJ": (23.62, 87.13), "JHARKHAND": (23.61, 85.28), "DELHI": (28.61, 77.21), "BIHAR": (25.6, 85.1), "USA": (38.9, -96.5), "UNITED STATES": (38.9, -96.5),
     "US": (38.9, -96.5), "WASHINGTON": (38.9, -77.03), "MIAMI": (25.76, -80.19),
     "CHINA": (35.86, 104.2), "BEIJING": (39.9, 116.4), "TAIWAN": (23.7, 121.0),
     "JAPAN": (36.2, 138.25), "SOUTH KOREA": (35.91, 127.77), "RUSSIA": (61.5, 95.0),
@@ -591,7 +591,8 @@ steps.forEach((st, i) => {
   el.className = 'lab';
   el.style.setProperty('--card-col', col);
   el.style.setProperty('--card-border', col + '66');
-  el.innerHTML = `<div class="lab-top"><span class="lab-num">0${i + 1}</span><span class="lab-tag">${(st.tag || 'STEP').toUpperCase()}</span></div><div class="lab-txt">${(st.text || '').toUpperCase()}</div>`;
+  const cleanT = String(st.tag || 'STEP').replace(/^0?\d+\s*[-:.]?\s*/, '').trim() || 'STEP';
+  el.innerHTML = `<div class="lab-top"><span class="lab-num">0${i + 1}</span><span class="lab-tag">${cleanT.toUpperCase()}</span></div><div class="lab-txt">${(st.text || '').toUpperCase()}</div>`;
   hud.appendChild(el);
   labEls.push(el);
 });

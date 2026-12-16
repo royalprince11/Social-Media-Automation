@@ -38,6 +38,7 @@ def main():
     ap.add_argument("--pick", type=int, default=1, help="Rank #N from live trends (default 1)")
     ap.add_argument("--resume", default="", help="Resume from an existing Phase 1 v3_output folder")
     ap.add_argument("--speaker", default="aditya", help="Studio voice preset")
+    ap.add_argument("--mode", default="balanced", choices=["balanced", "explainer3d"], help="Production mode: balanced | explainer3d (3D-First Hybrid)")
     ap.add_argument("--storyboard-only", action="store_true", help="Stop after storyboard.jpg preview")
     args = ap.parse_args()
 
@@ -49,7 +50,7 @@ def main():
             plan = json.loads((job_dir / "script_v3.json").read_text(encoding="utf-8"))
         else:
             print(f"[V3-Produce] Resuming from saved FactSheet: {job_dir.name}")
-            plan = write_v3_script(factsheet)
+            plan = write_v3_script(factsheet, mode=args.mode)
             (job_dir / "script_v3.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
         if (job_dir / "voice_timeline.json").is_file():
             voice_tl = json.loads((job_dir / "voice_timeline.json").read_text(encoding="utf-8"))
@@ -77,7 +78,7 @@ def main():
         job_dir.mkdir(parents=True, exist_ok=True)
         factsheet = build_verified_factsheet(chosen_topic)
         (job_dir / "factsheet.json").write_text(json.dumps(factsheet, ensure_ascii=False, indent=2), encoding="utf-8")
-        plan = write_v3_script(factsheet)
+        plan = write_v3_script(factsheet, mode=args.mode)
         (job_dir / "script_v3.json").write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
         voice_meta = synthesize_v3_voice(plan, job_dir, speaker=args.speaker)
         voice_tl = json.loads((job_dir / "voice_timeline.json").read_text(encoding="utf-8"))
