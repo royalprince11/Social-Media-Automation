@@ -21,6 +21,7 @@ from .video_fetcher import fetch_and_encode_hd_clip
 from .threejs_explainer import render_threejs_world_corridor, render_threejs_mechanism_breakdown, render_gsap_dark_graph
 from .threejs_cutaway import render_threejs_cutaway_explainer
 from .immersive_3d import render_immersive_3d_pov
+from .depth3d_engine import render_photorealistic_3d_explainer, render_depth3d_from_image, generate_photorealistic_scene
 
 _BAD_IMG_DOMAINS = (
     "shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com",
@@ -321,59 +322,39 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
         }
 
         if vneed == "real_media":
-            q_broll = str(beat.get("must_show") or beat.get("media_query") or topic)
-            video_first = _prefers_moving_video_first(beat, idx, len(beats))
+            # V3.8: Fetch STRICT Vision-verified real news photo -> upgrade directly into smooth 3D Depth-Parallax MP4!
+            # ZERO random/mismatched Mixkit stock footage (no concert crowds, no dollar bills, no jungle soldiers!).
+            img_p, prov = _resolve_photo_only(beat, topic, media_dir, f"beat_{bid:02d}", used_urls, used_hashes)
+            if not img_p or not img_p.is_file():
+                # Clean topic-accurate photorealistic editorial scene fallback if web photo unavailable
+                gen_p = media_dir / f"beat_{bid:02d}_editorial.jpg"
+                q_desc = f"{beat.get('must_show') or beat.get('media_query') or topic} — {beat.get('visual_rationale') or ''}"
+                ok_g, src_g = generate_photorealistic_scene(q_desc, gen_p)
+                if ok_g and gen_p.is_file():
+                    img_p, prov = gen_p, f"editorial_{src_g}"
 
-            if video_first:
-                # Primary = Real Moving HD Mixkit Video Clip!
-                vid_p = media_dir / f"beat_{bid:02d}_broll.mp4"
-                ok_v, src_v = fetch_and_encode_hd_clip(q_broll, vid_p, used_video_urls, max_sec=6.8)
-                if ok_v and vid_p.is_file():
-                    asset["local_video"] = str(vid_p)
-                    asset["provider"] = src_v
-                    ambient_videos.append(str(vid_p))
-                    print(f"  [V3.2-HDClip OK beat {bid}] {src_v} -> {vid_p.name}")
-                    # Secondary sub-cut angle (verified editorial photo for mid-beat rhythmic cut!)
-                    sec_p, _ = _resolve_photo_only(beat, topic, media_dir, f"beat_{bid:02d}_b", used_urls, used_hashes)
-                    if sec_p and sec_p.is_file():
-                        asset["secondary_image"] = str(sec_p)
-                        ambient_photos.append(str(sec_p))
-                else:
-                    # Fallback to verified photo + Blender 3D safety net if still empty
-                    img_p, prov = _resolve_photo_only(beat, topic, media_dir, f"beat_{bid:02d}", used_urls, used_hashes)
-                    if img_p and img_p.is_file():
-                        asset["local_image"] = str(img_p)
-                        asset["provider"] = prov
-                        ambient_photos.append(str(img_p))
-            else:
-                # Primary = Verified Editorial Photo (e.g. Jensen Huang, L&T HQ)
-                img_p, prov = _resolve_photo_only(beat, topic, media_dir, f"beat_{bid:02d}", used_urls, used_hashes)
-                if img_p and img_p.is_file():
-                    asset["local_image"] = str(img_p)
-                    asset["provider"] = prov
-                    ambient_photos.append(str(img_p))
-                # Secondary = Real Moving HD Video Sub-Cut so the beat stays ALIVE past 2.5s!
-                sec_vid = media_dir / f"beat_{bid:02d}_sub.mp4"
-                ok_sv, src_sv = fetch_and_encode_hd_clip(q_broll, sec_vid, used_video_urls, max_sec=4.8)
-                if ok_sv and sec_vid.is_file():
-                    asset["secondary_video"] = str(sec_vid)
-                    ambient_videos.append(str(sec_vid))
-                    print(f"  [V3.2-SubClip OK beat {bid}] {src_sv} -> {sec_vid.name}")
-
-            # HARD ZERO-BLANK GUARANTEE: If STILL nothing resolved (like old Beat 8), render Blender 3D!
-            if not asset["local_video"] and not asset["local_image"]:
-                b3d_p = media_dir / f"beat_{bid:02d}_3d_rescue.mp4"
-                tmpl = "3d_silicon_chip" if script_plan.get("domain") == "tech_ai" else "3d_glass_monolith"
-                try:
-                    from engines.blender_3d.renderer import render_blender_3d_clip
-                    ok_b, src_b = render_blender_3d_clip({"template": tmpl}, b3d_p, frames=48, width=540, height=960)
-                    if ok_b and b3d_p.is_file():
-                        asset["local_video"] = str(b3d_p)
-                        asset["provider"] = f"zero_blank_{src_b}"
-                        ambient_videos.append(str(b3d_p))
-                        print(f"  [V3.2-ZeroBlank 3D beat {bid}] {src_b} -> {b3d_p.name}")
-                except Exception:
-                    pass
+            if img_p and img_p.is_file():
+                asset["local_image"] = str(img_p)
+                asset["provider"] = prov
+                ambient_photos.append(str(img_p))
+                # Upgrade real news photo to true 3D Depth-Anything-V2 camera dolly (smooth, alive, zero flat 2D slide!)
+                d3_mp4 = media_dir / f"beat_{bid:02d}_depth3d.mp4"
+                ok_d3, src_d3 = render_depth3d_from_image(
+                    img_path=img_p,
+                    out_mp4=d3_mp4,
+                    motion="clean_parallax",
+                    show_hud=False,
+                    mood=str(script_plan.get("accent_mood") or "amber_story"),
+                    duration_sec=6.2,
+                    dir_sign=1 if bid % 2 == 1 else -1,
+                    disp_scale=0.62,
+                )
+                if ok_d3 and d3_mp4.is_file():
+                    asset["local_video"] = str(d3_mp4)
+                    asset["native_labels"] = True
+                    asset["provider"] = f"{prov}+depth3d"
+                    ambient_videos.append(str(d3_mp4))
+                    print(f"  [V3.8-RealPhoto->3DDepth OK beat {bid}] {prov} -> {d3_mp4.name}")
 
         elif vneed == "hero_3d":
             out_mp4 = media_dir / f"beat_{bid:02d}_3d.mp4"
@@ -398,21 +379,20 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                     print(f"  [V3.5-ThreeJS Geo3D OK beat {bid}] {m_from}->{m_to}")
 
             elif tmpl in ("3d_underground_shaft", "3d_blast_impact", "3d_rescue_bypass", "underground_shaft", "blast_impact", "rescue_bypass"):
-                callouts = ex.get("callouts") or (beat.get("mechanism_diagram") or {}).get("steps") or []
-                ok_t, src_t = render_immersive_3d_pov(
+                ok_t, src_t = render_photorealistic_3d_explainer(
                     mode=tmpl,
-                    title=str(ex.get("title") or beat.get("lower_third_tag") or "3D CROSS-SECTION"),
-                    steps=callouts,
+                    beat=beat,
+                    topic=topic,
                     out_mp4=out_mp4,
-                    eyebrow=str(ex.get("eyebrow") or "3D VISUAL EXPLAINER"),
                     mood=mood,
+                    duration_sec=6.2,
                 )
                 if ok_t and out_mp4.is_file():
                     asset["local_video"] = str(out_mp4)
                     asset["native_labels"] = True
-                    asset["provider"] = f"v36_{tmpl}"
+                    asset["provider"] = src_t
                     ambient_videos.append(str(out_mp4))
-                    print(f"  [V3.6-ThreeJS 3D Cutaway OK beat {bid}] {tmpl} -> {ex.get('title') or tmpl}")
+                    print(f"  [V3.8-Photorealistic Depth-3D OK beat {bid}] {tmpl} -> {src_t}")
 
             elif tmpl in ("3d_ecosystem_flow", "3d_mechanism", "3d_glass_monolith", "3d_pipeline"):
                 callouts = ex.get("callouts") or (beat.get("mechanism_diagram") or {}).get("steps") or []

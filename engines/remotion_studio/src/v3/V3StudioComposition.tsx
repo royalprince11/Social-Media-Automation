@@ -170,7 +170,7 @@ const RealMediaStage: React.FC<{ beat: V3Beat; palette: V3Palette; isHook: boole
         <Video
           src={v}
           muted
-          loop
+          loop={!beat.native_labels}
           style={{
             width: "100%",
             height: "100%",
