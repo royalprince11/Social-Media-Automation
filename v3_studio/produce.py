@@ -30,6 +30,13 @@ def _slug(txt: str) -> str:
 
 
 def main():
+    try:
+        from .cinema_audio import install_dark_bgm_defaults
+        from .config import ROOT_DIR as _RDIR
+        if not (_RDIR / "assets" / "bgm" / "generated_v2" / "dark_tension_v7.mp3").is_file():
+            install_dark_bgm_defaults()
+    except Exception:
+        pass
     load_env_file()
     ap = argparse.ArgumentParser(description="V3 Studio Universal End-to-End Producer")
     ap.add_argument("--topic", default="", help="Produce ANY custom topic end-to-end")
