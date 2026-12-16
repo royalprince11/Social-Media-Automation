@@ -313,7 +313,7 @@ def write_v3_script(factsheet: Dict, mode: str = 'balanced') -> Dict:
             "    * 5 beats as `hero_3d` (`hero_3d_template='3d_cinematic_scene'` -> Bespoke H200 Wan2.2 Animated 3D Cinema!):\n"
             "      Use `hero_3d` for Beat 1 (Hook), Beat 3 (Immersion), Beat 6 (Twist), Beat 7 (Consequence), and Beat 8 (Ending)!\n"
             "      For EVERY `hero_3d` beat, write TWO bespoke topic-specific English prompts (ZERO generic cubes/slabs!):\n"
-            "        - `scene_3d_prompt`: 1 vivid visual sentence describing the exact physical 3D scene (subjects, cutaway, environment, lighting — NO text in image).\n"
+            "        - `scene_3d_prompt`: 1 vivid visual sentence describing a CONCRETE REAL-WORLD 3D physical machine, cutaway, vehicle, or geographic event (NO abstract hooded figures, NO surreal sci-fi wallpaper, NO text in image).\n"
             "        - `motion_3d_prompt`: 1 vivid sentence describing the continuous 3D camera move + physical action (characters moving, machine working, fluid/fire/particles animating).\n"
             "      Include `explainer_3d`: {\"eyebrow\":\"3D SIMULATION\",\"title\":\"MAX 24 CHARS\",\"callouts\":[{\"tag\":\"SHORT TAG\",\"label\":\"MAX 22 CHARS\"}]}.\n"
             "    * 2 beats as CUSTOM ANIMATED PROOF (`mechanism_diagram` on Beat 4 + `data_graphic` on Beat 5 — or 1 `geo_map` if 2+ countries/cities are central!):\n"

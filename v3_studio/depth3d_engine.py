@@ -251,8 +251,10 @@ const loadTex = (b64, isColor) => new Promise((resolve, reject) => {
   img.onload = () => {
     const tex = new THREE.Texture(img);
     tex.needsUpdate = true;
-    tex.minFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = 8;
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
@@ -479,13 +481,13 @@ def render_photorealistic_3d_explainer(
         img_path=scene_jpg,
         out_mp4=out_mp4,
         motion=motion,
-        show_hud=True,
+        show_hud=not (str(beat.get('role') or '').upper() == 'HOOK' or int(beat.get('id') or beat.get('beat_id') or 0) == 1),
         eyebrow=str(ex.get("eyebrow") or "3D RECONSTRUCTION"),
         title=str(ex.get("title") or beat.get("lower_third_tag") or ""),
         steps=ex.get("callouts") or (beat.get("mechanism_diagram") or {}).get("steps") or [],
         mood=mood,
         duration_sec=duration_sec,
-        disp_scale=0.82,
+        disp_scale=0.44,
     )
     if ok_3d:
         return True, f"v38_depth3d({img_src}+{motion})"
