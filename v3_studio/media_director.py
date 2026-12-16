@@ -423,7 +423,7 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                         ambient_videos.append(str(out_mp4))
                         print(f"  [V6.0-ThreeJS 3D GeoMap OK beat {bid}] {m_from}->{m_to}")
 
-                if not asset["local_video"] and any(cw in beat_blob for cw in ("cutaway", "mine", "hull", "engine", "reactor", "mechanism", "core", "inside", "cross-section")):
+                if False:  # V7.0: Primitive Blender shapes disabled (replaced by cohesive UE5 3D Cutaways + Remotion VFX)
                     ok_b3, src_b3 = render_blender_3d_beat(beat, topic, out_mp4, mood=mood, duration_sec=8.0)
                     if ok_b3 and out_mp4.is_file():
                         asset["local_video"] = str(out_mp4)

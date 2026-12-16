@@ -712,9 +712,14 @@ const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette; isHook?: boolean
   const vidSrc = resolveMediaSrc(beat.video_url);
   if (!vidSrc) return <RealMediaStage beat={beat} palette={palette} isHook={false} />;
   if (beat.native_labels) {
+    const nScale = interpolate(frame, [0, 7], [1.06, 1.0], { extrapolateRight: "clamp" });
+    const nFlash = interpolate(frame, [0, 2, 4], [0.18, 0.06, 0], { extrapolateRight: "clamp" });
     return (
-      <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
-        <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      <AbsoluteFill style={{ backgroundColor: palette.bgDeep, overflow: "hidden" }}>
+        <AbsoluteFill style={{ transform: `scale(${nScale})` }}>
+          <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+        </AbsoluteFill>
+        {nFlash > 0.01 ? <AbsoluteFill style={{ backgroundColor: "#FFFFFF", opacity: nFlash, pointerEvents: "none" }} /> : null}
       </AbsoluteFill>
     );
   }
@@ -724,9 +729,42 @@ const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette; isHook?: boolean
   const activeIdx = callouts.length > 0 ? Math.min(callouts.length - 1, Math.floor((frame / Math.max(1, beat.duration_frames)) * callouts.length)) : -1;
   const activeCallout = activeIdx >= 0 ? callouts[activeIdx] : null;
 
+  const whipScale = interpolate(frame, [0, 8, Math.max(12, beat.duration_frames)], [1.13, 1.02, 1.08], { extrapolateRight: "clamp" });
+  const cutFlash = interpolate(frame, [0, 2, 5], [0.24, 0.08, 0], { extrapolateRight: "clamp" });
+  const embers = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
   return (
-    <AbsoluteFill style={{ backgroundColor: palette.bgDeep }}>
-      <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+    <AbsoluteFill style={{ backgroundColor: palette.bgDeep, overflow: "hidden" }}>
+      <AbsoluteFill style={{ transform: `scale(${whipScale})` }}>
+        <Video src={vidSrc} muted style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+      </AbsoluteFill>
+      {/* Live atmospheric embers/particles for continuous kinetic depth */}
+      <AbsoluteFill style={{ pointerEvents: "none" }}>
+        {embers.map((idx) => {
+          const px = ((idx * 97 + frame * (0.9 + (idx % 3) * 0.4)) % 1080);
+          const py = 1920 - (((idx * 173 + frame * (2.4 + (idx % 4) * 0.9)) % 1920));
+          const sz = 4 + (idx % 4) * 2.2;
+          return (
+            <div
+              key={idx}
+              style={{
+                position: "absolute",
+                left: px,
+                top: py,
+                width: sz,
+                height: sz,
+                borderRadius: 99,
+                backgroundColor: idx % 2 === 0 ? palette.accent : "#FFFFFF",
+                opacity: 0.28 + (idx % 3) * 0.12,
+                boxShadow: `0 0 12px ${palette.accent}`,
+              }}
+            />
+          );
+        })}
+      </AbsoluteFill>
+      {cutFlash > 0.01 ? (
+        <AbsoluteFill style={{ backgroundColor: "#FFFFFF", opacity: cutFlash, pointerEvents: "none" }} />
+      ) : null}
       {/* Subtle top & bottom gradient scrim so 3D action in the center stays 100% crisp and unobstructed */}
       <AbsoluteFill
         style={{

@@ -183,6 +183,24 @@ def _stage_media_to_remotion(job_dir: Path, script_plan: Dict, resolved_map: Dic
 
 
 
+
+def _v70_apply_cinema_sfx(props_dict: dict, audio_path: Path) -> Path:
+    try:
+        from .cinema_audio import inject_cinema_sfx_into_wav
+        beats = props_dict.get("beats") or (props_dict.get("timeline") or {}).get("beats") or []
+        fps = float(props_dict.get("fps") or 30.0)
+        starts = []
+        cur = 0.0
+        for b in beats:
+            starts.append(cur)
+            df = float(b.get("duration_frames") or 0)
+            cur += (df / fps) if df > 0 else float(b.get("duration_sec") or 4.0)
+        out_sfx = audio_path.with_name("v7_cinema_mix.wav")
+        return inject_cinema_sfx_into_wav(audio_path, starts, out_sfx)
+    except Exception as _exc:
+        print(f"  [V7.0-SFX WARN] {_exc}", flush=True)
+        return audio_path
+
 def _v50_sanitize_staged_videos(props_dict: dict, remotion_public: Path) -> None:
     """Recursively sanitize & auto-extend every staged MP4 (<7.5s -> 8s+) so Remotion NEVER stalls or crashes."""
     import shutil as _sh

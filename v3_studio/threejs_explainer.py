@@ -695,7 +695,7 @@ def render_threejs_world_corridor(
     badge: str,
     out_mp4: Path,
     mood: str = "gold_geo",
-    duration_sec: float = 4.6,
+    duration_sec: float = 8.0,
     from_ll: Optional[Tuple[float, float]] = None,
     to_ll: Optional[Tuple[float, float]] = None,
 ) -> Tuple[bool, str]:
