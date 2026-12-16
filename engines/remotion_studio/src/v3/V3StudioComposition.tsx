@@ -150,7 +150,7 @@ const RealMediaStage: React.FC<{ beat: V3Beat; palette: V3Palette; isHook: boole
   const hasSubCut = dur >= 105 && Boolean(vidB || imgB);
   const cutFrame = Math.floor(dur * 0.50);
   const subOpacity = hasSubCut
-    ? interpolate(frame, [cutFrame - 6, cutFrame + 5], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+    ? interpolate(frame, [cutFrame - 2, cutFrame + 2], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
     : 0;
 
   // Dynamic Ken Burns + Directional Pan (Noticeably Alive, Never Static Slideshow!)
@@ -189,7 +189,9 @@ const RealMediaStage: React.FC<{ beat: V3Beat; palette: V3Palette; isHook: boole
             width: "100%",
             height: "100%",
             objectFit: "cover",
-            transform: `scale(${sc}) translateX(${px}px)`,
+            transform: `translate3d(${px.toFixed(2)}px, 0px, 0px) scale(${sc.toFixed(4)})`,
+            willChange: "transform",
+            backfaceVisibility: "hidden",
             filter: "contrast(1.07) saturate(1.08)",
           }}
         />
@@ -379,8 +381,8 @@ const DataGraphicStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ beat
                     >
                       {displayVal}
                     </div>
-                    <div style={{ marginTop: 14, fontFamily: FONT_UI, fontWeight: 700, fontSize: 22, letterSpacing: 1.5, color: palette.accent, textTransform: "uppercase" }}>
-                      {(dg.primary_label || "VERIFIED STAKE").slice(0, 26)}
+                    <div style={{ marginTop: 14, fontFamily: FONT_UI, fontWeight: 700, fontSize: 19, lineHeight: 1.24, letterSpacing: 1.2, color: palette.accent, textTransform: "uppercase" }}>
+                      {(dg.primary_label || "VERIFIED STAKE").slice(0, 38)}
                     </div>
                   </div>
                 </div>
@@ -811,21 +813,33 @@ const EditorialQuoteStage: React.FC<{ beat: V3Beat; palette: V3Palette }> = ({ b
     if (!highlight) return headline;
     const idx = headline.toLowerCase().indexOf(highlight.toLowerCase());
     if (idx < 0) return headline;
+    const hlWords = headline.slice(idx, idx + highlight.length).split(/(\s+)/);
+    const wordOnlyCount = Math.max(1, hlWords.filter((w) => w.trim()).length);
+    let wCursor = 0;
     return (
       <>
         {headline.slice(0, idx)}
-        <span
-          style={{
-            display: "inline",
-            color: hlSweep > 45 ? palette.inkBadge : palette.inkPrimary,
-            backgroundImage: `linear-gradient(90deg, ${palette.accent} ${hlSweep}%, transparent ${hlSweep}%)`,
-            padding: "2px 10px",
-            borderRadius: 8,
-            boxDecorationBreak: "clone",
-          }}
-        >
-          {headline.slice(idx, idx + highlight.length)}
-        </span>
+        {hlWords.map((tok, ti) => {
+          if (!tok.trim()) return <span key={ti}>{tok}</span>;
+          const myThreshold = (wCursor / wordOnlyCount) * 85;
+          wCursor += 1;
+          const lit = hlSweep >= myThreshold;
+          return (
+            <span
+              key={ti}
+              style={{
+                display: "inline-block",
+                color: lit ? palette.inkBadge : palette.inkPrimary,
+                backgroundColor: lit ? palette.accent : "rgba(255,255,255,0.06)",
+                padding: "1px 8px",
+                margin: "0 2px",
+                borderRadius: 8,
+              }}
+            >
+              {tok}
+            </span>
+          );
+        })}
         {headline.slice(idx + highlight.length)}
       </>
     );

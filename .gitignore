@@ -54,3 +54,4 @@ engines/blender_bin/
 engines/vendor_repos/
 assets/3d_textures/
 v3_output/
+external_kits/

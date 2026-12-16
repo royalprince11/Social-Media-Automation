@@ -34,6 +34,9 @@ def _clean_slug_words(query: str) -> List[str]:
     return words[:4]
 
 
+_BLOCKED_CLIP_IDS = {"46635-720.mp4"}  # Blurry blue eyeglasses reflection clip
+
+
 def search_mixkit_hd_videos(query: str, limit: int = 6) -> List[str]:
     """Scrape direct `assets.mixkit.co/videos/...-720.mp4` HD URLs from Mixkit search pages."""
     words = _clean_slug_words(query)
@@ -55,8 +58,10 @@ def search_mixkit_hd_videos(query: str, limit: int = 6) -> List[str]:
         slugs.extend(["city-skyline", "office-building", "modern-architecture", "business"])
     elif any(k in qlow for k in ("stock", "market", "finance", "money", "bank", "trade", "economy")):
         slugs.extend(["stock-market", "finance", "business"])
+    elif any(k in qlow for k in ("minister", "podium", "leader", "parliament", "summit", "speech", "diplomat")):
+        slugs.extend(["conference", "business-meeting", "press-conference", "city-skyline"])
     else:
-        slugs.extend(["technology", "futuristic", "city-night"])
+        slugs.extend(["city-skyline", "business", "modern-architecture"])
 
     found: List[str] = []
     seen = set()
@@ -81,7 +86,7 @@ def search_mixkit_hd_videos(query: str, limit: int = 6) -> List[str]:
             if not urls:
                 urls = re.findall(r"https://assets\.mixkit\.co/videos/preview/mixkit-[a-z0-9-]+-large\.mp4", r.text)
             for u in urls:
-                if u not in seen:
+                if u not in seen and u.rsplit('/', 1)[-1] not in _BLOCKED_CLIP_IDS:
                     seen.add(u)
                     found.append(u)
                     if len(found) >= limit:

@@ -219,4 +219,14 @@ def build_verified_factsheet(topic: str) -> Dict:
         "tier1_count": tier1_cnt,
         "sources": [{"publisher": s["publisher"], "title": s["title"], "url": s["url"], "trust": s["trust_score"]} for s in dedup[:10]],
     }
+    # Auto-geo check: any bilateral/international story with 2+ countries/regions (e.g. US + India) IS geographic!
+    try:
+        from engines.v27_agents.prompt_engineer import detect_places_with_coords
+        _geo_blob = f"{topic} {fs.get('core_hook_angle','')} {' '.join(fs.get('places_involved') or [])}"
+        _places = detect_places_with_coords(_geo_blob)
+        if len(_places) >= 2:
+            fs["is_geographic"] = True
+            fs["places_involved"] = [p[0] for p in _places[:5]]
+    except Exception:
+        pass
     return _sanitize_factsheet_numbers(fs)
