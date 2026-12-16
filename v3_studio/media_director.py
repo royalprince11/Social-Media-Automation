@@ -22,6 +22,7 @@ from .threejs_explainer import render_threejs_world_corridor, render_threejs_mec
 from .threejs_cutaway import render_threejs_cutaway_explainer
 from .immersive_3d import render_immersive_3d_pov
 from .depth3d_engine import render_photorealistic_3d_explainer, render_depth3d_from_image, generate_photorealistic_scene
+from .wan_zerogpu import render_wan22_3d_explainer
 
 _BAD_IMG_DOMAINS = (
     "shutterstock.com", "gettyimages.com", "istockphoto.com", "alamy.com",
@@ -379,20 +380,35 @@ def resolve_v3_assets(script_plan: Dict, factsheet: Dict, job_dir: Path) -> Dict
                     print(f"  [V3.5-ThreeJS Geo3D OK beat {bid}] {m_from}->{m_to}")
 
             elif tmpl in ("3d_underground_shaft", "3d_blast_impact", "3d_rescue_bypass", "underground_shaft", "blast_impact", "rescue_bypass"):
-                ok_t, src_t = render_photorealistic_3d_explainer(
+                # V4.2 PRIMARY: Real Moving 3D Cinema on Headless H200 ZeroGPU (FLUX + Wan2.2-I2V-A14B)
+                ok_w, src_w = render_wan22_3d_explainer(
                     mode=tmpl,
                     beat=beat,
                     topic=topic,
                     out_mp4=out_mp4,
-                    mood=mood,
-                    duration_sec=6.2,
                 )
-                if ok_t and out_mp4.is_file():
+                if ok_w and out_mp4.is_file():
                     asset["local_video"] = str(out_mp4)
-                    asset["native_labels"] = True
-                    asset["provider"] = src_t
+                    asset["native_labels"] = False  # Let Remotion Hero3DStage overlay crisp HUD title + synced callouts!
+                    asset["provider"] = src_w
                     ambient_videos.append(str(out_mp4))
-                    print(f"  [V3.8-Photorealistic Depth-3D OK beat {bid}] {tmpl} -> {src_t}")
+                    print(f"  [V4.2-Wan2.2 H200 3D OK beat {bid}] {tmpl} -> {src_w}")
+                else:
+                    print(f"  [V4.2-Wan2.2 WARN beat {bid}] {src_w} -> falling back to Depth-3D")
+                    ok_t, src_t = render_photorealistic_3d_explainer(
+                        mode=tmpl,
+                        beat=beat,
+                        topic=topic,
+                        out_mp4=out_mp4,
+                        mood=mood,
+                        duration_sec=6.2,
+                    )
+                    if ok_t and out_mp4.is_file():
+                        asset["local_video"] = str(out_mp4)
+                        asset["native_labels"] = True
+                        asset["provider"] = src_t
+                        ambient_videos.append(str(out_mp4))
+                        print(f"  [V3.8-Fallback Depth-3D OK beat {bid}] {tmpl} -> {src_t}")
 
             elif tmpl in ("3d_ecosystem_flow", "3d_mechanism", "3d_glass_monolith", "3d_pipeline"):
                 callouts = ex.get("callouts") or (beat.get("mechanism_diagram") or {}).get("steps") or []
