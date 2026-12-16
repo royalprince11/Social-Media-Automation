@@ -1,8 +1,8 @@
 """
-V5.1 Universal Headless ZeroGPU H200 3D Video Engine (FLUX.1-schnell + Multi-Space Wan2.2 I2V)
-- Real live ZeroGPU I2V Spaces only (removed dead 404 model repo!).
-- Logs exact per-space failure reason so nothing is silently hidden.
-- Uses exact 3.5s Space-native duration + optical-flow 30fps interpolation (minterpolate) -> zero lag.
+V5.2 Universal Headless ZeroGPU H200 3D Video Engine
+- Seamless 8.0s ping-pong (forward+reverse at native low-res BEFORE 1080p upscale + optical-flow 30fps)
+  -> NEVER hits Chromium <Video loop> end-of-stream seek deadlock!
+- Supports comma-separated HF_TOKENS rotation + instant ZeroGPU quota short-circuit.
 """
 import os
 import shutil
@@ -17,8 +17,8 @@ from .depth3d_engine import generate_photorealistic_scene
 ZEROGPU_SPACES = (
     "zerogpu-aoti/wan2-2-fp8da-aoti-faster",
     "linoyts/wan2-2-i2v-rCM",
-    "Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom",
 )
+_EXHAUSTED_TOKENS = set()
 
 
 def _find_ffmpeg() -> Optional[str]:
@@ -30,6 +30,19 @@ def _find_ffmpeg() -> Optional[str]:
         return find_ffmpeg()
     except Exception:
         return None
+
+
+def _get_hf_tokens() -> List[Optional[str]]:
+    load_env_file()
+    raw = ",".join(filter(None, [os.getenv("HF_TOKENS") or "", os.getenv("HF_TOKEN") or ""]))
+    toks = []
+    for t in raw.split(","):
+        t = t.strip()
+        if t and t not in toks and t not in _EXHAUSTED_TOKENS:
+            toks.append(t)
+    if "ANON" not in _EXHAUSTED_TOKENS:
+        toks.append(None)
+    return toks
 
 
 def _extract_video_path(res) -> Optional[Path]:
@@ -86,29 +99,35 @@ def build_universal_3d_prompts(beat: Dict, topic: str, style_bible: str = "") ->
 
 
 def _encode_smooth_30fps_1080p(src_vid: Path, out_mp4: Path, slow_factor: float = 1.15) -> bool:
+    """Native low-res ping-pong (makes ~8.0s clip -> zero loop seek!) + Optical-Flow 30fps + 1080p Lanczos."""
     ff = _find_ffmpeg()
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     if not ff:
         shutil.copy2(src_vid, out_mp4)
         return out_mp4.is_file()
 
-    vf_mci = (
-        f"setpts={slow_factor:.3f}*PTS,"
-        f"minterpolate=fps=30:mi_mode=mci:mc_mode=obmc:me_mode=bidir:vsbmc=1,"
+    fc_mci = (
+        f"[0:v]setpts={slow_factor:.3f}*PTS,"
+        f"minterpolate=fps=30:mi_mode=mci:mc_mode=obmc:me_mode=bidir:vsbmc=1,split[a][b];"
+        f"[b]reverse[r];"
+        f"[a][r]concat=n=2:v=1:a=0,"
         f"scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop=1080:1920,unsharp=5:5:0.35:5:5:0.0,format=yuv420p"
+        f"crop=1080:1920,unsharp=5:5:0.35:5:5:0.0,format=yuv420p[out]"
     )
-    vf_blend = (
-        f"setpts={slow_factor:.3f}*PTS,"
-        f"minterpolate=fps=30:mi_mode=blend,"
+    fc_blend = (
+        f"[0:v]setpts={slow_factor:.3f}*PTS,"
+        f"minterpolate=fps=30:mi_mode=blend,split[a][b];"
+        f"[b]reverse[r];"
+        f"[a][r]concat=n=2:v=1:a=0,"
         f"scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop=1080:1920,unsharp=5:5:0.35:5:5:0.0,format=yuv420p"
+        f"crop=1080:1920,unsharp=5:5:0.35:5:5:0.0,format=yuv420p[out]"
     )
 
-    for vf in (vf_mci, vf_blend):
+    for fc in (fc_mci, fc_blend):
         cmd = [
             ff, "-y", "-i", str(src_vid),
-            "-vf", vf, "-r", "30", "-an",
+            "-filter_complex", fc, "-map", "[out]",
+            "-r", "30", "-an",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "17",
             "-g", "15", "-keyint_min", "15", "-bf", "0",
             "-video_track_timescale", "30000", "-movflags", "+faststart",
@@ -174,7 +193,7 @@ def _try_single_space(sp_id: str, token: Optional[str], keyframe_jpg: Path, moti
 
     if _encode_smooth_30fps_1080p(vid_p, out_mp4, slow_factor=1.15):
         dt = round(time.time() - t0, 1)
-        return True, f"v51_wan22_h200({sp_id.split('/')[-1]},{dt}s)"
+        return True, f"v52_wan22_8s({sp_id.split('/')[-1]},{dt}s)"
     return False, "ffmpeg_encode_failed"
 
 
@@ -185,35 +204,29 @@ def animate_keyframe_zerogpu(
     duration_sec: float = 3.5,
     steps: int = 6,
 ) -> Tuple[bool, str]:
-    load_env_file()
-    hf_token = (os.getenv("HF_TOKEN") or "").strip() or None
     if not keyframe_jpg.is_file():
         return False, "missing_keyframe"
+    tokens = _get_hf_tokens()
+    if not tokens:
+        return False, "zerogpu_daily_quota_exhausted_for_all_tokens"
 
     errors: List[str] = []
-    quota_hit = False
-    for sp_id in ZEROGPU_SPACES:
-        try:
-            ok, msg = _try_single_space(sp_id, hf_token, keyframe_jpg, motion_prompt, out_mp4, duration_sec, steps)
-            if ok:
-                return True, msg
-            errors.append(f"{sp_id}:{msg}")
-        except Exception as exc:
-            err_s = str(exc).replace("\n", " ")[:140]
-            errors.append(f"{sp_id}:{err_s}")
-            if "quota" in err_s.lower() or "exceeded" in err_s.lower():
-                quota_hit = True
-            print(f"    [V5.1-ZeroGPU ERR] {sp_id} -> {err_s}", flush=True)
-
-    # If token hit daily ZeroGPU quota, try anonymous pool once on flagship Space
-    if quota_hit and hf_token:
-        try:
-            ok, msg = _try_single_space(ZEROGPU_SPACES[0], None, keyframe_jpg, motion_prompt, out_mp4, duration_sec, steps)
-            if ok:
-                return True, msg + "_anon"
-        except Exception as exc:
-            errors.append(f"anon:{str(exc).replace(chr(10), ' ')[:100]}")
-
+    for tok in tokens:
+        tok_id = tok if tok else "ANON"
+        for sp_id in ZEROGPU_SPACES:
+            try:
+                ok, msg = _try_single_space(sp_id, tok, keyframe_jpg, motion_prompt, out_mp4, duration_sec, steps)
+                if ok:
+                    return True, msg
+                errors.append(f"{sp_id}:{msg}")
+            except Exception as exc:
+                err_s = str(exc).replace("\n", " ")[:140]
+                errors.append(f"{sp_id}:{err_s}")
+                if "quota" in err_s.lower() or "exceeded" in err_s.lower():
+                    _EXHAUSTED_TOKENS.add(tok_id)
+                    print(f"    [V5.2-ZeroGPU] Quota hit on {tok_id[:8]} -> short-circuiting immediately!", flush=True)
+                    break
+                print(f"    [V5.2-ZeroGPU ERR] {sp_id} -> {err_s}", flush=True)
     return False, " | ".join(errors)
 
 

@@ -184,9 +184,10 @@ def _stage_media_to_remotion(job_dir: Path, script_plan: Dict, resolved_map: Dic
 
 
 def _v50_sanitize_staged_videos(props_dict: dict, remotion_public: Path) -> None:
-    """Pre-render ffprobe + faststart sanitizer: guarantees Remotion NEVER crashes on a corrupt/short clip."""
+    """Recursively sanitize & auto-extend every staged MP4 (<7.5s -> 8s+) so Remotion NEVER stalls or crashes."""
     import shutil as _sh
     import subprocess as _sp
+
     ff = _sh.which("ffmpeg")
     fp = _sh.which("ffprobe")
     if not ff:
@@ -200,19 +201,36 @@ def _v50_sanitize_staged_videos(props_dict: dict, remotion_public: Path) -> None
         if cand.is_file():
             fp = str(cand)
 
-    for b in (props_dict.get("beats") or []):
+    def _iter_media_dicts(obj):
+        if isinstance(obj, dict):
+            if "video_url" in obj or "bg_video_url" in obj:
+                yield obj
+            for v in obj.values():
+                yield from _iter_media_dicts(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                yield from _iter_media_dicts(v)
+
+    checked: dict = {}
+    for b in _iter_media_dicts(props_dict):
         for key in ("video_url", "bg_video_url"):
             rel = str(b.get(key) or "").strip().lstrip("/")
             if not rel:
                 continue
             if rel.startswith("public/"):
                 rel = rel[7:]
+            if rel in checked:
+                if not checked[rel]:
+                    b[key] = ""
+                continue
+
             fpath = remotion_public / rel
             if not fpath.is_file() or fpath.stat().st_size < 20_000:
-                print(f"  [V5.0-Sanitizer] Clearing missing/empty {key}: {rel}", flush=True)
+                print(f"  [V5.2-Sanitizer] Clearing missing/empty {key}: {rel}", flush=True)
                 b[key] = ""
+                checked[rel] = False
                 continue
-            # Clean monotonic-PTS remux in place
+
             if ff:
                 tmp_out = fpath.with_suffix(".san.mp4")
                 r_remux = _sp.run(
@@ -223,23 +241,48 @@ def _v50_sanitize_staged_videos(props_dict: dict, remotion_public: Path) -> None
                     tmp_out.replace(fpath)
                 else:
                     tmp_out.unlink(missing_ok=True)
-            # Verify readable video stream & duration >= 1.2s
+
+            ok_v = True
+            dur_s = 8.0
             if fp:
+                ok_v = False
                 r_pr = _sp.run(
                     [fp, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,duration", "-of", "json", str(fpath)],
                     capture_output=True, text=True, timeout=20,
                 )
-                ok_v = False
                 if r_pr.returncode == 0:
                     try:
                         streams = (json.loads(r_pr.stdout).get("streams") or [])
-                        if streams and int(streams[0].get("width") or 0) >= 320 and float(streams[0].get("duration") or 2.0) >= 1.2:
-                            ok_v = True
+                        if streams and int(streams[0].get("width") or 0) >= 320:
+                            dur_s = float(streams[0].get("duration") or 2.0)
+                            if dur_s >= 1.2:
+                                ok_v = True
                     except Exception:
                         ok_v = False
-                if not ok_v:
-                    print(f"  [V5.0-Sanitizer] Dropping corrupt clip {rel} -> safe fallback!", flush=True)
-                    b[key] = ""
+
+            if not ok_v:
+                print(f"  [V5.2-Sanitizer] Dropping corrupt clip {rel} -> safe fallback!", flush=True)
+                b[key] = ""
+                checked[rel] = False
+                continue
+
+            if ff and 1.2 <= dur_s < 7.5:
+                reps = max(2, int(8.0 // dur_s) + 1)
+                lst_p = fpath.with_suffix(".concat.txt")
+                ext_p = fpath.with_suffix(".ext.mp4")
+                lst_p.write_text("\n".join([f"file '{fpath.as_posix()}'" for _ in range(reps)]) + "\n", encoding="utf-8")
+                r_ext = _sp.run(
+                    [ff, "-y", "-f", "concat", "-safe", "0", "-i", str(lst_p), "-c", "copy", "-fflags", "+genpts", "-movflags", "+faststart", str(ext_p)],
+                    capture_output=True, text=True, timeout=45,
+                )
+                lst_p.unlink(missing_ok=True)
+                if r_ext.returncode == 0 and ext_p.is_file() and ext_p.stat().st_size > 20_000:
+                    ext_p.replace(fpath)
+                    print(f"  [V5.2-Sanitizer] Extended {fpath.name} ({dur_s:.2f}s -> {dur_s * reps:.1f}s) for zero-deadlock playback!", flush=True)
+                else:
+                    ext_p.unlink(missing_ok=True)
+
+            checked[rel] = True
 
 def render_v3_storyboard_and_video(
     job_dir: Path,
@@ -308,7 +351,7 @@ def render_v3_storyboard_and_video(
                 f"--props={props_path}",
                 "--codec=h264",
                 "--crf=18",
-                "--concurrency=4",
+                "--concurrency=2",
             ]
             rr = subprocess.run(r_cmd, cwd=str(REM_DIR), shell=(os.name == "nt"), timeout=600)
             if rr.returncode != 0 or not silent_mp4.is_file():

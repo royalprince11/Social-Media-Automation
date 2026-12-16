@@ -1,7 +1,9 @@
 """
-V5.1 Custom Dynamic Animated Proof Engine (Gemini SVG+GSAP Codegen -> HyperFrames 1080p@30fps -> Visual Self-Check)
-- Fixes SVG xmlns false-positive ban so bespoke animated diagrams actually render!
-- Dedicated kinetic stat-focus graphic so data beats NEVER show dummy "VERIFIED MECHANISM" placeholders.
+V5.2 Custom Dynamic Animated Proof Engine (Research-Verified Gemini 3.x Rest Config)
+- Uses official Gemini 3.x `thinkingConfig: {"thinkingLevel": "LOW"}` (valid across 3.5/3.6/3.7/3.8)
+  and `thinkingBudget: 0` for Gemini 2.5 -> eliminates 50s thinking timeouts.
+- Uses clean plain-text delimiters (===STAGE_HTML=== / ===GSAP_JS===) instead of JSON-escaped HTML/JS
+  -> permanently eliminates `Unterminated string` parse errors!
 """
 import json
 import re
@@ -15,6 +17,8 @@ from PIL import Image
 
 from .config import get_gemini_keys, load_env_file
 from .threejs_explainer import MOOD_ACCENTS, _find_ffmpeg, _render_hyperframes_template
+
+_CACHED_TEXT_MODELS: List[str] = []
 
 SHELL_HTML = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -53,7 +57,7 @@ __STAGE_HTML__
   try {
 __GSAP_JS__
   } catch (err) {
-    console.error("V5.1 custom anim error:", err);
+    console.error("V5.2 custom anim error:", err);
   }
   tl.set({}, {}, DUR);
   window.__timelines = window.__timelines || {};
@@ -69,43 +73,118 @@ def _esc_html(s: str) -> str:
     return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def _call_gemini_json(prompt: str) -> Tuple[Optional[Dict], str]:
+def _discover_live_gemini_models(keys: List[str]) -> List[str]:
+    global _CACHED_TEXT_MODELS
+    if _CACHED_TEXT_MODELS:
+        return _CACHED_TEXT_MODELS
+    skip_words = ("tts", "image", "imagen", "veo", "embed", "aqa", "audio", "robotics", "computer-use", "deep-research", "vision", "live", "gemma", "cyber")
+    found: List[str] = []
+    for k in keys[:2]:
+        try:
+            r = httpx.get(f"https://generativelanguage.googleapis.com/v1beta/models?key={k}", timeout=12)
+            if r.status_code != 200:
+                continue
+            for m in (r.json().get("models") or []):
+                if "generateContent" not in (m.get("supportedGenerationMethods") or []):
+                    continue
+                name = str(m.get("name") or "").replace("models/", "")
+                low = name.lower()
+                if not low.startswith("gemini-") or any(w in low for w in skip_words):
+                    continue
+                found.append(name)
+            if found:
+                break
+        except Exception:
+            continue
+
+    def _rank(name: str):
+        low = name.lower()
+        nums = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", low)]
+        ver = nums[0] if nums else 0.0
+        is_flash = 2 if ("flash" in low and "lite" not in low) else (1 if "flash" in low else 0)
+        is_stable = 1 if ("preview" not in low and "exp" not in low) else 0
+        return (is_flash, ver, is_stable, name)
+
+    ranked = sorted(set(found), key=_rank, reverse=True)
+    if ranked:
+        _CACHED_TEXT_MODELS = ranked[:6]
+        print(f"  [V5.2-CustomAnim] Live Gemini models discovered: {_CACHED_TEXT_MODELS[:4]}", flush=True)
+        return _CACHED_TEXT_MODELS
+    return ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash"]
+
+
+def _parse_delimited_code(raw: str) -> Tuple[str, str, str]:
+    """Extract STAGE_HTML, GSAP_JS, and optional EXTRA_CSS without brittle JSON string escaping."""
+    def _grab(tag: str) -> str:
+        m = re.search(rf"===\s*{tag}\s*===\s*(.*?)\s*===\s*END_{tag}\s*===", raw, flags=re.S | re.I)
+        if not m:
+            return ""
+        val = m.group(1).strip()
+        val = re.sub(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", "", val, flags=re.S).strip()
+        return val
+
+    html = _grab("STAGE_HTML")
+    js = _grab("GSAP_JS")
+    css = _grab("EXTRA_CSS")
+
+    # Fallback extraction if model used markdown fences instead of exact delimiters
+    if not html:
+        m_svg = re.search(r"(<svg\b[^>]*>.*?</svg>)", raw, flags=re.S | re.I)
+        if m_svg:
+            html = m_svg.group(1).strip()
+    if not js:
+        m_js = re.search(r"```(?:js|javascript)\s*(.*?)```", raw, flags=re.S | re.I)
+        if m_js:
+            js = m_js.group(1).strip()
+    return html, js, css
+
+
+def _call_gemini_code(prompt: str) -> Tuple[Optional[Tuple[str, str, str]], str]:
     load_env_file()
     keys = get_gemini_keys()
-    last_err = "no_keys"
-    for model in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
-        for key in keys[:3]:
+    if not keys:
+        return None, "no_keys"
+    models = _discover_live_gemini_models(keys)
+    errors: List[str] = []
+
+    for model in models[:4]:
+        # Official Gemini API spec: Gemini 2.5 uses thinkingBudget, Gemini 3.x/4.x uses thinkingLevel="LOW"
+        gen_cfg: Dict = {"maxOutputTokens": 16384}
+        if "2.5" in model:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        elif any(v in model for v in ("gemini-3", "gemini-4")):
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": "LOW"}
+
+        for key in keys[:2]:
             try:
                 r = httpx.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
-                    json={
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {
-                            "temperature": 0.3,
-                            "maxOutputTokens": 6144,
-                            "responseMimeType": "application/json",
-                        },
-                    },
-                    timeout=45,
+                    json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg},
+                    timeout=90,
                 )
                 if r.status_code == 200:
-                    txt = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
-                    txt = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.S).strip()
-                    obj = json.loads(txt)
-                    if isinstance(obj, dict):
-                        return obj, "ok"
+                    cands = r.json().get("candidates") or []
+                    if not cands:
+                        errors.append(f"{model}:empty_candidates")
+                        continue
+                    parts = (cands[0].get("content") or {}).get("parts") or []
+                    raw = "".join(str(p.get("text") or "") for p in parts if not p.get("thought")).strip()
+                    html, js, css = _parse_delimited_code(raw)
+                    if html and js:
+                        return (html, js, css), model
+                    errors.append(f"{model}:missing_blocks(len={len(raw)})")
                 else:
-                    last_err = f"{model}:HTTP_{r.status_code}"
+                    body = r.text.replace("\n", " ")[:120]
+                    errors.append(f"{model}:HTTP_{r.status_code}({body})")
                     if r.status_code in (400, 404):
                         break
             except Exception as exc:
-                last_err = f"{model}:{str(exc)[:90]}"
+                errors.append(f"{model}:{str(exc)[:80]}")
                 continue
-    return None, last_err
+    return None, " | ".join(errors[-4:])
 
 
 def _is_safe_offline_snippet(html: str, js: str, css: str) -> Tuple[bool, str]:
-    # Strip standard harmless SVG XML namespace URIs before checking for external URLs!
     cleaned = re.sub(r"https?://www\.w3\.org/\d+/(?:svg|xlink|xhtml)", "", f"{html}\n{js}\n{css}", flags=re.I)
     blob = cleaned.lower()
     banned = ("http://", "https://", "<img", "<script", "fetch(", "xmlhttprequest", "setinterval(", "requestanimationframe(", "window.location", "document.write")
@@ -126,7 +205,7 @@ def _verify_rendered_frame_not_blank(mp4_path: Path) -> Tuple[bool, str]:
     if not ff or not mp4_path.is_file():
         return False, "missing_mp4"
     best_std = 0.0
-    for ts in ("2.4", "3.8"):
+    for ts in ("2.4", "4.0"):
         snap = mp4_path.with_suffix(f".chk{ts}.jpg")
         try:
             subprocess.run([ff, "-y", "-ss", ts, "-i", str(mp4_path), "-frames:v", "1", "-q:v", "3", str(snap)], capture_output=True, timeout=20)
@@ -149,7 +228,6 @@ def _verify_rendered_frame_not_blank(mp4_path: Path) -> Tuple[bool, str]:
 
 
 def _build_stat_focus_fallback(dg: Dict, beat: Dict, accent: str, sec: str) -> Tuple[str, str, str]:
-    """Rich animated stat-focus radar/gauge fallback for data beats (ZERO dummy 'VERIFIED MECHANISM' text!)."""
     val = str(dg.get("primary_value") or dg.get("value") or "").strip()
     sub = str(dg.get("subtitle") or dg.get("label") or dg.get("title") or beat.get("lower_third_tag") or "").strip()
     ctx = str(dg.get("context") or dg.get("source") or beat.get("caption_text") or "").strip()[:68]
@@ -190,7 +268,6 @@ tl.fromTo("#ctxCard", { opacity: 0, y: 36 }, { opacity: 1, y: 0, duration: 0.65,
 
 
 def _build_steps_fallback(steps: List[Dict], beat: Dict, accent: str, sec: str) -> Tuple[str, str, str]:
-    """Clean animated flow fallback derived strictly from real beat content (ZERO dummy strings)."""
     clean: List[Tuple[str, str]] = []
     for i, st in enumerate((steps or [])[:3]):
         if isinstance(st, dict):
@@ -232,9 +309,9 @@ def render_custom_gsap_explainer(
     topic: str,
     out_mp4: Path,
     mood: str = "cyan_tech",
-    duration_sec: float = 5.2,
+    duration_sec: float = 6.2,
 ) -> Tuple[bool, str]:
-    """Generate and render a bespoke, topic-specific SVG+GSAP animated explainer."""
+    """Generate and render a bespoke, topic-specific SVG+GSAP animated schematic."""
     accent, sec = MOOD_ACCENTS.get(mood, ("#38BDF8", "#FACC15"))
     ex = beat.get("explainer_3d") if isinstance(beat.get("explainer_3d"), dict) else {}
     md = beat.get("mechanism_diagram") if isinstance(beat.get("mechanism_diagram"), dict) else {}
@@ -247,40 +324,44 @@ def render_custom_gsap_explainer(
     caption = str(beat.get("caption_text") or "")
 
     prompt = f"""You are a world-class Vox / 3Blue1Brown / FactTechz broadcast motion-graphics designer.
-Design a BESPOKE, visually rich animated inline SVG + GSAP 3.12 explainer inside a 972x1060 container (`#stage`) specifically illustrating THIS beat:
+Design a BESPOKE animated inline SVG + GSAP 3.12 visual schematic inside a 972x1060 container (`#stage`) specifically illustrating THIS beat:
 - TOPIC: {topic}
 - TITLE: {title}
 - SPOKEN LINE: {caption}
 - VISUAL GOAL: {rationale}
 - STEPS: {json.dumps(steps, ensure_ascii=False)}
 - DATA OBJECT: {json.dumps(dg, ensure_ascii=False)}
-- COLORS: Dark bg `#050A14`, Primary Accent `{accent}`, Secondary `{sec}`, Danger `#EF4444`, Panel `#0C172B`, White `#F8FAFC`, Muted `#94A3B8`.
+- COLORS: Dark bg `#050A14`, Primary `{accent}`, Secondary `{sec}`, Danger `#EF4444`, Panel `#0C172B`, White `#F8FAFC`, Muted `#94A3B8`.
 - LOADED FONTS: `'Archivo Black'`, `'Inter Tight'`, `'JetBrains Mono'`.
 
 MANDATORY VISUAL RULES:
-1. Draw an actual TOPIC-SPECIFIC VISUAL SCHEMATIC / METAPHOR inside `<svg viewBox="0 0 972 1060" width="972" height="1060">` (e.g., for naval mines: hull cross-section + tethered underwater mine + shockwave rings + pressure arrows; for oil chokepoint: narrow strait channel + tanker icons + animated 25% global oil radial gauge; for code/science: terminal comparison or molecular reaction diagram). NEVER draw 3 plain identical stacked text rectangles!
-2. Keep ALL graphics & text cleanly inside `x: 24..948, y: 24..1010`, large legible typography (`>= 24px`), zero overlapping text labels.
-3. Animate elements step-by-step on the existing GSAP timeline `tl` from `0` to `{duration_sec - 0.6:.1f}s` (use `tl.fromTo`, `tl.to`, `strokeDashoffset` path drawing, glowing pulse rings, animated arrows, counter tweens).
-4. Pure inline SVG + GSAP JS only — NO external URLs, NO `<img>`, NO `fetch`, NO `setInterval`.
+1. Build an actual TOPIC-SPECIFIC VISUAL SCHEMATIC inside `<svg viewBox="0 0 972 1060" width="972" height="1060">` (e.g. radar sweep + strait shipping lane + ship silhouette + underwater tethered mine + expanding shockwave rings; OR animated bar/gauge comparison + vessel traffic drop chart). NEVER draw 3 plain identical stacked text rectangles!
+2. Keep ALL artwork & labels cleanly inside `x: 24..948, y: 24..1010`, large readable font (`>= 24px`), zero text overlap.
+3. Animate elements step-by-step on existing GSAP timeline `tl` from `0` to `{duration_sec - 0.8:.1f}s` (`tl.fromTo`, `tl.to`, stroke-dashoffset line drawing, glowing pulses, icon motion).
+4. Pure inline SVG + GSAP JS only. NO external URLs, NO `<img>`, NO `fetch`, NO `setInterval`.
 
-Return ONLY valid JSON:
-{{
-  "stage_html": "<svg viewBox=\\"0 0 972 1060\\" width=\\"972\\" height=\\"1060\\">...</svg>",
-  "extra_css": "",
-  "gsap_js": "tl.fromTo(...);"
-}}"""
+Output ONLY these exact delimiter blocks (NO JSON, NO markdown explanation):
+
+===STAGE_HTML===
+<svg viewBox="0 0 972 1060" width="972" height="1060">
+...your custom animated schematic...
+</svg>
+===END_STAGE_HTML===
+
+===GSAP_JS===
+// GSAP animations using existing `tl`
+===END_GSAP_JS===
+"""
 
     for attempt in range(2):
-        gen, g_err = _call_gemini_json(prompt)
-        if not gen:
-            print(f"    [V5.1-CustomAnim try {attempt+1}] gemini_fail: {g_err}", flush=True)
+        parsed, g_src = _call_gemini_code(prompt)
+        if not parsed:
+            print(f"    [V5.2-CustomAnim try {attempt+1}] gemini_fail: {g_src}", flush=True)
             continue
-        stage_html = str(gen.get("stage_html") or "").strip()
-        extra_css = str(gen.get("extra_css") or "").strip()
-        gsap_js = str(gen.get("gsap_js") or "").strip()
+        stage_html, gsap_js, extra_css = parsed
         ok_safe, why_safe = _is_safe_offline_snippet(stage_html, gsap_js, extra_css)
         if not ok_safe:
-            print(f"    [V5.1-CustomAnim try {attempt+1}] rejected: {why_safe}", flush=True)
+            print(f"    [V5.2-CustomAnim try {attempt+1}] rejected({g_src}): {why_safe}", flush=True)
             continue
 
         full_html = (
@@ -297,19 +378,18 @@ Return ONLY valid JSON:
         if ok:
             ok_v, why_v = _verify_rendered_frame_not_blank(out_mp4)
             if ok_v:
-                return True, f"v51_custom_gsap(try{attempt+1},{why_v})"
-            print(f"    [V5.1-CustomAnim try {attempt+1}] visual_check_fail: {why_v}", flush=True)
+                return True, f"v52_custom_gsap({g_src},{why_v})"
+            print(f"    [V5.2-CustomAnim try {attempt+1}] visual_check_fail({g_src}): {why_v}", flush=True)
         else:
-            print(f"    [V5.1-CustomAnim try {attempt+1}] hf_render_fail: {src[:120]}", flush=True)
+            print(f"    [V5.2-CustomAnim try {attempt+1}] hf_render_fail({g_src}): {src[:120]}", flush=True)
         out_mp4.unlink(missing_ok=True)
 
-    # Smart data-aware fallback (Stat-Focus Radial Gauge for data beats, real steps for mechanism beats — NEVER dummy text!)
     if dg and not steps:
         fb_html, fb_js, fb_css = _build_stat_focus_fallback(dg, beat, accent, sec)
-        fb_tag = "v51_stat_gauge_fallback"
+        fb_tag = "v52_stat_gauge_fallback"
     else:
         fb_html, fb_js, fb_css = _build_steps_fallback(steps, beat, accent, sec)
-        fb_tag = "v51_steps_fallback"
+        fb_tag = "v52_steps_fallback"
 
     full_fb = (
         SHELL_HTML

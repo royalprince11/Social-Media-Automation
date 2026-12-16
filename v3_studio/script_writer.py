@@ -316,7 +316,7 @@ def write_v3_script(factsheet: Dict, mode: str = 'balanced') -> Dict:
             "        - `scene_3d_prompt`: 1 vivid visual sentence describing a CONCRETE REAL-WORLD 3D physical machine, cutaway, vehicle, or geographic event (NO abstract hooded figures, NO surreal sci-fi wallpaper, NO text in image).\n"
             "        - `motion_3d_prompt`: 1 vivid sentence describing the continuous 3D camera move + physical action (characters moving, machine working, fluid/fire/particles animating).\n"
             "      Include `explainer_3d`: {\"eyebrow\":\"3D SIMULATION\",\"title\":\"MAX 24 CHARS\",\"callouts\":[{\"tag\":\"SHORT TAG\",\"label\":\"MAX 22 CHARS\"}]}.\n"
-            "    * 2 beats as CUSTOM ANIMATED PROOF (`mechanism_diagram` on Beat 4 + `data_graphic` on Beat 5 — or 1 `geo_map` if 2+ countries/cities are central!):\n"
+            "    * 2 beats as CUSTOM ANIMATED PROOF (if IS_GEOGRAPHIC=True use `geo_map` on Beat 3/4 + `data_graphic` on Beat 5; otherwise `mechanism_diagram` on Beat 4 + `data_graphic` on Beat 5):\n"
             "      These render as custom topic-tailored SVG+GSAP animated proofs (live code, schematics, gauges, comparison bars — NEVER copy-paste slabs!).\n"
             "    * 1 beat as `editorial_quote` (Beat 2) showing a verified Tier-1 source quote/headline.\n"
             "- NEVER rely on generic `real_media` stock searches for abstract concepts!"
