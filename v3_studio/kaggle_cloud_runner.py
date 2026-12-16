@@ -31,7 +31,7 @@ def dispatch_kaggle_cloud_job(
     topic: str = "",
     category: str = "science",
     pick: int = 1,
-    try_p100_gpu: bool = True,
+    try_gpu: bool = False,
     probe_only: bool = False,
     queue_timeout_sec: int = 90,
 ) -> Dict:
@@ -41,7 +41,7 @@ def dispatch_kaggle_cloud_job(
     (worker_dir / "worker.py").write_text(tmpl.replace("__V7_JOB_JSON__", json.dumps(job_cfg)), encoding="utf-8")
 
     env = _kaggle_env()
-    modes = [("p100_gpu", True, "NvidiaTeslaP100", "xiprince/v7-cloud-p100-worker")] if try_p100_gpu else []
+    modes = [("t4_gpu", True, "NvidiaTeslaT4", "xiprince/v7-cloud-t4-worker")] if try_gpu else []
     modes.append(("cpu_30gb", False, None, "xiprince/v7-cloud-cpu-worker"))
 
     for label, use_gpu, shape, slug in modes:
@@ -106,14 +106,14 @@ def main():
     ap.add_argument("--topic", default="", help="Custom topic string")
     ap.add_argument("--category", default="science", help="Trending category")
     ap.add_argument("--pick", type=int, default=1)
-    ap.add_argument("--cpu-only", action="store_true", help="Skip P100 GPU probe and run directly on Kaggle 30GB CPU")
+    ap.add_argument("--use-gpu", action="store_true", help="Opt-in to Kaggle GPU T4 x2 (currently affected by Dec 2026 Kaggle queue outage)")
     ap.add_argument("--probe-only", action="store_true", help="Fast health check of Kaggle P100 GPU vs 30GB CPU")
     args = ap.parse_args()
     res = dispatch_kaggle_cloud_job(
         topic=args.topic,
         category=args.category,
         pick=args.pick,
-        try_p100_gpu=not args.cpu_only,
+        try_gpu=args.use_gpu,
         probe_only=args.probe_only,
     )
     print(json.dumps(res, indent=2))
