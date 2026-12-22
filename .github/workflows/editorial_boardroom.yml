@@ -1,0 +1,81 @@
+name: Editorial Boardroom & Render (Cloud)
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Documentary / News topic"
+        required: true
+        type: string
+      niche:
+        description: "Editorial niche"
+        required: false
+        default: "editorial_real_media"
+        type: string
+      render_video:
+        description: "Also render 1080x1920 MP4 via Remotion"
+        required: false
+        default: "false"
+        type: boolean
+
+jobs:
+  boardroom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      FREEMODEL_API_KEY: ${{ secrets.FREEMODEL_API_KEY }}
+      TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      PYTHONUNBUFFERED: "1"
+      PYTHONIOENCODING: "utf-8"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install httpx pillow numpy edge-tts
+
+      - name: Run 6-Agent Boardroom under Agent 0 Commander
+        run: |
+          python -m boardroom_engine.commander "${{ github.event.inputs.topic }}"
+
+      - name: Sync Audit Report to Supabase Vault
+        if: always()
+        run: |
+          python -m boardroom_engine.cloud_sync || true
+
+      - name: Set up Node & FFmpeg (only if rendering video)
+        if: ${{ inputs.render_video == true }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Render Editorial 1080x1920 MP4
+        if: ${{ inputs.render_video == true }}
+        run: |
+          sudo apt-get update -y && sudo apt-get install -y ffmpeg
+          cd engines/remotion_studio && npm ci && cd ../..
+          python -m boardroom_engine.editorial_renderer
+
+      - name: Upload Audit Reports & Video Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editorial-boardroom-${{ github.run_id }}
+          path: boardroom_output/
+          retention-days: 14

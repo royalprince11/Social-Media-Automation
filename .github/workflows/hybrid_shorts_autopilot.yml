@@ -1,0 +1,187 @@
+name: Hybrid Shorts Autopilot (Morning Trend + Evening GH Fallback)
+
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: "Optional topic override (leave blank to pull from Supabase queue)"
+        required: false
+        default: ""
+        type: string
+      niche:
+        description: "Optional niche override"
+        required: false
+        default: "breaking_news"
+        type: string
+      force_run:
+        description: "Bypass today-already-completed guard (still respects automation_paused unless true)"
+        required: false
+        default: false
+        type: boolean
+  schedule:
+    # 07:00 IST = 01:30 UTC — Morning Trend Scout
+    - cron: "30 1 * * *"
+    # 20:30 IST = 15:00 UTC — Evening Fallback Render
+    - cron: "0 15 * * *"
+
+concurrency:
+  group: hybrid-shorts-autopilot
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PYTHONIOENCODING: "utf-8"
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+  OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+  FREEMODEL_API_KEY: ${{ secrets.FREEMODEL_API_KEY }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+jobs:
+  morning_trend_scout:
+    if: github.event_name == 'schedule' && github.event.schedule == '30 1 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install lightweight scout deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install httpx
+
+      - name: Check kill-switch & enqueue 1 unseen Indian trend
+        run: |
+          python -c "
+          import json, sys
+          from studio_v14 import job_queue
+          from boardroom_engine.trends_radar import fetch_indian_trends
+          if job_queue.is_automation_paused():
+              print('[SCOUT] automation_paused=true — skipping.')
+              sys.exit(0)
+          if job_queue.has_completed_or_active_today('Asia/Kolkata'):
+              print('[SCOUT] Today already completed or active — skipping.')
+              sys.exit(0)
+          q = job_queue.get_queue_status(limit=20)
+          if q.get('ok') and (q.get('counts', {}).get('pending', 0) > 0):
+              print('[SCOUT] Pending job already waiting in queue — skipping.')
+              sys.exit(0)
+          cands = fetch_indian_trends(limit=6, print_candidates=True)
+          if not cands:
+              print('[SCOUT] No trend candidates found.')
+              sys.exit(0)
+          top = cands[0]
+          res = job_queue.enqueue_job(top['title'], niche=top.get('niche', 'breaking_news'), source='github_cron')
+          print('[SCOUT] Enqueue result:', json.dumps(res, ensure_ascii=False))
+          "
+
+  evening_fallback_render:
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 15 * * *') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install minimal Python deps for guard check
+        run: |
+          python -m pip install --upgrade pip
+          pip install httpx
+
+      - name: Release stale claims & check pause/today guard
+        id: guard
+        env:
+          FORCE_RUN_INPUT: ${{ github.event.inputs.force_run }}
+        run: |
+          python -c "
+          import json, os
+          from studio_v14 import job_queue
+          rel = job_queue.release_stale_claims(stale_minutes=40)
+          print('[GUARD] Stale release:', json.dumps(rel))
+          force_run = os.environ.get('FORCE_RUN_INPUT', '').lower() == 'true'
+          paused = job_queue.is_automation_paused()
+          if paused and not force_run:
+              print('[GUARD] automation_paused=true — exiting cleanly.')
+              should_run = False
+          elif force_run:
+              print('[GUARD] force_run=true — proceeding.')
+              should_run = True
+          else:
+              info = job_queue.get_today_activity('Asia/Kolkata')
+              print('[GUARD] Today activity:', json.dumps(info, ensure_ascii=False))
+              if info.get('has_completed_or_active'):
+                  print('Already completed or active on local laptop — skipping fallback')
+                  should_run = False
+              else:
+                  should_run = True
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
+              fh.write(f'should_run={str(should_run).lower()}\n')
+          "
+
+      - name: Set up Node 22 (cached npm)
+        if: steps.guard.outputs.should_run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "engines/remotion_studio/package-lock.json"
+
+      - name: Install system fonts, FFmpeg & full Python deps
+        if: steps.guard.outputs.should_run == 'true'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-dejavu-core
+          pip install httpx pillow numpy edge-tts
+
+      - name: Install Remotion studio packages
+        if: steps.guard.outputs.should_run == 'true'
+        working-directory: engines/remotion_studio
+        run: npm ci
+
+      - name: Run GitHub Mini Coder-Agent Fallback ([GH FALLBACK])
+        if: steps.guard.outputs.should_run == 'true'
+        env:
+          # Remotion 4.0.545 valid --gl enum is 'swangle' (ANGLE + SwiftShader)
+          REMOTION_GL_BACKEND: "swangle"
+          DISPATCH_TOPIC: ${{ github.event.inputs.topic }}
+          DISPATCH_NICHE: ${{ github.event.inputs.niche }}
+        run: |
+          if [ -n "$DISPATCH_TOPIC" ]; then
+            python scripts/gh_mini_agent.py --topic "$DISPATCH_TOPIC" --niche "${DISPATCH_NICHE:-breaking_news}"
+          else
+            python scripts/gh_mini_agent.py
+          fi
+
+      - name: Upload QA contact sheets, SEO & sources artifacts (never commit MP4)
+        if: always() && steps.guard.outputs.should_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gh-fallback-qa-${{ github.run_id }}
+          path: |
+            boardroom_output/*/sources_used.txt
+            boardroom_output/*/seo_package.json
+            boardroom_output/*/compliance.json
+            boardroom_output/*/cover_frame.jpg
+            boardroom_output/*/qa_contact_sheet_*.jpg
+            boardroom_output/*/audit_bundle.json
+          retention-days: 14

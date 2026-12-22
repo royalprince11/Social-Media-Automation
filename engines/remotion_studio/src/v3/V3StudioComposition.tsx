@@ -1,3 +1,4 @@
+import { R3F3DStage, pickR3FSceneKind } from "./R3F3DStage";
 import React, { useMemo } from "react";
 import {
   AbsoluteFill,
@@ -710,6 +711,27 @@ const Hero3DStage: React.FC<{ beat: V3Beat; palette: V3Palette; isHook?: boolean
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const vidSrc = resolveMediaSrc(beat.video_url);
+  if (!vidSrc) {
+    const _b: any = beat;
+    const kind = pickR3FSceneKind(
+      `${_b.lower_third_tag || ""} ${_b.caption_text || ""} ${_b.title || ""} ${_b.visual_rationale || ""}`,
+      String(_b.r3f_scene || _b.hero_3d_template || ""),
+      Number(_b.beat_id || _b.id || 0)
+    );
+    return (
+      <R3F3DStage
+        glbUrl={String(_b.glb_url || "")}
+        sceneKind={kind}
+        accent={String(_b.theme_accent || palette.accent)}
+        secondary={String(_b.theme_secondary || (palette as any).secondary || "#A855F7")}
+        bgDeep={String(_b.theme_bg || palette.bgDeep)}
+        eyebrow={String(_b.eyebrow || (_b.glb_url ? "3D MODEL CUTAWAY" : "3D SIMULATION")).slice(0, 26)}
+        title={String(_b.title || _b.lower_third_tag || "").slice(0, 34)}
+        isHook={isHook}
+        durationFrames={beat.duration_frames}
+      />
+    );
+  }
   if (!vidSrc) return <RealMediaStage beat={beat} palette={palette} isHook={false} />;
   if (beat.native_labels) {
     const nScale = interpolate(frame, [0, 7], [1.06, 1.0], { extrapolateRight: "clamp" });

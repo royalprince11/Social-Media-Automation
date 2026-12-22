@@ -1,0 +1,355 @@
+{
+  "license": "Apache-2.0",
+  "source": "Google Noto Emoji Animation (fonts.gstatic.com/s/e/notoemoji)",
+  "count": 58,
+  "items": {
+    "rocket": {
+      "codepoint": "1f680",
+      "size": 81575,
+      "fr": 60,
+      "op": 40
+    },
+    "chart_up": {
+      "codepoint": "1f4c8",
+      "size": 12551,
+      "fr": 60,
+      "op": 102
+    },
+    "chart_down": {
+      "codepoint": "1f4c9",
+      "size": 12553,
+      "fr": 60,
+      "op": 102
+    },
+    "bar_chart": {
+      "codepoint": "1f4ca",
+      "size": 15238,
+      "fr": 60,
+      "op": 178
+    },
+    "money_wings": {
+      "codepoint": "1f4b8",
+      "size": 97230,
+      "fr": 60,
+      "op": 48
+    },
+    "coin": {
+      "codepoint": "1fa99",
+      "size": 574324,
+      "fr": 60,
+      "op": 189
+    },
+    "siren": {
+      "codepoint": "1f6a8",
+      "size": 65174,
+      "fr": 60,
+      "op": 100
+    },
+    "bell": {
+      "codepoint": "1f514",
+      "size": 36717,
+      "fr": 60,
+      "op": 48
+    },
+    "megaphone": {
+      "codepoint": "1f4e3",
+      "size": 44782,
+      "fr": 60,
+      "op": 116
+    },
+    "sparkles": {
+      "codepoint": "2728",
+      "size": 15584,
+      "fr": 60,
+      "op": 122
+    },
+    "robot": {
+      "codepoint": "1f916",
+      "size": 187153,
+      "fr": 60,
+      "op": 164
+    },
+    "brain": {
+      "codepoint": "1f9e0",
+      "size": 115765,
+      "fr": 60,
+      "op": 102
+    },
+    "laptop": {
+      "codepoint": "1f4bb",
+      "size": 83476,
+      "fr": 60,
+      "op": 196
+    },
+    "lock": {
+      "codepoint": "1f512",
+      "size": 71825,
+      "fr": 60,
+      "op": 152
+    },
+    "globe_eu": {
+      "codepoint": "1f30d",
+      "size": 188658,
+      "fr": 60,
+      "op": 162
+    },
+    "globe_asia": {
+      "codepoint": "1f30f",
+      "size": 196215,
+      "fr": 60,
+      "op": 162
+    },
+    "scales": {
+      "codepoint": "2696",
+      "size": 27950,
+      "fr": 60,
+      "op": 262
+    },
+    "warning": {
+      "codepoint": "26a0",
+      "size": 16168,
+      "fr": 60,
+      "op": 96
+    },
+    "eyes": {
+      "codepoint": "1f440",
+      "size": 28242,
+      "fr": 60,
+      "op": 120
+    },
+    "skull": {
+      "codepoint": "1f480",
+      "size": 226657,
+      "fr": 60,
+      "op": 300
+    },
+    "heart_beat": {
+      "codepoint": "1f493",
+      "size": 26352,
+      "fr": 60,
+      "op": 48
+    },
+    "trophy": {
+      "codepoint": "1f3c6",
+      "size": 79233,
+      "fr": 60,
+      "op": 136
+    },
+    "medal": {
+      "codepoint": "1f947",
+      "size": 42428,
+      "fr": 60,
+      "op": 120
+    },
+    "target": {
+      "codepoint": "1f3af",
+      "size": 45947,
+      "fr": 60,
+      "op": 140
+    },
+    "lightning": {
+      "codepoint": "26a1",
+      "size": 89096,
+      "fr": 60,
+      "op": 83
+    },
+    "battery": {
+      "codepoint": "1f50b",
+      "size": 64179,
+      "fr": 60,
+      "op": 104
+    },
+    "lightbulb": {
+      "codepoint": "1f4a1",
+      "size": 23436,
+      "fr": 60,
+      "op": 144
+    },
+    "hourglass": {
+      "codepoint": "23f3",
+      "size": 30043,
+      "fr": 60,
+      "op": 132
+    },
+    "alarm_clock": {
+      "codepoint": "23f0",
+      "size": 36409,
+      "fr": 60,
+      "op": 34
+    },
+    "check_mark": {
+      "codepoint": "2705",
+      "size": 15925,
+      "fr": 60,
+      "op": 100
+    },
+    "star": {
+      "codepoint": "1f31f",
+      "size": 73203,
+      "fr": 60,
+      "op": 107
+    },
+    "airplane": {
+      "codepoint": "2708",
+      "size": 72294,
+      "fr": 60,
+      "op": 108
+    },
+    "speech_bubble": {
+      "codepoint": "1f4ac",
+      "size": 9379,
+      "fr": 60,
+      "op": 244
+    },
+    "planet": {
+      "codepoint": "1fa90",
+      "size": 48934,
+      "fr": 60,
+      "op": 90
+    },
+    "house": {
+      "codepoint": "1f3e0",
+      "size": 67553,
+      "fr": 60,
+      "op": 215
+    },
+    "shopping_cart": {
+      "codepoint": "1f6d2",
+      "size": 34629,
+      "fr": 60,
+      "op": 210
+    },
+    "cricket": {
+      "codepoint": "1f3cf",
+      "size": 60848,
+      "fr": 60,
+      "op": 84
+    },
+    "soccer": {
+      "codepoint": "26bd",
+      "size": 41860,
+      "fr": 60,
+      "op": 120
+    },
+    "fire": {
+      "codepoint": "1f525",
+      "size": 29358,
+      "fr": 60,
+      "op": 65
+    },
+    "globe_americas": {
+      "codepoint": "1f30e",
+      "size": 192486,
+      "fr": 60,
+      "op": 162
+    },
+    "collision": {
+      "codepoint": "1f4a5",
+      "size": 87831,
+      "fr": 60,
+      "op": 76
+    },
+    "hundred": {
+      "codepoint": "1f4af",
+      "size": 66142,
+      "fr": 60,
+      "op": 135
+    },
+    "exploding_head": {
+      "codepoint": "1f92f",
+      "size": 143616,
+      "fr": 60,
+      "op": 174
+    },
+    "gear": {
+      "codepoint": "2699",
+      "size": 7064,
+      "fr": 60,
+      "op": 300
+    },
+    "handshake": {
+      "codepoint": "1f91d",
+      "size": 86930,
+      "fr": 60,
+      "op": 72
+    },
+    "cross_mark": {
+      "codepoint": "274c",
+      "size": 7292,
+      "fr": 60,
+      "op": 118
+    },
+    "clapper": {
+      "codepoint": "1f3ac",
+      "size": 38638,
+      "fr": 60,
+      "op": 106
+    },
+    "camera_flash": {
+      "codepoint": "1f4f8",
+      "size": 40295,
+      "fr": 60,
+      "op": 72
+    },
+    "graduation": {
+      "codepoint": "1f393",
+      "size": 229903,
+      "fr": 60,
+      "op": 84
+    },
+    "construction": {
+      "codepoint": "1f6a7",
+      "size": 52485,
+      "fr": 60,
+      "op": 144
+    },
+    "tornado": {
+      "codepoint": "1f32a",
+      "size": 401983,
+      "fr": 60,
+      "op": 120
+    },
+    "sun_face": {
+      "codepoint": "1f31e",
+      "size": 18283,
+      "fr": 60,
+      "op": 112
+    },
+    "rain_cloud": {
+      "codepoint": "1f327",
+      "size": 54981,
+      "fr": 60,
+      "op": 196
+    },
+    "thermometer": {
+      "codepoint": "1f321",
+      "size": 18155,
+      "fr": 60,
+      "op": 272
+    },
+    "fuel": {
+      "codepoint": "26fd",
+      "size": 77585,
+      "fr": 60,
+      "op": 196
+    },
+    "flying_saucer": {
+      "codepoint": "1f6f8",
+      "size": 153261,
+      "fr": 60,
+      "op": 278
+    },
+    "gem": {
+      "codepoint": "1f48e",
+      "size": 62646,
+      "fr": 60,
+      "op": 80
+    },
+    "microbe": {
+      "codepoint": "1f9a0",
+      "size": 65924,
+      "fr": 60,
+      "op": 72
+    }
+  }
+}

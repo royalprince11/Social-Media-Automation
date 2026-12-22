@@ -1,0 +1,812 @@
+/**
+ * Shared Conversational 24/7 AI Brain (Phase 3B)
+ * Used identically by BOTH Telegram (`api/tg-webhook.js`) AND Web Studio (`api/chat.js`).
+ *
+ * - Powered by free Gemini API native Function Calling (`tools.functionDeclarations`),
+ *   with Groq/Cloudflare JSON fallback if Gemini returns 429.
+ * - Reads & persists shared short memory in Supabase `chat_history`.
+ * - Never exposes OAuth tokens, API keys, or secrets in replies or logs.
+ * - 100% zero-cost (no paid APIs).
+ */
+
+import { getGhConfig, getSbConfig, ghFetch, istNow, sbRest } from "../../_lib/backend.js";
+
+const HYBRID_WORKFLOW = "hybrid_shorts_autopilot.yml";
+const SOCIAL_WORKFLOW = "social_sync_and_publish.yml";
+const VALID_NICHES = [
+  "finance_policy",
+  "crime_noir",
+  "tech_ai",
+  "space_science",
+  "sports_culture",
+  "history_archive",
+  "breaking_news",
+  "finance_business",
+  "india_geopolitics",
+  "cricket_sports",
+  "science_mystery",
+  "history_untold",
+];
+
+// ---------------------------------------------------------------------------
+// Helpers: Keys, Slug, HMAC-SHA256 Signed OAuth State
+// ---------------------------------------------------------------------------
+function getGeminiKeys(env) {
+  const raw = [env.GEMINI_API_KEY, env.GEMINI_API_KEYS, env.GEMINI_API_KEY_2, env.GEMINI_API_KEY_3]
+    .filter(Boolean)
+    .join(",");
+  const seen = new Set();
+  const out = [];
+  for (const tok of raw.split(/[\s,;]+/)) {
+    const k = tok.trim().replace(/^["']|["']$/g, "");
+    if (k.length >= 16 && !seen.has(k)) {
+      seen.add(k);
+      out.push(k);
+    }
+  }
+  return out;
+}
+
+export function slugifyTopic(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64) || "untitled";
+}
+
+function detectNicheHeuristic(text) {
+  const t = String(text || "").toLowerCase();
+  if (/\b(isro|nasa|gaganyaan|chandrayaan|space|rocket|orbit|quantum|science|mars|satellite)\b/.test(t)) return "space_science";
+  if (/\b(ai|llm|openai|gemini|chip|semiconductor|gpu|nvidia|apple|tech|cyber|software|robot)\b/.test(t)) return "tech_ai";
+  if (/\b(rbi|sebi|upi|repo|emi|gdp|nifty|sensex|stock|rupee|finance|bank|tax|economy|startup|tariff|trade)\b/.test(t)) return "finance_policy";
+  if (/\b(cricket|ipl|bcci|kohli|rohit|bumrah|icc|t20|odi|football|olympic|sports)\b/.test(t)) return "sports_culture";
+  if (/\b(history|ancient|empire|mughal|maurya|harappa|war|fort|archive|19\d\d)\b/.test(t)) return "history_archive";
+  if (/\b(scam|fraud|arrest|police|cbi|ed|court|murder|crime|fir|probe|case)\b/.test(t)) return "crime_noir";
+  return "breaking_news";
+}
+
+function b64uEncode(bytes) {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function b64uDecode(str) {
+  const pad = "=".repeat((4 - (str.length % 4)) % 4);
+  const bin = atob(str.replace(/-/g, "+").replace(/_/g, "/") + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function hmacSignHex(secret, payload) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(payload));
+  return b64uEncode(new Uint8Array(sig));
+}
+
+function getStateSecret(env) {
+  return String(
+    env.OAUTH_STATE_SECRET ||
+      env.STUDIO_PIN ||
+      env.SUPABASE_SERVICE_ROLE_KEY ||
+      env.TELEGRAM_BOT_TOKEN ||
+      ""
+  ).trim();
+}
+
+export async function createSignedOAuthState(env, payloadObj) {
+  const secret = getStateSecret(env);
+  const data = { ...payloadObj, ts: Date.now(), nonce: Math.random().toString(36).slice(2, 10) };
+  const payloadB64 = b64uEncode(new TextEncoder().encode(JSON.stringify(data)));
+  if (!secret) return `${payloadB64}.unsigned`;
+  const sig = await hmacSignHex(secret, payloadB64);
+  return `${payloadB64}.${sig}`;
+}
+
+export async function verifySignedOAuthState(env, stateStr, maxAgeMs = 20 * 60 * 1000) {
+  const parts = String(stateStr || "").split(".");
+  if (parts.length !== 2) return { ok: false, error: "malformed_state" };
+  const [payloadB64, sig] = parts;
+  const secret = getStateSecret(env);
+  if (secret) {
+    const expected = await hmacSignHex(secret, payloadB64);
+    if (sig !== expected) return { ok: false, error: "invalid_state_signature" };
+  }
+  try {
+    const obj = JSON.parse(new TextDecoder().decode(b64uDecode(payloadB64)));
+    if (!obj || typeof obj !== "object") return { ok: false, error: "invalid_state_payload" };
+    if (obj.ts && Date.now() - Number(obj.ts) > maxAgeMs) return { ok: false, error: "state_expired" };
+    return { ok: true, data: obj };
+  } catch {
+    return { ok: false, error: "state_decode_error" };
+  }
+}
+
+function getSiteOrigin(env, origin = "") {
+  const clean = String(origin || env.PUBLIC_SITE_URL || "https://shorts-empire-studio.pages.dev").trim().replace(/\/+$/, "");
+  return clean.startsWith("http") ? clean : `https://${clean}`;
+}
+
+// ---------------------------------------------------------------------------
+// Supabase Chat Memory & Settings Helpers
+// ---------------------------------------------------------------------------
+async function loadChatHistory(env, limit = 10) {
+  const res = await sbRest(env, `chat_history?select=source,role,content,created_at&order=created_at.desc&limit=${limit}`);
+  if (!res.ok || !Array.isArray(res.data)) return [];
+  return [...res.data].reverse();
+}
+
+export async function appendChatHistory(env, source, role, content) {
+  const src = source === "telegram" ? "telegram" : "web_ui";
+  const rl = ["user", "assistant", "tool"].includes(role) ? role : "assistant";
+  const safe = String(content || "").slice(0, 1800);
+  if (!safe.trim()) return;
+  await sbRest(env, "chat_history", {
+    method: "POST",
+    body: { source: src, role: rl, content: safe },
+  }).catch(() => {});
+}
+
+async function getSystemSetting(env, key, fallback) {
+  const r = await sbRest(env, `system_settings?key=eq.${encodeURIComponent(key)}&select=value_json&limit=1`);
+  if (r.ok && Array.isArray(r.data) && r.data[0]) return r.data[0].value_json;
+  return fallback;
+}
+
+async function setSystemSetting(env, key, value) {
+  return sbRest(env, "system_settings?on_conflict=key", {
+    method: "POST",
+    prefer: "resolution=merge-duplicates,return=representation",
+    body: { key, value_json: value, updated_at: new Date().toISOString() },
+  });
+}
+
+async function dispatchHybridWorkflow(env, { topic = "", niche = "breaking_news", forceRun = true }) {
+  const gh = getGhConfig(env);
+  if (!gh.configured) return { ok: false, error: "GITHUB_PAT / GH_TOKEN missing in Cloudflare env" };
+  return ghFetch(env, `/repos/${gh.repo}/actions/workflows/${HYBRID_WORKFLOW}/dispatches`, {
+    method: "POST",
+    body: {
+      ref: "main",
+      inputs: {
+        topic: String(topic || "").slice(0, 200),
+        niche: String(niche || "breaking_news"),
+        force_run: Boolean(forceRun),
+      },
+    },
+  });
+}
+
+async function dispatchSocialSync(env, mode = "all") {
+  const gh = getGhConfig(env);
+  if (!gh.configured) return { ok: false, error: "GITHUB_PAT missing" };
+  return ghFetch(env, `/repos/${gh.repo}/actions/workflows/${SOCIAL_WORKFLOW}/dispatches`, {
+    method: "POST",
+    body: { ref: "main", inputs: { mode: String(mode || "all") } },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 9 EXACT TOOL DECLARATIONS (Gemini Function Calling Schema)
+// ---------------------------------------------------------------------------
+export const TOOL_DECLARATIONS = [
+  {
+    name: "create_or_edit_video",
+    description: "Enqueue a new video creation job or an edit request for an existing episode in Supabase episode_queue. Use runner_preference='github' only when user explicitly asks to run on GitHub/cloud.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        job_type: { type: "STRING", enum: ["create", "edit_episode"] },
+        topic: { type: "STRING", description: "Video topic or headline" },
+        niche: { type: "STRING", enum: VALID_NICHES },
+        edit_instructions: { type: "STRING", description: "Exact edit instructions if job_type=edit_episode" },
+        target_job_id: { type: "STRING", description: "Existing job_id to edit (optional; latest episode used if omitted)" },
+        channel_id: { type: "INTEGER", description: "Optional channels.id target" },
+        runner_preference: { type: "STRING", enum: ["auto", "local", "github"] },
+      },
+      required: ["job_type", "topic"],
+    },
+  },
+  {
+    name: "queue_top_trend",
+    description: "Pick the top unseen Indian trending topic for a niche and enqueue it into episode_queue (or dispatch scout workflow if pool is empty).",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        niche: { type: "STRING", description: "Niche key like space_science, tech_ai, finance_policy, sports_culture, history_archive, crime_noir, breaking_news, or all" },
+      },
+    },
+  },
+  {
+    name: "get_live_status",
+    description: "Fetch real-time automation status: active claimed job, latest pipeline_events progress, queue counts, runner used, and automation_paused state.",
+    parameters: { type: "OBJECT", properties: {} },
+  },
+  {
+    name: "get_oauth_connect_link",
+    description: "Generate a CSRF-signed 1-tap browser OAuth connect link for YouTube or Instagram.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        platform: { type: "STRING", enum: ["youtube", "instagram"] },
+      },
+      required: ["platform"],
+    },
+  },
+  {
+    name: "approve_schedule_or_reject",
+    description: "Approve, schedule, reject, or request an edit on an episode_queue row.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        queue_id: { type: "INTEGER", description: "episode_queue.id (0 = latest awaiting_approval)" },
+        action: { type: "STRING", enum: ["approve", "schedule", "reject", "request_edit"] },
+        scheduled_for: { type: "STRING", description: "ISO-8601 timestamp if action=schedule" },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "toggle_setting",
+    description: "Change system_settings: automation_paused (bool), approval_mode ('approve_first'|'auto_publish'), or auto_reply_comments (bool on channels). Confirm with user before switching to auto_publish unless user already confirmed.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        key: { type: "STRING", enum: ["automation_paused", "approval_mode", "auto_reply_comments"] },
+        value: { type: "STRING", description: "true/false or approve_first/auto_publish" },
+      },
+      required: ["key", "value"],
+    },
+  },
+  {
+    name: "add_design_preference",
+    description: "Save a permanent/upcoming visual or storytelling preference note into system_settings.custom_design_notes.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        note: { type: "STRING" },
+      },
+      required: ["note"],
+    },
+  },
+  {
+    name: "get_channel_analytics",
+    description: "Read published_videos to summarize views, likes, comments, top-ranked video, and overall engagement rate.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        platform: { type: "STRING", enum: ["all", "youtube", "instagram"] },
+      },
+    },
+  },
+  {
+    name: "manage_comments",
+    description: "List comments from comments_inbox (sentiment breakdown + replied vs unreplied) OR approve/queue a reply for a comment_id.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        action: { type: "STRING", enum: ["list", "approve_reply", "queue_reply", "ignore"] },
+        filter_sentiment: { type: "STRING", enum: ["all", "positive", "question", "negative", "spam", "neutral"] },
+        comment_id: { type: "INTEGER" },
+        reply_text: { type: "STRING" },
+      },
+      required: ["action"],
+    },
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Tool Executor (Exported for direct unit testing & webhook callbacks)
+// ---------------------------------------------------------------------------
+export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
+  const env = ctx.env || {};
+  const source = ctx.source === "telegram" ? "telegram" : "web_ui";
+  const origin = getSiteOrigin(env, ctx.origin);
+  const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+  const name = String(toolName || "").trim();
+  const rest = ctx.sbRestFn || sbRest;
+
+  if (name === "create_or_edit_video") {
+    const jobType = args.job_type === "edit_episode" ? "edit_episode" : "create";
+    const topic = String(args.topic || "").trim().slice(0, 220) || (jobType === "edit_episode" ? "Episode Revision" : "");
+    if (!topic) return { ok: false, error: "Topic missing" };
+    const niche = VALID_NICHES.includes(args.niche) ? args.niche : detectNicheHeuristic(`${topic} ${args.edit_instructions || ""}`);
+    const pref = ["auto", "local", "github"].includes(args.runner_preference) ? args.runner_preference : "auto";
+    let targetJobId = String(args.target_job_id || "").trim();
+
+    if (jobType === "edit_episode" && !targetJobId) {
+      const latest = await rest(env, "episode_queue?job_id=not.is.null&select=job_id,topic,niche&order=created_at.desc&limit=1");
+      if (latest.ok && Array.isArray(latest.data) && latest.data[0]?.job_id) {
+        targetJobId = String(latest.data[0].job_id);
+      }
+    }
+
+    const slug = slugifyTopic(topic);
+    if (jobType === "create") {
+      const dup = await rest(env, `episode_queue?topic_slug=eq.${encodeURIComponent(slug)}&job_type=eq.create&status=in.(pending,claimed_local,claimed_gh,awaiting_approval,approved,scheduled,published,completed)&limit=1`);
+      if (dup.ok && Array.isArray(dup.data) && dup.data[0]) {
+        return { ok: true, deduped: true, job: dup.data[0], summary: `Already in queue (#${dup.data[0].id} · ${dup.data[0].status}): ${dup.data[0].topic}` };
+      }
+    }
+
+    const ins = await rest(env, "episode_queue", {
+      method: "POST",
+      prefer: "return=representation",
+      body: {
+        job_type: jobType,
+        target_job_id: targetJobId || null,
+        edit_instructions: args.edit_instructions ? String(args.edit_instructions).slice(0, 2000) : null,
+        topic,
+        topic_slug: slug,
+        niche,
+        channel_id: args.channel_id ? Number(args.channel_id) : null,
+        status: "pending",
+        source,
+        runner_preference: pref,
+        retry_count: 0,
+      },
+    });
+    if (!ins.ok) return { ok: false, error: ins.error };
+    const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
+
+    let dispatched = null;
+    if (pref === "github") {
+      dispatched = await dispatchHybridWorkflow(env, { topic, niche, forceRun: true });
+    }
+    return {
+      ok: true,
+      job: row,
+      gh_dispatched: Boolean(dispatched?.ok),
+      gh_dispatch_error: dispatched && !dispatched.ok ? dispatched.error : "",
+      needs_laptop_note: pref === "local" ? "Requires laptop awake running local_hybrid_worker.py." : "",
+      summary: `Queued #${row?.id} (${jobType}, ${niche}, pref=${pref})${dispatched?.ok ? " & dispatched GitHub workflow" : dispatched ? ` (GH dispatch skipped: ${dispatched.error})` : ""}: ${topic}`,
+    };
+  }
+
+  if (name === "queue_top_trend") {
+    const reqNiche = String(args.niche || "all").trim().toLowerCase();
+    const filter = reqNiche && reqNiche !== "all" ? `&niche=eq.${encodeURIComponent(reqNiche)}` : "";
+    const [vo, pb, eq] = await Promise.all([
+      rest(env, `viral_outliers?select=title,niche,outlier_score${filter}&order=outlier_score.desc&limit=12`),
+      rest(env, `niche_playbooks?select=niche,top_ideas_json&limit=10`),
+      rest(env, "episode_queue?select=topic_slug&order=created_at.desc&limit=60"),
+    ]);
+    const taken = new Set((eq.ok && Array.isArray(eq.data) ? eq.data : []).map((r) => r.topic_slug));
+    const pool = [];
+    if (vo.ok && Array.isArray(vo.data)) {
+      for (const r of vo.data) if (r?.title) pool.push({ topic: String(r.title), niche: r.niche || detectNicheHeuristic(r.title), from: "viral_outliers" });
+    }
+    if (pb.ok && Array.isArray(pb.data)) {
+      for (const r of pb.data) {
+        if (reqNiche !== "all" && r.niche !== reqNiche) continue;
+        let ideas = r.top_ideas_json;
+        if (typeof ideas === "string") { try { ideas = JSON.parse(ideas); } catch { ideas = []; } }
+        if (Array.isArray(ideas)) {
+          for (const it of ideas.slice(0, 2)) if (it?.topic) pool.push({ topic: String(it.topic), niche: r.niche || reqNiche, from: "niche_playbooks" });
+        }
+      }
+    }
+    const pick = pool.find((p) => !taken.has(slugifyTopic(p.topic)));
+    if (!pick) {
+      const disp = await dispatchHybridWorkflow(env, { topic: "", niche: reqNiche === "all" ? "breaking_news" : reqNiche, forceRun: false });
+      return {
+        ok: true,
+        queued: false,
+        scout_dispatched: Boolean(disp.ok),
+        summary: `No unseen trend found in DB pool for '${reqNiche}'.${disp.ok ? " Dispatched trend scout workflow." : " You can send an exact topic to queue immediately."}`,
+      };
+    }
+    return executeBrainTool("create_or_edit_video", { job_type: "create", topic: pick.topic, niche: pick.niche, runner_preference: "auto" }, ctx);
+  }
+
+  if (name === "get_live_status") {
+    const [eq, ev, pausedRes, modeRes] = await Promise.all([
+      rest(env, "episode_queue?select=id,topic,niche,status,runner_preference,runner_used,compliance_status,created_at&order=created_at.desc&limit=15"),
+      rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=6"),
+      rest(env, "system_settings?key=eq.automation_paused&select=value_json&limit=1"),
+      rest(env, "system_settings?key=eq.approval_mode&select=value_json&limit=1"),
+    ]);
+    const rows = eq.ok && Array.isArray(eq.data) ? eq.data : [];
+    const counts = {};
+    for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
+    const active = rows.find((r) => r.status === "claimed_local" || r.status === "claimed_gh") || null;
+    const paused = pausedRes.ok && pausedRes.data?.[0] ? Boolean(pausedRes.data[0].value_json) : false;
+    const mode = modeRes.ok && modeRes.data?.[0] ? String(modeRes.data[0].value_json) : "approve_first";
+    return {
+      ok: true,
+      time_ist: istNow().display,
+      automation_paused: paused,
+      approval_mode: mode,
+      active_job: active,
+      counts,
+      latest_events: ev.ok && Array.isArray(ev.data) ? ev.data : [],
+      recent_jobs: rows.slice(0, 5),
+    };
+  }
+
+  if (name === "get_oauth_connect_link") {
+    const plat = args.platform === "instagram" ? "instagram" : "youtube";
+    const state = await createSignedOAuthState(env, { platform: plat, niche: "universal", source });
+    const startPath = plat === "youtube" ? `/api/oauth/youtube?start=1&state=${encodeURIComponent(state)}` : `/api/oauth/instagram?start=1&state=${encodeURIComponent(state)}`;
+    return {
+      ok: true,
+      platform: plat,
+      connect_url: `${origin}${startPath}`,
+      manual_login_required: true,
+      summary: `Open this 1-tap ${plat === "youtube" ? "Google/YouTube" : "Meta/Instagram"} login link in your browser (expires in 20 min): ${origin}${startPath}`,
+    };
+  }
+
+  if (name === "approve_schedule_or_reject") {
+    const act = String(args.action || "").trim().toLowerCase();
+    let qid = Number(args.queue_id || 0);
+    if (!qid) {
+      const latest = await rest(env, "episode_queue?status=eq.awaiting_approval&select=id,topic&order=created_at.desc&limit=1");
+      if (latest.ok && Array.isArray(latest.data) && latest.data[0]) qid = Number(latest.data[0].id);
+    }
+    if (!qid) return { ok: false, error: "No matching queue_id (or awaiting_approval video) found." };
+
+    if (act === "request_edit") {
+      return {
+        ok: true,
+        queue_id: qid,
+        action: "request_edit",
+        summary: `Reply with what you want changed on queue #${qid} (e.g., "Beat 3 headline bigger and darker scrim") and I'll queue an edit_episode job right away.`,
+      };
+    }
+    const patchBody =
+      act === "approve"
+        ? { status: "approved" }
+        : act === "schedule"
+          ? { status: "scheduled", scheduled_for: args.scheduled_for || new Date(Date.now() + 2 * 3600 * 1000).toISOString() }
+          : { status: "rejected" };
+    const upd = await rest(env, `episode_queue?id=eq.${qid}`, {
+      method: "PATCH",
+      prefer: "return=representation",
+      body: patchBody,
+    });
+    if (!upd.ok) return { ok: false, error: upd.error };
+    if (act === "approve") await dispatchSocialSync(env, "publish").catch(() => {});
+    return {
+      ok: true,
+      queue_id: qid,
+      new_status: patchBody.status,
+      scheduled_for: patchBody.scheduled_for || null,
+      summary: `Queue #${qid} updated to ${patchBody.status}${patchBody.scheduled_for ? ` (${patchBody.scheduled_for})` : ""}.`,
+    };
+  }
+
+  if (name === "toggle_setting") {
+    const key = String(args.key || "").trim();
+    const rawVal = String(args.value ?? "").trim().toLowerCase();
+    if (key === "automation_paused") {
+      const val = rawVal === "true" || rawVal === "1" || rawVal === "yes";
+      const s = await setSystemSetting(env, "automation_paused", val);
+      return { ok: s.ok, key, value: val, summary: val ? "Automation PAUSED (local worker + GitHub cron will skip new runs)." : "Automation RESUMED." };
+    }
+    if (key === "approval_mode") {
+      const mode = rawVal === "auto_publish" ? "auto_publish" : "approve_first";
+      if (mode === "auto_publish" && !ctx.autoPublishConfirmed) {
+        return {
+          ok: false,
+          confirm_required: true,
+          key,
+          pending_value: "auto_publish",
+          summary: "Switching to auto_publish posts future videos publicly without waiting for your tap. Reply 'confirm auto_publish' to enable it.",
+        };
+      }
+      const s = await setSystemSetting(env, "approval_mode", mode);
+      return { ok: s.ok, key, value: mode, summary: `approval_mode set to ${mode}.` };
+    }
+    if (key === "auto_reply_comments") {
+      const val = rawVal === "true" || rawVal === "1" || rawVal === "yes";
+      const u = await rest(env, "channels?id=gt.0", { method: "PATCH", body: { auto_reply_comments: val, updated_at: new Date().toISOString() } });
+      return { ok: u.ok, key, value: val, summary: `auto_reply_comments set to ${val} across connected channels.` };
+    }
+    return { ok: false, error: `Unknown setting key: ${key}` };
+  }
+
+  if (name === "add_design_preference") {
+    const note = String(args.note || "").trim().slice(0, 320);
+    if (!note) return { ok: false, error: "Empty design note" };
+    const prev = await getSystemSetting(env, "custom_design_notes", []);
+    const list = Array.isArray(prev) ? prev : [];
+    const next = [{ note, added_at: istNow().display, source }, ...list].slice(0, 20);
+    const s = await setSystemSetting(env, "custom_design_notes", next);
+    return { ok: s.ok, count: next.length, summary: `Saved design preference (${next.length} active notes): "${note}"` };
+  }
+
+  if (name === "get_channel_analytics") {
+    const plat = ["youtube", "instagram"].includes(args.platform) ? args.platform : "all";
+    const filter = plat === "all" ? "" : `&platform=eq.${plat}`;
+    const res = await rest(env, `published_videos?select=platform,title,views,likes,comments_count,rank_position,engagement_rate,url,published_at${filter}&order=views.desc&limit=15`);
+    if (!res.ok) return { ok: false, error: res.error };
+    const rows = Array.isArray(res.data) ? res.data : [];
+    const totals = rows.reduce(
+      (acc, r) => ({
+        views: acc.views + Number(r.views || 0),
+        likes: acc.likes + Number(r.likes || 0),
+        comments: acc.comments + Number(r.comments_count || 0),
+      }),
+      { views: 0, likes: 0, comments: 0 }
+    );
+    const avgEng = rows.length ? Number((rows.reduce((s, r) => s + Number(r.engagement_rate || 0), 0) / rows.length).toFixed(2)) : 0;
+    return {
+      ok: true,
+      platform: plat,
+      count: rows.length,
+      totals,
+      avg_engagement_rate: avgEng,
+      top_video: rows[0] || null,
+      videos: rows.slice(0, 8),
+    };
+  }
+
+  if (name === "manage_comments") {
+    const act = String(args.action || "list").trim().toLowerCase();
+    if (act === "list") {
+      const sent = ["positive", "question", "negative", "spam", "neutral"].includes(args.filter_sentiment) ? args.filter_sentiment : "all";
+      const sf = sent === "all" ? "" : `&sentiment=eq.${sent}`;
+      const res = await rest(env, `comments_inbox?select=id,author_name,comment_text,sentiment,ai_draft_reply,reply_status,fetched_at${sf}&order=fetched_at.desc&limit=20`);
+      if (!res.ok) return { ok: false, error: res.error };
+      const rows = Array.isArray(res.data) ? res.data : [];
+      const breakdown = { positive: 0, question: 0, negative: 0, spam: 0, neutral: 0, pending: 0, replied: 0 };
+      for (const r of rows) {
+        if (r.sentiment in breakdown) breakdown[r.sentiment]++;
+        if (r.reply_status === "replied") breakdown.replied++;
+        else if (r.reply_status === "pending" || r.reply_status === "approved") breakdown.pending++;
+      }
+      return { ok: true, filter: sent, breakdown, comments: rows.slice(0, 8) };
+    }
+    const cid = Number(args.comment_id || 0);
+    if (!cid) return { ok: false, error: "comment_id required" };
+    if (act === "ignore") {
+      const u = await rest(env, `comments_inbox?id=eq.${cid}`, { method: "PATCH", body: { reply_status: "ignored" } });
+      return { ok: u.ok, summary: `Comment #${cid} marked ignored.` };
+    }
+    const patch = { reply_status: "approved" };
+    if (args.reply_text) patch.ai_draft_reply = String(args.reply_text).slice(0, 500);
+    const u = await rest(env, `comments_inbox?id=eq.${cid}`, { method: "PATCH", body: patch });
+    if (u.ok) await dispatchSocialSync(env, "comments").catch(() => {});
+    return { ok: u.ok, summary: `Comment #${cid} reply approved & queued for posting.` };
+  }
+
+  return { ok: false, error: `Unknown tool: ${name}` };
+}
+
+// ---------------------------------------------------------------------------
+// Inline Callback Button Handler (Telegram)
+// ---------------------------------------------------------------------------
+export async function handleEpisodeCallbackAction({ env, queueId, action }) {
+  const act = String(action || "").trim().toLowerCase();
+  if (act === "approve") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "approve" }, { env, source: "telegram" });
+  if (act === "schedule") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "schedule" }, { env, source: "telegram" });
+  if (act === "reject") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "reject" }, { env, source: "telegram" });
+  if (act === "edit") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "request_edit" }, { env, source: "telegram" });
+  return { ok: false, error: `Unknown callback action: ${act}` };
+}
+
+// ---------------------------------------------------------------------------
+// Gemini Native Function Calling + Groq Fallback
+// ---------------------------------------------------------------------------
+async function callGeminiWithTools(env, systemPrompt, historyRows, userText) {
+  const keys = getGeminiKeys(env);
+  if (!keys.length) return { ok: false, error: "no_gemini_key" };
+
+  const contents = [
+    ...historyRows.slice(-8).map((h) => ({
+      role: h.role === "assistant" ? "model" : "user",
+      parts: [{ text: String(h.content || "").slice(0, 600) }],
+    })),
+    { role: "user", parts: [{ text: userText }] },
+  ];
+
+  const models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"];
+  const errs = [];
+  for (const model of models) {
+    for (const key of keys.slice(0, 2)) {
+      try {
+        const r = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(10000),
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+              generationConfig: { temperature: 0.25, maxOutputTokens: 900 },
+            }),
+          }
+        );
+        if (!r.ok) {
+          errs.push(`${model}:HTTP_${r.status}`);
+          continue;
+        }
+        const d = await r.json();
+        const parts = d?.candidates?.[0]?.content?.parts || [];
+        const fnPart = parts.find((p) => p?.functionCall?.name);
+        const textPart = parts.filter((p) => p?.text).map((p) => p.text).join("\n").trim();
+        return {
+          ok: true,
+          provider: `gemini:${model}`,
+          functionCall: fnPart ? fnPart.functionCall : null,
+          text: textPart,
+        };
+      } catch {
+        errs.push(`${model}:net_err`);
+      }
+    }
+  }
+  return { ok: false, error: errs.join(",") || "gemini_failed" };
+}
+
+async function callGroqFallback(env, systemPrompt, userText) {
+  const key = String(env.GROQ_API_KEY || "").trim();
+  if (!key) return { ok: false, error: "no_groq_key" };
+  try {
+    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify({
+        model: "openai/gpt-oss-120b",
+        temperature: 0.2,
+        max_tokens: 700,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content:
+              `${systemPrompt}\nReturn STRICT JSON ONLY: {"reply":"...","tool":null|{"name":"<tool_name>","args":{...}}}.\n` +
+              `Available tools: ${TOOL_DECLARATIONS.map((t) => t.name).join(", ")}.`,
+          },
+          { role: "user", content: userText },
+        ],
+      }),
+    });
+    if (!r.ok) return { ok: false, error: `groq:HTTP_${r.status}` };
+    const d = await r.json();
+    const raw = d?.choices?.[0]?.message?.content || "{}";
+    const parsed = JSON.parse(raw);
+    return {
+      ok: true,
+      provider: "groq:gpt-oss-120b",
+      functionCall: parsed.tool?.name ? { name: parsed.tool.name, args: parsed.tool.args || {} } : null,
+      text: String(parsed.reply || ""),
+    };
+  } catch (err) {
+    return { ok: false, error: `groq:${String(err?.message || err).slice(0, 60)}` };
+  }
+}
+
+function summarizeToolResultForUser(toolName, res) {
+  if (!res || typeof res !== "object") return "Done.";
+  if (res.summary) return res.summary;
+  if (!res.ok) return `Action failed: ${res.error || "unknown error"}`;
+  if (toolName === "get_live_status") {
+    const act = res.active_job ? `#${res.active_job.id} [${res.active_job.status}] ${res.active_job.topic}` : "None";
+    const ev = (res.latest_events || [])[0];
+    const cnt = Object.entries(res.counts || {}).map(([k, v]) => `${k}:${v}`).join(", ") || "empty";
+    return [
+      `Status (${res.time_ist}) | Paused: ${res.automation_paused} | Mode: ${res.approval_mode}`,
+      `Active Job: ${act}`,
+      ev ? `Latest Event: #${ev.queue_id || "-"} ${ev.stage} (${ev.progress_pct}%) — ${ev.message}` : "Latest Event: (none)",
+      `Queue: ${cnt}`,
+    ].join("\n");
+  }
+  if (toolName === "get_channel_analytics") {
+    if (!res.count) return `No published videos synced yet for ${res.platform}.`;
+    const top = res.top_video;
+    return [
+      `Analytics (${res.platform} | ${res.count} videos)`,
+      `Totals: ${res.totals.views} views | ${res.totals.likes} likes | ${res.totals.comments} comments | Avg Eng: ${res.avg_engagement_rate}%`,
+      top ? `Top #${top.rank_position || 1}: "${top.title}" (${top.views} views)` : "",
+    ].filter(Boolean).join("\n");
+  }
+  if (toolName === "manage_comments") {
+    const b = res.breakdown || {};
+    const head = `Comments (${res.filter}): pos=${b.positive || 0}, q=${b.question || 0}, neg=${b.negative || 0}, spam=${b.spam || 0} | pending=${b.pending || 0}, replied=${b.replied || 0}`;
+    const lines = (res.comments || []).slice(0, 5).map((c) => `• #${c.id} [${c.sentiment}/${c.reply_status}] ${c.author_name}: ${String(c.comment_text || "").slice(0, 80)}`);
+    return [head, ...lines].join("\n");
+  }
+  return JSON.stringify(res).slice(0, 500);
+}
+
+// ---------------------------------------------------------------------------
+// Main Entrypoint: Unified Conversational AI Brain
+// ---------------------------------------------------------------------------
+export async function runSharedBrain({ env, source = "telegram", userText = "", origin = "", sbRestFn = null }) {
+  const msg = String(userText || "").trim();
+  if (!msg) return { ok: false, reply: "Kuch likho bhai!", tool_used: "", provider: "guard" };
+
+  const src = source === "telegram" ? "telegram" : "web_ui";
+  const ctx = {
+    env,
+    source: src,
+    origin,
+    sbRestFn: sbRestFn || sbRest,
+    autoPublishConfirmed: /\bconfirm\s+auto[_\s-]?publish\b/i.test(msg),
+  };
+
+  // Instant slash shortcuts (zero LLM latency)
+  const low = msg.toLowerCase();
+  if (low === "/status" || low === "/health") {
+    const res = await executeBrainTool("get_live_status", {}, ctx);
+    const reply = summarizeToolResultForUser("get_live_status", res);
+    await appendChatHistory(env, src, "user", msg);
+    await appendChatHistory(env, src, "assistant", reply);
+    return { ok: true, reply, tool_used: "get_live_status", tool_result: res, provider: "shortcut" };
+  }
+  if (low === "/pause") {
+    const res = await executeBrainTool("toggle_setting", { key: "automation_paused", value: "true" }, ctx);
+    const reply = summarizeToolResultForUser("toggle_setting", res);
+    await appendChatHistory(env, src, "user", msg);
+    await appendChatHistory(env, src, "assistant", reply);
+    return { ok: true, reply, tool_used: "toggle_setting", tool_result: res, provider: "shortcut" };
+  }
+  if (low === "/resume") {
+    const res = await executeBrainTool("toggle_setting", { key: "automation_paused", value: "false" }, ctx);
+    const reply = summarizeToolResultForUser("toggle_setting", res);
+    await appendChatHistory(env, src, "user", msg);
+    await appendChatHistory(env, src, "assistant", reply);
+    return { ok: true, reply, tool_used: "toggle_setting", tool_result: res, provider: "shortcut" };
+  }
+
+  const history = await loadChatHistory(env, 10);
+  const systemPrompt = [
+    `You are Shorts Empire's 24/7 AI Studio Manager for Prince (male creator).`,
+    `Current IST time: ${istNow().display}.`,
+    `Understand Hindi, Hinglish, and English naturally. Match the user's language (masculine Hindi/Hinglish: "kar raha hoon", "bhej raha hoon").`,
+    `Use function calling whenever the user wants an action, status, OAuth link, analytics, comments, setting change, or design note.`,
+    `NEVER expose tokens/secrets or fake connected/published statuses.`,
+    `If an action needs manual browser login (OAuth) or the laptop to be on (local_hybrid_worker), state it plainly.`,
+    `Before switching approval_mode to auto_publish, ask for confirmation unless the user explicitly says "confirm auto_publish".`,
+    `Keep replies crisp, plain-text friendly (no giant markdown dumps).`,
+  ].join("\n");
+
+  await appendChatHistory(env, src, "user", msg);
+
+  let llm = await callGeminiWithTools(env, systemPrompt, history, msg);
+  if (!llm.ok) {
+    llm = await callGroqFallback(env, systemPrompt, msg);
+  }
+  if (!llm.ok) {
+    const honest = `Abhi free AI APIs busy hain (${llm.error}). Quick shortcuts kaam karenge: /status, /pause, /resume.`;
+    await appendChatHistory(env, src, "assistant", honest);
+    return { ok: true, reply: honest, tool_used: "", provider: "offline_guard" };
+  }
+
+  let toolUsed = "";
+  let toolResult = null;
+  let finalReply = String(llm.text || "").trim();
+
+  if (llm.functionCall?.name) {
+    toolUsed = llm.functionCall.name;
+    toolResult = await executeBrainTool(toolUsed, llm.functionCall.args || {}, ctx);
+    await appendChatHistory(env, src, "tool", `${toolUsed} -> ${JSON.stringify(toolResult).slice(0, 800)}`);
+    const toolText = summarizeToolResultForUser(toolUsed, toolResult);
+    finalReply = finalReply ? `${finalReply}\n\n${toolText}` : toolText;
+  }
+
+  if (!finalReply) finalReply = "Samajh gaya bhai — batao aur kya help karoon?";
+  await appendChatHistory(env, src, "assistant", finalReply);
+
+  return {
+    ok: true,
+    reply: finalReply,
+    tool_used: toolUsed,
+    tool_result: toolResult,
+    provider: llm.provider,
+  };
+}

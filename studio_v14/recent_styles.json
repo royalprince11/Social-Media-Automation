@@ -1,0 +1,19 @@
+{
+  "max_entries": 5,
+  "episodes": [
+    {
+      "job_id": "ed_20261221_upi_canada_bespoke",
+      "version": "v15",
+      "date": "2026-12-22",
+      "niche_world": "finance_policy",
+      "opening_hook_prop": "full_bleed_qr_photo_plus_3d_payment_card",
+      "three_js_primitives_used": [
+        "ThreePaymentCard3D",
+        "RealGlobeArc",
+        "ThreeExtrudedBars3D",
+        "ThreeBullionStack3D"
+      ],
+      "desk_moods": ["dark_mat", "warm_archive", "corkboard"]
+    }
+  ]
+}

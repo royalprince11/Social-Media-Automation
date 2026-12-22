@@ -16,7 +16,7 @@ const MatteStage: React.FC<{ light?: boolean; children: React.ReactNode }> = ({ 
   <AbsoluteFill
     style={{
       background: light
-        ? "linear-gradient(180deg, #F8FAFC 0%, #EFF2F7 100%)"
+        ? "linear-gradient(180deg, #F3EFE6 0%, #E9E1CF 100%)"
         : "radial-gradient(circle at 50% 35%, #1D2129 0%, #0E1015 100%)",
       fontFamily: FONT,
       overflow: "hidden",
@@ -456,7 +456,8 @@ export const HorizontalBarVsScene: React.FC<{
   title?: string;
   items?: { label: string; value: number; unit?: string; color?: string }[];
   multiplier?: string;
-}> = ({ title, items, multiplier = "" }) => {
+  isLight?: boolean;
+}> = ({ title, items, multiplier = "", isLight = false }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const safeItems =
@@ -469,10 +470,10 @@ export const HorizontalBarVsScene: React.FC<{
   const maxVal = Math.max(...safeItems.map((x) => Math.abs(Number(x.value) || 1)), 1);
 
   return (
-    <MatteStage>
+    <MatteStage light={isLight}>
       <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: 36, zIndex: 2 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16 }}>
-          <div style={{ fontSize: 44, fontWeight: 900, color: "#FFFFFF", lineHeight: 1.15 }}>
+          <div style={{ fontSize: 44, fontWeight: 900, color: isLight ? "#0F172A" : "#FFFFFF", lineHeight: 1.15 }}>
             {cleanLabel(title, "DIRECT COMPARISON")}
           </div>
           {cleanLabel(multiplier) && (
@@ -491,17 +492,17 @@ export const HorizontalBarVsScene: React.FC<{
             return (
               <div key={i} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-                  <span style={{ fontSize: 30, fontWeight: 800, color: isTop ? "#FFFFFF" : "#CBD5E1" }}>{it.label}</span>
-                  <span style={{ fontSize: 36, fontWeight: 900, color: isTop ? c : "#94A3B8" }}>
+                  <span style={{ fontSize: 30, fontWeight: 800, color: isLight ? (isTop ? "#0F172A" : "#334155") : (isTop ? "#FFFFFF" : "#CBD5E1") }}>{it.label}</span>
+                  <span style={{ fontSize: 36, fontWeight: 900, color: isTop ? c : (isLight ? "#64748B" : "#94A3B8") }}>
                     {Number(it.value).toLocaleString()} {it.unit || ""}
                   </span>
                 </div>
-                <div style={{ width: "100%", height: 52, background: "#1A1E26", borderRadius: 16, overflow: "hidden", border: "1.5px solid rgba(255,255,255,0.08)" }}>
+                <div style={{ width: "100%", height: 52, background: isLight ? "#DDD4C0" : "#1A1E26", borderRadius: 16, overflow: "hidden", border: "1.5px solid rgba(255,255,255,0.08)" }}>
                   <div
                     style={{
                       width: `${pct * p}%`,
                       height: "100%",
-                      background: isTop ? `linear-gradient(90deg, ${c}, #FBBF24)` : c,
+                      background: isTop ? (isLight ? `linear-gradient(90deg, ${c}, #059669)` : `linear-gradient(90deg, ${c}, #FBBF24)`) : c,
                       borderRadius: 16,
                       boxShadow: isTop ? `0 0 30px ${c}66` : "none",
                     }}

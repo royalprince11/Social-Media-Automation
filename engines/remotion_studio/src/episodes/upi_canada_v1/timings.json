@@ -1,0 +1,1174 @@
+{
+  "topic": "UPI expansion: Canada could be next to adopt India's digital payments system",
+  "title": "INDIA-CANADA UPI LINK",
+  "voice": "Puck",
+  "tts_provider": "Gemini 1-Shot TTS (gemini-3.8-flash-lite-tts#k1/Puck, 1.00x)",
+  "duration_sec": 46.68,
+  "total_frames": 1400,
+  "fps": 30,
+  "master_audio_path": "boardroom_output\\ed_20261221_upi_canada_bespoke\\_audio_work_v15\\v2_master_mix.wav",
+  "beats": [
+    {
+      "beat_id": 1,
+      "role": "hook",
+      "spoken_text": "ज़रा सोचिए कनाडा में कॉफी का बिल आप सीधे यू पी आई से स्कैन करके भरें",
+      "start_sec": 0.0,
+      "end_sec": 4.47,
+      "start_frame": 0,
+      "end_frame": 134,
+      "duration_frames": 134
+    },
+    {
+      "beat_id": 2,
+      "role": "geo",
+      "spoken_text": "इंडिया और कनाडा अब अपने पेमेंट सिस्टम्स को आपस में जोड़ने की तैयारी में हैं",
+      "start_sec": 4.47,
+      "end_sec": 8.95,
+      "start_frame": 134,
+      "end_frame": 269,
+      "duration_frames": 135
+    },
+    {
+      "beat_id": 3,
+      "role": "proof",
+      "spoken_text": "पीयूष गोयल ने बताया कि कनाडा के पी एम मार्क कार्नी ने भी इसकी तारीफ की",
+      "start_sec": 8.95,
+      "end_sec": 13.35,
+      "start_frame": 269,
+      "end_frame": 400,
+      "duration_frames": 131
+    },
+    {
+      "beat_id": 4,
+      "role": "network",
+      "spoken_text": "सिंगापुर यू ए ई फ्रांस और कंबोडिया समेत ग्यारह देशों में यू पी आई लाइव है",
+      "start_sec": 13.35,
+      "end_sec": 18.05,
+      "start_frame": 400,
+      "end_frame": 542,
+      "duration_frames": 142
+    },
+    {
+      "beat_id": 5,
+      "role": "data",
+      "spoken_text": "अक्टूबर दो हज़ार छब्बीस में ही पच्चीस पॉइंट चार सात अरब ट्रांज़ैक्शन का रिकॉर्ड बना",
+      "start_sec": 18.05,
+      "end_sec": 22.83,
+      "start_frame": 542,
+      "end_frame": 685,
+      "duration_frames": 143
+    },
+    {
+      "beat_id": 6,
+      "role": "scale",
+      "spoken_text": "नवंबर में रोज़ बयासी करोड़ पेमेंट यानी एक लाख करोड़ रुपये से भी ज़्यादा",
+      "start_sec": 22.83,
+      "end_sec": 27.27,
+      "start_frame": 685,
+      "end_frame": 818,
+      "duration_frames": 133
+    },
+    {
+      "beat_id": 7,
+      "role": "rank",
+      "spoken_text": "दो हज़ार चौबीस में भारतीयों ने एक सौ अड़तीस बिलियन डॉलर देश भेजकर नंबर वन स्थान पाया",
+      "start_sec": 27.27,
+      "end_sec": 32.49,
+      "start_frame": 818,
+      "end_frame": 975,
+      "duration_frames": 157
+    },
+    {
+      "beat_id": 8,
+      "role": "compare",
+      "spoken_text": "बैंक वायर में कई दिन और फीस लगती है सीधा लिंक सेकंडों में भेज देगा",
+      "start_sec": 32.49,
+      "end_sec": 36.75,
+      "start_frame": 975,
+      "end_frame": 1102,
+      "duration_frames": 127
+    },
+    {
+      "beat_id": 9,
+      "role": "timeline",
+      "spoken_text": "अभी बारह दिसंबर को सिर्फ बातचीत पूरी हुई है दो हज़ार सत्ताईस में साइन होगा",
+      "start_sec": 36.75,
+      "end_sec": 41.37,
+      "start_frame": 1102,
+      "end_frame": 1241,
+      "duration_frames": 139
+    },
+    {
+      "beat_id": 10,
+      "role": "outro",
+      "spoken_text": "तब तक मुंबई से निकला हमारा डिजिटल पेमेंट सिस्टम दुनिया बदल रहा है",
+      "start_sec": 41.37,
+      "end_sec": 45.35,
+      "start_frame": 1241,
+      "end_frame": 1400,
+      "duration_frames": 159
+    }
+  ],
+  "captions": [
+    {
+      "startFrame": 0,
+      "endFrame": 33,
+      "words": [
+        {
+          "text": "ज़रा",
+          "startFrame": 0,
+          "endFrame": 11
+        },
+        {
+          "text": "सोचिए",
+          "startFrame": 11,
+          "endFrame": 22
+        },
+        {
+          "text": "कनाडा",
+          "startFrame": 22,
+          "endFrame": 33
+        }
+      ]
+    },
+    {
+      "startFrame": 33,
+      "endFrame": 53,
+      "words": [
+        {
+          "text": "में",
+          "startFrame": 33,
+          "endFrame": 39
+        },
+        {
+          "text": "कॉफी",
+          "startFrame": 39,
+          "endFrame": 47
+        },
+        {
+          "text": "का",
+          "startFrame": 47,
+          "endFrame": 53
+        }
+      ]
+    },
+    {
+      "startFrame": 53,
+      "endFrame": 78,
+      "words": [
+        {
+          "text": "बिल",
+          "startFrame": 53,
+          "endFrame": 61
+        },
+        {
+          "text": "आप",
+          "startFrame": 61,
+          "endFrame": 70
+        },
+        {
+          "text": "सीधे",
+          "startFrame": 70,
+          "endFrame": 78
+        }
+      ]
+    },
+    {
+      "startFrame": 78,
+      "endFrame": 98,
+      "words": [
+        {
+          "text": "यू",
+          "startFrame": 78,
+          "endFrame": 84
+        },
+        {
+          "text": "पी",
+          "startFrame": 84,
+          "endFrame": 90
+        },
+        {
+          "text": "आई",
+          "startFrame": 90,
+          "endFrame": 98
+        }
+      ]
+    },
+    {
+      "startFrame": 98,
+      "endFrame": 134,
+      "words": [
+        {
+          "text": "से",
+          "startFrame": 98,
+          "endFrame": 104
+        },
+        {
+          "text": "स्कैन",
+          "startFrame": 104,
+          "endFrame": 115
+        },
+        {
+          "text": "करके",
+          "startFrame": 115,
+          "endFrame": 126
+        },
+        {
+          "text": "भरें",
+          "startFrame": 126,
+          "endFrame": 134
+        }
+      ]
+    },
+    {
+      "startFrame": 134,
+      "endFrame": 163,
+      "words": [
+        {
+          "text": "इंडिया",
+          "startFrame": 134,
+          "endFrame": 144
+        },
+        {
+          "text": "और",
+          "startFrame": 144,
+          "endFrame": 152
+        },
+        {
+          "text": "कनाडा",
+          "startFrame": 152,
+          "endFrame": 163
+        }
+      ]
+    },
+    {
+      "startFrame": 163,
+      "endFrame": 191,
+      "words": [
+        {
+          "text": "अब",
+          "startFrame": 163,
+          "endFrame": 171
+        },
+        {
+          "text": "अपने",
+          "startFrame": 171,
+          "endFrame": 181
+        },
+        {
+          "text": "पेमेंट",
+          "startFrame": 181,
+          "endFrame": 191
+        }
+      ]
+    },
+    {
+      "startFrame": 191,
+      "endFrame": 223,
+      "words": [
+        {
+          "text": "सिस्टम्स",
+          "startFrame": 191,
+          "endFrame": 207
+        },
+        {
+          "text": "को",
+          "startFrame": 207,
+          "endFrame": 212
+        },
+        {
+          "text": "आपस",
+          "startFrame": 212,
+          "endFrame": 223
+        }
+      ]
+    },
+    {
+      "startFrame": 223,
+      "endFrame": 247,
+      "words": [
+        {
+          "text": "में",
+          "startFrame": 223,
+          "endFrame": 228
+        },
+        {
+          "text": "जोड़ने",
+          "startFrame": 228,
+          "endFrame": 241
+        },
+        {
+          "text": "की",
+          "startFrame": 241,
+          "endFrame": 247
+        }
+      ]
+    },
+    {
+      "startFrame": 247,
+      "endFrame": 269,
+      "words": [
+        {
+          "text": "तैयारी",
+          "startFrame": 247,
+          "endFrame": 257
+        },
+        {
+          "text": "में",
+          "startFrame": 257,
+          "endFrame": 263
+        },
+        {
+          "text": "हैं",
+          "startFrame": 263,
+          "endFrame": 269
+        }
+      ]
+    },
+    {
+      "startFrame": 269,
+      "endFrame": 295,
+      "words": [
+        {
+          "text": "पीयूष",
+          "startFrame": 269,
+          "endFrame": 279
+        },
+        {
+          "text": "गोयल",
+          "startFrame": 279,
+          "endFrame": 290
+        },
+        {
+          "text": "ने",
+          "startFrame": 290,
+          "endFrame": 295
+        }
+      ]
+    },
+    {
+      "startFrame": 295,
+      "endFrame": 322,
+      "words": [
+        {
+          "text": "बताया",
+          "startFrame": 295,
+          "endFrame": 306
+        },
+        {
+          "text": "कि",
+          "startFrame": 306,
+          "endFrame": 311
+        },
+        {
+          "text": "कनाडा",
+          "startFrame": 311,
+          "endFrame": 322
+        }
+      ]
+    },
+    {
+      "startFrame": 322,
+      "endFrame": 341,
+      "words": [
+        {
+          "text": "के",
+          "startFrame": 322,
+          "endFrame": 328
+        },
+        {
+          "text": "पी",
+          "startFrame": 328,
+          "endFrame": 333
+        },
+        {
+          "text": "एम",
+          "startFrame": 333,
+          "endFrame": 341
+        }
+      ]
+    },
+    {
+      "startFrame": 341,
+      "endFrame": 368,
+      "words": [
+        {
+          "text": "मार्क",
+          "startFrame": 341,
+          "endFrame": 352
+        },
+        {
+          "text": "कार्नी",
+          "startFrame": 352,
+          "endFrame": 362
+        },
+        {
+          "text": "ने",
+          "startFrame": 362,
+          "endFrame": 368
+        }
+      ]
+    },
+    {
+      "startFrame": 368,
+      "endFrame": 401,
+      "words": [
+        {
+          "text": "भी",
+          "startFrame": 368,
+          "endFrame": 374
+        },
+        {
+          "text": "इसकी",
+          "startFrame": 374,
+          "endFrame": 384
+        },
+        {
+          "text": "तारीफ",
+          "startFrame": 384,
+          "endFrame": 395
+        },
+        {
+          "text": "की",
+          "startFrame": 395,
+          "endFrame": 401
+        }
+      ]
+    },
+    {
+      "startFrame": 400,
+      "endFrame": 426,
+      "words": [
+        {
+          "text": "सिंगापुर",
+          "startFrame": 400,
+          "endFrame": 414
+        },
+        {
+          "text": "यू",
+          "startFrame": 414,
+          "endFrame": 420
+        },
+        {
+          "text": "ए",
+          "startFrame": 420,
+          "endFrame": 426
+        }
+      ]
+    },
+    {
+      "startFrame": 426,
+      "endFrame": 451,
+      "words": [
+        {
+          "text": "ई",
+          "startFrame": 426,
+          "endFrame": 432
+        },
+        {
+          "text": "फ्रांस",
+          "startFrame": 432,
+          "endFrame": 443
+        },
+        {
+          "text": "और",
+          "startFrame": 443,
+          "endFrame": 451
+        }
+      ]
+    },
+    {
+      "startFrame": 451,
+      "endFrame": 490,
+      "words": [
+        {
+          "text": "कंबोडिया",
+          "startFrame": 451,
+          "endFrame": 465
+        },
+        {
+          "text": "समेत",
+          "startFrame": 465,
+          "endFrame": 476
+        },
+        {
+          "text": "ग्यारह",
+          "startFrame": 476,
+          "endFrame": 490
+        }
+      ]
+    },
+    {
+      "startFrame": 490,
+      "endFrame": 510,
+      "words": [
+        {
+          "text": "देशों",
+          "startFrame": 490,
+          "endFrame": 498
+        },
+        {
+          "text": "में",
+          "startFrame": 498,
+          "endFrame": 504
+        },
+        {
+          "text": "यू",
+          "startFrame": 504,
+          "endFrame": 510
+        }
+      ]
+    },
+    {
+      "startFrame": 510,
+      "endFrame": 542,
+      "words": [
+        {
+          "text": "पी",
+          "startFrame": 510,
+          "endFrame": 516
+        },
+        {
+          "text": "आई",
+          "startFrame": 516,
+          "endFrame": 525
+        },
+        {
+          "text": "लाइव",
+          "startFrame": 525,
+          "endFrame": 536
+        },
+        {
+          "text": "है",
+          "startFrame": 536,
+          "endFrame": 542
+        }
+      ]
+    },
+    {
+      "startFrame": 542,
+      "endFrame": 573,
+      "words": [
+        {
+          "text": "अक्टूबर",
+          "startFrame": 542,
+          "endFrame": 556
+        },
+        {
+          "text": "दो",
+          "startFrame": 556,
+          "endFrame": 561
+        },
+        {
+          "text": "हज़ार",
+          "startFrame": 561,
+          "endFrame": 573
+        }
+      ]
+    },
+    {
+      "startFrame": 573,
+      "endFrame": 595,
+      "words": [
+        {
+          "text": "छब्बीस",
+          "startFrame": 573,
+          "endFrame": 585
+        },
+        {
+          "text": "में",
+          "startFrame": 585,
+          "endFrame": 590
+        },
+        {
+          "text": "ही",
+          "startFrame": 590,
+          "endFrame": 595
+        }
+      ]
+    },
+    {
+      "startFrame": 595,
+      "endFrame": 624,
+      "words": [
+        {
+          "text": "पच्चीस",
+          "startFrame": 595,
+          "endFrame": 607
+        },
+        {
+          "text": "पॉइंट",
+          "startFrame": 607,
+          "endFrame": 617
+        },
+        {
+          "text": "चार",
+          "startFrame": 617,
+          "endFrame": 624
+        }
+      ]
+    },
+    {
+      "startFrame": 624,
+      "endFrame": 660,
+      "words": [
+        {
+          "text": "सात",
+          "startFrame": 624,
+          "endFrame": 632
+        },
+        {
+          "text": "अरब",
+          "startFrame": 632,
+          "endFrame": 641
+        },
+        {
+          "text": "ट्रांज़ैक्शन",
+          "startFrame": 641,
+          "endFrame": 660
+        }
+      ]
+    },
+    {
+      "startFrame": 660,
+      "endFrame": 685,
+      "words": [
+        {
+          "text": "का",
+          "startFrame": 660,
+          "endFrame": 666
+        },
+        {
+          "text": "रिकॉर्ड",
+          "startFrame": 666,
+          "endFrame": 678
+        },
+        {
+          "text": "बना",
+          "startFrame": 678,
+          "endFrame": 685
+        }
+      ]
+    },
+    {
+      "startFrame": 685,
+      "endFrame": 714,
+      "words": [
+        {
+          "text": "नवंबर",
+          "startFrame": 685,
+          "endFrame": 698
+        },
+        {
+          "text": "में",
+          "startFrame": 698,
+          "endFrame": 703
+        },
+        {
+          "text": "रोज़",
+          "startFrame": 703,
+          "endFrame": 714
+        }
+      ]
+    },
+    {
+      "startFrame": 714,
+      "endFrame": 747,
+      "words": [
+        {
+          "text": "बयासी",
+          "startFrame": 714,
+          "endFrame": 724
+        },
+        {
+          "text": "करोड़",
+          "startFrame": 724,
+          "endFrame": 737
+        },
+        {
+          "text": "पेमेंट",
+          "startFrame": 737,
+          "endFrame": 747
+        }
+      ]
+    },
+    {
+      "startFrame": 747,
+      "endFrame": 771,
+      "words": [
+        {
+          "text": "यानी",
+          "startFrame": 747,
+          "endFrame": 755
+        },
+        {
+          "text": "एक",
+          "startFrame": 755,
+          "endFrame": 763
+        },
+        {
+          "text": "लाख",
+          "startFrame": 763,
+          "endFrame": 771
+        }
+      ]
+    },
+    {
+      "startFrame": 771,
+      "endFrame": 800,
+      "words": [
+        {
+          "text": "करोड़",
+          "startFrame": 771,
+          "endFrame": 784
+        },
+        {
+          "text": "रुपये",
+          "startFrame": 784,
+          "endFrame": 794
+        },
+        {
+          "text": "से",
+          "startFrame": 794,
+          "endFrame": 800
+        }
+      ]
+    },
+    {
+      "startFrame": 800,
+      "endFrame": 818,
+      "words": [
+        {
+          "text": "भी",
+          "startFrame": 800,
+          "endFrame": 805
+        },
+        {
+          "text": "ज़्यादा",
+          "startFrame": 805,
+          "endFrame": 818
+        }
+      ]
+    },
+    {
+      "startFrame": 818,
+      "endFrame": 846,
+      "words": [
+        {
+          "text": "दो",
+          "startFrame": 818,
+          "endFrame": 824
+        },
+        {
+          "text": "हज़ार",
+          "startFrame": 824,
+          "endFrame": 836
+        },
+        {
+          "text": "चौबीस",
+          "startFrame": 836,
+          "endFrame": 846
+        }
+      ]
+    },
+    {
+      "startFrame": 846,
+      "endFrame": 869,
+      "words": [
+        {
+          "text": "में",
+          "startFrame": 846,
+          "endFrame": 851
+        },
+        {
+          "text": "भारतीयों",
+          "startFrame": 851,
+          "endFrame": 864
+        },
+        {
+          "text": "ने",
+          "startFrame": 864,
+          "endFrame": 869
+        }
+      ]
+    },
+    {
+      "startFrame": 869,
+      "endFrame": 897,
+      "words": [
+        {
+          "text": "एक",
+          "startFrame": 869,
+          "endFrame": 877
+        },
+        {
+          "text": "सौ",
+          "startFrame": 877,
+          "endFrame": 882
+        },
+        {
+          "text": "अड़तीस",
+          "startFrame": 882,
+          "endFrame": 897
+        }
+      ]
+    },
+    {
+      "startFrame": 897,
+      "endFrame": 927,
+      "words": [
+        {
+          "text": "बिलियन",
+          "startFrame": 897,
+          "endFrame": 910
+        },
+        {
+          "text": "डॉलर",
+          "startFrame": 910,
+          "endFrame": 920
+        },
+        {
+          "text": "देश",
+          "startFrame": 920,
+          "endFrame": 927
+        }
+      ]
+    },
+    {
+      "startFrame": 927,
+      "endFrame": 957,
+      "words": [
+        {
+          "text": "भेजकर",
+          "startFrame": 927,
+          "endFrame": 940
+        },
+        {
+          "text": "नंबर",
+          "startFrame": 940,
+          "endFrame": 950
+        },
+        {
+          "text": "वन",
+          "startFrame": 950,
+          "endFrame": 957
+        }
+      ]
+    },
+    {
+      "startFrame": 957,
+      "endFrame": 975,
+      "words": [
+        {
+          "text": "स्थान",
+          "startFrame": 957,
+          "endFrame": 967
+        },
+        {
+          "text": "पाया",
+          "startFrame": 967,
+          "endFrame": 975
+        }
+      ]
+    },
+    {
+      "startFrame": 975,
+      "endFrame": 1000,
+      "words": [
+        {
+          "text": "बैंक",
+          "startFrame": 975,
+          "endFrame": 983
+        },
+        {
+          "text": "वायर",
+          "startFrame": 983,
+          "endFrame": 994
+        },
+        {
+          "text": "में",
+          "startFrame": 994,
+          "endFrame": 1000
+        }
+      ]
+    },
+    {
+      "startFrame": 1000,
+      "endFrame": 1026,
+      "words": [
+        {
+          "text": "कई",
+          "startFrame": 1000,
+          "endFrame": 1009
+        },
+        {
+          "text": "दिन",
+          "startFrame": 1009,
+          "endFrame": 1017
+        },
+        {
+          "text": "और",
+          "startFrame": 1017,
+          "endFrame": 1026
+        }
+      ]
+    },
+    {
+      "startFrame": 1026,
+      "endFrame": 1051,
+      "words": [
+        {
+          "text": "फीस",
+          "startFrame": 1026,
+          "endFrame": 1034
+        },
+        {
+          "text": "लगती",
+          "startFrame": 1034,
+          "endFrame": 1045
+        },
+        {
+          "text": "है",
+          "startFrame": 1045,
+          "endFrame": 1051
+        }
+      ]
+    },
+    {
+      "startFrame": 1051,
+      "endFrame": 1080,
+      "words": [
+        {
+          "text": "सीधा",
+          "startFrame": 1051,
+          "endFrame": 1060
+        },
+        {
+          "text": "लिंक",
+          "startFrame": 1060,
+          "endFrame": 1068
+        },
+        {
+          "text": "सेकंडों",
+          "startFrame": 1068,
+          "endFrame": 1080
+        }
+      ]
+    },
+    {
+      "startFrame": 1080,
+      "endFrame": 1103,
+      "words": [
+        {
+          "text": "में",
+          "startFrame": 1080,
+          "endFrame": 1086
+        },
+        {
+          "text": "भेज",
+          "startFrame": 1086,
+          "endFrame": 1094
+        },
+        {
+          "text": "देगा",
+          "startFrame": 1094,
+          "endFrame": 1103
+        }
+      ]
+    },
+    {
+      "startFrame": 1102,
+      "endFrame": 1134,
+      "words": [
+        {
+          "text": "अभी",
+          "startFrame": 1102,
+          "endFrame": 1110
+        },
+        {
+          "text": "बारह",
+          "startFrame": 1110,
+          "endFrame": 1121
+        },
+        {
+          "text": "दिसंबर",
+          "startFrame": 1121,
+          "endFrame": 1134
+        }
+      ]
+    },
+    {
+      "startFrame": 1134,
+      "endFrame": 1162,
+      "words": [
+        {
+          "text": "को",
+          "startFrame": 1134,
+          "endFrame": 1139
+        },
+        {
+          "text": "सिर्फ",
+          "startFrame": 1139,
+          "endFrame": 1149
+        },
+        {
+          "text": "बातचीत",
+          "startFrame": 1149,
+          "endFrame": 1162
+        }
+      ]
+    },
+    {
+      "startFrame": 1162,
+      "endFrame": 1184,
+      "words": [
+        {
+          "text": "पूरी",
+          "startFrame": 1162,
+          "endFrame": 1170
+        },
+        {
+          "text": "हुई",
+          "startFrame": 1170,
+          "endFrame": 1178
+        },
+        {
+          "text": "है",
+          "startFrame": 1178,
+          "endFrame": 1184
+        }
+      ]
+    },
+    {
+      "startFrame": 1184,
+      "endFrame": 1217,
+      "words": [
+        {
+          "text": "दो",
+          "startFrame": 1184,
+          "endFrame": 1189
+        },
+        {
+          "text": "हज़ार",
+          "startFrame": 1189,
+          "endFrame": 1202
+        },
+        {
+          "text": "सत्ताईस",
+          "startFrame": 1202,
+          "endFrame": 1217
+        }
+      ]
+    },
+    {
+      "startFrame": 1217,
+      "endFrame": 1241,
+      "words": [
+        {
+          "text": "में",
+          "startFrame": 1217,
+          "endFrame": 1223
+        },
+        {
+          "text": "साइन",
+          "startFrame": 1223,
+          "endFrame": 1233
+        },
+        {
+          "text": "होगा",
+          "startFrame": 1233,
+          "endFrame": 1241
+        }
+      ]
+    },
+    {
+      "startFrame": 1241,
+      "endFrame": 1266,
+      "words": [
+        {
+          "text": "तब",
+          "startFrame": 1241,
+          "endFrame": 1249
+        },
+        {
+          "text": "तक",
+          "startFrame": 1249,
+          "endFrame": 1256
+        },
+        {
+          "text": "मुंबई",
+          "startFrame": 1256,
+          "endFrame": 1266
+        }
+      ]
+    },
+    {
+      "startFrame": 1266,
+      "endFrame": 1292,
+      "words": [
+        {
+          "text": "से",
+          "startFrame": 1266,
+          "endFrame": 1272
+        },
+        {
+          "text": "निकला",
+          "startFrame": 1272,
+          "endFrame": 1282
+        },
+        {
+          "text": "हमारा",
+          "startFrame": 1282,
+          "endFrame": 1292
+        }
+      ]
+    },
+    {
+      "startFrame": 1292,
+      "endFrame": 1327,
+      "words": [
+        {
+          "text": "डिजिटल",
+          "startFrame": 1292,
+          "endFrame": 1305
+        },
+        {
+          "text": "पेमेंट",
+          "startFrame": 1305,
+          "endFrame": 1315
+        },
+        {
+          "text": "सिस्टम",
+          "startFrame": 1315,
+          "endFrame": 1327
+        }
+      ]
+    },
+    {
+      "startFrame": 1327,
+      "endFrame": 1360,
+      "words": [
+        {
+          "text": "दुनिया",
+          "startFrame": 1327,
+          "endFrame": 1337
+        },
+        {
+          "text": "बदल",
+          "startFrame": 1337,
+          "endFrame": 1347
+        },
+        {
+          "text": "रहा",
+          "startFrame": 1347,
+          "endFrame": 1355
+        },
+        {
+          "text": "है",
+          "startFrame": 1355,
+          "endFrame": 1360
+        }
+      ]
+    }
+  ]
+}

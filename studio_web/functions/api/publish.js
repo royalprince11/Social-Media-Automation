@@ -12,8 +12,8 @@ import {
   loadStudioSettings,
   persistPublishQueueRow,
   pickNicheEnv,
-  requirePin,
   resolveEffectiveSettings,
+  sbRest,
 } from "../../_lib/backend.js";
 
 function parseJsonSafe(raw, fb) {
@@ -134,7 +134,7 @@ async function publishDirectInstagram(env, videoUrl, caption, shareToFeed = true
   }
 }
 
-async function publishDirectYoutubeFromUrl(env, { videoUrl, title, description, tags, privacy = "unlisted", categoryId = "25", publishAt = "", niche = "" }) {
+async function publishDirectYoutubeFromUrl(env, { videoUrl, title, description, tags, privacy = "unlisted", categoryId = "25", publishAt = "", niche = "", containsSyntheticMedia = false }) {
   const clientId = String(env.YT_CLIENT_ID || "").trim();
   const clientSecret = String(env.YT_CLIENT_SECRET || "").trim();
   const dbYt = await getChannelSecret(env, "youtube", niche);
@@ -192,6 +192,7 @@ async function publishDirectYoutubeFromUrl(env, { videoUrl, title, description, 
     const statusObj = {
       privacyStatus: publishAt ? "private" : (["public", "unlisted", "private"].includes(privacy) ? privacy : "unlisted"),
       selfDeclaredMadeForKids: false,
+      containsSyntheticMedia: Boolean(containsSyntheticMedia),
     };
     if (publishAt) statusObj.publishAt = publishAt;
 
@@ -261,13 +262,25 @@ async function publishDirectYoutubeFromUrl(env, { videoUrl, title, description, 
 }
 
 export async function onRequestPost({ request, env }) {
-  const pinErr = requirePin(request, env);
-  if (pinErr) return pinErr;
-
   try {
     const body = await request.json().catch(() => ({}));
     const draftId = Number(body.draft_id || body.id || 0);
+    const queueId = Number(body.queue_id || 0);
     const useCi = Boolean(body.use_ci);
+
+    // Phase 3B: episode_queue publish dispatch via lightweight social_sync_and_publish.yml
+    if (queueId > 0) {
+      const ghCfg = getGhConfig(env);
+      await sbRest(env, `episode_queue?id=eq.${queueId}`, { method: "PATCH", body: { status: "approved" } });
+      if (!ghCfg.configured) {
+        return jsonResp({ ok: true, mode: "queued_approved", queue_id: queueId, message: "Marked approved (set GITHUB_PAT to trigger immediate CI publish)." });
+      }
+      const disp = await ghFetch(env, `/repos/${ghCfg.repo}/actions/workflows/social_sync_and_publish.yml/dispatches`, {
+        method: "POST",
+        body: { ref: "main", inputs: { mode: "publish" } },
+      });
+      return jsonResp({ ok: disp.ok, mode: "social_sync_dispatch", queue_id: queueId, error: disp.error, message: disp.ok ? `Approved #${queueId} & dispatched social_sync_and_publish.yml!` : disp.error }, disp.ok ? 200 : 502);
+    }
 
     const [qLoaded, settingsLoaded, telLoaded, credsLoaded] = await Promise.all([
       loadPublishQueue(env),
@@ -359,6 +372,7 @@ export async function onRequestPost({ request, env }) {
           privacy: pm.yt_privacy || eff.yt_privacy,
           categoryId: eff.yt_category_id,
           niche: draft.niche,
+          containsSyntheticMedia: Boolean(body.contains_synthetic_media ?? pm.contains_synthetic_media),
         });
       }
       pm.yt_status = results.youtube.status;

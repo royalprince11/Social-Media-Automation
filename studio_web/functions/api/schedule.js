@@ -13,10 +13,11 @@ import {
   loadStudioSettings,
   normalizeChoiceInputs,
   persistPublishQueueRow,
-  requirePin,
   resolveEffectiveSettings,
+  sbRest,
   slugifyCategory,
 } from "../../_lib/backend.js";
+import { handleEpisodeCallbackAction } from "../_lib/brain.js";
 
 function parseJsonSafe(raw, fallback) {
   if (raw && typeof raw === "object") return raw;
@@ -53,22 +54,21 @@ function decorateRow(row) {
 }
 
 export async function onRequestGet({ request, env }) {
-  const pinErr = requirePin(request, env);
-  if (pinErr) return pinErr;
-
   try {
     const sbCfg = getSbConfig(env);
     if (!sbCfg.configured) {
       return jsonResp({ ok: false, error: "Supabase not configured", items: [], counts: {} }, 200);
     }
 
-    const [qLoaded, settingsLoaded, telLoaded] = await Promise.all([
+    const [qLoaded, settingsLoaded, telLoaded, eqRes] = await Promise.all([
       loadPublishQueue(env),
       loadStudioSettings(env),
       loadLiveTelemetry(env),
+      sbRest(env, "episode_queue?select=id,job_type,topic,niche,status,runner_preference,runner_used,compliance_status,cover_frame_url,seo_json,scheduled_for,duration_sec,mp4_size_mb,created_at&order=created_at.desc&limit=25"),
     ]);
 
     const items = qLoaded.items.map(decorateRow);
+    const episodeQueue = eqRes.ok && Array.isArray(eqRes.data) ? eqRes.data : [];
     const counts = {
       total: items.length,
       pending_approval: items.filter((i) => i.status === "pending_approval").length,
@@ -84,6 +84,7 @@ export async function onRequestGet({ request, env }) {
       ok: true,
       polled_at_ist: istNow().display,
       items,
+      episode_queue: episodeQueue,
       counts,
       categories: settingsLoaded.settings.categories,
       platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings, (await loadChannelCredentials(env)).map),
@@ -94,12 +95,15 @@ export async function onRequestGet({ request, env }) {
 }
 
 export async function onRequestPost({ request, env }) {
-  const pinErr = requirePin(request, env);
-  if (pinErr) return pinErr;
-
   try {
     const body = await request.json().catch(() => ({}));
     const action = String(body.action || "").trim().toLowerCase();
+    // Phase 3B: episode_queue direct approval/schedule/reject actions
+    if (["eq_approve", "eq_schedule", "eq_reject", "eq_edit"].includes(action) && body.queue_id) {
+      const act = action.replace(/^eq_/, "");
+      const res = await handleEpisodeCallbackAction({ env, queueId: Number(body.queue_id), action: act });
+      return jsonResp(res, res.ok ? 200 : 400);
+    }
     const sbCfg = getSbConfig(env);
     if (!sbCfg.configured) {
       return jsonResp({ ok: false, error: "Supabase URL/Key not configured" }, 500);

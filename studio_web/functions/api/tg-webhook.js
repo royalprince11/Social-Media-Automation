@@ -7,6 +7,13 @@ import {
   sbStorageGetJson,
   sbStoragePutJson,
 } from "../../_lib/backend.js";
+import {
+  runCloudHealth as _cmdHealth,
+  callCommanderBrain as _cmdBrain,
+  sendTelegram as _cmdSendTg,
+} from "./commander.js";
+import { dispatchEditorialWorkflow as _dispatchEditorial } from "./boardroom.js";
+import { runSharedBrain, handleEpisodeCallbackAction } from "../_lib/brain.js";
 
 const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "style": "style", "cfg": "run_config_json", "cat": "custom_category"};
 const INBOX_STATE_PATH = "_state/tg_inbox.json";
@@ -467,6 +474,144 @@ async function getDraftById(env, draftId, fallbackDrafts = []) {
   return null;
 }
 
+// --- HYBRID 24/7 EPISODE QUEUE HELPERS (Supabase `episode_queue`) ---
+const HYBRID_WORKFLOW_FILE = "hybrid_shorts_autopilot.yml";
+const VALID_HYBRID_NICHES = [
+  "finance_policy",
+  "crime_noir",
+  "tech_ai",
+  "space_science",
+  "sports_culture",
+  "history_archive",
+  "breaking_news",
+  "finance_business",
+  "india_geopolitics",
+  "cricket_sports",
+  "science_mystery",
+  "history_untold",
+];
+
+function slugifyTopic(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64) || "untitled";
+}
+
+function getIstDayStartUtcIso() {
+  const istOffsetMs = 5.5 * 3600 * 1000;
+  const nowIst = new Date(Date.now() + istOffsetMs);
+  const startIstMs = Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate());
+  return new Date(startIstMs - istOffsetMs).toISOString();
+}
+
+function parseTopicAndNiche(rawArg) {
+  const s = String(rawArg || "").trim();
+  const m = s.match(/^\[([a-z0-9_]+)\]\s+(.+)$/i);
+  if (m && VALID_HYBRID_NICHES.includes(m[1].toLowerCase())) {
+    return { niche: m[1].toLowerCase(), topic: m[2].trim() };
+  }
+  return { niche: detectNicheHeuristic(s), topic: s };
+}
+
+async function enqueueEpisodeJob(env, { topic, niche = "", source = "telegram", forceGh = false }) {
+  const cleanTopic = String(topic || "").replace(/\s+/g, " ").trim().slice(0, 220);
+  if (cleanTopic.length < 4) return { ok: false, error: "Topic too short" };
+  const cleanNiche = (niche || detectNicheHeuristic(cleanTopic)).toLowerCase();
+  const slug = slugifyTopic(cleanTopic);
+
+  const dup = await sbRest(
+    env,
+    `episode_queue?topic_slug=eq.${encodeURIComponent(slug)}&status=in.(pending,claimed_local,claimed_gh,completed)&order=created_at.desc&limit=1`
+  );
+  if (!dup.ok) {
+    return {
+      ok: false,
+      error: dup.missingTable ? "episode_queue table missing — run studio_v14/episode_queue.sql in Supabase SQL Editor" : dup.error,
+    };
+  }
+  if (Array.isArray(dup.data) && dup.data[0]) {
+    return { ok: true, deduped: true, job: dup.data[0] };
+  }
+
+  const ins = await sbRest(env, "episode_queue", {
+    method: "POST",
+    prefer: "return=representation",
+    body: {
+      job_type: "create",
+      topic: cleanTopic,
+      topic_slug: slug,
+      niche: cleanNiche,
+      status: "pending",
+      source: source === "force_gh" ? "telegram" : source,
+      runner_preference: forceGh ? "github" : "auto",
+      retry_count: 0,
+    },
+  });
+  if (!ins.ok) return { ok: false, error: ins.error };
+  const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
+  return { ok: true, deduped: false, job: row };
+}
+
+async function getEpisodeQueueSummary(env) {
+  const dayStart = getIstDayStartUtcIso();
+  const [recentRes, allRes, compRes] = await Promise.all([
+    sbRest(env, "episode_queue?select=id,topic,niche,status,source,force_gh,runner_used,created_at&order=created_at.desc&limit=10"),
+    sbRest(env, "episode_queue?select=status&order=created_at.desc&limit=200"),
+    sbRest(env, `episode_queue?status=eq.completed&completed_at=gte.${encodeURIComponent(dayStart)}&select=id`),
+  ]);
+  if (!recentRes.ok) {
+    return {
+      ok: false,
+      missingTable: Boolean(recentRes.missingTable),
+      error: recentRes.error || "queue_query_failed",
+    };
+  }
+  const counts = { pending: 0, claimed_local: 0, claimed_gh: 0, completed: 0, failed: 0 };
+  if (allRes.ok && Array.isArray(allRes.data)) {
+    for (const r of allRes.data) {
+      const k = String(r?.status || "");
+      counts[k] = (counts[k] || 0) + 1;
+    }
+  }
+  return {
+    ok: true,
+    counts,
+    completedToday: compRes.ok && Array.isArray(compRes.data) ? compRes.data.length : 0,
+    recent: Array.isArray(recentRes.data) ? recentRes.data : [],
+  };
+}
+
+async function dispatchHybridFallback(env, { topic = "", niche = "breaking_news", forceRun = true }) {
+  const { token, repo } = getGhDetails(env);
+  if (!token) return { ok: false, error: "GITHUB_PAT / GH_TOKEN missing in Cloudflare env" };
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${HYBRID_WORKFLOW_FILE}/dispatches`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "User-Agent": "ShortsEmpire-Hybrid-v15",
+      },
+      body: JSON.stringify({
+        ref: "main",
+        inputs: {
+          topic: String(topic || "").slice(0, 200),
+          niche: String(niche || "breaking_news"),
+          force_run: Boolean(forceRun),
+        },
+      }),
+    });
+    if (r.ok) return { ok: true, repo, workflow: HYBRID_WORKFLOW_FILE };
+    const txt = await r.text().catch(() => "");
+    return { ok: false, error: `GH ${r.status}: ${txt.slice(0, 140)}` };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err).slice(0, 120) };
+  }
+}
+
 export async function onRequestGet({ env }) {
   const tg = getTg(env);
   return jsonResp({
@@ -480,12 +625,160 @@ export async function onRequestGet({ env }) {
   });
 }
 
-async function processTelegramUpdate(update, env) {
+async function processTelegramUpdate(update, env, origin = "") {
   const tg = getTg(env);
   if (!tg.token) return;
   const fallbackChatId = String(update?.message?.chat?.id || update?.callback_query?.message?.chat?.id || tg.chatId || "");
 
   try {
+    // -1. AGENT 0 COMMANDER & EDITORIAL BOARDROOM COMMANDS (2-way cloud control)
+    const _cMsg = update?.message;
+    const _cText = String(_cMsg?.text || "").trim();
+    const _cChatId = String(_cMsg?.chat?.id || "");
+    if (_cMsg && _cText && Boolean(tg.chatId) && _cChatId === tg.chatId) {
+      const _cParts = _cText.split(/\s+/);
+      const _cCmd = _cParts[0].split("@")[0].toLowerCase();
+      const _cArg = _cText.slice(_cParts[0].length).trim();
+      if (_cCmd === "/health" || _cCmd === "/status") {
+        const [_h, _q] = await Promise.all([_cmdHealth(env), getEpisodeQueueSummary(env)]);
+        const _lines = [`[COMMANDER CLOUD · ${_h.score}]`];
+        for (const [_k, _v] of Object.entries(_h.checks)) {
+          _lines.push(`• ${_k}: ${_v.ok ? "OK" : "FAIL"} (${_v.detail})`);
+        }
+        _lines.push("", "[HYBRID EPISODE QUEUE]");
+        if (_q.ok) {
+          _lines.push(`• Pending: ${_q.counts.pending || 0} | Local Active: ${_q.counts.claimed_local || 0} | GH Active: ${_q.counts.claimed_gh || 0}`);
+          _lines.push(`• Completed Today (IST): ${_q.completedToday} | Failed: ${_q.counts.failed || 0}`);
+        } else {
+          _lines.push(`• Queue unavailable: ${_q.missingTable ? "run studio_v14/episode_queue.sql" : _q.error}`);
+        }
+        await _cmdSendTg(env, _lines.join("\n"), _cChatId);
+        return;
+      }
+      if (_cCmd === "/queue") {
+        const _q = await getEpisodeQueueSummary(env);
+        if (!_q.ok) {
+          await _cmdSendTg(env, `[QUEUE] Unavailable: ${_q.missingTable ? "episode_queue table missing — run studio_v14/episode_queue.sql in Supabase." : _q.error}`, _cChatId);
+          return;
+        }
+        const _ql = [
+          `[HYBRID QUEUE · ${istNow().display}]`,
+          `Pending: ${_q.counts.pending || 0} | Local: ${_q.counts.claimed_local || 0} | GH: ${_q.counts.claimed_gh || 0} | Done Today: ${_q.completedToday} | Failed: ${_q.counts.failed || 0}`,
+          "",
+        ];
+        if (!_q.recent.length) {
+          _ql.push("(Queue is empty. Send /make <topic> or /trend)");
+        } else {
+          for (const _it of _q.recent.slice(0, 10)) {
+            const _flag = _it.force_gh ? " [GH]" : "";
+            const _run = _it.runner_used ? ` · ${_it.runner_used === "antigravity_local" ? "LOCAL" : "GH"}` : "";
+            _ql.push(`#${_it.id} [${_it.status}${_flag}${_run}] (${_it.niche}) ${String(_it.topic || "").slice(0, 62)}`);
+          }
+        }
+        await _cmdSendTg(env, _ql.join("\n"), _cChatId);
+        return;
+      }
+      if (_cCmd === "/make") {
+        if (!_cArg) {
+          await _cmdSendTg(env, "Usage: /make <topic>\nOptional niche prefix: /make [tech_ai] <topic>", _cChatId);
+          return;
+        }
+        const _parsed = parseTopicAndNiche(_cArg);
+        const _enq = await enqueueEpisodeJob(env, { topic: _parsed.topic, niche: _parsed.niche, source: "telegram", forceGh: false });
+        if (!_enq.ok) {
+          await _cmdSendTg(env, `[QUEUE] Failed to enqueue: ${_enq.error}`, _cChatId);
+          return;
+        }
+        const _j = _enq.job || {};
+        await _cmdSendTg(
+          env,
+          _enq.deduped
+            ? `[QUEUE] Already exists (#${_j.id} · ${_j.status}): ${_j.topic}`
+            : `[QUEUE] Added #${_j.id} (pending)\nTopic: ${_j.topic}\nNiche: ${_j.niche}\nRunner: Local Antigravity Pro (auto-fallback GH 20:30 IST if laptop stays off)`,
+          _cChatId
+        );
+        return;
+      }
+      if (_cCmd === "/trend") {
+        const _ctxT = await loadLiveContext(env);
+        const _qSum = await getEpisodeQueueSummary(env);
+        const _takenSlugs = new Set((_qSum.ok ? _qSum.recent : []).map((x) => slugifyTopic(x.topic)));
+        const _pick = (_ctxT.trendingPool || []).find((x) => x?.topic && !_takenSlugs.has(slugifyTopic(x.topic)));
+        if (!_pick) {
+          await _cmdSendTg(env, "[TREND] No unseen topic found in Supabase trending pool right now. Try /make <topic> or send 'scan'.", _cChatId);
+          return;
+        }
+        const _enq = await enqueueEpisodeJob(env, {
+          topic: _pick.topic,
+          niche: _pick.niche || detectNicheHeuristic(_pick.topic),
+          source: "telegram",
+          forceGh: false,
+        });
+        if (!_enq.ok) {
+          await _cmdSendTg(env, `[TREND] Enqueue failed: ${_enq.error}`, _cChatId);
+          return;
+        }
+        const _j = _enq.job || {};
+        await _cmdSendTg(
+          env,
+          `[TREND] ${_enq.deduped ? "Already queued" : "Queued"} #${_j.id}\nTopic: ${_j.topic}\nNiche: ${_j.niche}\nSource: ${_pick.source || "trending_pool"}`,
+          _cChatId
+        );
+        return;
+      }
+      if (_cCmd === "/pause" || _cCmd === "/resume") {
+        const _out = await runSharedBrain({ env, source: "telegram", userText: _cCmd, origin });
+        await _cmdSendTg(env, _out.reply, _cChatId);
+        return;
+      }
+      if (_cCmd === "/force_gh") {
+        if (!_cArg) {
+          await _cmdSendTg(env, "Usage: /force_gh <topic>", _cChatId);
+          return;
+        }
+        const _parsed = parseTopicAndNiche(_cArg);
+        const _enq = await enqueueEpisodeJob(env, { topic: _parsed.topic, niche: _parsed.niche, source: "telegram", forceGh: true });
+        if (!_enq.ok) {
+          await _cmdSendTg(env, `[FORCE GH] Enqueue failed: ${_enq.error}`, _cChatId);
+          return;
+        }
+        const _j = _enq.job || {};
+        const _disp = await dispatchHybridFallback(env, { topic: _j.topic, niche: _j.niche, forceRun: true });
+        await _cmdSendTg(
+          env,
+          _disp.ok
+            ? `[FORCE GH] Queued #${_j.id} (runner_preference=github) & dispatched ${HYBRID_WORKFLOW_FILE}!\nTopic: ${_j.topic}\nTag: [GH FALLBACK]`
+            : `[FORCE GH] Queued #${_j.id} (runner_preference=github), waiting for next GH run.\nDispatch skipped: ${_disp.error}`,
+          _cChatId
+        );
+        return;
+      }
+      if (_cCmd === "/cmd" || _cCmd === "/commander") {
+        if (!_cArg) {
+          await _cmdSendTg(env, "Usage: /cmd <sawal ya bug>\nCommands: /health, /editorial <topic>, /editorial_render <topic>", _cChatId);
+          return;
+        }
+        const _h = await _cmdHealth(env);
+        const _out = await _cmdBrain(env, _cArg, _h);
+        await _cmdSendTg(env, `${_out.reply}\n\n[${_out.brain}]`, _cChatId);
+        return;
+      }
+      if (_cCmd === "/editorial" || _cCmd === "/boardroom" || _cCmd === "/editorial_render") {
+        const _wantRender = _cCmd === "/editorial_render";
+        if (!_cArg) {
+          await _cmdSendTg(env, `Usage: ${_cCmd} <topic>`, _cChatId);
+          return;
+        }
+        const _disp = await _dispatchEditorial(env, { topic: _cArg, niche: "editorial_real_media", renderVideo: _wantRender });
+        if (_disp.ok) {
+          await _cmdSendTg(env, `[COMMANDER] Editorial Boardroom dispatched!\nTopic: ${_cArg}\nMode: ${_wantRender ? "Research + 1080p Render" : "Research + Audit Only"}\nRepo: ${_disp.repo}`, _cChatId);
+        } else {
+          await _cmdSendTg(env, `[COMMANDER] Dispatch failed: ${_disp.error}`, _cChatId);
+        }
+        return;
+      }
+    }
+
     // 0. TELEGRAM UNLIMITED VAULT CHANNEL AUTO-BIND & MANUAL ASSET INDEXING (channel_post)
     if (update.channel_post) {
       const cp = update.channel_post;
@@ -549,12 +842,28 @@ async function processTelegramUpdate(update, env) {
     if (update.callback_query) {
       const cq = update.callback_query;
       const chatId = String(cq.message?.chat?.id || cq.from?.id || "");
-      if (tg.chatId && chatId !== tg.chatId) {
+      if (!tg.chatId || chatId !== tg.chatId) {
         await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Unauthorized." });
         return;
       }
       const [cmd, idStr, extraArg] = String(cq.data || "").split(":");
       const draftId = Number(idStr || 0);
+
+      // Phase 3B shared episode_queue inline buttons
+      if (["eq_approve", "eq_schedule", "eq_edit", "eq_reject"].includes(cmd)) {
+        const eqAct = cmd.replace(/^eq_/, "");
+        const cbRes = await handleEpisodeCallbackAction({ env, queueId: draftId, action: eqAct });
+        await tgApi(tg.token, "answerCallbackQuery", {
+          callback_query_id: cq.id,
+          text: cbRes.ok ? `${eqAct.toUpperCase()} #${draftId}` : "Failed",
+        });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: cbRes.summary || (cbRes.ok ? `Queue #${draftId}: ${eqAct} done.` : `Failed: ${cbRes.error}`),
+        });
+        return;
+      }
+
       const draft = await getDraftById(env, draftId);
 
       if (cmd === "approve") {
@@ -761,7 +1070,7 @@ async function processTelegramUpdate(update, env) {
     const msg = update.message;
     if (!msg) return;
     const chatId = String(msg.chat?.id || "");
-    if (tg.chatId && chatId !== tg.chatId) return;
+    if (!tg.chatId || chatId !== tg.chatId) return;
 
     const userText = String(msg.text || msg.caption || "").trim();
     const replyText = String(msg.reply_to_message?.caption || msg.reply_to_message?.text || "").trim();
@@ -775,7 +1084,15 @@ async function processTelegramUpdate(update, env) {
     tgApi(tg.token, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
 
     const low = userText.toLowerCase();
-    if (!hasPhoto && !hasVideo && !hasVoice && (low === "/start" || low === "/help")) {
+    // Phase 3B Unified Shared AI Brain for all plain-text Telegram messages
+    if (!hasPhoto && !hasImgDoc && !hasVideo && !hasVoice && userText && !low.startsWith("/start") && !low.startsWith("/help") && !replyText.includes("DAILY VIRAL BRAIN REPORT")) {
+      const brainOut = await runSharedBrain({ env, source: "telegram", userText, origin });
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: brainOut.reply });
+      return;
+    }
+
+    const lowStartCheck = low;
+    if (!hasPhoto && !hasVideo && !hasVoice && (lowStartCheck === "/start" || lowStartCheck === "/help")) {
       const helpMsg = [
         "🤖 Shorts Empire V12.0 — Autonomous Studio Manager LIVE hai!",
         "",
@@ -1106,7 +1423,7 @@ async function processTelegramUpdate(update, env) {
     await appendChatMemory(env, ctx.chatTurns, userText, finalReply, "chat");
   } catch (err) {
     console.error("[tg-webhook-v120]", err);
-    if (fallbackChatId && (!tg.chatId || fallbackChatId === tg.chatId)) {
+    if (fallbackChatId && tg.chatId && fallbackChatId === tg.chatId) {
       await tgApi(tg.token, "sendMessage", {
         chat_id: fallbackChatId,
         text: `⚠️ Bot error: ${String(err?.message || err).slice(0, 160)}`,
@@ -1119,10 +1436,21 @@ export async function onRequestPost({ request, env, waitUntil }) {
   const tg = getTg(env);
   if (!tg.token) return jsonResp({ ok: true, skipped: "no_token" });
   const update = await request.json().catch(() => ({}));
+  const incomingChatId = String(
+    update?.message?.chat?.id ||
+      update?.callback_query?.message?.chat?.id ||
+      update?.callback_query?.from?.id ||
+      ""
+  );
+  // Strictly reject unauthorized chat IDs with HTTP 403 (leave vault channel_post unaffected)
+  if (incomingChatId && (!tg.chatId || incomingChatId !== tg.chatId)) {
+    return jsonResp({ ok: false, error: "Forbidden: unauthorized chat_id" }, 403);
+  }
+  const origin = new URL(request.url).origin;
   if (typeof waitUntil === "function") {
-    waitUntil(processTelegramUpdate(update, env));
+    waitUntil(processTelegramUpdate(update, env, origin));
     return jsonResp({ ok: true, ack: "instant_bg" });
   }
-  await processTelegramUpdate(update, env);
+  await processTelegramUpdate(update, env, origin);
   return jsonResp({ ok: true, ack: "sync" });
 }

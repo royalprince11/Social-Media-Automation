@@ -36,12 +36,428 @@ _GEMINI_TTS_MODELS = (
 )
 _EXHAUSTED_TTS_PAIRS: set[Tuple[str, str]] = set()
 _SPEAKER_TO_GEMINI_VOICE = {
-    "shubh": "Charon",
+    "shubh": "Fenrir",
     "aditya": "Fenrir",
     "rahul": "Puck",
     "ritu": "Kore",
     "priya": "Aoede",
 }
+
+_HI_UNITS = (
+    "शून्य", "एक", "दो", "तीन", "चार", "पाँच", "छह", "सात", "आठ", "नौ",
+    "दस", "ग्यारह", "बारह", "तेरह", "चौदह", "पंद्रह", "सोलह", "सत्रह", "अठारह", "उन्नीस",
+    "बीस", "इक्कीस", "बाईस", "तेईस", "चौबीस", "पच्चीस", "छब्बीस", "सत्ताईस", "अट्ठाईस", "उनतीस",
+    "तीस", "इकतीस", "बत्तीस", "तैंतीस", "चौंतीस", "पैंतीस", "छत्तीस", "सैंतीस", "अड़तीस", "उनतालीस",
+    "चालीस", "इकतालीस", "बयालीस", "तैंतालीस", "चवालीस", "पैंतालीस", "छियालीस", "सैंतालीस", "अड़तालीस", "उनचास",
+    "पचास", "इक्यावन", "बावन", "तिरपन", "चौवन", "पचपन", "छप्पन", "सत्तावन", "अट्ठावन", "उनसठ",
+    "साठ", "इकसठ", "बासठ", "तिरसठ", "चौंसठ", "पैंसठ", "छियासठ", "सड़सठ", "अड़सठ", "उनहत्तर",
+    "सत्तर", "इकहत्तर", "बहत्तर", "तिहत्तर", "चौहत्तर", "पचहत्तर", "छिहत्तर", "सतहत्तर", "अठहत्तर", "उनासी",
+    "अस्सी", "इक्यासी", "बयासी", "तिरासी", "चौरासी", "पचासी", "छियासी", "सत्तासी", "अट्ठासी", "नवासी",
+    "नब्बे", "इक्यानवे", "बानवे", "तिरानवे", "चौरानवे", "पचानवे", "छियानवे", "सत्तानवे", "अट्ठानवे", "निन्यानवे",
+    "सौ",
+)
+
+_TTS_ABBREV_MAP: Tuple[Tuple[str, str, bool], ...] = (
+    # (pattern, replacement, case_sensitive)
+    ("ISRO", "इसरो", False),
+    ("DRDO", "डी आर डी ओ", False),
+    ("SEBI", "सेबी", False),
+    ("NASA", "नासा", False),
+    ("NATO", "नाटो", False),
+    ("BRICS", "ब्रिक्स", False),
+    ("RBI", "आर बी आई", False),
+    ("EMI", "ई एम आई", False),
+    ("SDF", "एस डी एफ", False),
+    ("MSF", "एम एस एफ", False),
+    ("CRR", "सी आर आर", False),
+    ("SLR", "एस एल आर", False),
+    ("MPC", "एम पी सी", False),
+    ("GDP", "जी डी पी", False),
+    ("UPI", "यू पी आई", False),
+    ("IPO", "आई पी ओ", False),
+    ("GST", "जी एस टी", False),
+    ("CBI", "सी बी आई", False),
+    ("FIR", "एफ आई आर", False),
+    ("IMF", "आई एम एफ", False),
+    ("WHO", "डब्ल्यू एच ओ", False),
+    ("CEO", "सी ई ओ", False),
+    ("CFO", "सी एफ ओ", False),
+    ("GPU", "जी पी यू", False),
+    ("CPU", "सी पी यू", False),
+    ("API", "ए पी आई", False),
+    ("LTCG", "एल टी सी जी", False),
+    ("FII", "एफ आई आई", False),
+    ("FPI", "एफ पी आई", False),
+    ("DII", "डी आई आई", False),
+    ("LIC", "एल आई सी", False),
+    ("SBI", "एस बी आई", False),
+    ("HDFC", "एच डी एफ सी", False),
+    ("ICICI", "आई सी आई सी आई", False),
+    ("BSE", "बी एस ई", False),
+    ("NSE", "एन एस ई", False),
+    ("BCCI", "बी सी सी आई", False),
+    ("IPL", "आई पी एल", False),
+    ("ICC", "आई सी सी", False),
+    ("FIFA", "फीफा", False),
+    ("TCS", "टी सी एस", False),
+    ("EPFO", "ई पी एफ ओ", False),
+    ("NPCI", "एन पी सी आई", False),
+    ("DGCA", "डी जी सी ए", False),
+    ("TRAI", "ट्राई", False),
+    ("MeitY", "माइटी", False),
+    ("USA", "यू एस ए", False),
+    ("UAE", "यू ए ई", False),
+    ("UK", "यू के", True),
+    ("EV", "ई वी", True),
+    ("AI", "ए आई", True),
+    ("US", "यू एस", True),
+    ("UN", "यू एन", True),
+    ("ED", "ई डी", True),
+    ("IT", "आई टी", True),
+    ("PM", "पी एम", True),
+    ("CM", "सी एम", True),
+    ("MP", "एम पी", True),
+    ("UP", "यू पी", True),
+    ("G20", "जी ट्वेंटी", False),
+    ("G7", "जी सेवन", False),
+    ("5G", "फाइव जी", False),
+    ("4G", "फोर जी", False),
+)
+
+_EN_PHRASES_TO_HI: Tuple[Tuple[str, str], ...] = (
+    ("silicon valley", "सिलिकॉन वैली"),
+    ("supreme court", "सुप्रीम कोर्ट"),
+    ("high court", "हाई कोर्ट"),
+    ("reserve bank", "रिज़र्व बैंक"),
+    ("world cup", "वर्ल्ड कप"),
+    ("new york", "न्यू यॉर्क"),
+    ("new delhi", "नई दिल्ली"),
+    ("artificial intelligence", "आर्टिफिशियल इंटेलिजेंस"),
+    ("machine learning", "मशीन लर्निंग"),
+    ("data center", "डेटा सेंटर"),
+    ("stock market", "स्टॉक मार्केट"),
+    ("share market", "शेयर मार्केट"),
+    ("interest rate", "इंटरेस्ट रेट"),
+    ("repo rate", "रेपो रेट"),
+    ("electric vehicle", "इलेक्ट्रिक व्हीकल"),
+    ("social media", "सोशल मीडिया"),
+    ("real estate", "रियल एस्टेट"),
+    ("prime minister", "प्राइम मिनिस्टर"),
+    ("finance minister", "फाइनेंस मिनिस्टर"),
+    ("air india", "एयर इंडिया"),
+    ("vande bharat", "वंदे भारत"),
+    ("make in india", "मेक इन इंडिया"),
+    ("digital india", "डिजिटल इंडिया"),
+    ("black hole", "ब्लैक होल"),
+    ("james webb", "जेम्स वेब"),
+    ("elizabeth holmes", "एलिज़ाबेथ होम्स"),
+    ("quantum computer", "क्वांटम कंप्यूटर"),
+    ("quantum computers", "क्वांटम कंप्यूटर्स"),
+)
+
+_EN_TO_HI_WORDS: Dict[str, str] = {
+    "silicon": "सिलिकॉन", "valley": "वैली", "elizabeth": "एलिज़ाबेथ", "holmes": "होम्स",
+    "theranos": "थेरानोस", "quantum": "क्वांटम", "computer": "कंप्यूटर", "computers": "कंप्यूटर्स",
+    "computing": "कंप्यूटिंग", "iphone": "आईफोन", "apple": "ऐपल", "google": "गूगल",
+    "youtube": "यूट्यूब", "meta": "मेटा", "amazon": "अमेज़न", "microsoft": "माइक्रोसॉफ्ट",
+    "nvidia": "एनवीडिया", "tesla": "टेस्ला", "openai": "ओपन ए आई", "anthropic": "एंथ्रोपिक",
+    "gemini": "जेमिनी", "spacex": "स्पेस एक्स", "startup": "स्टार्टअप", "startups": "स्टार्टअप्स",
+    "supreme": "सुप्रीम", "court": "कोर्ट", "bank": "बैंक", "banks": "बैंक्स", "banking": "बैंकिंग",
+    "india": "इंडिया", "indian": "इंडियन", "bharat": "भारत", "mumbai": "मुंबई", "delhi": "दिल्ली",
+    "bengaluru": "बेंगलुरु", "bangalore": "बेंगलुरु", "hyderabad": "हैदराबाद", "chennai": "चेन्नई",
+    "kolkata": "कोलकाता", "pune": "पुणे", "gujarat": "गुजरात", "ahmedabad": "अहमदाबाद",
+    "market": "मार्केट", "markets": "मार्केट्स", "share": "शेयर", "shares": "शेयर्स",
+    "stock": "स्टॉक", "stocks": "स्टॉक्स", "sensex": "सेंसेक्स", "nifty": "निफ्टी",
+    "price": "प्राइस", "prices": "प्राइसेज़", "rate": "रेट", "rates": "रेट्स",
+    "repo": "रेपो", "cut": "कट", "hike": "हाइक", "inflation": "इन्फ्लेशन",
+    "economy": "इकॉनमी", "economic": "इकॉनमिक", "budget": "बजट", "tax": "टैक्स",
+    "taxes": "टैक्सेज़", "loan": "लोन", "loans": "लोन्स", "tariff": "टैरिफ", "tariffs": "टैरिफ्स",
+    "billion": "बिलियन", "million": "मिलियन", "trillion": "ट्रिलियन", "crore": "करोड़",
+    "lakh": "लाख", "rupee": "रुपये", "rupees": "रुपये", "dollar": "डॉलर", "dollars": "डॉलर",
+    "percent": "प्रतिशत", "point": "पॉइंट", "points": "पॉइंट्स", "bps": "बेसिस पॉइंट्स",
+    "data": "डेटा", "tech": "टेक", "technology": "टेक्नोलॉजी", "chip": "चिप", "chips": "चिप्स",
+    "semiconductor": "सेमीकंडक्टर", "software": "सॉफ्टवेयर", "hardware": "हार्डवेयर",
+    "internet": "इंटरनेट", "online": "ऑनलाइन", "digital": "डिजिटल", "app": "ऐप", "apps": "ऐप्स",
+    "payment": "पेमेंट", "payments": "पेमेंट्स", "paytm": "पेटीएम", "rupay": "रूपे",
+    "aadhaar": "आधार", "fastag": "फास्टैग", "cyber": "साइबर", "hack": "हैक", "hacker": "हैकर्स",
+    "scam": "स्कैम", "fraud": "फ्रॉड", "crime": "क्राइम", "police": "पुलिस",
+    "government": "गवर्नमेंट", "govt": "सरकार", "parliament": "संसद", "minister": "मिनिस्टर",
+    "policy": "पॉलिसी", "rule": "रूल", "rules": "रूल्स", "bill": "बिल", "act": "ऐक्ट",
+    "ban": "बैन", "fine": "फाइन", "probe": "जाँच", "verdict": "फैसला", "report": "रिपोर्ट",
+    "news": "न्यूज़", "breaking": "ब्रेकिंग", "update": "अपडेट", "live": "लाइव",
+    "alert": "अलर्ट", "world": "वर्ल्ड", "global": "ग्लोबल", "system": "सिस्टम",
+    "systems": "सिस्टम्स", "network": "नेटवर्क", "server": "सर्वर", "cloud": "क्लाउड",
+    "model": "मॉडल", "robot": "रोबोट", "robots": "रोबोट्स", "drone": "ड्रोन", "drones": "ड्रोन्स",
+    "missile": "मिसाइल", "rocket": "रॉकेट", "satellite": "सैटेलाइट", "space": "स्पेस",
+    "orbit": "ऑर्बिट", "mission": "मिशन", "launch": "लॉन्च", "record": "रिकॉर्ड",
+    "cricket": "क्रिकेट", "match": "मैच", "final": "फाइनल", "player": "प्लेयर", "team": "टीम",
+    "score": "स्कोर", "stadium": "स्टेडियम", "company": "कंपनी", "companies": "कंपनियाँ",
+    "founder": "फाउंडर", "investor": "इन्वेस्टर", "investors": "इन्वेस्टर्स", "deal": "डील",
+    "funding": "फंडिंग", "profit": "प्रॉफिट", "loss": "लॉस", "revenue": "रेवेन्यू",
+    "energy": "एनर्जी", "solar": "सोलर", "power": "पावर", "grid": "ग्रिड", "oil": "ऑयल",
+    "petrol": "पेट्रोल", "diesel": "डीज़ल", "battery": "बैटरी", "lithium": "लिथियम",
+    "train": "ट्रेन", "metro": "मेट्रो", "railway": "रेलवे", "railways": "रेलवे",
+    "airport": "एयरपोर्ट", "flight": "फ्लाइट", "airline": "एयरलाइन", "indigo": "इंडिगो",
+    "highway": "हाईवे", "expressway": "एक्सप्रेसवे", "port": "पोर्ट", "export": "एक्सपोर्ट",
+    "import": "इम्पोर्ट", "tata": "टाटा", "reliance": "रिलायंस", "jio": "जियो",
+    "airtel": "एयरटेल", "infosys": "इंफोसिस", "swiggy": "स्विगी", "zomato": "ज़ोमैटो",
+    "zepto": "ज़ेप्टो", "flipkart": "फ्लिपकार्ट", "adani": "अडानी", "ambani": "अंबानी",
+    "china": "चाइना", "america": "अमेरिका", "russia": "रूस", "pakistan": "पाकिस्तान",
+    "bangladesh": "बांग्लादेश", "japan": "जापान", "europe": "यूरोप", "finland": "फिनलैंड",
+    "helsinki": "हेलसिंकी", "london": "लंदन", "california": "कैलिफोर्निया",
+    "health": "हेल्थ", "brain": "ब्रेन", "heart": "हार्ट", "sleep": "स्लीप",
+    "blood": "ब्लड", "drop": "ड्रॉप", "test": "टेस्ट", "lab": "लैब", "doctor": "डॉक्टर",
+    "hospital": "हॉस्पिटल", "cancer": "कैंसर", "vaccine": "वैक्सीन", "virus": "वायरस",
+    "science": "साइंस", "scientist": "साइंटिस्ट", "research": "रिसर्च",
+    "secret": "सीक्रेट", "truth": "ट्रुथ", "fact": "फैक्ट", "facts": "फैक्ट्स",
+    "story": "स्टोरी", "video": "वीडियो", "phone": "फोन", "smartphone": "स्मार्टफोन",
+    "mobile": "मोबाइल", "laptop": "लैपटॉप", "user": "यूज़र", "users": "यूज़र्स",
+    "growth": "ग्रोथ", "crash": "क्रैश", "boom": "बूम", "rally": "रैली", "index": "इंडेक्स",
+    "risk": "रिस्क", "trap": "ट्रैप", "game": "गेम", "plan": "प्लान", "future": "फ्यूचर",
+    "odds": "ऑड्स", "vs": "वर्सेज़", "fy": "एफ वाई", "q1": "क्वार्टर एक", "q2": "क्वार्टर दो",
+    "q3": "क्वार्टर तीन", "q4": "क्वार्टर चार", "day": "डे", "month": "मंथ", "year": "ईयर",
+    "time": "टाइम", "first": "फर्स्ट", "second": "सेकंड", "biggest": "सबसे बड़ा",
+    "new": "नया", "top": "टॉप", "super": "सुपर", "mega": "मेगा", "ultra": "अल्ट्रा",
+    "smart": "स्मार्ट", "fast": "फास्ट", "free": "फ्री", "gold": "गोल्ड", "silver": "सिल्वर",
+    "bitcoin": "बिटकॉइन", "crypto": "क्रिप्टो", "green": "ग्रीन", "clean": "क्लीन",
+    "defence": "डिफेंस", "defense": "डिफेंस", "navy": "नेवी", "army": "आर्मी",
+    "radar": "रडार", "nuclear": "न्यूक्लियर", "security": "सिक्योरिटी", "border": "बॉर्डर",
+    "trade": "ट्रेड", "war": "वॉर", "crisis": "क्राइसिस", "shock": "शॉक", "warning": "वॉर्निंग",
+    "millionaire": "मिलियनेयर", "billionaire": "बिलेनियर", "unicorn": "यूनिकॉर्न",
+    "economy": "इकॉनमी", "retail": "रिटेल", "consumer": "कस्टमर", "signal": "सिग्नल",
+    "account": "अकाउंट", "card": "कार्ड", "credit": "क्रेडिट", "debit": "डेबिट",
+    "wallet": "वॉलेट", "cash": "कैश", "upi": "यू पी आई", "emi": "ई एम आई",
+}
+
+_LATIN_DIGRAPHS: Tuple[Tuple[str, str], ...] = (
+    ("tion", "शन"), ("sion", "ज़न"), ("sh", "श"), ("ch", "च"), ("th", "थ"),
+    ("ph", "फ"), ("kh", "ख"), ("gh", "घ"), ("bh", "भ"), ("dh", "ध"),
+    ("ee", "ई"), ("oo", "ऊ"), ("ou", "ाउ"), ("ai", "ऐ"), ("ay", "ए"),
+    ("ea", "ई"), ("ie", "ई"), ("qu", "क्व"), ("ck", "क"), ("ng", "ंग"),
+)
+_LATIN_CONS = {
+    "b": "ब", "c": "क", "d": "ड", "f": "फ", "g": "ग", "h": "ह", "j": "ज", "k": "क",
+    "l": "ल", "m": "म", "n": "न", "p": "प", "q": "क", "r": "र", "s": "स", "t": "ट",
+    "v": "व", "w": "व", "x": "क्स", "y": "य", "z": "ज़",
+}
+_LATIN_VOWELS_MATRA = {"a": "ा", "e": "े", "i": "ि", "o": "ो", "u": "ु"}
+_LATIN_VOWELS_INDEP = {"a": "अ", "e": "ए", "i": "इ", "o": "ओ", "u": "उ"}
+
+
+def _latin_word_to_devanagari(word: str) -> str:
+    """Clean phonetic fallback transliterator so zero Latin words remain inside Gemini TTS input."""
+    low = word.lower()
+    if low in _EN_TO_HI_WORDS:
+        return _EN_TO_HI_WORDS[low]
+    # Short all-caps acronym spell-out (e.g. "NRIs", "BHEL", "ONGC")
+    if word.isupper() and 2 <= len(word) <= 4:
+        letter_hi = {
+            "A": "ए", "B": "बी", "C": "सी", "D": "डी", "E": "ई", "F": "एफ", "G": "जी",
+            "H": "एच", "I": "आई", "J": "जे", "K": "के", "L": "एल", "M": "एम", "N": "एन",
+            "O": "ओ", "P": "पी", "Q": "क्यू", "R": "आर", "S": "एस", "T": "टी", "U": "यू",
+            "V": "वी", "W": "डब्ल्यू", "X": "एक्स", "Y": "वाई", "Z": "ज़ेड",
+        }
+        return " ".join(letter_hi.get(ch, ch) for ch in word)
+    out = []
+    i = 0
+    n = len(low)
+    prev_cons = False
+    while i < n:
+        matched = False
+        for dg, rep in _LATIN_DIGRAPHS:
+            if low.startswith(dg, i):
+                if rep in ("ाउ", "ई", "ऊ", "ऐ", "ए") and prev_cons:
+                    matra_dg = {"ई": "ी", "ऊ": "ू", "ऐ": "ै", "ए": "े", "ाउ": "ाउ"}
+                    out.append(matra_dg.get(rep, rep))
+                    prev_cons = False
+                else:
+                    out.append(rep)
+                    prev_cons = rep not in ("ाउ", "ई", "ऊ", "ऐ", "ए", "शन", "ज़न")
+                i += len(dg)
+                matched = True
+                break
+        if matched:
+            continue
+        ch = low[i]
+        if ch in _LATIN_CONS:
+            out.append(_LATIN_CONS[ch])
+            prev_cons = True
+        elif ch in _LATIN_VOWELS_INDEP:
+            if prev_cons:
+                if ch != "a" or i == n - 1:
+                    out.append(_LATIN_VOWELS_MATRA[ch])
+            else:
+                out.append(_LATIN_VOWELS_INDEP[ch])
+            prev_cons = False
+        i += 1
+    res = "".join(out).strip()
+    return res if res else word
+
+
+def _num_to_hindi_word(num_str: str) -> str:
+    clean = str(num_str or "").strip().replace(",", "")
+    if re.fullmatch(r"\d+", clean):
+        val = int(clean)
+        if 0 <= val <= 100:
+            return _HI_UNITS[val]
+    return clean
+
+
+def _decimal_to_hindi_spoken(int_str: str, frac_str: str) -> str:
+    """Speak decimals cleanly digit-by-digit: 5.25 -> पाँच पॉइंट दो पाँच; 6.00 -> छह; 5.50 -> पाँच पॉइंट पाँच."""
+    ip = _num_to_hindi_word(int_str)
+    trimmed = frac_str.rstrip("0")
+    if not trimmed:
+        return ip
+    frac_words = " ".join(_HI_UNITS[int(ch)] for ch in trimmed if ch.isdigit())
+    return f"{ip} पॉइंट {frac_words}"
+
+
+def _ensure_devanagari_lead(text: str) -> str:
+    """Guarantee first spoken token starts with Devanagari so Gemini TTS locks Indian Hindi accent."""
+    t = str(text or "").strip()
+    if not t:
+        return ""
+    m = re.match(r"[\s\"'“”‘’(\[]*([A-Za-z\u0900-\u097F0-9]+)", t)
+    if m and not re.search(r"[\u0900-\u097F]", m.group(1)):
+        return f"देखिए, {t}"
+    return t
+
+
+def normalize_tts_hindi(text: str) -> str:
+    """
+    Deterministic TTS-only spoken Hindi/Hinglish normalizer.
+    Converts ratios, decimals, percentages, basis points, currency shorthand,
+    possessives, abbreviations, and Latin words into natural spoken Devanagari.
+    Never used on on-screen captions.
+    """
+    out = str(text or "").strip()
+    if not out:
+        return ""
+
+    # 0. Normalize English possessives ('s / ’s) cleanly before transliteration
+    out = re.sub(r"([A-Za-z0-9]+)(?:'s|’s)\b", r"\1 का", out)
+
+    # 1. Currency shorthand: ₹30L / ₹30 lakh / ₹50Cr / ₹10K / ₹500
+    def _inr_scale(m: re.Match[str]) -> str:
+        raw_num = m.group(1).replace(",", "")
+        num = _decimal_to_hindi_spoken(*raw_num.split(".", 1)) if "." in raw_num else _num_to_hindi_word(raw_num)
+        unit_raw = m.group(2).lower()
+        if unit_raw.startswith(("cr", "करोड")):
+            unit = "करोड़"
+        elif unit_raw.startswith(("l", "लाख")):
+            unit = "लाख"
+        elif unit_raw.startswith(("b", "बिलियन")):
+            unit = "बिलियन"
+        elif unit_raw.startswith(("m", "मिलियन")):
+            unit = "मिलियन"
+        else:
+            unit = "हज़ार"
+        return f"{num} {unit} रुपये"
+
+    out = re.sub(
+        r"(?:₹|Rs\.?|INR)\s*(\d[\d,]*(?:\.\d+)?)\s*(Cr|Crores?|cr|crores?|Lakhs?|lakhs?|L|Billion|billion|bn|Million|million|mn|K|k|करोड़|लाख)\b",
+        _inr_scale,
+        out,
+    )
+    out = re.sub(
+        r"(?:₹|Rs\.?)\s*(\d[\d,]*(?:\.\d+)?)",
+        lambda m: f"{_decimal_to_hindi_spoken(*m.group(1).replace(',', '').split('.', 1)) if '.' in m.group(1) else _num_to_hindi_word(m.group(1))} रुपये",
+        out,
+    )
+
+    # 2. USD shorthand: $9B / $9 billion / $5M / $2T / $50K / $100
+    def _usd_scale(m: re.Match[str]) -> str:
+        raw_num = m.group(1).replace(",", "")
+        num = _decimal_to_hindi_spoken(*raw_num.split(".", 1)) if "." in raw_num else _num_to_hindi_word(raw_num)
+        unit_raw = m.group(2).lower()
+        if unit_raw.startswith(("t", "ट्रिलियन")):
+            unit = "ट्रिलियन"
+        elif unit_raw.startswith(("b", "बिलियन")):
+            unit = "बिलियन"
+        elif unit_raw.startswith(("m", "मिलियन")):
+            unit = "मिलियन"
+        else:
+            unit = "हज़ार"
+        return f"{num} {unit} डॉलर"
+
+    out = re.sub(
+        r"\$\s*(\d[\d,]*(?:\.\d+)?)\s*(Trillion|trillion|T|Billion|billion|bn|B|Million|million|mn|M|K|k)\b",
+        _usd_scale,
+        out,
+    )
+    out = re.sub(
+        r"\$\s*(\d[\d,]*(?:\.\d+)?)",
+        lambda m: f"{_decimal_to_hindi_spoken(*m.group(1).replace(',', '').split('.', 1)) if '.' in m.group(1) else _num_to_hindi_word(m.group(1))} डॉलर",
+        out,
+    )
+
+    # 3. Percentages with digit-by-digit decimals: 6.00% -> छह प्रतिशत, 5.50% -> पाँच पॉइंट पाँच प्रतिशत, 5.25% -> पाँच पॉइंट दो पाँच प्रतिशत
+    def _pct_repl(m: re.Match[str]) -> str:
+        raw = m.group(1)
+        if "." in raw:
+            a, b = raw.split(".", 1)
+            return f"{_decimal_to_hindi_spoken(a, b)} प्रतिशत"
+        return f"{_num_to_hindi_word(raw)} प्रतिशत"
+
+    out = re.sub(r"(\d+(?:\.\d+)?)\s*%", _pct_repl, out)
+    out = re.sub(
+        r"\b(\d+(?:\.\d+)?)\s*bps?\b",
+        lambda m: (
+            f"{_decimal_to_hindi_spoken(*m.group(1).split('.', 1)) if '.' in m.group(1) else m.group(1)} "
+            + ("बेसिस पॉइंट" if m.group(1) == "1" else "बेसिस पॉइंट्स")
+        ),
+        out,
+        flags=re.I,
+    )
+
+    # 4. General standalone decimals (e.g. 5.25 -> पाँच पॉइंट दो पाँच), preserving versions like v1.2.3
+    out = re.sub(
+        r"(?<![A-Za-z0-9.])(\d{1,3})\.(\d{1,3})(?![.\d])",
+        lambda m: _decimal_to_hindi_spoken(m.group(1), m.group(2)),
+        out,
+    )
+
+    # 5. Ratios / odds / scores like 66-1 -> छियासठ से एक (skip dates like 12-05-2026 & FY 2024-25)
+    def _ratio_repl(m: re.Match[str]) -> str:
+        left, right = int(m.group(1)), int(m.group(2))
+        if left <= 100 and right <= 100:
+            return f"{_HI_UNITS[left]} से {_HI_UNITS[right]}"
+        return m.group(0)
+
+    out = re.sub(
+        r"(?<![A-Za-z0-9/\-])(\d{1,2})\s*[-–]\s*(\d{1,2})(?![A-Za-z0-9/\-])",
+        _ratio_repl,
+        out,
+    )
+
+    # 6. Multi-word English phrases first (e.g., Silicon Valley -> सिलिकॉन वैली)
+    for en_ph, hi_ph in _EN_PHRASES_TO_HI:
+        out = re.sub(rf"\b{re.escape(en_ph)}\b", hi_ph, out, flags=re.I)
+
+    # 7. Common acronyms -> natural spoken Devanagari
+    for abbr, spoken, case_sens in _TTS_ABBREV_MAP:
+        flags = 0 if case_sens else re.I
+        out = re.sub(rf"\b{re.escape(abbr)}\b", spoken, out, flags=flags)
+
+    # 8. Transliterate ALL remaining Latin words so Puck never flips into American English accent
+    out = re.sub(r"\b[A-Za-z][A-Za-z\-']*\b", lambda m: _latin_word_to_devanagari(m.group(0)), out)
+
+    # 9. Clean duplicate spaces while keeping natural pause markers (—, ..., commas)
+    out = re.sub(r"[ \t]{2,}", " ", out).strip()
+    return out
+
+
+def resolve_gemini_voice_name(speaker: str = "", voice_override: str = "") -> str:
+    """Resolve Gemini TTS prebuilt voiceName: explicit arg > GEMINI_TTS_VOICE env > speaker map > Fenrir."""
+    explicit = str(voice_override or "").strip()
+    if explicit:
+        return explicit
+    env_voice = (os.getenv("GEMINI_TTS_VOICE") or "").strip()
+    if env_voice:
+        return env_voice
+    spk_key = str(speaker or "").strip().lower()
+    return _SPEAKER_TO_GEMINI_VOICE.get(spk_key, "Fenrir")
 
 
 def find_ffmpeg() -> str:
@@ -95,7 +511,21 @@ def _audio_bytes_to_pcm44k(raw_bytes: bytes, mime: str, tmp_dir: Path, idx: int,
     return np.frombuffer(res.stdout, dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def _trim_silence(samples: np.ndarray, pad_ms: int = 55) -> np.ndarray:
+def _apply_edge_crossfade(samples: np.ndarray, fade_ms: int = 20) -> np.ndarray:
+    """Apply smooth cosine fade-in/out at clip edges to eliminate clicks and micro-chops."""
+    if samples.size < 200 or fade_ms <= 0:
+        return samples
+    n_fade = min(samples.size // 4, int(SAMPLE_RATE * (fade_ms / 1000.0)))
+    if n_fade < 8:
+        return samples
+    out = samples.copy()
+    ramp = 0.5 - 0.5 * np.cos(np.linspace(0.0, np.pi, n_fade, dtype=np.float32))
+    out[:n_fade] *= ramp
+    out[-n_fade:] *= ramp[::-1]
+    return out
+
+
+def _trim_silence(samples: np.ndarray, pad_ms: int = 145) -> np.ndarray:
     if samples.size < 400:
         return samples
     win = int(SAMPLE_RATE * 0.01)
@@ -104,14 +534,14 @@ def _trim_silence(samples: np.ndarray, pad_ms: int = 55) -> np.ndarray:
         return samples
     blocks = samples[: n_win * win].reshape(n_win, win)
     rms = np.sqrt(np.mean(blocks ** 2, axis=1))
-    thresh = max(0.012, float(np.max(rms)) * 0.045)
+    thresh = max(0.008, float(np.max(rms)) * 0.032)
     active = np.where(rms > thresh)[0]
     if active.size == 0:
         return samples
     pad = int(SAMPLE_RATE * (pad_ms / 1000.0))
     start = max(0, int(active[0] * win) - pad)
     end = min(samples.size, int((active[-1] + 1) * win) + pad)
-    return samples[start:end]
+    return _apply_edge_crossfade(samples[start:end], fade_ms=22)
 
 
 def _write_wav(path: Path, samples: np.ndarray) -> None:
@@ -197,14 +627,14 @@ def _align_single_shot_beats(
 
 
 def _build_beat_captions(caption_text: str, start_sec: float, end_sec: float, fps: int = 30) -> List[Dict[str, Any]]:
-    """Split clean Roman Hinglish beat text into crisp 3-word chunks timed smoothly across the exact beat duration."""
-    clean = re.sub(r"[-\u2013\u2014/]+", " ", str(caption_text or "")).strip()
-    tokens = [t.strip(".,!?;:\"'()[]{}") for t in clean.split() if t.strip(".,!?;:\"'()[]{}")]
+    """Split actual spoken Hindi/Hinglish beat text into crisp 2-4 word pills synced across [start_sec, end_sec]."""
+    clean = re.sub(r"[-\u2013\u2014/।|…]+", " ", str(caption_text or "")).strip()
+    tokens = [t.strip(".,!?;:\"'()[]{}।|") for t in clean.split() if t.strip(".,!?;:\"'()[]{}।|")]
     if not tokens:
         return []
 
     dur = max(0.35, end_sec - start_sec)
-    weights = [max(2.2, len(t) * 0.85 + 1.2) for t in tokens]
+    weights = [max(2.0, len(re.sub(r"[\u093e-\u094f\u0900-\u0903\u0962\u0963]", "", t)) * 0.9 + 1.0) for t in tokens]
     total_w = sum(weights)
 
     word_spans = []
@@ -243,6 +673,80 @@ def _build_beat_captions(caption_text: str, start_sec: float, end_sec: float, fp
 
 _STUDIO_ROOT = Path(__file__).resolve().parents[1]
 _AUDIO_ASSET_CACHE: Dict[str, Optional[np.ndarray]] = {}
+
+
+def ensure_phase3_sfx_assets(sfx_dir: Optional[Path] = None) -> Dict[str, Path]:
+    """Synthesize clean, subtle local WAV SFX into assets/sfx/ if any are missing (100% zero-cost)."""
+    target_dir = sfx_dir or (_STUDIO_ROOT / "assets" / "sfx")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    sr = float(SAMPLE_RATE)
+    rng = np.random.default_rng(31415)
+
+    def _finish_norm(sig: np.ndarray, peak: float = 0.85) -> np.ndarray:
+        fade = min(sig.size // 6, int(sr * 0.008))
+        if fade > 2:
+            sig = sig.copy()
+            sig[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)
+            sig[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        pk = float(np.max(np.abs(sig)) + 1e-6)
+        return np.clip((sig / pk) * peak, -0.95, 0.95).astype(np.float32)
+
+    builders: Dict[str, Any] = {}
+
+    def _build_whoosh() -> np.ndarray:
+        dur = 0.28
+        t = np.linspace(0.0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+        noise = rng.normal(0.0, 1.0, t.size).astype(np.float32)
+        soft_lo = np.convolve(noise, np.ones(42, dtype=np.float32) / 42.0, mode="same")
+        soft_mid = np.convolve(noise, np.ones(14, dtype=np.float32) / 14.0, mode="same")
+        sweep = np.sin(np.pi * t / dur)
+        sig = (soft_lo * (1.0 - 0.55 * sweep) + soft_mid * (0.65 * sweep)) * (sweep ** 1.8)
+        return _finish_norm(sig, 0.82)
+
+    def _build_paper_flip() -> np.ndarray:
+        dur = 0.22
+        t = np.linspace(0.0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+        noise = rng.normal(0.0, 1.0, t.size).astype(np.float32)
+        # Differentiated filtered noise gives crisp paper friction without harsh hiss
+        crisp = np.diff(noise, prepend=0.0)
+        crisp = np.convolve(crisp, np.ones(7, dtype=np.float32) / 7.0, mode="same")
+        body = np.convolve(noise, np.ones(16, dtype=np.float32) / 16.0, mode="same")
+        env1 = np.exp(-((t - 0.045) / 0.022) ** 2) * 0.55
+        env2 = np.exp(-((t - 0.115) / 0.040) ** 2) * 1.00
+        env = env1 + env2
+        sig = (0.72 * crisp + 0.28 * body) * env
+        return _finish_norm(sig, 0.84)
+
+    def _build_sub_boom() -> np.ndarray:
+        dur = 0.50
+        t = np.linspace(0.0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+        freq = 118.0 * np.exp(-t * 8.5) + 36.0
+        phase = 2.0 * np.pi * np.cumsum(freq) / sr
+        core = np.sin(phase) + 0.22 * np.sin(2.0 * phase)
+        env = (1.0 - np.exp(-t * 140.0)) * np.exp(-t * 5.8)
+        return _finish_norm((core * env).astype(np.float32), 0.86)
+
+    def _build_tick() -> np.ndarray:
+        dur = 0.065
+        t = np.linspace(0.0, dur, int(sr * dur), endpoint=False, dtype=np.float32)
+        burst = rng.normal(0.0, 1.0, t.size).astype(np.float32)
+        click = np.convolve(np.diff(burst, prepend=0.0), np.ones(4, dtype=np.float32) / 4.0, mode="same") * np.exp(-t * 150.0)
+        tone = (0.75 * np.sin(2.0 * np.pi * 2250.0 * t) + 0.25 * np.sin(2.0 * np.pi * 4300.0 * t)) * np.exp(-t * 88.0)
+        return _finish_norm((0.45 * click + 0.55 * tone).astype(np.float32), 0.78)
+
+    builders = {
+        "whoosh.wav": _build_whoosh,
+        "paper_flip.wav": _build_paper_flip,
+        "sub_boom.wav": _build_sub_boom,
+        "tick.wav": _build_tick,
+    }
+    out_paths: Dict[str, Path] = {}
+    for fname, fn in builders.items():
+        fp = target_dir / fname
+        if not fp.is_file() or fp.stat().st_size < 1000:
+            _write_wav(fp, fn())
+        out_paths[fname] = fp
+    return out_paths
 
 
 def _load_audio_asset_pcm44k(rel_path: str) -> Optional[np.ndarray]:
@@ -345,22 +849,23 @@ def _generate_sfx_and_bed(
             if (st % 8) in (0, 4):
                 _add(bgm, st * step_s, kick_sig, 0.15)
 
-    # Smooth fade-in/out + Dynamic Voice-Ducking so Hinglish narration is ALWAYS razor-sharp!
-    fade_in = np.minimum(1.0, t_all / 0.45)
-    fade_out = np.minimum(1.0, np.maximum(0.0, (t_all[-1] - t_all) / 0.90))
+    # Smooth fade-in/out + gentle pre-leveling (single smooth sidechain handles ducking — zero double-duck pumping!)
+    fade_in = np.minimum(1.0, t_all / 0.55)
+    fade_out = np.minimum(1.0, np.maximum(0.0, (t_all[-1] - t_all) / 1.25))
     bgm *= (fade_in * fade_out).astype(np.float32)
 
     if voice_samples is not None and voice_samples.size == total_samples:
-        win = int(SAMPLE_RATE * 0.04)
+        win = int(SAMPLE_RATE * 0.05)
         n_w = total_samples // win
-        if n_w > 2:
+        if n_w > 6:
             v_rms = np.sqrt(np.mean(voice_samples[: n_w * win].reshape(n_w, win) ** 2, axis=1))
-            sm = np.convolve(v_rms, np.ones(6, dtype=np.float32) / 6.0, mode="same")
-            speaking = np.clip(sm / 0.042, 0.0, 1.0)
-            duck_w = 0.95 - 0.56 * speaking
+            # Very slow 350ms envelope so BGM breathes calmly instead of pumping per syllable
+            sm = np.convolve(v_rms, np.ones(7, dtype=np.float32) / 7.0, mode="same")
+            speaking = np.clip(sm / 0.055, 0.0, 1.0)
+            duck_w = 0.88 - 0.18 * speaking
             duck_full = np.repeat(duck_w, win)
             if duck_full.size < total_samples:
-                duck_full = np.pad(duck_full, (0, total_samples - duck_full.size), constant_values=0.45)
+                duck_full = np.pad(duck_full, (0, total_samples - duck_full.size), constant_values=0.80)
             bgm *= duck_full[:total_samples].astype(np.float32)
 
     # 2. Load REAL HD SFX assets with clean normalization & procedural fallbacks
@@ -393,50 +898,66 @@ def _generate_sfx_and_bed(
     t_rad = np.linspace(0, 0.42, int(SAMPLE_RATE * 0.42), endpoint=False, dtype=np.float32)
     radar_sig = (0.7 * np.sin(2 * np.pi * 1046.5 * t_rad) + 0.3 * np.sin(2 * np.pi * 1567.98 * t_rad)) * np.exp(-t_rad * 7.5)
 
-    hd_impact = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/sub_impact.wav"), proc_thump)
-    hd_whoosh = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/air_whoosh.wav"), proc_whoosh)
-    hd_pop = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/ui_pop.wav"), proc_pop)
+    ensure_phase3_sfx_assets()
+    hd_whoosh = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/whoosh.wav"), proc_whoosh)
+    hd_paper = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/paper_flip.wav"), marker_sig)
+    hd_boom = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/sub_boom.wav"), proc_thump)
+    hd_tick = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/tick.wav"), proc_pop)
     hd_riser = _norm_sfx(_load_audio_asset_pcm44k("assets/sfx/cinematic_riser.wav"), proc_riser)
 
-    # Opening Hook Slam
-    _add(sfx, 0.0, hd_impact, 0.34 * sfx_mult)
+    # Selective, filmic micro-SFX (-20 dB to -17 dB) — NO harsh pops on every single cut!
+    vol_scale = min(1.0, max(0.45, sfx_mult))
+    theme_key_low = str(ep.get("theme_key") or "").strip().lower()
+    arch_low = str(ep.get("architecture") or "").strip().lower()
+    combo_low = str(ep.get("combo_id") or "").strip().lower()
+    is_newspaper_theme = (
+        theme_key_low in ("newspaper_cream", "newspaper_noir")
+        or arch_low in ("vox_editorial", "noir_dossier")
+        or bool(ep.get("is_light_surface"))
+        or "newspaper" in combo_low
+    )
+    trans_sfx = hd_paper if is_newspaper_theme else hd_whoosh
+    trans_lead = 0.06
 
-    # Archetype-Synced HD Micro-SFX on every beat cut!
+    # Gentle opening cue
+    _add(sfx, 0.0, hd_boom, 0.13 * vol_scale)
+
+    # Selective cues ONLY on meaningful moments (map flyover, press clipping, hero stat, finale)
     for idx, bt in enumerate(beats_timing):
         if idx == 0:
             continue
-        t0 = float(bt["start_sec"])
+        t0 = float(bt.get("start_sec") or 0.0)
         arch = str(bt.get("archetype") or "")
-        if arch in ("proof_card", "web_evidence", "headline_cutout"):
-            _add(sfx, max(0.0, t0 - 0.06), hd_whoosh, 0.19 * sfx_mult)
-            _add(sfx, t0 + 0.22, marker_sig, 0.18 * sfx_mult)
-        elif arch == "map_zoom":
-            _add(sfx, max(0.0, t0 - 0.05), hd_whoosh, 0.16 * sfx_mult)
-            _add(sfx, t0 + 0.04, radar_sig, 0.20 * sfx_mult)
-        elif arch in ("stat_card", "spec_grid"):
-            _add(sfx, t0, hd_pop, 0.25 * sfx_mult)
-        elif arch in ("split_compare", "brand_collage", "timeline_reveal"):
-            _add(sfx, max(0.0, t0 - 0.05), hd_whoosh, 0.20 * sfx_mult)
-            _add(sfx, t0, hd_impact, 0.26 * sfx_mult)
+        role = str(bt.get("role") or "")
+        if role in ("geo", "map") or arch == "map_zoom":
+            _add(sfx, max(0.0, t0 - 0.08), hd_whoosh, 0.105 * vol_scale)
+        elif role in ("proof", "newspaper") or arch in ("proof_card", "web_evidence", "headline_cutout"):
+            _add(sfx, max(0.0, t0 - trans_lead), hd_paper, 0.115 * vol_scale)
+        elif role in ("data", "scale") or arch == "stat_card":
+            _add(sfx, t0, hd_boom, 0.095 * vol_scale)
         elif idx == len(beats_timing) - 1:
-            ris_dur = min(1.1, hd_riser.size / sr)
-            _add(sfx, max(0.0, t0 - ris_dur + 0.08), hd_riser[: int(ris_dur * sr)], 0.18 * sfx_mult)
-            _add(sfx, t0, hd_impact, 0.28 * sfx_mult)
-        elif idx % 2 == 0:
-            _add(sfx, max(0.0, t0 - 0.06), hd_whoosh, 0.16 * sfx_mult)
-        else:
-            _add(sfx, t0, hd_pop, 0.14 * sfx_mult)
+            _add(sfx, t0, hd_boom, 0.11 * vol_scale)
+        elif idx % 3 == 0:
+            # Sparse soft texture accent so edits stay fluid, never staccato
+            _add(sfx, max(0.0, t0 - trans_lead), trans_sfx, 0.085 * vol_scale)
 
     return np.clip(bgm + sfx, -0.95, 0.95).astype(np.float32)
 
 
 
-def _synthesize_chunk_gemini_tts(client: httpx.Client, tts_text: str, speaker: str) -> Tuple[bytes, str, str]:
-    """Synthesize a full script (or chunk) with Multi-Key + Multi-Model rotation & zero wasted 429 retries."""
-    voice_name = _SPEAKER_TO_GEMINI_VOICE.get(str(speaker or "").lower(), "Charon")
+def _synthesize_chunk_gemini_tts(
+    client: httpx.Client,
+    tts_text: str,
+    speaker: str,
+    voice_name_override: str = "",
+) -> Tuple[bytes, str, str]:
+    """Synthesize spoken Hindi/Hinglish via Gemini TTS (no systemInstruction, no English style directions)."""
+    voice_name = resolve_gemini_voice_name(speaker, voice_name_override)
     keys = get_gemini_keys("tts")
     if not keys:
         raise RuntimeError("No GEMINI_API_KEY / GEMINI_API_KEYS configured for TTS")
+    # Accent-lock guard: ensure first spoken token is Devanagari (no foreign English lead)
+    safe_tts_text = _ensure_devanagari_lead(tts_text)[:3200]
 
     errors: List[str] = []
     for k_idx, g_key in enumerate(keys, 1):
@@ -446,7 +967,7 @@ def _synthesize_chunk_gemini_tts(client: httpx.Client, tts_text: str, speaker: s
                 continue
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={g_key}"
             payload = {
-                "contents": [{"parts": [{"text": tts_text[:3200]}]}],
+                "contents": [{"parts": [{"text": safe_tts_text}]}],
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
                     "speechConfig": {
@@ -501,33 +1022,38 @@ def _synthesize_all_gemini_single_shot(
     fps: int,
     speaker: str,
     pace: float,
+    voice_name: str = "",
 ) -> Tuple[np.ndarray, List[Dict[str, Any]], List[Dict[str, Any]], str]:
     """
-    10X QUOTA SAVER: Synthesizes the ENTIRE 10-beat Short in 1 SINGLE Gemini TTS call
+    10X QUOTA SAVER: Synthesizes the ENTIRE Short in 1 SINGLE Gemini TTS call
     (falls back to 2 chunks ONLY if duration check flags truncation).
+    Applies normalize_tts_hindi() strictly to spoken TTS input — caption_text stays untouched.
     """
     beat_texts: List[str] = []
     total_words = 0
     for b in beats:
-        t = str(b.get("tts_devanagari") or b.get("caption_text") or "").strip()
-        if not t.endswith(("।", "?", "!", ".")):
+        raw_t = str(b.get("tts_devanagari") or b.get("caption_text") or "").strip()
+        t = normalize_tts_hindi(raw_t)
+        if t and not t.endswith(("।", "?", "!", ".")):
             t += "।"
         beat_texts.append(t)
-        total_words += len(str(b.get("caption_text") or t).split())
+        total_words += len(str(b.get("caption_text") or raw_t).split())
 
-    gem_tempo = min(1.12, max(1.0, float(pace) * 0.96))
-    full_text = "\n\n".join(beat_texts)
+    resolved_voice = resolve_gemini_voice_name(speaker, voice_name)
+    # Keep exact 1.0x pitch/time fidelity whenever pace <= 1.015 (zero metallic atempo artifacts!)
+    gem_tempo = 1.0 if float(pace or 1.0) <= 1.015 else min(1.06, float(pace))
+    full_text = _ensure_devanagari_lead("\n\n".join(beat_texts))
     min_expected_dur = max(12.0, total_words * 0.19)
 
     # Attempt 1: 1 SINGLE API call for the entire video!
-    raw_g, mime_g, g_mod = _synthesize_chunk_gemini_tts(client, full_text, speaker)
+    raw_g, mime_g, g_mod = _synthesize_chunk_gemini_tts(client, full_text, speaker, voice_name_override=resolved_voice)
     pcm_all = _audio_bytes_to_pcm44k(raw_g, mime_g, work_dir, 99, atempo=gem_tempo)
-    pcm_all = _trim_silence(pcm_all, pad_ms=60)
+    pcm_all = _trim_silence(pcm_all, pad_ms=145)
     full_dur = pcm_all.size / float(SAMPLE_RATE)
 
     if full_dur >= min_expected_dur:
         spans = _align_single_shot_beats(pcm_all, beats, offset_sec=0.0)
-        tail = np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32)
+        tail = np.zeros(int(SAMPLE_RATE * 0.18), dtype=np.float32)
         voice_raw = np.concatenate([pcm_all, tail])
         beat_timings: List[Dict[str, Any]] = []
         all_captions: List[Dict[str, Any]] = []
@@ -536,6 +1062,7 @@ def _synthesize_all_gemini_single_shot(
             ef = max(sf + 12, int(round(e_sec * fps)))
             beat_timings.append({
                 "beat_id": b["beat_id"],
+                "role": b.get("role", ""),
                 "archetype": b.get("archetype", "real_photo"),
                 "start_sec": round(s_sec, 3),
                 "end_sec": round(e_sec, 3),
@@ -544,8 +1071,8 @@ def _synthesize_all_gemini_single_shot(
                 "duration_frames": max(12, ef - sf),
             })
             all_captions.extend(_build_beat_captions(b["caption_text"], s_sec, e_sec, fps=fps))
-        print(f"[V2-Voice] 1-SHOT Gemini TTS SUCCESS ({g_mod}): {len(beats)} beats in 1 API call ({full_dur:.2f}s)!")
-        return voice_raw, beat_timings, all_captions, f"Gemini 1-Shot TTS ({g_mod})"
+        print(f"[V2-Voice] 1-SHOT Gemini TTS SUCCESS ({g_mod}/{resolved_voice}, tempo={gem_tempo:.2f}x): {len(beats)} beats in 1 API call ({full_dur:.2f}s)!")
+        return voice_raw, beat_timings, all_captions, f"Gemini 1-Shot TTS ({g_mod}/{resolved_voice}, {gem_tempo:.2f}x)"
 
     # Safety Fallback: 2-Chunk synthesis (only 2 API calls total if single-shot truncated!)
     print(f"[V2-Voice WARN] 1-Shot audio too short ({full_dur:.1f}s < {min_expected_dur:.1f}s) -> running 2-chunk fallback...")
@@ -555,18 +1082,19 @@ def _synthesize_all_gemini_single_shot(
     beat_timings = []
     all_captions = []
     cursor_sec = 0.0
-    gap_samples = int(SAMPLE_RATE * 0.10)
+    gap_samples = int(SAMPLE_RATE * 0.16)
     last_mod = g_mod
 
     for c_idx, (c_beats, c_texts) in enumerate(chunks):
-        r_c, m_c, last_mod = _synthesize_chunk_gemini_tts(client, "\n\n".join(c_texts), speaker)
-        c_pcm = _trim_silence(_audio_bytes_to_pcm44k(r_c, m_c, work_dir, 90 + c_idx, atempo=gem_tempo), pad_ms=55)
+        r_c, m_c, last_mod = _synthesize_chunk_gemini_tts(client, "\n\n".join(c_texts), speaker, voice_name_override=resolved_voice)
+        c_pcm = _trim_silence(_audio_bytes_to_pcm44k(r_c, m_c, work_dir, 90 + c_idx, atempo=gem_tempo), pad_ms=145)
         c_spans = _align_single_shot_beats(c_pcm, c_beats, offset_sec=cursor_sec)
         for b, (s_sec, e_sec) in zip(c_beats, c_spans):
             sf = int(round(s_sec * fps))
             ef = max(sf + 12, int(round(e_sec * fps)))
             beat_timings.append({
                 "beat_id": b["beat_id"],
+                "role": b.get("role", ""),
                 "archetype": b.get("archetype", "real_photo"),
                 "start_sec": round(s_sec, 3),
                 "end_sec": round(e_sec, 3),
@@ -581,9 +1109,9 @@ def _synthesize_all_gemini_single_shot(
             parts.append(np.zeros(gap_samples, dtype=np.float32))
             cursor_sec += gap_samples / float(SAMPLE_RATE)
         else:
-            parts.append(np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32))
+            parts.append(np.zeros(int(SAMPLE_RATE * 0.18), dtype=np.float32))
 
-    return np.concatenate(parts), beat_timings, all_captions, f"Gemini 2-Chunk TTS ({last_mod})"
+    return np.concatenate(parts), beat_timings, all_captions, f"Gemini 2-Chunk TTS ({last_mod}/{resolved_voice}, {gem_tempo:.2f}x)"
 
 
 _SPEAKER_TO_EDGE_VOICE = {
@@ -695,25 +1223,18 @@ def _synthesize_all_edge_neural(
     async def _try_voice(v_id: str) -> Optional[List[Tuple[int, Dict[str, Any], Path, float]]]:
         generated: List[Tuple[int, Dict[str, Any], Path, float]] = []
         for idx, b in enumerate(beats):
-            # Use crisp Roman-Hinglish caption_text so English brands (OpenAI, DevDay, GPU, CXMT) pronounce cleanly!
             raw_txt = str(b.get("caption_text") or b.get("tts_devanagari") or "").strip()
             if not raw_txt:
                 continue
-            clean_txt = re.sub(r"[।|]+", ".", raw_txt)
+            clean_txt = normalize_tts_hindi(raw_txt)
+            clean_txt = re.sub(r"[।|]+", ".", clean_txt)
             clean_txt = re.sub(r"([.,!?])([A-Za-z])", r"\1 \2", clean_txt)
             clean_txt = re.sub(r"\s+", " ", clean_txt).strip()
             if not clean_txt.endswith((".", "?", "!")):
                 clean_txt += "."
 
             arch = str(b.get("archetype") or "")
-            if idx == 0:
-                beat_tempo = min(1.24, base_pace + 0.05)
-            elif arch in ("stat_card", "brand_collage", "split_compare"):
-                beat_tempo = min(1.20, base_pace + 0.02)
-            elif idx == len(beats) - 1:
-                beat_tempo = max(1.04, base_pace - 0.01)
-            else:
-                beat_tempo = base_pace + (0.02 if idx % 2 == 0 else -0.01)
+            beat_tempo = min(1.08, max(1.0, base_pace))
 
             out_mp3 = work_dir / f"edge_{v_id}_{idx + 1:02d}.mp3"
             ok = False
@@ -895,15 +1416,17 @@ def synthesize_v2_audio(
     work_dir: Path,
     fps: int = 30,
     speaker: str = "shubh",
-    pace: float = 1.12,
+    pace: float = 1.06,
     edit_profile: Optional[Dict[str, Any]] = None,
+    voice_name: str = "",
 ) -> Dict[str, Any]:
-    global _SARVAM_TTS_OUT_OF_CREDITS
-    api_key = (os.getenv("SARVAM_API_KEY") or "").strip()
+    # Hard-disable quota-exhausted / banned paid providers in default flow
+    _SARVAM_TTS_OUT_OF_CREDITS = True
+    api_key = (os.getenv("SARVAM_API_KEY") or "").strip() if os.getenv("FORCE_PAID_SARVAM") == "1" else ""
     g_keys = get_gemini_keys("tts")
-    el_key = (os.getenv("ELEVENLABS_API_KEY") or "").strip()
+    el_key = (os.getenv("ELEVENLABS_API_KEY") or "").strip() if os.getenv("FORCE_PAID_ELEVENLABS") == "1" else ""
     if not api_key and not el_key and not g_keys:
-        print("[V12-Voice] Running in 0-key Non-SynthID Edge Neural mode.")
+        print("[V12-Voice] Running in 0-cost Edge Neural fallback mode.")
 
     work_dir.mkdir(parents=True, exist_ok=True)
     beats = script_plan["beats"]
@@ -991,14 +1514,14 @@ def synthesize_v2_audio(
         if voice_raw is None and g_keys:
             try:
                 voice_raw, beat_timings, all_captions, tts_provider_label = _synthesize_all_gemini_single_shot(
-                    client, beats, work_dir, fps, speaker, pace
+                    client, beats, work_dir, fps, speaker, pace, voice_name=voice_name
                 )
             except Exception as _gem_tts_exc:
                 print(f"[V2-Voice WARN] Gemini Neural TTS failed ({_gem_tts_exc}) -> trying backup providers...")
                 voice_raw = None
 
-        # 4. Tier 3: ElevenLabs (if key configured)
-        if voice_raw is None:
+        # 4. Tier 3: ElevenLabs disabled unless FORCE_PAID_ELEVENLABS=1
+        if voice_raw is None and el_key:
             el_res = _synthesize_all_elevenlabs(client, beats, work_dir, fps, speaker)
             if el_res is not None:
                 voice_raw, beat_timings, all_captions, tts_provider_label = el_res
@@ -1012,9 +1535,48 @@ def synthesize_v2_audio(
                 raise RuntimeError("All TTS providers (Sarvam, Google Cloud, Gemini TTS, Edge Madhur) failed!")
 
     total_dur = voice_raw.size / float(SAMPLE_RATE)
-    HARD_MAX_SHORT_SEC = 48.0
-    if total_dur > HARD_MAX_SHORT_SEC:
-        speed_scale = min(1.32, total_dur / 45.5)
+    HARD_MAX_SHORT_SEC = 58.0
+    ENDING_TAIL_SEC = 1.15  # smooth BGM exhale fade instead of abrupt stop
+
+    # Only gently tighten excessive dead silence (>0.50s -> 0.32s) if raw clip threatens the 58s Shorts cap
+    if total_dur + ENDING_TAIL_SEC > 56.5 and beat_timings:
+        win = int(SAMPLE_RATE * 0.02)
+        n_w = voice_raw.size // win
+        if n_w > 10:
+            blocks = voice_raw[: n_w * win].reshape(n_w, win)
+            rms = np.sqrt(np.mean(blocks ** 2, axis=1))
+            quiet = rms < max(0.007, float(np.percentile(rms, 92)) * 0.032)
+            keep_chunks: List[np.ndarray] = []
+            q_run = 0
+            max_q = 16  # keep natural 320ms breaths
+            for wi in range(n_w):
+                if quiet[wi]:
+                    q_run += 1
+                    if q_run <= max_q:
+                        keep_chunks.append(blocks[wi])
+                else:
+                    q_run = 0
+                    keep_chunks.append(blocks[wi])
+            compact = np.concatenate(keep_chunks) if keep_chunks else voice_raw
+            if compact.size < int(voice_raw.size * 0.98) and compact.size > SAMPLE_RATE * 15:
+                ratio_c = compact.size / float(voice_raw.size)
+                voice_raw = compact
+                total_dur = voice_raw.size / float(SAMPLE_RATE)
+                for bt in beat_timings:
+                    bt["start_sec"] = round(bt["start_sec"] * ratio_c, 3)
+                    bt["end_sec"] = round(bt["end_sec"] * ratio_c, 3)
+                    bt["start_frame"] = int(round(bt["start_sec"] * fps))
+                    bt["end_frame"] = max(bt["start_frame"] + 10, int(round(bt["end_sec"] * fps)))
+                for seg in all_captions:
+                    seg["startFrame"] = int(round(seg["startFrame"] * ratio_c))
+                    seg["endFrame"] = max(seg["startFrame"] + 4, int(round(seg["endFrame"] * ratio_c)))
+                    for wd in seg["words"]:
+                        wd["startFrame"] = int(round(wd["startFrame"] * ratio_c))
+                        wd["endFrame"] = max(wd["startFrame"] + 2, int(round(wd["endFrame"] * ratio_c)))
+                print(f"[V12-Voice] Tightened internal dead silences -> {total_dur:.2f}s")
+
+    if total_dur + ENDING_TAIL_SEC > HARD_MAX_SHORT_SEC - 0.3:
+        speed_scale = min(1.10, (total_dur + ENDING_TAIL_SEC) / 55.8)
         tmp_slow = work_dir / "v2_pre_clamp.wav"
         _write_wav(tmp_slow, voice_raw)
         ff_c = find_ffmpeg()
@@ -1038,11 +1600,19 @@ def synthesize_v2_audio(
                 for wd in seg["words"]:
                     wd["startFrame"] = int(round(wd["startFrame"] * inv))
                     wd["endFrame"] = max(wd["startFrame"] + 2, int(round(wd["endFrame"] * inv)))
-            print(f"[V2-Voice] Applied crisp Shorts pacing clamp ({speed_scale:.3f}x -> {total_dur:.2f}s)")
-    # V14.8 Clean Ending Breath: 0.35s tail guarantees final spoken syllable is NEVER clipped!
-    voice_raw = np.concatenate([voice_raw, np.zeros(int(SAMPLE_RATE * 0.35), dtype=np.float32)])
+            print(f"[V12-Voice] Applied strict Shorts pacing clamp ({speed_scale:.3f}x -> {total_dur:.2f}s)")
+
+    # Hard cap total post-mix duration strictly <= 58.0s (accounting for tail)
+    max_voice_samples = int(SAMPLE_RATE * (HARD_MAX_SHORT_SEC - 0.15))
+    if voice_raw.size > max_voice_samples:
+        print(f"[V12-Voice WARN] Audio still {voice_raw.size/SAMPLE_RATE:.2f}s > 57.85s after tempo clamp -> trimming trailing silence/tail")
+        voice_raw = voice_raw[:max_voice_samples]
+        total_dur = voice_raw.size / float(SAMPLE_RATE)
+
+    tail_sec = min(ENDING_TAIL_SEC, max(0.05, HARD_MAX_SHORT_SEC - total_dur - 0.05))
+    voice_raw = np.concatenate([voice_raw, np.zeros(int(SAMPLE_RATE * tail_sec), dtype=np.float32)])
     total_dur = voice_raw.size / float(SAMPLE_RATE)
-    total_frames = int(math.ceil(total_dur * fps))
+    total_frames = int(math.floor(min(HARD_MAX_SHORT_SEC, total_dur) * fps))
 
     for i in range(len(beat_timings) - 1):
         beat_timings[i]["end_frame"] = beat_timings[i + 1]["start_frame"]
@@ -1069,24 +1639,39 @@ def synthesize_v2_audio(
     subprocess.run(
         [
             ff, "-y", "-i", str(voice_raw_path),
-            "-af", "highpass=f=72,equalizer=f=210:t=q:w=1.2:g=2.4,equalizer=f=3400:t=q:w=1.4:g=2.2,lowpass=f=13800,acompressor=threshold=-18dB:ratio=2.4:attack=8:release=120,loudnorm=I=-16:TP=-1.5:LRA=9",
+            "-af", "highpass=f=75,equalizer=f=185:t=q:w=1.0:g=1.8,equalizer=f=3800:t=q:w=1.4:g=-1.2,equalizer=f=6800:t=q:w=1.6:g=-0.8,lowpass=f=14500,acompressor=threshold=-20dB:ratio=2.0:attack=18:release=180,loudnorm=I=-14:TP=-1.5:LRA=10",
             "-ar", str(SAMPLE_RATE), "-ac", "1", "-c:a", "pcm_s16le", str(voice_norm_path),
         ],
         capture_output=True,
         check=True,
     )
-    subprocess.run(
-        [
-            ff, "-y",
-            "-i", str(voice_norm_path),
-            "-i", str(sfx_path),
-            "-filter_complex", "[0:a]asplit=2[v_main][v_sc];[1:a][v_sc]sidechaincompress=threshold=0.04:ratio=4.5:attack=15:release=240:makeup=1.0[s_duck];[v_main]volume=1.0[vm];[s_duck]volume=0.92[sd];[vm][sd]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]",
-            "-map", "[out]",
-            "-ar", str(SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", str(master_mix_path),
-        ],
-        capture_output=True,
-        check=True,
-    )
+    try:
+        subprocess.run(
+            [
+                ff, "-y",
+                "-i", str(voice_norm_path),
+                "-i", str(sfx_path),
+                "-filter_complex", "[0:a]asplit=2[v_main][v_sc];[1:a][v_sc]sidechaincompress=threshold=0.055:ratio=2.2:attack=60:release=520:makeup=1.0[s_duck];[v_main]volume=1.0[vm];[s_duck]volume=0.80[sd];[vm][sd]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]",
+                "-map", "[out]",
+                "-ar", str(SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", str(master_mix_path),
+            ],
+            capture_output=True,
+            check=True,
+        )
+    except subprocess.CalledProcessError as duck_err:
+        print(f"[V2-Voice WARN] sidechaincompress failed ({duck_err.returncode}) -> using static gentle bed fallback")
+        subprocess.run(
+            [
+                ff, "-y",
+                "-i", str(voice_norm_path),
+                "-i", str(sfx_path),
+                "-filter_complex", "[0:a]volume=1.0[vm];[1:a]volume=0.35[sd];[vm][sd]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[out]",
+                "-map", "[out]",
+                "-ar", str(SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", str(master_mix_path),
+            ],
+            capture_output=True,
+            check=True,
+        )
 
     print(f"[V2-Voice] Synthesized {len(beats)} beats via {tts_provider_label} ({total_dur:.2f}s, {total_frames} frames, {len(all_captions)} caption pills)")
     return {

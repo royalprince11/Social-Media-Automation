@@ -56,3 +56,9 @@ assets/3d_textures/
 v3_output/
 external_kits/
 models_cache/
+
+# Boardroom & secret backup guards
+.env.bak*
+boardroom_output/
+_backup_after_mess_20261218/
+*.pyc

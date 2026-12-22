@@ -1,0 +1,4 @@
+Apache License, Version 2.0 (Google Noto Emoji Animation)
+
+All animated Lottie JSON assets inside this folder are sourced from Google Noto Emoji Animation (`googlefonts/noto-emoji` / `fonts.gstatic.com/s/e/notoemoji`) under the Apache License, Version 2.0.
+https://www.apache.org/licenses/LICENSE-2.0

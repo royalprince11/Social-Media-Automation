@@ -1,0 +1,525 @@
+"""Local Antigravity Hybrid Worker (Phase 3A — Full v15 Bespoke Mode).
+
+Polls Supabase `episode_queue` (default every 120s, or `--once` for Windows Task Scheduler
+wake runs) and dispatches BOTH `create` and `edit_episode` jobs to:
+  C:\\Users\\Prince\\.gemini\\antigravity\\bin\\agentapi.bat new-conversation --model=pro
+
+Safety guarantees:
+- Respects `system_settings.automation_paused` kill-switch & `runner_preference` (`auto`/`local`).
+- Single-job PID-aware lock file prevents two episodes colliding on Root.tsx or RAM.
+- 3-minute background heartbeat daemon (`stale_minutes=40` dead-letter capped at retry_count<=2).
+- Emits live progress events to Supabase `pipeline_events`.
+- Writes UTF-8 prompt file & passes a clean single-line arg to avoid Windows .bat quoting bugs.
+- ZERO getUpdates polling (Cloudflare webhook owns Telegram updates).
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, Tuple
+
+import httpx
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from boardroom_engine.brains import load_env  # noqa: E402
+from boardroom_engine.commander import send_telegram_alert  # noqa: E402
+from studio_v14 import job_queue, seo_packager  # noqa: E402
+from studio_v14.telemetry import emit_event  # noqa: E402
+
+AGENTAPI_BAT = Path(r"C:\Users\Prince\.gemini\antigravity\bin\agentapi.bat")
+LOCK_FILE = ROOT_DIR / "data" / "local_hybrid_worker.lock"
+PROMPTS_DIR = ROOT_DIR / "data" / "worker_prompts"
+
+DEFAULT_POLL_SEC = 120
+HEARTBEAT_SEC = 180
+JOB_TIMEOUT_SEC = 1800  # 30 min hard cap
+META_POLL_SEC = 25
+TERMINAL_OK_STATUSES = {"awaiting_approval", "approved", "scheduled", "published", "completed"}
+
+OPTIONAL_SCHTASKS_CMD = (
+    'schtasks /Create /TN "ShortsEmpireHybridWorker" /TR '
+    '"\\"C:\\Python314\\python.exe\\" \\"'
+    + str(ROOT_DIR / "scripts" / "local_hybrid_worker.py")
+    + '\\" --once" /SC DAILY /ST 14:00 /RL LIMITED /F'
+)
+
+
+def _worker_id() -> str:
+    return f"local:{socket.gethostname()}:{os.getpid()}"
+
+
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        k32 = ctypes.windll.kernel32
+        handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong(0)
+            if k32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return code.value == STILL_ACTIVE
+            return True
+        finally:
+            k32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+class SingleJobLock:
+    """PID-aware file lock preventing overlapping local Antigravity renders."""
+
+    def __init__(self, path: Path = LOCK_FILE) -> None:
+        self.path = path
+        self.acquired = False
+
+    def acquire(self) -> Tuple[bool, str]:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.exists():
+            try:
+                meta = json.loads(self.path.read_text(encoding="utf-8"))
+                old_pid = int(meta.get("pid") or 0)
+                if old_pid and old_pid != os.getpid() and _is_pid_alive(old_pid):
+                    return False, f"locked_by_alive_pid_{old_pid} ({meta.get('started_at', '')})"
+            except Exception:
+                pass
+            try:
+                self.path.unlink(missing_ok=True)
+            except OSError as exc:
+                return False, f"stale_lock_remove_failed:{exc}"
+
+        payload = {
+            "pid": os.getpid(),
+            "worker_id": _worker_id(),
+            "started_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        try:
+            fd = os.open(str(self.path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, indent=2)
+            self.acquired = True
+            return True, "acquired"
+        except FileExistsError:
+            return False, "lock_race_lost"
+        except OSError as exc:
+            return False, f"lock_error:{exc}"
+
+    def release(self) -> None:
+        if not self.acquired:
+            return
+        try:
+            self.path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        self.acquired = False
+
+
+class HeartbeatLoop:
+    """Background daemon thread updating episode_queue.heartbeat_at every 3 min."""
+
+    def __init__(self, queue_id: int, interval_sec: int = HEARTBEAT_SEC) -> None:
+        self.queue_id = queue_id
+        self.interval_sec = interval_sec
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5.0)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval_sec):
+            ok = job_queue.update_heartbeat(self.queue_id)
+            print(f"[LOCAL-WORKER] heartbeat queue_id={self.queue_id} ok={ok}", flush=True)
+
+
+def ship_temp_video_and_buttons(
+    queue_id: int,
+    job_id: str,
+    mp4_path: Path,
+    title: str,
+    env: Dict[str, str],
+) -> Dict[str, Any]:
+    """Upload MP4 to Supabase `rendered-videos` (non-fatal) & send inline approval buttons to Telegram."""
+    out: Dict[str, Any] = {"bucket_ok": False, "bucket_info": "skipped", "buttons_ok": False}
+    try:
+        from scripts.social_sync import upload_temp_video_for_publish
+        ok_tmp, tmp_info = upload_temp_video_for_publish(mp4_path, job_id, env=env)
+        out["bucket_ok"] = bool(ok_tmp)
+        out["bucket_info"] = str(tmp_info)[:120]
+        print(f"[LOCAL-WORKER] rendered-videos upload ok={ok_tmp} info={out['bucket_info']}", flush=True)
+    except Exception as exc:
+        out["bucket_info"] = f"skipped:{type(exc).__name__}"
+        print(f"[LOCAL-WORKER WARN] rendered-videos upload skipped: {out['bucket_info']}", flush=True)
+
+    tok = str(env.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    cid = str(env.get("TELEGRAM_CHAT_ID") or "").strip()
+    if queue_id and tok and cid:
+        try:
+            r = httpx.post(
+                f"https://api.telegram.org/bot{tok}/sendMessage",
+                json={
+                    "chat_id": cid,
+                    "text": f"Queue #{queue_id} actions ({str(title or '')[:120]}):",
+                    "reply_markup": {
+                        "inline_keyboard": [
+                            [
+                                {"text": "Approve & Publish", "callback_data": f"eq_approve:{queue_id}"},
+                                {"text": "Schedule", "callback_data": f"eq_schedule:{queue_id}"},
+                            ],
+                            [
+                                {"text": "Request Edit", "callback_data": f"eq_edit:{queue_id}"},
+                                {"text": "Reject", "callback_data": f"eq_reject:{queue_id}"},
+                            ],
+                        ]
+                    },
+                },
+                timeout=15.0,
+            )
+            out["buttons_ok"] = bool(r.status_code == 200 and r.json().get("ok"))
+        except Exception as exc:
+            out["buttons_error"] = type(exc).__name__
+    return out
+
+
+def build_episode_prompt(job: Dict[str, Any], approval_mode: str = "approve_first") -> str:
+    qid = job.get("id", 0)
+    jtype = str(job.get("job_type") or "create").strip().lower()
+    topic = str(job.get("topic") or "").strip()
+    niche = str(job.get("niche") or "breaking_news").strip()
+    target_job_id = str(job.get("target_job_id") or "").strip()
+    edit_instructions = str(job.get("edit_instructions") or "").strip()
+    final_status = "approved" if approval_mode == "auto_publish" else "awaiting_approval"
+
+    if jtype == "edit_episode":
+        return f"""AUTONOMOUS HYBRID WORKER EDIT ASSIGNMENT (queue_id={qid}, job_type=edit_episode)
+
+Workspace: {ROOT_DIR}
+Target Job ID: {target_job_id}
+Topic: {topic}
+Niche: {niche}
+Requested Edit Instructions:
+{edit_instructions}
+
+Runner Tag: [LOCAL v15]
+Target Final Queue Status: {final_status} (approval_mode={approval_mode})
+
+MANDATORY INSTRUCTIONS:
+1. Locate existing episode files under `boardroom_output/{target_job_id}/` and `engines/remotion_studio/src/episodes/` (do NOT recreate unrelated beats or change working scenes!).
+2. Apply ONLY the exact edits requested above while keeping `studio_v14/EPISODE_DESIGN_RULES.md` intact (zero SaaS cards, zero dev/QA text, pure Devanagari `tts_devanagari` if audio changes, `1.00x` Puck, never send `systemInstruction` or English style prompts).
+3. Run `studio_v14/compliance_agent.py` (`evaluate_compliance(...)`) on the updated script + sources.
+   - If `BLOCK`, do 1 auto-rewrite; if still `BLOCK`, stop and call `job_queue.py fail {qid} --error "compliance_BLOCK:..."` + send honest Telegram alert.
+4. Re-compile (`npx --no-install tsc --noEmit` -> exit 0), re-render `1080x1920 @ 30fps` (`< 50 MB`), re-mux master WAV, extract `start+5f` & `mid-beat` JPGs for modified beats, and inspect via `read_file`.
+5. Run `studio_v14/seo_packager.py` (`extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, `cleanup_old_assets(keep_latest=3)`).
+6. Update `sources_used.txt`, emit telemetry events (`studio_v14/telemetry.py`), sync Supabase (`boardroom_engine/cloud_sync.py`), upload MP4 to Telegram prefixed EXACTLY with `[LOCAL v15]`, then upload temp MP4 to Supabase `rendered-videos` (non-fatal) & send inline approval buttons:
+   python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
+7. Finalize Supabase queue row:
+   python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
+"""
+
+    return f"""AUTONOMOUS HYBRID WORKER EPISODE ASSIGNMENT (queue_id={qid}, job_type=create)
+
+Workspace: {ROOT_DIR}
+Topic: {topic}
+Niche: {niche}
+Runner Tag: [LOCAL v15]
+Target Final Queue Status: {final_status} (approval_mode={approval_mode})
+
+MANDATORY INSTRUCTIONS:
+1. Read and follow EVERY step in:
+   - studio_v14/BUILD_EPISODE_PLAYBOOK.md
+   - studio_v14/EPISODE_DESIGN_RULES.md
+   - studio_v14/recent_styles.json (rotate opening_hook_prop & 3D primitive combo)
+2. 100% ZERO-COST stack only (NEVER use or suggest Sarvam, ElevenLabs, Pexels, Pixabay, or Firecrawl).
+3. Emit live stage events via `studio_v14.telemetry.emit_event({qid}, stage, pct, msg)` during research, policy_check, audio, coding_tsx, tsc_fix, rendering, qa, packaging, uploading.
+4. Run 5-agent disjoint research (`research_only=True`) -> `winner_bundle.json` (0 duplicate scrapes, `A5_verifier` drops `<2`).
+5. Gather real verified photos + clean `rembg` cutouts (inspect every image/cutout via `read_file`; reject watermarked/stock agencies).
+6. Run `studio_v14.compliance_agent.evaluate_compliance(...)` BEFORE rendering:
+   - If `BLOCK`, run 1 automatic rewrite (`rewrite_script_for_compliance`); if still `BLOCK`, stop, call `job_queue.py fail {qid} --error "compliance_BLOCK:..."`, and send an honest Telegram alert.
+7. Pure `1.00x` `Puck` Hindi audio (`<= 58.0s`):
+   - `tts_devanagari`: 0 Latin letters, 0 Arabic digits. NEVER send `systemInstruction` or English style prompts to Gemini TTS.
+   - `caption_text`: readable Arabic digits + joined Devanagari acronyms.
+8. Build bespoke `v15` TSX episode (reuse `RealGlobeArc` + `india_official_outline.json`, `EditorialDeskKit`, `EditorialTextures` narrow-band grain, `ThreeEditorialScenes`, `ViralEffectsLayer`). Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
+9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps` (`< 50 MB`), mux master WAV with ffmpeg.
+10. Dual-frame visual QA: extract `start+5f` AND `mid-beat` JPGs, inspect ALL via `read_file`, run 1 auto-fix pass if needed.
+11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.
+12. Write `sources_used.txt`, save `compliance.json`, prepend entry to `studio_v14/recent_styles.json` (max 5), sync Supabase (`boardroom_engine/cloud_sync.py`).
+13. Upload final MP4 to Telegram via `send_telegram_video` with caption prefixed EXACTLY with `[LOCAL v15]`.
+14. Upload MP4 to Supabase `rendered-videos` bucket (non-fatal if missing; auto-deleted after publish) AND send the `[Approve & Publish] / [Schedule] / [Request Edit] / [Reject]` inline buttons to Telegram:
+    python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
+15. Finalize Supabase queue row:
+    python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
+"""
+
+
+def _write_prompt_file(queue_id: int, prompt_text: str) -> Path:
+    PROMPTS_DIR.mkdir(parents=True, exist_ok=True)
+    p = PROMPTS_DIR / f"queue_{queue_id}.md"
+    p.write_text(prompt_text, encoding="utf-8")
+    return p
+
+
+def _extract_conversation_id(stdout: str) -> str:
+    s = str(stdout or "").strip()
+    if not s:
+        return ""
+    try:
+        obj = json.loads(s)
+        for key in ("conversation_id", "conversationId", "id"):
+            if obj.get(key):
+                return str(obj[key]).strip()
+    except Exception:
+        pass
+    m = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", s, re.I)
+    if m:
+        return m.group(1)
+    m2 = re.search(r"conversation[_ ]?id[\"'\s:=]+([A-Za-z0-9_-]{8,80})", s, re.I)
+    return m2.group(1) if m2 else ""
+
+
+def _build_launch_cmd(queue_id: int, prompt_file: Path, topic: str, job_type: str = "create") -> list[str]:
+    tag = "edit" if job_type == "edit_episode" else "v15"
+    safe_title = re.sub(r"[^A-Za-z0-9 _-]+", "", f"{tag} q{queue_id} {topic}")[:56].strip() or f"{tag}-q{queue_id}"
+    one_line = (
+        f"Read and execute the full assignment in {prompt_file} inside workspace {ROOT_DIR}. "
+        f"When done, finalize episode_queue id {queue_id}."
+    )
+    return [str(AGENTAPI_BAT), "new-conversation", "--model=pro", f"--title={safe_title}", one_line]
+
+
+def _check_queue_row_status(queue_id: int) -> str:
+    ok, _, data, _ = job_queue._rest_request("GET", job_queue.TABLE, f"id=eq.{int(queue_id)}&select=status&limit=1")
+    if ok and isinstance(data, list) and data:
+        return str(data[0].get("status") or "")
+    return ""
+
+
+def _poll_agent_until_done(conv_id: str, queue_id: int, timeout_sec: int = JOB_TIMEOUT_SEC) -> Tuple[str, str]:
+    deadline = time.monotonic() + timeout_sec
+    last_state = "running"
+    while time.monotonic() < deadline:
+        q_status = _check_queue_row_status(queue_id)
+        if q_status in TERMINAL_OK_STATUSES:
+            return "completed", f"queue_status={q_status}"
+        if q_status == "failed":
+            return "failed", "queue_marked_failed"
+
+        try:
+            res = subprocess.run(
+                [str(AGENTAPI_BAT), "get-conversation-metadata", conv_id],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            raw = (res.stdout or "") + "\n" + (res.stderr or "")
+            if res.returncode == 0:
+                low = raw.lower()
+                if any(k in low for k in ('"state": "idle"', '"status": "idle"', '"run_state": "idle"', '"completed"', "status: idle")):
+                    q_status = _check_queue_row_status(queue_id)
+                    if q_status in TERMINAL_OK_STATUSES:
+                        return "completed", f"queue_status={q_status}"
+                    return "idle_without_complete", f"conv={conv_id}_idle_qstatus={q_status or 'unknown'}"
+                if any(k in low for k in ('"state": "failed"', '"state": "error"', '"status": "error"')):
+                    return "agent_error", raw[:260]
+                last_state = "running"
+            else:
+                last_state = f"meta_rc_{res.returncode}"
+        except Exception as exc:
+            last_state = f"meta_exc_{type(exc).__name__}"
+
+        time.sleep(META_POLL_SEC)
+    return "timeout", f"exceeded_{timeout_sec}s_last={last_state}"
+
+
+def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
+    qid = int(job["id"])
+    jtype = str(job.get("job_type") or "create")
+    topic = str(job.get("topic") or "Untitled")
+    niche = str(job.get("niche") or "breaking_news")
+    approval_mode = job_queue.get_approval_mode(env=env)
+    print(f"[LOCAL-WORKER] Claimed queue_id={qid} ({jtype}/{niche}) topic={topic}", flush=True)
+    emit_event(qid, "coding_tsx", 5, f"Claimed by local worker ({jtype}, approval={approval_mode})", env=env)
+
+    hb = HeartbeatLoop(qid, interval_sec=HEARTBEAT_SEC)
+    hb.start()
+    try:
+        if not AGENTAPI_BAT.is_file():
+            msg = f"[LOCAL v15] agentapi.bat missing at {AGENTAPI_BAT}. Releasing #{qid} for GH fallback."
+            job_queue.mark_failed(qid, "agentapi_bat_missing", release_to_pending=True, env=env)
+            send_telegram_alert(msg, env=env)
+            return 1
+
+        prompt_file = _write_prompt_file(qid, build_episode_prompt(job, approval_mode=approval_mode))
+        cmd = _build_launch_cmd(qid, prompt_file, topic, job_type=jtype)
+        send_telegram_alert(
+            f"[LOCAL v15] Started queue #{qid} ({jtype})\nTopic: {topic}\nNiche: {niche}\nApproval: {approval_mode}",
+            env=env,
+        )
+
+        try:
+            proc = subprocess.run(cmd, cwd=str(ROOT_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+        except Exception as exc:
+            reason = f"agentapi_launch_exception:{type(exc).__name__}:{str(exc)[:180]}"
+            job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+            send_telegram_alert(f"[LOCAL v15] Desktop app unreachable for #{qid}: {reason}. Re-queued.", env=env)
+            return 1
+
+        combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        if proc.returncode != 0:
+            reason = f"agentapi_rc_{proc.returncode}:{combined[:240]}"
+            job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+            send_telegram_alert(f"[LOCAL v15] Launch failed for #{qid}: {reason}. Re-queued.", env=env)
+            return 1
+
+        conv_id = _extract_conversation_id(combined)
+        if not conv_id:
+            reason = f"no_conversation_id_parsed:{combined[:220]}"
+            job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+            send_telegram_alert(f"[LOCAL v15] Could not parse conversation_id for #{qid}: {reason}", env=env)
+            return 1
+
+        emit_event(qid, "coding_tsx", 12, f"Launched Antigravity Pro conv={conv_id}", env=env)
+        outcome, detail = _poll_agent_until_done(conv_id, qid, timeout_sec=JOB_TIMEOUT_SEC)
+        print(f"[LOCAL-WORKER] Finished queue_id={qid} outcome={outcome} detail={detail}", flush=True)
+
+        if outcome == "completed":
+            seo_packager.cleanup_old_assets(keep_latest=3)
+            return 0
+        if outcome == "timeout":
+            job_queue.mark_failed(qid, f"timeout:{detail}", release_to_pending=False, env=env)
+            send_telegram_alert(f"[LOCAL v15] Timeout (30m) on #{qid} ({topic}). conv={conv_id}.", env=env)
+            return 1
+
+        job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
+        send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
+        return 1
+    finally:
+        hb.stop()
+
+
+def print_optional_schtasks_note() -> None:
+    print("\n--- OPTIONAL WINDOWS WAKE TASK (NOT AUTO-REGISTERED) ---")
+    print("Run once in cmd/PowerShell if you want daily 14:00 IST wake runs:")
+    print(f"  {OPTIONAL_SCHTASKS_CMD}")
+    print("Then in Task Scheduler -> ShortsEmpireHybridWorker -> Properties -> Conditions ->")
+    print("  [x] Wake the computer to run this task  (enable 'Allow wake timers' when plugged in under Power Options).")
+    print("--------------------------------------------------------\n")
+
+
+def run_dry_run(env: Dict[str, str]) -> int:
+    sb_ok, sb_info = job_queue.is_configured(env)
+    bat_ok = AGENTAPI_BAT.is_file()
+    lock = SingleJobLock()
+    lock_ok, lock_info = lock.acquire()
+    if lock_ok:
+        lock.release()
+
+    cleanup_preview = seo_packager.cleanup_old_assets(keep_latest=3, dry_run=True)
+    sample_create = {"id": 0, "job_type": "create", "topic": "DRY RUN: India Semiconductor Fab 2026", "niche": "tech_ai"}
+    sample_edit = {
+        "id": 0,
+        "job_type": "edit_episode",
+        "target_job_id": "ed_20261221_upi_canada_bespoke",
+        "topic": "India Canada UPI Edit",
+        "niche": "finance_policy",
+        "edit_instructions": "Make Beat 03 headline larger and add warmer scrim behind Beat 01 title.",
+    }
+    print("[LOCAL-WORKER DRY-RUN]")
+    print(f"  worker_id      : {_worker_id()}")
+    print(f"  supabase_cfg   : {'OK' if sb_ok else 'MISSING'} ({sb_info})")
+    print(f"  agentapi_bat   : {'OK' if bat_ok else 'MISSING'} ({AGENTAPI_BAT})")
+    print(f"  lock_test      : {'OK' if lock_ok else 'FAIL'} ({lock_info})")
+    print(f"  tg_configured  : {'OK' if (env.get('TELEGRAM_BOT_TOKEN') and env.get('TELEGRAM_CHAT_ID')) else 'MISSING'}")
+    print(f"  cleanup_dryrun : would_prune_dirs={len(cleanup_preview['removed_dirs'])} files={len(cleanup_preview['removed_files'])}")
+    print(f"  create_cmd     : {_build_launch_cmd(0, PROMPTS_DIR / 'dry_create.md', sample_create['topic'], 'create')}")
+    print(f"  edit_cmd       : {_build_launch_cmd(0, PROMPTS_DIR / 'dry_edit.md', sample_edit['topic'], 'edit_episode')}")
+    print("\n--- CREATE PROMPT PREVIEW (FIRST 12 LINES) ---")
+    print("\n".join(build_episode_prompt(sample_create).splitlines()[:12]))
+    print("\n--- EDIT PROMPT PREVIEW (FIRST 10 LINES) ---")
+    print("\n".join(build_episode_prompt(sample_edit).splitlines()[:10]))
+    print_optional_schtasks_note()
+    return 0 if (bat_ok and lock_ok) else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Local Antigravity Hybrid Worker (Phase 3A)")
+    ap.add_argument("--once", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--interval", type=int, default=DEFAULT_POLL_SEC)
+    ap.add_argument("--ship-meta", type=int, default=0, help="Upload MP4 to rendered-videos (non-fatal) + send Telegram inline buttons for queue_id")
+    ap.add_argument("--job-id", default="")
+    ap.add_argument("--mp4", default="")
+    ap.add_argument("--title", default="")
+    args = ap.parse_args()
+
+    env = load_env()
+    if args.ship_meta:
+        res = ship_temp_video_and_buttons(args.ship_meta, args.job_id, Path(args.mp4), args.title, env)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0
+    if args.dry_run:
+        return run_dry_run(env)
+
+    sb_ok, sb_info = job_queue.is_configured(env)
+    if not sb_ok:
+        print(f"[LOCAL-WORKER] Supabase not configured: {sb_info}", flush=True)
+        return 1
+
+    wid = _worker_id()
+    print(f"[LOCAL-WORKER] Starting worker={wid} once={args.once} interval={args.interval}s", flush=True)
+    while True:
+        lock = SingleJobLock()
+        ok_lock, lock_info = lock.acquire()
+        if not ok_lock:
+            print(f"[LOCAL-WORKER] Busy: {lock_info}", flush=True)
+            if args.once:
+                return 0
+            time.sleep(max(30, args.interval))
+            continue
+
+        try:
+            rel = job_queue.release_stale_claims(stale_minutes=40, env=env)
+            if rel.get("released") or rel.get("dead_lettered"):
+                print(f"[LOCAL-WORKER] Stale maintenance: {rel}", flush=True)
+
+            job = job_queue.claim_next_job("local", wid, env=env)
+            if not job:
+                print("[LOCAL-WORKER] No claimable pending jobs (or automation_paused=true).", flush=True)
+                if args.once:
+                    return 0
+            else:
+                rc = execute_one_job(job, env)
+                if args.once:
+                    return rc
+        finally:
+            lock.release()
+
+        time.sleep(max(30, args.interval))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,63 @@
+name: Social Sync, Publish, Analytics & Comments (Phase 3B)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Sync mode (all | publish | analytics | comments)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - publish
+          - analytics
+          - comments
+  schedule:
+    # Runs every 3 hours (lightweight Python only — zero Remotion/Chromium!)
+    - cron: "0 */3 * * *"
+
+concurrency:
+  group: social-sync-and-publish
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PYTHONIOENCODING: "utf-8"
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+  OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+  YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+  YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+  META_APP_ID: ${{ secrets.META_APP_ID }}
+  META_APP_SECRET: ${{ secrets.META_APP_SECRET }}
+
+jobs:
+  social_sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install lightweight HTTP deps only
+        run: |
+          python -m pip install --upgrade pip
+          pip install httpx
+
+      - name: Run Social Sync / Publish / Analytics / Comments
+        env:
+          SYNC_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          python scripts/social_sync.py --mode "${SYNC_MODE:-all}"

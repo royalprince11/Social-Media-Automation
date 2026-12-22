@@ -1,3 +1,6 @@
+import { V6CinemaComposition, V6_DEFAULT_PROPS } from "./v6/V6CinemaComposition";
+import { EpisodeUpiCanada, UPI_CANADA_TOTAL_FRAMES } from "./episodes/upi_canada_v1/Episode";
+import { V4BroadcastComposition, V4_DEFAULT_PROPS } from "./v4/V4BroadcastComposition";
 import React from "react";
 import { V2StudioComposition } from "./V2StudioComposition";
 import { V3StudioComposition, DEFAULT_V3_SPEC } from "./v3/V3StudioComposition";
@@ -582,6 +585,38 @@ export const RemotionRoot: React.FC = () => {
             fps: sp?.fps || 30,
           };
         }}
+      />
+      <Composition
+        id="V4Broadcast"
+        component={V4BroadcastComposition as any}
+        durationInFrames={480}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={V4_DEFAULT_PROPS as any}
+        calculateMetadata={({ props }: any) => ({
+          durationInFrames: Math.max(90, Number(props?.total_frames || 480)),
+        })}
+      />
+      <Composition
+        id="V6Cinema"
+        component={V6CinemaComposition as any}
+        durationInFrames={900}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={V6_DEFAULT_PROPS as any}
+        calculateMetadata={({ props }: any) => ({
+          durationInFrames: Math.max(90, Number(props?.total_frames || 900)),
+        })}
+      />
+      <Composition
+        id="EpisodeUpiCanada"
+        component={EpisodeUpiCanada}
+        durationInFrames={UPI_CANADA_TOTAL_FRAMES}
+        fps={30}
+        width={1080}
+        height={1920}
       />
 </>
   );

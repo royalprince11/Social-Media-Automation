@@ -90,7 +90,7 @@ export async function onRequestGet({ request, env }) {
     const sbCfg = getSbConfig(env);
     const ghCfg = getGhConfig(env);
 
-    const [telLoaded, settingsLoaded, credsLoaded, jobsRes, runsRes] = await Promise.all([
+    const [telLoaded, settingsLoaded, credsLoaded, jobsRes, runsRes, evRes, pauseRes] = await Promise.all([
       loadLiveTelemetry(env),
       loadStudioSettings(env),
       loadChannelCredentials(env),
@@ -100,6 +100,12 @@ export async function onRequestGet({ request, env }) {
       ghCfg.configured
         ? ghFetch(env, `/repos/${ghCfg.repo}/actions/workflows/${ghCfg.workflow}/runs?per_page=10`)
         : Promise.resolve({ ok: false, data: null }),
+      sbCfg.configured
+        ? sbRest(env, "pipeline_events?select=id,queue_id,job_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=25")
+        : Promise.resolve({ ok: false, data: [] }),
+      sbCfg.configured
+        ? sbRest(env, "system_settings?key=eq.automation_paused&select=value_json&limit=1")
+        : Promise.resolve({ ok: false, data: [] }),
     ]);
 
     const rawRuns = runsRes.ok ? (runsRes.data?.workflow_runs || []) : [];
@@ -227,6 +233,8 @@ export async function onRequestGet({ request, env }) {
       recent_runs: enrichedRuns,
       github_steps: latestRunSteps,
       runs_history: runsHistory,
+      pipeline_events: evRes.ok && Array.isArray(evRes.data) ? evRes.data : [],
+      automation_paused: pauseRes.ok && Array.isArray(pauseRes.data) && pauseRes.data[0] ? Boolean(pauseRes.data[0].value_json) : false,
       platform_readiness: evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings, credsLoaded.map),
     });
   } catch (err) {

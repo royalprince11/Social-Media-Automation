@@ -1,0 +1,388 @@
+"""Indian Live Trends Radar — Connects existing SQLite/YouTube RSS radar + live India RSS into Boardroom."""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import quote_plus
+
+import httpx
+
+from .niche_sources import NICHE_SOURCES, extract_domain, get_skipped_rss, infer_niche_key
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+BRAIN_DB = ROOT_DIR / "brain_data" / "brain_memory.db"
+HOURLY_CACHE = ROOT_DIR / "data" / "hourly_trends_cache.json"
+BOARDROOM_OUT = ROOT_DIR / "boardroom_output"
+
+UA = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept-Language": "en-IN,en;q=0.9",
+}
+YT_NS = {
+    "atom": "http://www.w3.org/2005/Atom",
+    "yt": "http://www.youtube.com/xml/schemas/2015",
+    "media": "http://search.yahoo.com/mrss/",
+}
+
+_INDIA_BOOST_RE = re.compile(
+    r"\b(india|indian|bharat|delhi|mumbai|bengaluru|bangalore|chennai|kolkata|hyderabad|pune|ahmedabad|gujarat|up|"
+    r"maharashtra|bihar|bengal|kerala|rajasthan|tamil nadu|karnataka|rbi|sebi|isro|drdo|upi|gst|nifty|sensex|"
+    r"bse|nse|rupee|crore|lakh|modi|parliament|lok sabha|rajya sabha|supreme court|ipl|bcci|kohli|rohit|bumrah|"
+    r"tata|reliance|infosys|tcs|swiggy|zomato|zepto|flipkart|air india|indigo|vande bharat|railways|aadhaar|"
+    r"epfo|npci|dgca|trai|meity|pmo|nirmala|sitharaman|jai shankar|jaishankar|iit|iim|chandrayaan|gaganyaan)\b|₹",
+    re.I,
+)
+_NOISE_TITLE_RE = re.compile(
+    r"\b(horoscope|zodiac|rashifal|live blog|live updates|quiz|crossword|weather today|gold rate today|"
+    r"silver rate today|petrol price today|diesel price today|sensex today live|nifty today live|"
+    r"watch live|highlights:|full match|dream11|fantasy team|promo|teaser|trailer)\b",
+    re.I,
+)
+_LOW_VIRAL_LOCAL_RE = re.compile(
+    r"\b(water supply disruption|power cut|power outage|traffic advisory|passes away at|dies at \d+|"
+    r"cremation|funeral|obituary|shares in focus|bonus issue|stock to watch|stocks to buy|price target|"
+    r"brokerage view|buy or sell|q[1-4] results|dividend record date|general manager|zonal office|"
+    r"felicitated|inaugurates workshop|awareness camp)\b",
+    re.I,
+)
+_HIGH_VIRAL_SHORTS_RE = re.compile(
+    r"\b(isro|drdo|coast guard|indian navy|air force|missile|warship|patrol vessel|submarine|satellite|"
+    r"rocket|indigenous|commissioned|commissions|supreme court|parliament|rbi|sebi|upi|scam|fraud|arrest|"
+    r"verdict|ai|chip|semiconductor|quantum|record|historic|first-ever|ban|probe|rescue|mystery|bullet train|"
+    r"vande bharat|tariff|sanction|cyber|hack|breach|crash|space|chandrayaan|gaganyaan|defence|defense|radar)\b",
+    re.I,
+)
+_BAD_PAST_TOPICS = (
+    "quantum computer", "theranos", "james webb", "rbi repo rate latest update december",
+    "raniganj 1989", "1983 cricket world cup",
+)
+
+
+def _slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")[:36]
+
+
+def _token_set(text: str) -> Set[str]:
+    stop = {"the", "and", "for", "with", "from", "that", "this", "how", "why", "what", "who", "india", "indian", "new", "latest", "news", "says", "over", "after", "into", "amid", "will", "has", "have", "are", "was"}
+    return {w for w in re.findall(r"[a-z0-9]{3,}", str(text or "").lower()) if w not in stop}
+
+
+def _collect_existing_topics() -> Tuple[Set[str], List[Set[str]]]:
+    slugs: Set[str] = set()
+    token_lists: List[Set[str]] = []
+    if BOARDROOM_OUT.is_dir():
+        for d in BOARDROOM_OUT.glob("ed_*"):
+            if not d.is_dir():
+                continue
+            parts = d.name.split("_", 3)
+            if len(parts) >= 4:
+                slugs.add(parts[3])
+            bp = d / "audit_bundle.json"
+            if bp.is_file():
+                try:
+                    t = str(json.loads(bp.read_text(encoding="utf-8")).get("topic") or "")
+                    if t:
+                        slugs.add(_slugify(t))
+                        token_lists.append(_token_set(t))
+                except Exception:
+                    pass
+    for bt in _BAD_PAST_TOPICS:
+        token_lists.append(_token_set(bt))
+    return slugs, token_lists
+
+
+def _is_duplicate_topic(title: str, existing_slugs: Set[str], existing_tokens: List[Set[str]]) -> bool:
+    sl = _slugify(title)
+    if not sl:
+        return True
+    if sl in existing_slugs:
+        return True
+    for es in existing_slugs:
+        if len(sl) >= 18 and len(es) >= 18 and (sl[:22] == es[:22]):
+            return True
+    toks = _token_set(title)
+    if len(toks) < 2:
+        return False
+    for prev in existing_tokens:
+        if not prev:
+            continue
+        ov = len(toks & prev) / float(max(1, min(len(toks), len(prev))))
+        if ov >= 0.65:
+            return True
+    return False
+
+
+def _clean_headline_title(title: str) -> str:
+    t = re.sub(r"\s+", " ", str(title or "")).strip()
+    t = re.sub(r"\s+[-|–]\s+(?:The Hindu|Indian Express|Livemint|Mint|NDTV|Times of India|Hindustan Times|Economic Times|Moneycontrol|Business Standard|Reuters|BBC|ANI|PTI|India Today|Firstpost|News18|CNBC[- ]TV18|Scroll|WION|ET)\b.*$", "", t, flags=re.I).strip()
+    return t.strip(" -–|:")
+
+
+def _age_hours(ts_str: str) -> float:
+    s = str(ts_str or "").strip()
+    if not s:
+        return 72.0
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0.2, (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0)
+    except Exception:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        dt = parsedate_to_datetime(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return max(0.2, (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0)
+    except Exception:
+        return 72.0
+
+
+def _read_local_brain_trends(max_age_days: float = 10.0) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    if BRAIN_DB.is_file():
+        try:
+            con = sqlite3.connect(str(BRAIN_DB))
+            con.row_factory = sqlite3.Row
+            # 1. Watchlist viral outliers (recent high-velocity Indian YouTube ideas)
+            rows = con.execute(
+                "SELECT title, url, niche, channel_handle, outlier_score, views_per_hour, published_at "
+                "FROM viral_outliers ORDER BY published_at DESC LIMIT 60"
+            ).fetchall()
+            for r in rows:
+                age_h = _age_hours(str(r["published_at"] or ""))
+                if age_h > max_age_days * 24:
+                    continue
+                t = _clean_headline_title(str(r["title"] or ""))
+                if len(t) >= 22:
+                    items.append({
+                        "title": t,
+                        "url": str(r["url"] or ""),
+                        "source": f"brain_yt:{r['channel_handle']}",
+                        "niche": str(r["niche"] or ""),
+                        "age_hours": round(age_h, 1),
+                        "heat": min(10.0, float(r["outlier_score"] or 1.0) * 1.8),
+                        "is_india": bool(_INDIA_BOOST_RE.search(t)) or str(r["niche"] or "") in ("breaking_news", "india_geopolitics", "cricket_sports"),
+                    })
+            # 2. Intel feed
+            irows = con.execute(
+                "SELECT title, url, niche, region, heat_score, published_at, scraped_at "
+                "FROM intel_feed ORDER BY scraped_at DESC LIMIT 60"
+            ).fetchall()
+            for r in irows:
+                age_h = _age_hours(str(r["published_at"] or r["scraped_at"] or ""))
+                if age_h > max_age_days * 24:
+                    continue
+                t = _clean_headline_title(str(r["title"] or ""))
+                if len(t) >= 22:
+                    items.append({
+                        "title": t,
+                        "url": str(r["url"] or ""),
+                        "source": f"brain_intel:{r['region']}",
+                        "niche": str(r["niche"] or ""),
+                        "age_hours": round(age_h, 1),
+                        "heat": min(10.0, float(r["heat_score"] or 1.0) * 1.5),
+                        "is_india": str(r["region"] or "").upper() in ("IN", "INDIA") or bool(_INDIA_BOOST_RE.search(t)),
+                    })
+            con.close()
+        except Exception:
+            pass
+
+    if HOURLY_CACHE.is_file():
+        try:
+            cache = json.loads(HOURLY_CACHE.read_text(encoding="utf-8"))
+            c_age = _age_hours(str(cache.get("last_refreshed_iso") or ""))
+            if c_age <= max_age_days * 24:
+                for it in (cache.get("items") or [])[:40]:
+                    t = _clean_headline_title(str(it.get("title") or ""))
+                    if len(t) >= 22:
+                        items.append({
+                            "title": t,
+                            "url": str(it.get("url") or ""),
+                            "source": "hourly_trends_cache",
+                            "niche": str(it.get("niche") or ""),
+                            "age_hours": round(c_age, 1),
+                            "heat": 3.0,
+                            "is_india": bool(_INDIA_BOOST_RE.search(t)),
+                        })
+        except Exception:
+            pass
+    return items
+
+
+def _fetch_rss_feed(url: str, source_tag: str, niche_hint: str = "", limit: int = 8) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    try:
+        r = httpx.get(url, headers=UA, follow_redirects=True, timeout=8.0)
+        if r.status_code != 200 or not r.text.strip():
+            return []
+        root = ET.fromstring(r.text)
+        # YouTube Atom feed
+        if "<feed" in r.text[:400]:
+            for entry in root.findall("atom:entry", YT_NS)[:limit]:
+                title = _clean_headline_title(entry.findtext("atom:title", default="", namespaces=YT_NS))
+                pub = entry.findtext("atom:published", default="", namespaces=YT_NS)
+                link_el = entry.find("atom:link", YT_NS)
+                link = link_el.attrib.get("href", "") if link_el is not None else ""
+                stat_el = entry.find("media:group/media:community/media:statistics", YT_NS)
+                views = int(stat_el.attrib.get("views", "0")) if stat_el is not None else 0
+                if len(title) >= 20:
+                    out.append({
+                        "title": title,
+                        "url": link,
+                        "source": source_tag,
+                        "niche": niche_hint,
+                        "age_hours": round(_age_hours(pub), 1),
+                        "heat": min(8.0, views / 25000.0) if views else 2.5,
+                        "is_india": bool(_INDIA_BOOST_RE.search(title)) or "india" in source_tag.lower(),
+                    })
+            return out
+
+        for item in root.findall(".//item")[:limit]:
+            raw_t = item.findtext("title", "")
+            src_el = item.find("source")
+            pub_name = src_el.text.strip() if (src_el is not None and src_el.text) else source_tag
+            title = _clean_headline_title(raw_t)
+            link = item.findtext("link", "")
+            pub = item.findtext("pubDate", "")
+            if len(title) >= 22:
+                out.append({
+                    "title": title,
+                    "url": link,
+                    "source": source_tag if pub_name == source_tag else f"{source_tag}:{pub_name[:24]}",
+                    "niche": niche_hint,
+                    "age_hours": round(_age_hours(pub), 1),
+                    "heat": 4.2,
+                    "is_india": bool(_INDIA_BOOST_RE.search(title)) or "IN" in source_tag or "thehindu" in url or "indianexpress" in url or "livemint" in url,
+                })
+    except Exception:
+        pass
+    return out
+
+
+def _get_live_india_yt_feeds(limit_channels: int = 5) -> List[Tuple[str, str, str]]:
+    feeds: List[Tuple[str, str, str]] = []
+    if BRAIN_DB.is_file():
+        try:
+            con = sqlite3.connect(str(BRAIN_DB))
+            rows = con.execute(
+                "SELECT handle, channel_id, niche FROM watchlist_channels "
+                "WHERE channel_id != '' ORDER BY median_views DESC LIMIT ?",
+                (limit_channels,),
+            ).fetchall()
+            for handle, cid, niche in rows:
+                if cid and str(cid).startswith("UC"):
+                    feeds.append((f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", f"yt_india:{handle}", str(niche or "")))
+            con.close()
+        except Exception:
+            pass
+    return feeds
+
+
+def fetch_indian_trends(
+    niche: str = "",
+    limit: int = 12,
+    print_candidates: bool = True,
+) -> List[Dict[str, Any]]:
+    """Fetch, score, deduplicate, and rank fresh Indian trending topics (100% zero-cost)."""
+    existing_slugs, existing_tokens = _collect_existing_topics()
+    skipped_rss = get_skipped_rss()
+    raw_items: List[Dict[str, Any]] = []
+
+    # 1. Existing local Brain radar (SQLite + hourly cache if fresh)
+    raw_items.extend(_read_local_brain_trends(max_age_days=10.0))
+
+    # 2. Live zero-cost India Google News RSS + YouTube India watchlist RSS + niche_sources India RSS
+    feed_jobs: List[Tuple[str, str, str]] = [
+        ("https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN", "breaking_news"),
+        (f"https://news.google.com/rss/search?q={quote_plus('India economy OR RBI OR startup OR ISRO OR SEBI OR UPI when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_biz", "finance_business"),
+        (f"https://news.google.com/rss/search?q={quote_plus('India tech OR AI OR railway OR defence OR cricket when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_tech", "tech_ai"),
+    ]
+    if niche and niche != "editorial_real_media":
+        nk = infer_niche_key("", niche)
+        cfg = NICHE_SOURCES.get(nk) or {}
+        q_niche = f"India {cfg.get('label', nk)} when:3d"
+        feed_jobs.append((f"https://news.google.com/rss/search?q={quote_plus(q_niche)}&hl=en-IN&gl=IN&ceid=IN:en", f"google_news_IN_{nk}", nk))
+        for fu in (cfg.get("rss_feeds") or [])[:3]:
+            if fu not in skipped_rss:
+                feed_jobs.append((fu, f"niche_rss:{extract_domain(fu)}", nk))
+    else:
+        for nk in ("breaking_news", "finance_business", "tech_ai", "india_geopolitics"):
+            for fu in (NICHE_SOURCES.get(nk, {}).get("rss_feeds") or [])[:1]:
+                if fu not in skipped_rss:
+                    feed_jobs.append((fu, f"niche_rss:{extract_domain(fu)}", nk))
+
+    feed_jobs.extend(_get_live_india_yt_feeds(limit_channels=5))
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        futs = [pool.submit(_fetch_rss_feed, u, tag, nh, 8) for u, tag, nh in feed_jobs]
+        for fut in as_completed(futs):
+            raw_items.extend(fut.result())
+
+    # 3. Clean, prefer English/Hinglish-friendly titles (avoid pure Devanagari-only noise if Latin slug empty), score & dedupe
+    scored: List[Dict[str, Any]] = []
+    seen_toks: List[Set[str]] = list(existing_tokens)
+    seen_titles: Set[str] = set()
+    req_niche_key = infer_niche_key("", niche) if (niche and niche not in ("", "editorial_real_media", "all")) else ""
+
+    for it in raw_items:
+        title = _clean_headline_title(it.get("title") or "")
+        if len(title) < 24 or len(title) > 135:
+            continue
+        if _NOISE_TITLE_RE.search(title):
+            continue
+        # Ensure topic contains at least 3 ASCII words so downstream English media scrapers & slugs work reliably
+        ascii_words = re.findall(r"[A-Za-z]{3,}", title)
+        if len(ascii_words) < 3:
+            continue
+        # Skip questions/clickbait YouTube fragments that are too vague or have heavy hashtag clutter
+        if title.count("#") >= 2:
+            continue
+        low_t = title.lower()
+        if low_t in seen_titles:
+            continue
+        if _is_duplicate_topic(title, existing_slugs, seen_toks):
+            continue
+
+        inferred = infer_niche_key(title, str(it.get("niche") or ""))
+        if req_niche_key and inferred != req_niche_key:
+            continue
+
+        age_h = float(it.get("age_hours") or 72.0)
+        freshness = max(0.5, 10.0 - min(9.5, age_h / 18.0))
+        india_score = 4.5 if (it.get("is_india") or _INDIA_BOOST_RE.search(title)) else 0.0
+        # Reward crisp explainable national/Shorts stories; demote routine local PR, obituaries, & stock tips
+        explain_bonus = 2.0 if re.search(r"\b(crore|lakh|billion|million|percent|ban|launch|record|scam|deal|cut|hike|probe|verdict|alert|mission|ai|chip|upi|rbi|isro|sebi)\b|%", title, re.I) else 0.0
+        viral_bonus = 3.2 if _HIGH_VIRAL_SHORTS_RE.search(title) else 0.0
+        local_penalty = -5.5 if _LOW_VIRAL_LOCAL_RE.search(title) else 0.0
+        live_bonus = 1.5 if str(it.get("source") or "").startswith(("google_news_IN", "niche_rss", "yt_india")) else 0.0
+        score = round(freshness + india_score + explain_bonus + viral_bonus + local_penalty + live_bonus + min(4.0, float(it.get("heat") or 0) * 0.4), 2)
+
+        it_out = {
+            "title": title,
+            "url": str(it.get("url") or ""),
+            "source": str(it.get("source") or "rss"),
+            "niche": inferred,
+            "age_hours": round(age_h, 1),
+            "is_india": bool(india_score > 0),
+            "score": score,
+        }
+        seen_titles.add(low_t)
+        seen_toks.append(_token_set(title))
+        scored.append(it_out)
+
+    scored.sort(key=lambda x: (1 if x["is_india"] else 0, x["score"], -x["age_hours"]), reverse=True)
+    top = scored[:limit]
+    if print_candidates and top:
+        print("\n[TRENDS RADAR] Top 5 Fresh Indian Trending Candidates:", flush=True)
+        for i, c in enumerate(top[:5]):
+            in_tag = "IN" if c["is_india"] else "GL"
+            print(f"  [{i}] ({in_tag} | score={c['score']:4.1f} | {c['age_hours']:4.1f}h | {c['niche']}) {c['title']}  <{c['source']}>", flush=True)
+    return top

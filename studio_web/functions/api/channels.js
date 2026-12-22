@@ -7,35 +7,38 @@ import {
   loadChannelCredentials,
   loadLiveTelemetry,
   loadStudioSettings,
-  requirePin,
   saveStudioSettings,
+  sbRest,
   slugifyCategory,
   upsertChannelCredential,
 } from "../../_lib/backend.js";
 
 export async function onRequestGet({ request, env }) {
-  const pinErr = requirePin(request, env);
-  if (pinErr) return pinErr;
-
   try {
     const url = new URL(request.url);
-    const [settingsLoaded, telLoaded, credsLoaded, ytApp] = await Promise.all([
+    const [settingsLoaded, telLoaded, credsLoaded, ytApp, chRes] = await Promise.all([
       loadStudioSettings(env),
       loadLiveTelemetry(env),
       loadChannelCredentials(env),
       getYoutubeOAuthApp(env),
+      // Explicitly omit access_token & refresh_token from API responses
+      sbRest(env, "channels?select=id,platform,account_name,external_id,token_expires_at,is_verified_app,auto_publish,auto_reply_comments,default_niche,updated_at&order=updated_at.desc&limit=30"),
     ]);
     const readiness = evalPlatformReadiness(env, telLoaded.telemetry, settingsLoaded.settings, credsLoaded.map);
     const ytOAuthAppReady = ytApp.configured;
+    const igOAuthAppReady = Boolean((env.META_APP_ID || env.FB_APP_ID) && (env.META_APP_SECRET || env.FB_APP_SECRET));
 
     return jsonResp({
       ok: true,
       redirect_uri: `${url.origin}/api/oauth/youtube`,
+      ig_redirect_uri: `${url.origin}/api/oauth/instagram`,
       yt_oauth_app_ready: ytOAuthAppReady,
+      ig_oauth_app_ready: igOAuthAppReady,
       yt_oauth_app_source: ytApp.source,
       yt_client_id_preview: ytApp.client_id ? (ytApp.client_id.slice(0, 14) + "..." + ytApp.client_id.slice(-18)) : "",
       credentials_table_missing: credsLoaded.table_missing,
       connected_rows: credsLoaded.map,
+      channels_v14: chRes.ok && Array.isArray(chRes.data) ? chRes.data : [],
       readiness,
       categories: settingsLoaded.settings.categories,
       platforms: settingsLoaded.settings.platforms,
@@ -46,9 +49,6 @@ export async function onRequestGet({ request, env }) {
 }
 
 export async function onRequestPost({ request, env }) {
-  const pinErr = requirePin(request, env);
-  if (pinErr) return pinErr;
-
   try {
     const body = await request.json().catch(() => ({}));
     const action = String(body.action || "").trim().toLowerCase();

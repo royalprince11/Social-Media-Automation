@@ -1,6 +1,40 @@
 import { V24ThreeDScene } from "./scenes/V24ThreeDScene";
 import { TierScaleScene, ConceptVsScene, AiSearchHighlightScene, DonutBreakdownScene, HorizontalBarVsScene, RankedTableZoomScene, ReportBarsZoomScene, HandDateCircleScene } from "./scenes/FactTechzScenePack";
 import { WorldClockScene, CalendarBlocksScene, RadarCrossSectionScene, NationNodesScene, TrueChartScene, EditorialHighlightScene, ScenePoint } from "./scenes/MotionScenePack";
+import { PaperCollageShot } from "./components/PaperCollageShot";
+import { HeadlineCutout } from "./components/HeadlineCutout";
+import { EditorialGlobeZoom } from "./components/EditorialGlobeZoom";
+import {
+  UniversalHeroStatScene,
+  UniversalDeltaCompareScene,
+  UniversalUnitMatrixScene,
+  UniversalDepthTimelineScene,
+  UniversalTimelineScene,
+  UniversalSplitCompareScene,
+  UniversalSpecGridScene,
+} from "./components/UniversalDataScenes";
+import {
+  UniversalHeroCardScene,
+  UniversalFeaturePhotoScene,
+  UniversalQuoteProofScene,
+} from "./components/UniversalMediaScenes";
+import { BeatAmbientMotionLayer, ScenarioMotionBadge, BeatTransitionOverlay } from "./components/ScenarioMotionAddon";
+import { VintageFrontPageScene, NewspaperStackSpreadScene, FoldedNewspaperStackScene } from "./components/RealNewspaperScenes";
+import {
+  FullBleedDepthStage,
+  ParallaxCutoutStage,
+  SpotlightFocusStage,
+  MagnifyingRevealStage,
+  TornPaperClippingStage,
+  EvidencePinStage,
+  DiagonalSplitStage,
+  KineticTypeBeat,
+  getMasterPalette,
+  getMasterStyle,
+  selectStageEffect,
+  type MasterStyleId,
+  type StageEffectId,
+} from "./effects";
 import React from "react";
 import { WORLD_COUNTRY_PATHS, INDIA_OFFICIAL_PATH } from "./data/worldMapPaths";
 import {
@@ -43,9 +77,10 @@ export interface V2EditProfile {
   bgm_track?: string;
   caption_engine: "clean_stroke" | "karaoke_bar" | "floating_pill" | "editorial_ribbon";
   motion_pack: "editorial_snap" | "documentary_drift" | "cyber_pulse" | "brutalist_cut";
-  header_style: "minimal_bar" | "newsroom_ticker" | "dossier_tab" | "none_clean";
+  header_style: "minimal_bar" | "newsroom_ticker" | "dossier_tab" | "editorial_rule" | "none_clean";
   is_light_surface?: boolean;
   combo_id?: string;
+  master_style?: MasterStyleId | string;
 }
 
 export interface V2Beat {
@@ -125,6 +160,9 @@ export interface V2Beat {
   gauge_benchmark?: string;
   flow_steps?: Array<{ title: string; detail?: string }>;
   chart_points?: ScenePoint[];
+  stage_effect?: StageEffectId | string;
+  cutout_url?: string;
+  is_verified?: boolean;
 }
 
 export interface V2CaptionWord {
@@ -169,6 +207,7 @@ interface ResolvedTheme {
   motionPack: V2EditProfile["motion_pack"];
   topicMood: string;
   headerStyle: V2EditProfile["header_style"];
+  masterStyle: MasterStyleId;
 }
 
 const PALETTE_COLORS: Record<string, { accent: string; accentSoft: string; secondary: string; darkBg: string }> = {
@@ -203,24 +242,59 @@ const buildTheme = (spec: V2SceneSpec): ResolvedTheme => {
         : legacyStyle === "viral_fast"
           ? "lime_cobalt"
           : "gold_obsidian");
-  const pal = PALETTE_COLORS[palKey] || PALETTE_COLORS.gold_obsidian;
-  const isLight = arch === "vox_editorial";
+  const EXTRA_PALETTES_V8: Record<string, { accent: string; accentSoft: string; secondary: string; darkBg: string }> = {
+    gold_obsidian:   { accent: "#F59E0B", accentSoft: "rgba(245,158,11,0.16)", secondary: "#FDE68A", darkBg: "#090A0F" },
+    vox_crimson:     { accent: "#EF4444", accentSoft: "rgba(239,68,68,0.16)",  secondary: "#FCA5A5", darkBg: "#09080C" },
+    cyan_indigo:     { accent: "#38BDF8", accentSoft: "rgba(56,189,248,0.16)", secondary: "#818CF8", darkBg: "#050914" },
+    saffron_emerald: { accent: "#FF9933", accentSoft: "rgba(255,153,51,0.16)", secondary: "#10B981", darkBg: "#081410" },
+    lime_cobalt:     { accent: "#84CC16", accentSoft: "rgba(132,204,22,0.16)", secondary: "#3B82F6", darkBg: "#07101A" },
+    amber_ruby:      { accent: "#FB923C", accentSoft: "rgba(251,146,60,0.16)", secondary: "#F43F5E", darkBg: "#0F0708" },
+    warm_terracotta: { accent: "#EA580C", accentSoft: "rgba(234,88,12,0.16)",  secondary: "#FDBA74", darkBg: "#120A06" },
+    violet_cyber:    { accent: "#A78BFA", accentSoft: "rgba(167,139,250,0.16)",secondary: "#22D3EE", darkBg: "#080512" },
+    emerald_vault:   { accent: "#10B981", accentSoft: "rgba(16,185,129,0.16)", secondary: "#6EE7B7", darkBg: "#040C0A" },
+    parchment_bronze:{ accent: "#D97706", accentSoft: "rgba(217,119,6,0.16)",  secondary: "#FEF3C7", darkBg: "#140E08" },
+  };
+  const _epPal = EXTRA_PALETTES_V8[palKey];
+  const pal = (PALETTE_COLORS as Record<string, any>)[palKey] || (_epPal ? { ...PALETTE_COLORS.gold_obsidian, ..._epPal } : PALETTE_COLORS.gold_obsidian);
+  const masterStyle = getMasterStyle({
+    isLight: Boolean(spec?.edit_profile?.is_light_surface),
+    accent: pal.accent,
+    secondary: pal.secondary,
+    bgBase: pal.darkBg,
+    cardBg: pal.darkBg,
+    ink: "#FFFFFF",
+    inkMuted: "#A1A1AA",
+    arch,
+    masterStyle: ep?.master_style,
+  });
+  const mp = getMasterPalette(masterStyle, {
+    isLight: Boolean(spec?.edit_profile?.is_light_surface),
+    accent: pal.accent,
+    secondary: pal.secondary,
+    bgBase: pal.darkBg,
+    cardBg: pal.darkBg,
+    ink: "#FFFFFF",
+    inkMuted: "#A1A1AA",
+    arch,
+  });
+  const isLight = mp.isLight;
 
   return {
-    accent: isLight && palKey === "gold_obsidian" ? "#EAB308" : pal.accent,
+    accent: mp.accent,
     accentSoft: pal.accentSoft,
-    secondary: pal.secondary,
-    bgBase: isLight ? "#F3EFE6" : pal.darkBg,
-    cardBg: isLight ? "rgba(255, 253, 248, 0.96)" : "rgba(11, 16, 28, 0.92)",
-    cardBorder: isLight ? "rgba(15, 23, 42, 0.22)" : "rgba(255, 255, 255, 0.16)",
-    ink: isLight ? "#0F172A" : "#F8FAFC",
-    inkMuted: isLight ? "#475569" : "#94A3B8",
+    secondary: mp.secondary,
+    bgBase: mp.bg,
+    cardBg: mp.surface,
+    cardBorder: isLight ? "rgba(20, 20, 22, 0.22)" : "rgba(255, 255, 255, 0.16)",
+    ink: mp.ink,
+    inkMuted: mp.muted,
     isLight,
     arch,
     captionEngine: ep?.caption_engine || "clean_stroke",
     motionPack: ep?.motion_pack || "editorial_snap",
     topicMood: ep?.topic_mood || "",
     headerStyle: ep?.header_style || "minimal_bar",
+    masterStyle,
   };
 };
 
@@ -646,7 +720,7 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
   const dur = Math.max(15, beat.duration_frames);
   const enter = spring({ frame, fps, config: { damping: 16, stiffness: 205, mass: 0.62 } });
   // Gentle 1.00 -> 1.035 breathe ONLY so subjects near photo edges NEVER get pushed outside the frame!
-  const innerZoom = interpolate(frame, [0, dur], [1.01, 1.09], { extrapolateRight: "clamp" });
+  const innerZoom = interpolate(frame, [0, dur], [1.0, 1.035], { extrapolateRight: "clamp" });
 
   const aspect = getBeatAspect(beat);
   const clampedRatio = Math.max(1.0, Math.min(1.92, aspect));
@@ -660,7 +734,7 @@ const EditorialPhotoFrame: React.FC<{ beat: V2Beat; theme: ResolvedTheme; isHook
   // Exact aspect-matched height -> 16:9 gets ~564px (0% horizontal loss!), 4:3 gets ~735px, 1:1 gets ~760px!
   const rawPhotoH = Math.round(innerW / clampedRatio);
   const maxPhotoH = isHook ? 760 : 880;
-  const photoH = Math.max(620, Math.min(maxPhotoH, rawPhotoH));
+  const photoH = Math.max(460, Math.min(maxPhotoH, rawPhotoH));
   const hasCap = !isHook && Boolean(beat.photo_caption);
   const totalH = photoH + (isGlassViewport ? 48 : 0) + (hasCap ? 74 : 0);
 
@@ -1382,7 +1456,7 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ bea
   const secHex = theme.secondary || "#38BDF8";
   const rawVal = String(beat.stat_value || "").trim();
   const titleTxt = String(beat.stat_label || beat.card_headline || "KEY DATA").trim();
-  const ctxBlob = `${rawVal} ${titleTxt} ${beat.eyebrow || ""} ${beat.caption_text || ""}`.toLowerCase();
+  const ctxBlob = `${rawVal} ${(beat as any).gauge_unit || ""} ${titleTxt} ${beat.eyebrow || ""} ${beat.caption_text || ""}`.toLowerCase();
   const cleanSub = (beat.quote && beat.quote.toLowerCase() !== (beat.caption_text || "").toLowerCase()) ? beat.quote.slice(0, 78) : "";
 
   const shared = {
@@ -1399,10 +1473,12 @@ const StatCardOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = ({ bea
   };
 
   if (/\b(hour|hours|hr|hrs|ist|est|timezone|23\/5|24\/7|clock|timing)\b/.test(ctxBlob) && !/(\$|₹|%|gdp|crore|billion|score|rank)/.test(ctxBlob)) {
-    return <WorldClockScene {...shared} metricUnit="hrs" />;
+    const cleanClkVal = rawVal.replace(/\s*(hours?|hrs?|hour|minutes?|mins?)\b/gi, "").trim() || rawVal;
+    return <WorldClockScene {...shared} metricValue={cleanClkVal} metricUnit="hrs" />;
   }
   if (/\b(day|days|din|week|weeks|month|months|saal)\b/.test(ctxBlob) && !/(\$|₹|%|gdp|growth|profit|revenue|score|rank)/.test(ctxBlob)) {
-    return <CalendarBlocksScene {...shared} metricUnit={/month/i.test(ctxBlob) ? "months" : "days"} />;
+    const cleanCalVal = rawVal.replace(/\s*(days?|months?|weeks?|hours?|hrs?|din|saal)\b/gi, "").trim() || rawVal;
+    return <CalendarBlocksScene {...shared} metricValue={cleanCalVal} metricUnit={/month/i.test(ctxBlob) ? "months" : "days"} />;
   }
   if (/\b(mach|km\/h|kmph|mph|speed|velocity|pace|yorker|radar|missile)\b/.test(ctxBlob)) {
     return <RadarCrossSectionScene {...shared} isLight={false} projectile={_detectProjectile(beat)} />;
@@ -1477,23 +1553,25 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
   const seg = segments.find((s) => frame >= s.startFrame && frame <= s.endFrame);
   if (!seg || !seg.words?.length) return null;
 
-  const segPop = spring({ frame: Math.max(0, frame - seg.startFrame), fps, config: { damping: 12, stiffness: 290, mass: 0.52 } });
-  const accentCol = theme.accent || "#FACC15";
+  const segPop = spring({ frame: Math.max(0, frame - seg.startFrame), fps, config: { damping: 14, stiffness: 300, mass: 0.48 } });
+  const isLight = Boolean(theme.isLight);
   const isCleanStroke = theme.captionEngine === "clean_stroke";
-  const isRibbon = theme.captionEngine === "editorial_ribbon";
+  const accentCol = theme.accent || "#FACC15";
 
   return (
     <div
-      data-fx="v150-bouncy-captions"
+      data-fx="v150-broadsheet-captions"
       style={{
         position: "absolute",
-        left: 72,
-        right: 72,
-        bottom: 350,
+        left: 44,
+        right: 92,
+        bottom: 278,
         display: "flex",
         justifyContent: "center",
         pointerEvents: "none",
         zIndex: 95,
+        transform: `translateY(${(1 - segPop) * 14}px) scale(${0.96 + segPop * 0.04})`,
+        opacity: Math.min(1, segPop * 1.6),
       }}
     >
       <div
@@ -1502,53 +1580,42 @@ const ModularCaptions: React.FC<{ segments: V2CaptionSegment[]; theme: ResolvedT
           flexWrap: "wrap",
           justifyContent: "center",
           alignItems: "center",
-          gap: "8px 14px",
-          padding: isCleanStroke ? "6px 12px" : "14px 24px",
-          borderRadius: isRibbon ? 14 : 22,
-          backgroundColor: isCleanStroke ? "transparent" : "rgba(6, 9, 18, 0.76)",
-          border: isCleanStroke ? "none" : "1.5px solid rgba(255, 255, 255, 0.14)",
-          boxShadow: isCleanStroke ? "none" : "0 18px 46px rgba(0, 0, 0, 0.55)",
-          transform: `translateY(${(1 - segPop) * 20}px) scale(${0.88 + 0.12 * segPop})`,
-          opacity: Math.min(1, (frame - seg.startFrame + 1) / 3),
+          gap: "6px 10px",
+          padding: isCleanStroke ? "6px 12px" : isLight ? "12px 22px" : "13px 22px",
+          borderRadius: isLight ? 6 : 16,
+          backgroundColor: isCleanStroke ? "transparent" : isLight ? "#FAF6EC" : "rgba(8, 12, 22, 0.88)",
+          border: isCleanStroke ? "none" : isLight ? "3px solid #0F172A" : "1.5px solid rgba(255, 255, 255, 0.22)",
+          boxShadow: isCleanStroke ? "none" : isLight ? "6px 6px 0px rgba(15, 23, 42, 0.30)" : "0 14px 36px rgba(0, 0, 0, 0.58)",
+          maxWidth: "96%",
         }}
       >
-        {seg.words.map((w, idx) => {
-          const active = frame >= w.startFrame && frame <= w.endFrame;
-          const spoken = frame > w.endFrame;
-          const wPop = active
-            ? spring({ frame: Math.max(0, frame - w.startFrame), fps, config: { damping: 10, stiffness: 330, mass: 0.42 } })
-            : 0;
-          const scaleVal = active ? 1.0 + 0.14 * wPop : 1.0;
-          const liftY = active ? -6 * wPop : 0;
-
+        {seg.words.map((w, wi) => {
+          const txt = String((w as any).word ?? (w as any).text ?? "").trim();
+          if (!txt) return null;
+          const isDevanagari = /[\u0900-\u097F]/.test(txt);
+          const isActive = frame >= w.startFrame && frame <= w.endFrame;
           return (
             <span
-              key={`${idx}_${w.text}`}
+              key={wi}
               style={{
-                display: "inline-block",
-                fontFamily: isCleanStroke ? FONT_DISPLAY : FONT_UI,
-                fontSize: isCleanStroke ? 60 : 45,
-                fontWeight: 900,
-                letterSpacing: isCleanStroke ? "0.02em" : "0.01em",
-                lineHeight: 1.08,
-                textTransform: "uppercase",
-                padding: active && !isCleanStroke ? "4px 12px" : "2px 4px",
-                borderRadius: 12,
-                backgroundColor: active && !isCleanStroke ? accentCol : "transparent",
-                color: active
-                  ? (isCleanStroke ? accentCol : "#090D18")
-                  : spoken
-                    ? "#FFFFFF"
-                    : "rgba(255, 255, 255, 0.86)",
-                textShadow: active && !isCleanStroke
-                  ? "none"
-                  : "0 4px 16px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 1)",
-                WebkitTextStroke: isCleanStroke ? "2.5px rgba(0,0,0,0.92)" : undefined,
-                boxShadow: active && !isCleanStroke ? `0 8px 24px ${accentCol}70` : "none",
-                transform: `translateY(${liftY}px) scale(${scaleVal})`,
+                fontFamily: isDevanagari
+                  ? "'Nirmala UI', 'Noto Sans Devanagari', 'Poppins', 'Segoe UI', sans-serif"
+                  : "'Poppins', Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+                fontSize: isDevanagari ? 36 : 36,
+                fontWeight: isDevanagari ? 700 : 900,
+                lineHeight: isDevanagari ? 1.24 : 1.12,
+                letterSpacing: isDevanagari ? "0em" : "-0.01em",
+                textTransform: isDevanagari ? "none" : "uppercase",
+                padding: isActive ? "2px 10px" : "2px 3px",
+                borderRadius: 5,
+                backgroundColor: isActive ? (isLight ? "#FDE047" : accentCol) : "transparent",
+                color: isLight ? "#0F172A" : isActive ? "#090D16" : "#F8FAFC",
+                textShadow: isCleanStroke && !isLight ? "0 3px 12px rgba(0,0,0,0.92)" : "none",
+                transform: isActive ? "scale(1.05)" : "scale(1)",
+                transition: "transform 80ms ease",
               }}
             >
-              {w.text}
+              {txt}
             </span>
           );
         })}
@@ -1886,6 +1953,87 @@ const FlowBlueprintOverlay: React.FC<{ beat: V2Beat; theme: ResolvedTheme }> = (
   );
 };
 
+const NoirNewsprintAtmosphere: React.FC = () => (
+  <AbsoluteFill style={{ pointerEvents: "none", overflow: "hidden", zIndex: 1 }}>
+    <div
+      style={{
+        position: "absolute",
+        inset: 0,
+        opacity: 0.22,
+        backgroundImage:
+          "radial-gradient(rgba(236,231,219,0.22) 0.8px, transparent 0.8px), radial-gradient(rgba(245,158,11,0.14) 0.7px, transparent 0.7px)",
+        backgroundSize: "12px 12px, 21px 21px",
+        backgroundPosition: "0 0, 6px 8px",
+      }}
+    />
+    <div
+      style={{
+        position: "absolute",
+        inset: 0,
+        background: "radial-gradient(circle at 50% 42%, rgba(220,38,38,0.06) 0%, rgba(10,11,15,0.45) 75%)",
+      }}
+    />
+  </AbsoluteFill>
+);
+
+const NewspaperBroadsheetLayer: React.FC<{ title?: string; kicker?: string; beatIdx: number; isNoir?: boolean }> = ({ kicker, beatIdx, isNoir = false }) => {
+  const colText =
+    "SPECIAL ARCHIVAL DISPATCH · VERIFIED RECORD · OFFICIAL REPORT FILED FROM BUREAU · " +
+    "WITNESS ACCOUNTS CONFIRM RAPID RESPONSE ACROSS DISTRICT HEADQUARTERS · " +
+    "ANALYTICAL TEAMS COORDINATED THROUGH THE NIGHT UNDER EXTREME CONDITIONS · ";
+  const colInk = isNoir ? "#E5E0D5" : "#0F172A";
+  const ruleTop = isNoir ? "3px solid rgba(245,158,11,0.55)" : "3px solid rgba(15,23,42,0.45)";
+  const ruleBot = isNoir ? "1.5px solid rgba(239,68,68,0.48)" : "1px solid rgba(15,23,42,0.35)";
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none", overflow: "hidden" }}>
+      {/* Faint 3-column printed newsprint texture */}
+      <div
+        style={{
+          position: "absolute",
+          inset: "150px 36px 260px 36px",
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr 1fr",
+          gap: 24,
+          opacity: isNoir ? 0.055 : 0.065,
+          fontFamily: "'Georgia', 'Times New Roman', serif",
+          fontSize: 13,
+          lineHeight: 1.55,
+          color: colInk,
+          textAlign: "justify",
+        }}
+      >
+        <div style={{ borderRight: `1px solid ${colInk}`, paddingRight: 16 }}>{colText.repeat(10)}</div>
+        <div style={{ borderRight: `1px solid ${colInk}`, paddingRight: 16 }}>{colText.repeat(10)}</div>
+        <div>{colText.repeat(10)}</div>
+      </div>
+      {/* Classic broadsheet double hairline frame */}
+      <div
+        style={{
+          position: "absolute",
+          left: 28,
+          right: 28,
+          top: 142,
+          borderTop: ruleTop,
+          borderBottom: ruleBot,
+          padding: "5px 4px",
+          display: "flex",
+          justifyContent: "space-between",
+          fontFamily: "'Georgia', 'Times New Roman', serif",
+          fontSize: 13,
+          fontWeight: 700,
+          letterSpacing: "0.14em",
+          color: isNoir ? "rgba(253,230,138,0.72)" : "rgba(15,23,42,0.58)",
+          textTransform: "uppercase",
+        }}
+      >
+        <span>{isNoir ? "THE NOIR CHRONICLE" : "THE DAILY CHRONICLE"}</span>
+        <span>{String(kicker || "SPECIAL EDITION").slice(0, 24)}</span>
+        <span>PAGE {String(beatIdx + 1).padStart(2, "0")}</span>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
 export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) => {
   const frame = useCurrentFrame();
   if (!spec || !Array.isArray(spec.beats) || spec.beats.length === 0) {
@@ -1902,71 +2050,268 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
 
   return (
     <AbsoluteFill style={{ backgroundColor: theme.bgBase }}>
-      {spec.beats.map((beat, idx) => {
-        const hasRealVideo = Boolean(beat.video_url);
-        // V6.2 ZERO-CROP GOLDEN RULE: ANY non-vertical photo (aspect > 0.88) ALWAYS uses an exact aspect-matched frame template!
-        // True vertical 9:16 photos (aspect <= 0.88) render full-bleed edge-to-edge with zero cutoff!
-        const beatAspect = getBeatAspect(beat);
-        const useEditorialFrame = false; // V23.0: Raw full-bleed real photos (zero taped polaroid frames or stickers)
-        const isEvidenceCard = false; // V20.0: Fake Chrome tavily.com browser permanently disabled -> routed to AiSearchHighlightScene
-        const blurredBg =
-          useEditorialFrame ||
-          isEvidenceCard ||
-          beat.archetype === "stat_card" ||
-          beat.archetype === "split_compare" ||
-          beat.archetype === "brand_collage" ||
-          beat.archetype === "map_zoom" ||
-          beat.archetype === "news_collage" ||
-          beat.archetype === "spec_grid" ||
-          beat.archetype === "timeline_reveal" ||
-          beat.archetype === "headline_cutout" ||
-          beat.archetype === "trajectory_sim" ||
-          beat.archetype === "speedometer_gauge" ||
-          beat.archetype === "flow_blueprint" ||
-          beat.archetype === "world_clock" ||
-          beat.archetype === "calendar_blocks" ||
-          beat.archetype === "radar_sim" ||
-          beat.archetype === "nation_nodes" ||
-          beat.archetype === "true_chart" ||
-          beat.archetype === "editorial_highlight" ||
-          beat.archetype === "web_evidence" ||
-          beat.archetype === "proof_card" ||
-          beat.archetype === "tier_scale" ||
-          beat.archetype === "concept_vs" ||
-          beat.archetype === "ai_search_highlight" ||
-          beat.archetype === "donut_breakdown" ||
-          beat.archetype === "horizontal_bar_vs" ||
-          beat.archetype === "ranked_table_zoom" ||
-          beat.archetype === "report_bars_zoom" ||
-          beat.archetype === "hand_date_circle" ||
-          beat.archetype === "three_d_globe" ||
-          beat.archetype === "three_d_explainer";
+      {(() => {
+        let prevEff: StageEffectId | "" = "";
+        return spec.beats.map((beat, idx) => {
+          const hasRealVideo = Boolean(beat.video_url);
+          const hasPhoto = Boolean(beat.image_url);
+          const hasCutout = Boolean(beat.cutout_url);
+          const _reqEff = String(beat.stage_effect || "") as StageEffectId;
+          const stageEffect: StageEffectId = _reqEff && _reqEff !== prevEff
+            ? _reqEff
+            : selectStageEffect(theme.masterStyle, idx, beat.archetype, hasPhoto, hasCutout, prevEff);
+          prevEff = stageEffect;
 
-        return (
-          <Sequence key={beat.beat_id} from={beat.start_frame} durationInFrames={beat.duration_frames}>
-            {hasRealVideo ? (
-              <RealVideoClipLayer beat={beat} theme={theme} isHook={idx === 0} />
-            ) : (
-              <AnimatedBackdrop imageUrl={beat.image_url} durationFrames={beat.duration_frames} motion={beat.motion} blurred={blurredBg} theme={theme} />
-            )}
+          const useModularStage = !hasRealVideo && (
+            beat.archetype === "real_photo" ||
+            beat.archetype === "cinematic_scene" ||
+            beat.archetype === "headline_cutout" ||
+            beat.archetype === "news_collage" ||
+            beat.archetype === "proof_card" ||
+            beat.archetype === "editorial_highlight" ||
+            beat.archetype === "split_compare"
+          );
+          const stageProps = {
+            headline: beat.card_headline || (beat as any).headline || beat.caption_text || spec.title,
+            eyebrow: beat.eyebrow || "",
+            subline: beat.quote || "",
+            statValue: beat.stat_value || beat.kinetic_callout || "",
+            statLabel: beat.stat_label || "",
+            leftTitle: beat.split_left_title || "BEFORE",
+            leftVal: beat.split_left_val || "",
+            rightTitle: beat.split_right_title || "NOW",
+            rightVal: beat.split_right_val || "",
+            imageUrl: beat.image_url || "",
+            cutoutUrl: beat.cutout_url || "",
+            sourceCredit: beat.source_credit || (beat as any).publisher || "",
+            isVerified: Boolean(beat.is_verified),
+            theme,
+            motionPreset: (beat as any).motion_preset,
+            durationFrames: beat.duration_frames,
+            beatIdx: idx,
+            highlightPhrase: beat.highlight_phrase || "",
+          };
+          const renderModularStage = () => {
+            switch (stageEffect) {
+              case "parallax_cutout":
+                return <ParallaxCutoutStage {...stageProps} />;
+              case "spotlight_focus":
+                return <SpotlightFocusStage {...stageProps} />;
+              case "magnifying_reveal":
+                return <MagnifyingRevealStage {...stageProps} />;
+              case "torn_paper":
+                return <TornPaperClippingStage {...stageProps} />;
+              case "evidence_pin":
+                return <EvidencePinStage {...stageProps} />;
+              case "diagonal_split":
+                return <DiagonalSplitStage {...stageProps} />;
+              case "kinetic_type":
+                return <KineticTypeBeat {...stageProps} />;
+              case "fullbleed_depth":
+              default:
+                return <FullBleedDepthStage {...stageProps} />;
+            }
+          };
 
-            <SurfaceTextureOverlay theme={theme} />
-            <TransitionFXOverlay beatIdx={idx} theme={theme} />
-            <DynamicTopHeader kicker={mastKicker} beatIdx={idx} totalBeats={spec.beats.length} theme={theme} />
-            <StanceBadge stance={beat.stance} topicTitle={`${spec.title || ''} ${spec.hook_top || ''}`} />
+          const beatAspect = getBeatAspect(beat);
+          void beatAspect;
+          const useEditorialFrame = false;
+          const isEvidenceCard = false;
+          const blurredBg = true;
 
-            {idx === 0 && <HookBanner topLine={spec.hook_top} yellowLine={spec.hook_yellow} theme={theme} />}
-            {useEditorialFrame && <EditorialPhotoFrame beat={beat} theme={theme} isHook={idx === 0} />}
+          return (
+            <Sequence key={beat.beat_id} from={beat.start_frame} durationInFrames={beat.duration_frames}>
+              {hasRealVideo ? (
+                <RealVideoClipLayer beat={beat} theme={theme} isHook={idx === 0} />
+              ) : useModularStage ? (
+                renderModularStage()
+              ) : (
+                <AnimatedBackdrop imageUrl={beat.image_url} durationFrames={beat.duration_frames} motion={beat.motion} blurred={blurredBg} theme={theme} />
+              )}
+
+              {!useModularStage && <SurfaceTextureOverlay theme={theme} />}
+              {!useModularStage && theme.arch === "noir_dossier" && !hasRealVideo && <NoirNewsprintAtmosphere />}
+              {(beat as any).motion_preset && !hasRealVideo && !useModularStage && beat.archetype !== "map_zoom" && <BeatAmbientMotionLayer preset={(beat as any).motion_preset} theme={theme} durationFrames={beat.duration_frames} />}
+              {!useModularStage && (theme.isLight || theme.arch === "noir_dossier") && !hasRealVideo && <NewspaperBroadsheetLayer title={spec.title} kicker={beat.eyebrow || mastKicker} beatIdx={idx} isNoir={theme.arch === "noir_dossier"} />}
+              {(beat as any).motion_preset ? <BeatTransitionOverlay preset={(beat as any).motion_preset} theme={theme} durationFrames={beat.duration_frames} /> : <TransitionFXOverlay beatIdx={idx} theme={theme} />}
+              <DynamicTopHeader kicker={mastKicker} beatIdx={idx} totalBeats={spec.beats.length} theme={theme} />
+              <StanceBadge stance={beat.stance} topicTitle={`${spec.title || ''} ${spec.hook_top || ''}`} />
+
+              {idx === 0 && !useModularStage && !(hasPhoto && beat.archetype === "real_photo") && <HookBanner topLine={spec.hook_top} yellowLine={spec.hook_yellow} theme={theme} />}
+              {useEditorialFrame && <EditorialPhotoFrame beat={beat} theme={theme} isHook={idx === 0} />}
+              {!useModularStage && !hasRealVideo && (beat.archetype === "real_photo" || beat.archetype === "cinematic_scene") && hasPhoto && (
+                <UniversalFeaturePhotoScene
+                  headline={beat.card_headline || (beat as any).headline || ""}
+                  eyebrow={beat.eyebrow || ""}
+                  caption={beat.quote || ""}
+                  statValue={beat.stat_value || beat.kinetic_callout || ""}
+                  imageUrl={beat.image_url}
+                  sourceCredit={beat.source_credit || (beat as any).publisher || ""}
+                  isLandscape={Boolean(beat.is_landscape)}
+                  theme={theme}
+                  motionPreset={(beat as any).motion_preset}
+                  durationFrames={beat.duration_frames}
+                  variant="feature"
+                />
+              )}
 
             {isEvidenceCard && <WebEvidenceOverlay beat={beat} theme={theme} />}
             {beat.archetype === "brand_collage" && <BrandCollageOverlay beat={beat} theme={theme} />}
-            {beat.archetype === "map_zoom" && <MapZoomOverlay beat={beat} theme={theme} />}
-            {beat.archetype === "stat_card" && <StatCardOverlay beat={beat} theme={theme} />}
-            {beat.archetype === "split_compare" && <SplitCompareOverlay beat={beat} theme={theme} />}
-            {beat.archetype === "timeline_reveal" && <TimelineRevealOverlay beat={beat} theme={theme} />}
-            {beat.archetype === "headline_cutout" && <EditorialHighlightScene title={beat.card_headline || beat.stat_label || "KEY DISPATCH"} eyebrow={beat.publisher || beat.eyebrow || "REPORT"} highlightPhrase={beat.highlight_phrase || beat.kinetic_callout || beat.card_headline} subtitle={beat.quote && beat.quote.length <= 95 ? beat.quote : ""} metricValue={beat.stat_value} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
-            {beat.archetype === "news_collage" && <NewsCollageOverlay beat={beat} theme={theme} isHook={idx === 0} />}
-            {beat.archetype === "spec_grid" && <SpecGridOverlay beat={beat} theme={theme} />}
+            {beat.archetype === "map_zoom" && (
+              <EditorialGlobeZoom
+                locationName={(beat as any).location_name || beat.map_to || "INDIA"}
+                regionLabel={(beat as any).region_label || beat.eyebrow || ""}
+                headline={beat.card_headline || (beat as any).headline || ""}
+                eyebrow={beat.eyebrow || "LOCATION"}
+                targetCoords={(beat as any).target_coords}
+                satelliteTileUrl={(beat as any).satellite_tile_url || ""}
+                isLight={theme.isLight}
+                accent={theme.isLight ? "#B91C1C" : theme.accent}
+                durationFrames={beat.duration_frames}
+              />
+            )}
+            {beat.archetype === "stat_card" && (() => {
+              const _uBlob = `${beat.stat_value || ""} ${(beat as any).gauge_unit || ""} ${beat.stat_label || ""}`;
+              const _isDur = /\b(day|days|week|weeks|month|months|hour|hours|hr|hrs|year|years)\b/i.test(_uBlob) && !/%|₹|\$|bps|crore|lakh|rate/i.test(_uBlob);
+              const _cnt = Number(String(beat.stat_value || "").replace(/[^0-9.]/g, ""));
+              if (_isDur && Number.isInteger(_cnt) && _cnt >= 2 && _cnt <= 8) {
+                return (
+                  <UniversalDepthTimelineScene
+                    count={_cnt}
+                    unit={String((beat as any).gauge_unit || "days")}
+                    eyebrow={beat.eyebrow || "TIMELINE"}
+                    title={beat.stat_label || beat.card_headline || "DURATION"}
+                    subtitle={beat.quote || ""}
+                    theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                    durationFrames={beat.duration_frames}
+                  />
+                );
+              }
+              return (
+                <UniversalHeroStatScene
+                  value={String(beat.stat_value || beat.kinetic_callout || "")}
+                  unit={String((beat as any).gauge_unit || "")}
+                  label={beat.stat_label || beat.card_headline || "KEY METRIC"}
+                  headline={beat.card_headline || (beat as any).headline || ""}
+                  eyebrow={beat.eyebrow || "KEY DATA"}
+                  subtitle={beat.quote || ""}
+                  theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                  durationFrames={beat.duration_frames}
+                />
+              );
+            })()}
+            {!useModularStage && beat.archetype === "split_compare" && (
+              <UniversalSplitCompareScene
+                title={beat.card_headline || beat.stat_label || "KEY CONTRAST"}
+                eyebrow={beat.eyebrow || "COMPARISON"}
+                leftTitle={beat.split_left_title || "SIDE A"}
+                leftVal={beat.split_left_val || "—"}
+                rightTitle={beat.split_right_title || "SIDE B"}
+                rightVal={beat.split_right_val || "—"}
+                imageUrl={beat.image_url || ""}
+                theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                durationFrames={beat.duration_frames}
+              />
+            )}
+            {beat.archetype === "timeline_reveal" && (
+              <UniversalTimelineScene
+                title={beat.card_headline || beat.stat_label || "TIMELINE"}
+                eyebrow={beat.eyebrow || "HISTORY"}
+                items={beat.timeline_items || []}
+                imageUrl={beat.image_url || ""}
+                theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                durationFrames={beat.duration_frames}
+              />
+            )}
+            {!useModularStage && beat.archetype === "headline_cutout" && (Boolean(beat.image_url) ? ((theme.isLight || theme.arch === "noir_dossier") ? (
+              idx === 0 ? (
+                <VintageFrontPageScene
+                  masthead={theme.arch === "noir_dossier" ? "THE NOIR CHRONICLE" : "THE CHRONICLE"}
+                  bannerText="BREAKING NEWS"
+                  dateText={beat.eyebrow || "SPECIAL EDITION"}
+                  headline={beat.card_headline || (beat as any).headline || beat.caption_text || spec.title}
+                  subHeadline={beat.quote || beat.caption_text || ""}
+                  bodyText={beat.caption_text || ""}
+                  quoteText={beat.quote || (beat as any).highlight_phrase || beat.caption_text || ""}
+                  mediaUrl={beat.image_url}
+                  sourceCredit={beat.source_credit || (beat as any).publisher || ""}
+                  durationFrames={beat.duration_frames}
+                  noir={theme.arch === "noir_dossier"}
+                />
+              ) : (
+                <FoldedNewspaperStackScene
+                  masthead={theme.arch === "noir_dossier" ? "MIDNIGHT DISPATCH" : "DAILY NEWS"}
+                  headline={beat.card_headline || (beat as any).headline || beat.caption_text || spec.title}
+                  subHeadline={beat.quote || beat.caption_text || ""}
+                  bodyText={beat.caption_text || ""}
+                  mediaUrl={beat.image_url}
+                  dateText={beat.eyebrow || "FINAL EDITION"}
+                  durationFrames={beat.duration_frames}
+                  noir={theme.arch === "noir_dossier"}
+                />
+              )
+            ) : <UniversalHeroCardScene
+                headline={beat.card_headline || (beat as any).headline || beat.caption_text || spec.title}
+                eyebrow={beat.eyebrow || "BREAKING"}
+                subHeadline={beat.quote || ""}
+                statValue={beat.stat_value || beat.kinetic_callout || ""}
+                statLabel={beat.stat_label || ""}
+                imageUrl={beat.image_url}
+                sourceCredit={beat.source_credit || (beat as any).publisher || ""}
+                theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                durationFrames={beat.duration_frames}
+              />) : <EditorialHighlightScene title={beat.card_headline || beat.stat_label || "KEY DISPATCH"} eyebrow={beat.publisher || beat.eyebrow || "REPORT"} highlightPhrase={beat.highlight_phrase || beat.kinetic_callout || beat.card_headline} subtitle={beat.quote && beat.quote.length <= 95 ? beat.quote : ""} metricValue={beat.stat_value} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />)}
+            {!useModularStage && beat.archetype === "news_collage" && ((theme.isLight || theme.arch === "noir_dossier") ? (
+              <NewspaperStackSpreadScene
+                papers={spec.beats
+                  .filter((sb) => sb.beat_id !== beat.beat_id && Boolean(sb.image_url || sb.card_headline))
+                  .slice(0, 4)
+                  .map((sb) => ({
+                    headline: sb.card_headline || (sb as any).headline || sb.caption_text || "",
+                    subline: sb.caption_text || "",
+                    imageUrl: sb.image_url || "",
+                    date: sb.eyebrow || "",
+                    source: sb.source_credit || (sb as any).publisher || "",
+                  }))}
+                mainHeadline={beat.card_headline || (beat as any).headline || beat.caption_text || ""}
+                mainSubline={beat.caption_text || ""}
+                mainImageUrl={beat.image_url || ""}
+                dateText={beat.eyebrow || "SPECIAL EDITION"}
+                durationFrames={beat.duration_frames}
+                noir={theme.arch === "noir_dossier"}
+              />
+            ) : (
+              <UniversalFeaturePhotoScene
+                headline={beat.card_headline || (beat as any).headline || beat.caption_text || ""}
+                eyebrow={beat.eyebrow || "UPDATE"}
+                caption={beat.quote || ""}
+                statValue={beat.stat_value || beat.kinetic_callout || ""}
+                imageUrl={beat.image_url || ""}
+                sourceCredit={beat.source_credit || (beat as any).publisher || ""}
+                isLandscape={Boolean(beat.is_landscape)}
+                theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                durationFrames={beat.duration_frames}
+                variant="collage"
+              />
+            ))}
+            {beat.archetype === "spec_grid" && (
+              <UniversalSpecGridScene
+                title={beat.card_headline || beat.stat_label || "KEY SPECS"}
+                eyebrow={beat.eyebrow || "KEY BREAKDOWN"}
+                items={beat.spec_items || []}
+                imageUrl={beat.image_url || ""}
+                sourceCredit={beat.source_credit || (beat as any).publisher || ""}
+                theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                durationFrames={beat.duration_frames}
+              />
+            )}
             {beat.archetype === "trajectory_sim" && <RadarCrossSectionScene title={beat.card_headline || beat.stat_label || "PHYSICS SIMULATION"} eyebrow={beat.eyebrow || "TRAJECTORY"} metricValue={beat.stat_value || beat.sim_label} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={false} projectile={_detectProjectile(beat)} durationFrames={beat.duration_frames} />}
             {beat.archetype === "speedometer_gauge" && <SpeedometerGaugeOverlay beat={beat} theme={theme} />}
                         {beat.archetype === "flow_blueprint" && <FlowBlueprintOverlay beat={beat} theme={theme} />}
@@ -1975,8 +2320,20 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
             {beat.archetype === "radar_sim" && <RadarCrossSectionScene title={beat.card_headline || beat.stat_label || "TACTICAL TRAJECTORY"} eyebrow={beat.eyebrow || "SIMULATION"} metricValue={beat.stat_value || beat.sim_label} subtitle={beat.quote} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={false} projectile={_detectProjectile(beat)} durationFrames={beat.duration_frames} />}
             {beat.archetype === "nation_nodes" && <NationNodesScene title={beat.stat_label || beat.card_headline || "GLOBAL NETWORK"} eyebrow={beat.eyebrow} metricValue={beat.stat_value || beat.sim_label} metricUnit={beat.gauge_unit || "nations"} subtitle={beat.quote} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
             {beat.archetype === "true_chart" && <TrueChartScene title={beat.stat_label || beat.card_headline || "DATA BREAKDOWN"} eyebrow={beat.eyebrow} metricValue={beat.stat_value} metricUnit={beat.gauge_unit || ""} points={_extractPoints(beat)} mode={_extractPoints(beat).length === 2 ? "vs_split" : (_extractPoints(beat).length >= 4 ? "line" : "bar")} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
-            {beat.archetype === "editorial_highlight" && <EditorialHighlightScene title={beat.card_headline || beat.stat_label || "KEY TAKEAWAY"} eyebrow={beat.eyebrow || "VERIFIED REPORT"} highlightPhrase={beat.highlight_phrase || beat.kinetic_callout || beat.card_headline} subtitle={beat.quote} metricValue={beat.stat_value} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
-            {(beat.archetype === "web_evidence" || beat.archetype === "proof_card" || beat.archetype === "ai_search_highlight") && (
+            {!useModularStage && beat.archetype === "editorial_highlight" && <EditorialHighlightScene title={beat.card_headline || beat.stat_label || "KEY TAKEAWAY"} eyebrow={beat.eyebrow || "VERIFIED REPORT"} highlightPhrase={beat.highlight_phrase || beat.kinetic_callout || beat.card_headline} subtitle={beat.quote} metricValue={beat.stat_value} accent={theme.isLight ? "#E5484D" : theme.accent} secondary={theme.secondary || "#FF7A59"} isLight={theme.isLight} durationFrames={beat.duration_frames} />}
+            {!useModularStage && beat.archetype === "proof_card" && Boolean(beat.image_url) ? (
+              <UniversalQuoteProofScene
+                headline={beat.card_headline || (beat as any).headline || beat.caption_text || ""}
+                quote={beat.quote || ""}
+                eyebrow={beat.eyebrow || "KEY EVIDENCE"}
+                imageUrl={beat.image_url}
+                sourceCredit={beat.source_credit || (beat as any).publisher || ""}
+                isVerified={Boolean(beat.is_verified)}
+                theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                durationFrames={beat.duration_frames}
+              />
+            ) : (!useModularStage && (beat.archetype === "web_evidence" || beat.archetype === "proof_card" || beat.archetype === "ai_search_highlight")) ? (
               <AiSearchHighlightScene
                 domain={(beat as any).publisher || (beat as any).domain_label || beat.eyebrow || "OFFICIAL SOURCE"}
                 headline={beat.card_headline || beat.stat_label || ""}
@@ -1985,7 +2342,7 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
                 statValue={beat.stat_value || ""}
                 durationFrames={beat.duration_frames}
               />
-            )}
+            ) : null}
             {beat.archetype === "tier_scale" && (
               <TierScaleScene
                 title={beat.card_headline || beat.stat_label || ""}
@@ -2015,13 +2372,47 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
                 segments={(beat as any).donut_segments || (beat as any).chart_points}
               />
             )}
-            {beat.archetype === "horizontal_bar_vs" && (
-              <HorizontalBarVsScene
-                title={beat.card_headline || beat.stat_label || ""}
-                items={(beat as any).chart_points}
-                multiplier={beat.kinetic_callout || beat.stat_value || ""}
-              />
-            )}
+            {beat.archetype === "horizontal_bar_vs" && (() => {
+              const _items = (Array.isArray((beat as any).chart_points) && (beat as any).chart_points.length >= 2
+                ? (beat as any).chart_points
+                : (beat.compare_bars || []).map((c: any) => ({
+                    label: String(c.label || ""),
+                    value: Number(String(c.value ?? c.pct ?? 0).replace(/[^0-9.-]/g, "")) || 0,
+                    unit: String(c.unit || ""),
+                  })));
+              const _mode = String((beat as any).chart_mode || "").toLowerCase();
+              const _lbls = _items.map((x: any) => String(x.label || "")).join(" ");
+              const _sum = _items.reduce((a: number, b: any) => a + Math.max(0, Number(b.value) || 0), 0);
+              const _allInt = _items.length >= 2 && _items.every((x: any) => Number.isInteger(Number(x.value)) && Number(x.value) >= 1 && !String(x.unit || "").includes("%"));
+              const _isComp = _mode === "composition" || (
+                _mode !== "delta" && _allInt && _sum <= 100 &&
+                /\b(saved|lost|dead|survived|yes|no|seats|votes|miners|people|lives|passed|failed)\b/i.test(_lbls)
+              );
+              if (_isComp) {
+                return (
+                  <UniversalUnitMatrixScene
+                    title={beat.card_headline || beat.stat_label || "BREAKDOWN"}
+                    eyebrow={beat.eyebrow || "OFFICIAL RECORD"}
+                    items={_items}
+                    multiplier={beat.kinetic_callout || beat.stat_value || ""}
+                    theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                    durationFrames={beat.duration_frames}
+                  />
+                );
+              }
+              return (
+                <UniversalDeltaCompareScene
+                  title={beat.card_headline || beat.stat_label || "COMPARISON"}
+                  eyebrow={beat.eyebrow || "KEY COMPARISON"}
+                  items={_items}
+                  multiplier={beat.kinetic_callout || beat.stat_value || ""}
+                  theme={theme}
+                motionPreset={(beat as any).motion_preset}
+                  durationFrames={beat.duration_frames}
+                />
+              );
+            })()}
             {beat.archetype === "ranked_table_zoom" && (
               <RankedTableZoomScene
                 title={beat.card_headline || beat.stat_label || "GLOBAL RANKINGS"}
@@ -2075,10 +2466,11 @@ export const V2StudioComposition: React.FC<{ spec?: V2SceneSpec }> = ({ spec }) 
               <KineticCalloutStamp text={beat.kinetic_callout} theme={theme} isHook={idx === 0} />
             ) : null}
 
-            <SourceAttributionRibbon beat={beat} theme={theme} />
+                        <SourceAttributionRibbon beat={beat} theme={theme} />
           </Sequence>
         );
-      })}
+      });
+      })()}
 
       {/* Retention Top Progress Bar */}
       {/* V14.1 Cinema Finishing Pass: Subtle Film Grain + Vignette */}
