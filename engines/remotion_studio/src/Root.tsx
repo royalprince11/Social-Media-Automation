@@ -1,5 +1,6 @@
 import { V6CinemaComposition, V6_DEFAULT_PROPS } from "./v6/V6CinemaComposition";
 import { EpisodeUpiCanada, UPI_CANADA_TOTAL_FRAMES } from "./episodes/upi_canada_v1/Episode";
+import { STUDIO_KIT_DEFAULT_PROPS, StudioKitEpisode } from "./studio_kit";
 import { V4BroadcastComposition, V4_DEFAULT_PROPS } from "./v4/V4BroadcastComposition";
 import React from "react";
 import { V2StudioComposition } from "./V2StudioComposition";
@@ -617,6 +618,24 @@ export const RemotionRoot: React.FC = () => {
         fps={30}
         width={1080}
         height={1920}
+      />
+      <Composition
+        id="StudioKitEpisode"
+        component={StudioKitEpisode as any}
+        durationInFrames={STUDIO_KIT_DEFAULT_PROPS.total_frames}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={STUDIO_KIT_DEFAULT_PROPS as any}
+        calculateMetadata={({ props }: any) => {
+          const total = Number(props?.total_frames || STUDIO_KIT_DEFAULT_PROPS.total_frames || 1350);
+          return {
+            durationInFrames: Math.max(90, Math.min(2400, total)),
+            fps: Number(props?.fps || 30),
+            width: 1080,
+            height: 1920,
+          };
+        }}
       />
 </>
   );

@@ -256,7 +256,10 @@ def claim_next_job(
         raise ValueError(f"Unsupported runner_type: {runner_type}")
 
     if target_queue_id is not None:
-        query = f"id=eq.{int(target_queue_id)}&status=eq.pending&retry_count=lte.{MAX_RETRY_COUNT}&limit=1"
+        query = (
+            f"id=eq.{int(target_queue_id)}&status=eq.pending"
+            f"&runner_preference={allowed_prefs}&retry_count=lte.{MAX_RETRY_COUNT}&limit=1"
+        )
     else:
         query = f"status=eq.pending&runner_preference={allowed_prefs}&retry_count=lte.{MAX_RETRY_COUNT}&order={order}&limit=12"
 

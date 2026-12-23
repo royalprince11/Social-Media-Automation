@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -162,29 +163,102 @@ def _record_recent_style(job_id: str, niche_world: str, hook_prop: str, primitiv
     RECENT_STYLES_FILE.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
-def _download_verified_photos(harvest: Dict[str, Any], pub_dir: Path, max_photos: int = 5) -> List[Dict[str, Any]]:
-    pub_dir.mkdir(parents=True, exist_ok=True)
+STUDIO_KIT_TEMPLATES: Tuple[str, ...] = (
+    "HeroPoster",
+    "MapOrGlobeCorridor",
+    "NewspaperQuote",
+    "CollageGrid",
+    "BarChart3D",
+    "CounterSkyline",
+    "WaffleGrid3D",
+    "SplitCompare",
+    "PinnedTimeline",
+    "OutroCard",
+)
+STUDIO_KIT_DATA_TEMPLATES = {
+    "BarChart3D",
+    "CounterSkyline",
+    "WaffleGrid3D",
+    "SplitCompare",
+    "PinnedTimeline",
+    "MapOrGlobeCorridor",
+}
+STUDIO_KIT_CREAM_TEMPLATES = {"NewspaperQuote", "PinnedTimeline"}
+STUDIO_KIT_SFX_MAP = {
+    "whoosh": "whoosh.wav",
+    "pop": "ui_pop.wav",
+    "paper": "paper_flip.wav",
+    "impact": "sub_impact.wav",
+    "tick": "tick.wav",
+}
+
+
+def _dhash_64(img: Image.Image) -> int:
+    """Compute 64-bit grayscale difference hash using Pillow only (zero OpenCV needed)."""
+    small = img.convert("L").resize((9, 8), Image.Resampling.BILINEAR)
+    px = list(small.getdata())
+    bits = 0
+    for row in range(8):
+        off = row * 9
+        for col in range(8):
+            bits = (bits << 1) | (1 if px[off + col] > px[off + col + 1] else 0)
+    return bits
+
+
+def _hamming64(a: int, b: int) -> int:
+    return (a ^ b).bit_count()
+
+
+def _collect_photo_candidates(
+    harvest: Dict[str, Any],
+    extra_pools: Optional[List[Any]] = None,
+) -> List[Dict[str, str]]:
     candidates: List[Dict[str, str]] = []
+    sources: List[Tuple[str, Any]] = []
     for bucket in ("wikimedia_photos", "nasa", "openverse", "photos", "images"):
-        rows = harvest.get(bucket)
-        if isinstance(rows, list):
-            for it in rows:
-                if not isinstance(it, dict):
-                    continue
-                u = str(it.get("url") or it.get("image_url") or it.get("thumb_url") or "").strip()
-                if u.startswith("http") and not compliance_agent.WATERMARK_BLOCK_RE.search(u):
-                    candidates.append(
-                        {
-                            "url": u,
-                            "source": str(it.get("source") or bucket),
-                            "caption": str(it.get("title") or it.get("description") or "")[:120],
-                            "license": str(it.get("license") or bucket),
-                        }
-                    )
-    seen = set()
-    uniq = [c for c in candidates if not (c["url"] in seen or seen.add(c["url"]))]
+        sources.append((bucket, harvest.get(bucket)))
+    for idx, pool in enumerate(extra_pools or []):
+        sources.append((f"pool_{idx}", pool))
+
+    for label, rows in sources:
+        if not isinstance(rows, list):
+            continue
+        for it in rows:
+            if not isinstance(it, dict):
+                continue
+            u = str(it.get("url") or it.get("image_url") or it.get("thumb_url") or "").strip()
+            if u.startswith("http") and not compliance_agent.WATERMARK_BLOCK_RE.search(u):
+                candidates.append(
+                    {
+                        "url": u,
+                        "source": str(it.get("source") or label),
+                        "caption": str(it.get("title") or it.get("description") or it.get("caption") or "")[:120],
+                        "license": str(it.get("license") or label),
+                    }
+                )
+    seen: set[str] = set()
+    uniq: List[Dict[str, str]] = []
+    for c in candidates:
+        key = c["url"].split("#", 1)[0]
+        if key not in seen:
+            seen.add(key)
+            uniq.append(c)
+    return uniq
+
+
+def _download_verified_photos(
+    harvest: Dict[str, Any],
+    pub_dir: Path,
+    max_photos: int = 12,
+    extra_pools: Optional[List[Any]] = None,
+) -> List[Dict[str, Any]]:
+    pub_dir.mkdir(parents=True, exist_ok=True)
+    uniq = _collect_photo_candidates(harvest, extra_pools=extra_pools)
     saved: List[Dict[str, Any]] = []
-    for c in uniq[: max_photos * 4]:
+    seen_sha: set[str] = set()
+    seen_dhashes: List[int] = []
+
+    for c in uniq[: max_photos * 5]:
         if len(saved) >= max_photos:
             break
         try:
@@ -194,12 +268,23 @@ def _download_verified_photos(harvest: Dict[str, Any], pub_dir: Path, max_photos
             ctype = (r.headers.get("content-type") or "").lower()
             if not any(t in ctype for t in ("image/jpeg", "image/png", "image/webp")):
                 continue
+            sha = hashlib.sha256(r.content).hexdigest()
+            if sha in seen_sha:
+                continue
+
             ext = "png" if "png" in ctype else ("webp" if "webp" in ctype else "jpg")
             fp = pub_dir / f"photo_{len(saved)+1:02d}.{ext}"
             fp.write_bytes(r.content)
             with Image.open(fp) as im:
                 w, h = im.size
-                if w < 420 or h < 300:
+                min_w = 500 if len(saved) < 6 else 420
+                min_h = 340 if len(saved) < 6 else 300
+                ratio = w / float(max(1, h))
+                if w < min_w or h < min_h or ratio > 2.8 or ratio < 0.35:
+                    fp.unlink(missing_ok=True)
+                    continue
+                dh = _dhash_64(im)
+                if any(_hamming64(dh, prev_dh) <= 5 for prev_dh in seen_dhashes):
                     fp.unlink(missing_ok=True)
                     continue
                 if ext == "webp":
@@ -207,12 +292,15 @@ def _download_verified_photos(harvest: Dict[str, Any], pub_dir: Path, max_photos
                     im.convert("RGB").save(jpg_fp, "JPEG", quality=88)
                     fp.unlink(missing_ok=True)
                     fp = jpg_fp
+            seen_sha.add(sha)
+            seen_dhashes.append(dh)
             saved.append(
                 {
                     "filename": fp.name,
                     "static_path": f"episodes/{pub_dir.name}/{fp.name}",
                     "width": w,
                     "height": h,
+                    "sha256": sha[:16],
                     "url": c["url"],
                     "source": c["source"],
                     "license": c["license"],
@@ -222,6 +310,23 @@ def _download_verified_photos(harvest: Dict[str, Any], pub_dir: Path, max_photos
         except Exception:
             continue
     return saved
+
+
+def _stage_sfx_assets(pub_dir: Path) -> Dict[str, str]:
+    """Copy available local transition SFX WAVs into public/episodes/<slug>/_sfx/ (graceful silent fallback)."""
+    sfx_src = ROOT_DIR / "assets" / "sfx"
+    if not sfx_src.is_dir():
+        return {}
+    dst_dir = pub_dir / "_sfx"
+    staged: Dict[str, str] = {}
+    for kind, fname in STUDIO_KIT_SFX_MAP.items():
+        fp = sfx_src / fname
+        if fp.is_file() and fp.stat().st_size > 1000:
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            dst_fp = dst_dir / fname
+            shutil.copy2(fp, dst_fp)
+            staged[kind] = f"episodes/{pub_dir.name}/_sfx/{fname}"
+    return staged
 
 
 def _scrub_devanagari(beats: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -332,6 +437,346 @@ RULES:
 
     data["beats"] = _scrub_devanagari(beats[:12])
     return data
+
+
+def _build_studio_kit_storyboard_prompt(
+    topic: str,
+    niche_world: str,
+    title: str,
+    hook_badge: str,
+    merged_beats: List[Dict[str, Any]],
+    photos: List[Dict[str, Any]],
+) -> str:
+    beat_digest = json.dumps(
+        [
+            {
+                "id": b.get("id", i + 1),
+                "role": b.get("role", ""),
+                "headline": b.get("headline", ""),
+                "subline": b.get("subline", ""),
+                "caption_text": b.get("caption_text", ""),
+                "stat_value": b.get("stat_value", ""),
+                "source_credit": b.get("source_credit", ""),
+            }
+            for i, b in enumerate(merged_beats)
+        ],
+        ensure_ascii=False,
+    )
+    photo_digest = json.dumps(
+        [{"idx": i, "path": p["static_path"], "caption": p.get("caption", "")[:60]} for i, p in enumerate(photos)],
+        ensure_ascii=False,
+    )
+    tpl_list = ", ".join(STUDIO_KIT_TEMPLATES)
+    return f"""Build a broadcast-grade JSON storyboard for Remotion `StudioKitEpisode` (1080x1920, 30fps).
+TOPIC: {topic}
+TITLE: {title} | KICKER: {hook_badge} | NICHE_WORLD: {niche_world}
+
+ALLOWED TEMPLATES (exact names): {tpl_list}
+- `HeroPoster`: bold poster title + accent_word + tilted stat/badge card (best for Beat 1)
+- `MapOrGlobeCorridor`: real 3D globe if `from_coords` & `to_coords` (`[lon, lat]`) are provided, else 2D arc + 3 `chips`
+- `NewspaperQuote`: WARM CREAM paper press clipping (`quote`, `highlight_phrase`, `masthead`, `date_label`, `quote_author`, `quote_role`, optional `photo_idx`)
+- `CollageGrid`: corkboard with angled paper strips (`collage_items`: `[{{name, sub, highlight}}]`, optional `photo_idx`)
+- `BarChart3D`: real 3D rising pillars (`bars`: `[{{label, valueLabel, value, isPeak}}]`, `stat_from`, `stat_to`, `stat_suffix`, `stat_label`)
+- `CounterSkyline`: dusk full-bleed photo + rolling counters (`stat_from`, `stat_to`, `stat_suffix`, `stat_label`, optional `secondary_stat_from/to/label`)
+- `WaffleGrid3D`: 100-block 3D grid (`stat_value` or `stat_from/to`, optional `waffle_highlight_count` ONLY if backed by a verified percentage 1..99!)
+- `SplitCompare`: red OLD/A card (`old_title`, `old_badge`, `old_tags`, `old_desc`) vs emerald NEW/B card (`new_title`, `new_badge`, `new_from_code`, `new_to_code`, `new_desc`)
+- `PinnedTimeline`: WARM CREAM paper theme with 3 angled milestone cards (`timeline_items`: `[{{date, title, desc}}]`, `stamp`)
+- `OutroCard`: dusk closing poster (`headline`, `stat_value` or `stat_from/to`, `stat_label`, 2 `chips`)
+
+HARD RULES:
+1. Return EXACTLY {len(merged_beats)} beats in order (one per input beat).
+2. NO two consecutive beats may use the same `template`.
+3. Use at least 5 distinct templates across the video, including >= 2 from [BarChart3D, CounterSkyline, WaffleGrid3D, SplitCompare, PinnedTimeline, MapOrGlobeCorridor], and >= 1 cream paper beat (`NewspaperQuote` or `PinnedTimeline`).
+4. Assign `photo_idx` (integer from AVAILABLE PHOTOS below) AT MOST ONCE per video — never reuse the same photo index on two beats. Omit `photo_idx` if no unused photo fits.
+5. Zero developer/QA text (no 'SOI ALIGNED', 'NO FAKE SPLIT', 'DEBUG'). Only verified factual stats — never invent fake percentages.
+
+INPUT BEATS:
+{beat_digest}
+
+AVAILABLE PHOTOS:
+{photo_digest}
+
+RETURN STRICT JSON ONLY:
+{{"kicker": "{hook_badge}", "beats": [{{"id": 1, "template": "HeroPoster", "headline": "...", "accent_word": "...", "subline": "...", "eyebrow": "...", "stamp": "...", "source_credit": "...", "photo_idx": 0}}]}}"""
+
+
+def _validate_and_repair_studio_kit_props(
+    raw_storyboard: Dict[str, Any],
+    merged_beats: List[Dict[str, Any]],
+    photos: List[Dict[str, Any]],
+    niche_world: str,
+    title: str,
+    hook_badge: str,
+    total_frames: int,
+    captions: List[Dict[str, Any]],
+    sfx_paths: Dict[str, str],
+) -> Dict[str, Any]:
+    raw_list = raw_storyboard.get("beats")
+    if not isinstance(raw_list, list) or len(raw_list) < min(4, len(merged_beats)):
+        raise ValueError("studio_kit_storyboard_missing_beats")
+
+    valid_set = set(STUDIO_KIT_TEMPLATES)
+    rotation = [
+        "HeroPoster",
+        "MapOrGlobeCorridor",
+        "NewspaperQuote",
+        "CollageGrid",
+        "BarChart3D",
+        "CounterSkyline",
+        "WaffleGrid3D",
+        "SplitCompare",
+        "PinnedTimeline",
+        "OutroCard",
+    ]
+    n = len(merged_beats)
+    chosen_tpls: List[str] = []
+    specs: List[Dict[str, Any]] = []
+
+    for i, mb in enumerate(merged_beats):
+        cand = raw_list[i] if i < len(raw_list) and isinstance(raw_list[i], dict) else {}
+        tpl = str(cand.get("template") or "").strip()
+        if tpl not in valid_set:
+            if i == 0:
+                tpl = "HeroPoster"
+            elif i == n - 1:
+                tpl = "OutroCard"
+            else:
+                tpl = rotation[i % len(rotation)]
+        if i > 0 and tpl == chosen_tpls[-1]:
+            tpl = next((t for t in rotation if t != chosen_tpls[-1] and (i == n - 1 or t != "OutroCard")), "HeroPoster")
+        chosen_tpls.append(tpl)
+        specs.append(cand)
+
+    # Ensure >= 1 cream paper beat
+    if not any(t in STUDIO_KIT_CREAM_TEMPLATES for t in chosen_tpls):
+        idx_c = min(2, max(0, n - 2)) if n >= 3 else 0
+        chosen_tpls[idx_c] = "NewspaperQuote"
+
+    # Ensure >= 2 data/diagram/timeline beats
+    data_count = sum(1 for t in chosen_tpls if t in STUDIO_KIT_DATA_TEMPLATES)
+    for fallback_t in ("BarChart3D", "SplitCompare", "CounterSkyline", "PinnedTimeline"):
+        if data_count >= 2:
+            break
+        for idx in range(1, max(1, n - 1)):
+            if chosen_tpls[idx] in STUDIO_KIT_DATA_TEMPLATES or chosen_tpls[idx] in STUDIO_KIT_CREAM_TEMPLATES:
+                continue
+            prev_t = chosen_tpls[idx - 1]
+            next_t = chosen_tpls[idx + 1] if idx + 1 < n else ""
+            if fallback_t not in (prev_t, next_t):
+                chosen_tpls[idx] = fallback_t
+                data_count += 1
+                break
+
+    # Ensure >= 5 distinct templates when >= 8 beats (else min(5, n))
+    min_distinct = 5 if n >= 8 else max(1, min(4, n))
+    if len(set(chosen_tpls)) < min_distinct:
+        for idx in range(1, max(1, n - 1)):
+            if len(set(chosen_tpls)) >= min_distinct:
+                break
+            if chosen_tpls[idx] in STUDIO_KIT_CREAM_TEMPLATES and sum(1 for t in chosen_tpls if t in STUDIO_KIT_CREAM_TEMPLATES) <= 1:
+                continue
+            if chosen_tpls.count(chosen_tpls[idx]) <= 1:
+                continue
+            prev_t = chosen_tpls[idx - 1]
+            next_t = chosen_tpls[idx + 1] if idx + 1 < n else ""
+            unused = next((t for t in rotation if t not in chosen_tpls and t not in (prev_t, next_t)), None)
+            if unused:
+                chosen_tpls[idx] = unused
+
+    # Strict 1-use-per-video photo deduplication across all beats
+    used_photo_paths: set[str] = set()
+    photo_by_idx = {i: p for i, p in enumerate(photos)}
+    next_free_idx = 0
+
+    def _take_photo(preferred_idx: Any = None, fallback_allow: bool = True) -> Tuple[str, str]:
+        nonlocal next_free_idx
+        if isinstance(preferred_idx, int) and preferred_idx in photo_by_idx:
+            p = photo_by_idx[preferred_idx]
+            sp = str(p.get("static_path") or "")
+            if sp and sp not in used_photo_paths:
+                used_photo_paths.add(sp)
+                return sp, str(p.get("source") or "")
+        if not fallback_allow:
+            return "", ""
+        while next_free_idx < len(photos):
+            p = photos[next_free_idx]
+            next_free_idx += 1
+            sp = str(p.get("static_path") or "")
+            if sp and sp not in used_photo_paths:
+                used_photo_paths.add(sp)
+                return sp, str(p.get("source") or "")
+        return "", ""
+
+    photo_prefer_templates = {
+        "HeroPoster",
+        "NewspaperQuote",
+        "CollageGrid",
+        "CounterSkyline",
+        "PinnedTimeline",
+        "OutroCard",
+        "BarChart3D",
+        "WaffleGrid3D",
+    }
+
+    built_beats: List[Dict[str, Any]] = []
+    for i, (mb, cand, tpl) in enumerate(zip(merged_beats, specs, chosen_tpls)):
+        photo_sp = ""
+        photo_credit = ""
+        if tpl in photo_prefer_templates:
+            p_idx = cand.get("photo_idx")
+            if isinstance(p_idx, str) and p_idx.isdigit():
+                p_idx = int(p_idx)
+            photo_sp, photo_credit = _take_photo(p_idx if isinstance(p_idx, int) else None, fallback_allow=True)
+
+        sec_sp = ""
+        if tpl == "PinnedTimeline" and cand.get("secondary_photo_idx") is not None:
+            sp_i = cand.get("secondary_photo_idx")
+            if isinstance(sp_i, int):
+                sec_sp, _ = _take_photo(sp_i, fallback_allow=False)
+
+        theme = "cream" if tpl in STUDIO_KIT_CREAM_TEMPLATES else "dark"
+        headline = str(cand.get("headline") or mb.get("headline") or title).strip()[:64]
+        subline = str(cand.get("subline") or mb.get("subline") or "").strip()[:110]
+        src_cred = str(cand.get("source_credit") or mb.get("source_credit") or photo_credit or "").strip()[:36]
+
+        beat_obj: Dict[str, Any] = {
+            "id": int(mb.get("id") or (i + 1)) if str(mb.get("id") or "").isdigit() else (i + 1),
+            "template": tpl,
+            "theme": theme,
+            "start_frame": int(mb.get("start_frame") or 0),
+            "duration_frames": max(15, int(mb.get("duration_frames") or 90)),
+            "eyebrow": str(cand.get("eyebrow") or mb.get("role") or "UPDATE").strip()[:32],
+            "headline": headline,
+            "accent_word": str(cand.get("accent_word") or "").strip()[:28],
+            "subline": subline,
+            "badge": str(cand.get("badge") or "").strip()[:26],
+            "stamp": str(cand.get("stamp") or "").strip()[:20],
+            "source_credit": src_cred,
+            "photo": photo_sp,
+            "secondary_photo": sec_sp,
+            "photo_credit": photo_credit[:24],
+            "stat_value": str(cand.get("stat_value") or mb.get("stat_value") or "").strip()[:22],
+            "stat_label": str(cand.get("stat_label") or "").strip()[:36],
+            "stat_prefix": str(cand.get("stat_prefix") or "").strip()[:6],
+            "stat_suffix": str(cand.get("stat_suffix") or "").strip()[:10],
+            "stat_decimals": int(cand.get("stat_decimals") or 0) if str(cand.get("stat_decimals") or "").isdigit() else 0,
+        }
+        for num_k in ("stat_from", "stat_to", "secondary_stat_from", "secondary_stat_to", "waffle_highlight_count"):
+            v = cand.get(num_k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                beat_obj[num_k] = v
+        for str_k in (
+            "secondary_stat_label", "secondary_stat_prefix", "secondary_stat_suffix",
+            "from_label", "from_sub", "to_label", "to_sub", "distance_label",
+            "masthead", "date_label", "quote", "highlight_phrase", "quote_author", "quote_role",
+            "footnote_left", "footnote_right",
+            "waffle_caption_left", "waffle_caption_right", "waffle_sub_number", "waffle_sub_unit", "waffle_sub_desc",
+            "old_title", "old_badge", "old_desc", "new_title", "new_badge", "new_from_code", "new_to_code", "new_desc",
+        ):
+            if cand.get(str_k):
+                beat_obj[str_k] = str(cand[str_k]).strip()[:220]
+        if isinstance(cand.get("highlight_india"), bool):
+            beat_obj["highlight_india"] = cand["highlight_india"]
+        for arr_k in ("from_coords", "to_coords"):
+            cv = cand.get(arr_k)
+            if isinstance(cv, list) and len(cv) == 2 and all(isinstance(x, (int, float)) for x in cv):
+                beat_obj[arr_k] = [float(cv[0]), float(cv[1])]
+        for list_k in ("bars", "collage_items", "timeline_items", "chips", "old_tags"):
+            if isinstance(cand.get(list_k), list) and cand[list_k]:
+                beat_obj[list_k] = cand[list_k]
+        built_beats.append(beat_obj)
+
+    # Final hard invariants
+    for i in range(1, len(built_beats)):
+        if built_beats[i]["template"] == built_beats[i - 1]["template"]:
+            raise ValueError(f"consecutive_duplicate_template:{built_beats[i]['template']}")
+    if n >= 8 and len({b["template"] for b in built_beats}) < 5:
+        raise ValueError("insufficient_distinct_templates")
+    if not any(b["theme"] == "cream" for b in built_beats):
+        raise ValueError("missing_cream_paper_beat")
+    if n >= 4 and sum(1 for b in built_beats if b["template"] in STUDIO_KIT_DATA_TEMPLATES) < 2:
+        raise ValueError("insufficient_data_templates")
+
+    all_used_imgs = [b["photo"] for b in built_beats if b.get("photo")] + [b["secondary_photo"] for b in built_beats if b.get("secondary_photo")]
+    if len(all_used_imgs) != len(set(all_used_imgs)):
+        raise ValueError("duplicate_photo_detected_in_storyboard")
+
+    kicker_clean = str(raw_storyboard.get("kicker") or hook_badge or "INDIA BRIEFING · 2026").strip()[:36]
+    return {
+        "title": title,
+        "kicker": kicker_clean,
+        "niche_world": niche_world if niche_world in NICHE_DESK_TOKENS else "finance_policy",
+        "fps": 30,
+        "total_frames": max(90, int(total_frames)),
+        "beats": built_beats,
+        "captions": [
+            {"startFrame": int(c["startFrame"]), "endFrame": int(c["endFrame"]), "words": c.get("words") or []}
+            for c in (captions or [])
+        ],
+        "sfx_paths": sfx_paths,
+        "sfx_volume": 0.22,
+    }
+
+
+def _generate_studio_kit_storyboard(
+    topic: str,
+    niche_world: str,
+    title: str,
+    hook_badge: str,
+    merged_beats: List[Dict[str, Any]],
+    photos: List[Dict[str, Any]],
+    env: Dict[str, str],
+) -> Dict[str, Any]:
+    prompt = _build_studio_kit_storyboard_prompt(topic, niche_world, title, hook_badge, merged_beats, photos)
+    data, _meta = call_agent_json(
+        "agent_6_supervisor",
+        "You are a senior motion-graphics director returning strictly valid JSON storyboards for Remotion StudioKitEpisode.",
+        prompt,
+        env=env,
+        max_tokens=3600,
+    )
+    if not isinstance(data, dict):
+        raise RuntimeError("studio_kit_llm_non_dict")
+    return data
+
+
+def _render_studio_kit_and_mux(
+    props_json_path: Path,
+    wav_path: Path,
+    out_mp4: Path,
+    gl_backend: str = DEFAULT_GL_BACKEND,
+) -> Tuple[bool, str]:
+    raw_mp4 = out_mp4.with_name(out_mp4.stem + "_raw.mp4")
+    cmd = [
+        _npx_cmd(), "--no-install", "remotion", "render", "src/index.ts", "StudioKitEpisode",
+        str(raw_mp4.resolve()),
+        f"--props={props_json_path.resolve()}",
+        "--codec=h264", "--pixel-format=yuv420p", "--crf=22", "--concurrency=1",
+        f"--gl={gl_backend}",
+    ]
+    res = subprocess.run(cmd, cwd=str(REMOTION_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1500)
+    if res.returncode != 0 or not raw_mp4.is_file():
+        return False, f"studio_kit_remotion_rc_{res.returncode}:{(res.stderr or res.stdout)[-400:]}"
+
+    mux = subprocess.run(
+        [_ffmpeg_cmd(), "-y", "-i", str(raw_mp4), "-i", str(wav_path), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(out_mp4)],
+        capture_output=True, text=True, timeout=180,
+    )
+    raw_mp4.unlink(missing_ok=True)
+    if mux.returncode != 0 or not out_mp4.is_file():
+        return False, f"ffmpeg_mux_failed:{(mux.stderr or '')[-260:]}"
+
+    mb = out_mp4.stat().st_size / (1024 * 1024)
+    if mb > TG_MAX_MB:
+        slim = out_mp4.with_name(out_mp4.stem + "_slim.mp4")
+        c_res = subprocess.run(
+            [_ffmpeg_cmd(), "-y", "-i", str(out_mp4), "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(slim)],
+            capture_output=True, text=True, timeout=300,
+        )
+        if c_res.returncode == 0 and slim.is_file():
+            slim.replace(out_mp4)
+            mb = out_mp4.stat().st_size / (1024 * 1024)
+    return True, f"studio_kit_rendered_{mb:.1f}MB"
 
 
 def _build_episode_tsx_prompt(
@@ -742,8 +1187,21 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         harvest_path = job_dir / "shared_harvest.json"
         raw_harvest = json.loads(harvest_path.read_text(encoding="utf-8")) if harvest_path.is_file() else {}
         harvest = raw_harvest if isinstance(raw_harvest, dict) else {}
+        winner_path = job_dir / "winner_bundle.json"
+        winner_json = json.loads(winner_path.read_text(encoding="utf-8")) if winner_path.is_file() else {}
+        extra_pools: List[Any] = []
+        if isinstance(winner_json, dict) and winner_json.get("photos_pool"):
+            extra_pools.append(winner_json["photos_pool"])
+        for rep in (bundle.get("agents") or []):
+            if isinstance(rep, dict):
+                extra_pools.append(rep.get("raw_scraped_photos"))
+                prop_obj = rep.get("proposal") or {}
+                if isinstance(prop_obj, dict):
+                    extra_pools.append(prop_obj.get("selected_photos"))
 
-        photos = _download_verified_photos(harvest, ep_pub_dir, max_photos=5)
+        photos = _download_verified_photos(harvest, ep_pub_dir, max_photos=12, extra_pools=extra_pools)
+        sfx_paths = _stage_sfx_assets(ep_pub_dir)
+        print(f"[GH-FALLBACK] Media staged: unique_photos={len(photos)} sfx_staged={len(sfx_paths)}", flush=True)
         script_data = _generate_hindi_script_json(topic, niche_world, bundle, env)
         beats = script_data["beats"]
 
@@ -815,59 +1273,83 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         (ep_src_dir / "timings.json").write_text(json.dumps(timings_payload, indent=2, ensure_ascii=False), encoding="utf-8")
         (job_dir / "timings.json").write_text(json.dumps(timings_payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
-        # 4. Bespoke TSX coding (+ targeted edit_episode support) & max 3 tsc self-heal retries
-        emit_event(queue_id, "coding_tsx", 52, f"Generating {'edited' if job_type == 'edit_episode' else 'bespoke'} Episode.tsx", job_id=job_id, env=env)
+        # 4. StudioKit JSON Storyboard -> StudioKitEpisode (legacy generic TSX fallback ONLY if JSON validation fails)
+        emit_event(queue_id, "coding_tsx", 52, "Building StudioKit multi-template storyboard JSON", job_id=job_id, env=env)
         recent_info = _load_recent_styles()
         title = str(script_data.get("title") or topic)[:48]
         hook_badge = str(script_data.get("hook_badge") or niche_world.replace("_", " ").upper())[:28]
         tsx_path = ep_src_dir / "Episode.tsx"
-        existing_tsx = tsx_path.read_text(encoding="utf-8") if (job_type == "edit_episode" and tsx_path.is_file()) else ""
         used_fallback = False
-        fix_ctx = ""
-
-        for attempt in range(1, MAX_TSC_RETRIES + 2):
-            try:
-                tsx_code = _generate_tsx(
-                    _build_episode_tsx_prompt(
-                        comp_name, slug, niche_world, title, hook_badge, merged_beats, timings_payload, photos, recent_info,
-                        fix_context=fix_ctx, existing_tsx=existing_tsx, edit_instructions=edit_instructions,
-                    ),
-                    env,
-                )
-            except Exception as exc:
-                print(f"[GH-FALLBACK] LLM TSX attempt {attempt} failed: {exc}", flush=True)
-                tsx_code = _build_safe_fallback_tsx(comp_name, niche_world, title, hook_badge, photos, total_frames)
-                used_fallback = True
-            tsx_path.write_text(tsx_code, encoding="utf-8")
-            _register_temp_comp(root_backup, comp_name, slug, total_frames)
-            ok_tsc, tsc_out = _run_tsc()
-            if ok_tsc:
-                break
-            if used_fallback:
-                raise RuntimeError(f"fallback_tsx_tsc_failed:{tsc_out[:400]}")
-            emit_event(queue_id, "tsc_fix", 58 + attempt * 2, f"tsc retry {attempt}/{MAX_TSC_RETRIES}", job_id=job_id, env=env)
-            fix_ctx = tsc_out[:2400]
-            if attempt >= MAX_TSC_RETRIES:
-                tsx_path.write_text(_build_safe_fallback_tsx(comp_name, niche_world, title, hook_badge, photos, total_frames), encoding="utf-8")
-                used_fallback = True
-                ok_tsc, tsc_out = _run_tsc()
-                if not ok_tsc:
-                    raise RuntimeError(f"fallback_tsx_tsc_failed:{tsc_out[:400]}")
-                break
-
-        # 5. Render 1080x1920 via verified Remotion software WebGL (`swangle`)
-        emit_event(queue_id, "rendering", 68, f"Rendering 1080x1920 H.264 (--gl={DEFAULT_GL_BACKEND})", job_id=job_id, env=env)
+        render_mode = "studio_kit"
+        templates_used: List[str] = []
+        sk_props_path = job_dir / "studio_kit_props.json"
         out_mp4 = job_dir / f"{job_id}_gh_fallback_1080p.mp4"
-        ok_ren, ren_info = _render_and_mux(comp_name, wav_path, out_mp4)
-        if not ok_ren:
-            raise RuntimeError(ren_info)
+
+        sk_props: Optional[Dict[str, Any]] = None
+        if job_type != "edit_episode":
+            try:
+                raw_sb = _generate_studio_kit_storyboard(topic, niche_world, title, hook_badge, merged_beats, photos, env)
+                sk_props = _validate_and_repair_studio_kit_props(
+                    raw_sb, merged_beats, photos, niche_world, title, hook_badge, total_frames, captions, sfx_paths,
+                )
+                templates_used = [b["template"] for b in sk_props["beats"]]
+                sk_props_path.write_text(json.dumps(sk_props, indent=2, ensure_ascii=False), encoding="utf-8")
+                distinct_cnt = len(set(templates_used))
+                print(f"[GH-FALLBACK] StudioKit validated: {len(templates_used)} beats, {distinct_cnt} distinct -> {templates_used}", flush=True)
+            except Exception as sk_exc:
+                print(f"[GH-FALLBACK WARN] StudioKit storyboard validation failed ({sk_exc}) -> falling back to legacy TSX renderer", flush=True)
+                sk_props = None
+
+        if sk_props is not None:
+            emit_event(queue_id, "rendering", 68, f"Rendering StudioKitEpisode 1080x1920 (--gl={DEFAULT_GL_BACKEND})", job_id=job_id, env=env)
+            ok_ren, ren_info = _render_studio_kit_and_mux(sk_props_path, wav_path, out_mp4)
+            if not ok_ren:
+                raise RuntimeError(ren_info)
+        else:
+            render_mode = "legacy_fallback_tsx"
+            existing_tsx = tsx_path.read_text(encoding="utf-8") if (job_type == "edit_episode" and tsx_path.is_file()) else ""
+            fix_ctx = ""
+            for attempt in range(1, MAX_TSC_RETRIES + 2):
+                try:
+                    tsx_code = _generate_tsx(
+                        _build_episode_tsx_prompt(
+                            comp_name, slug, niche_world, title, hook_badge, merged_beats, timings_payload, photos, recent_info,
+                            fix_context=fix_ctx, existing_tsx=existing_tsx, edit_instructions=edit_instructions,
+                        ),
+                        env,
+                    )
+                except Exception as exc:
+                    print(f"[GH-FALLBACK] LLM TSX attempt {attempt} failed: {exc}", flush=True)
+                    tsx_code = _build_safe_fallback_tsx(comp_name, niche_world, title, hook_badge, photos, total_frames)
+                    used_fallback = True
+                tsx_path.write_text(tsx_code, encoding="utf-8")
+                _register_temp_comp(root_backup, comp_name, slug, total_frames)
+                ok_tsc, tsc_out = _run_tsc()
+                if ok_tsc:
+                    break
+                if used_fallback:
+                    raise RuntimeError(f"fallback_tsx_tsc_failed:{tsc_out[:400]}")
+                emit_event(queue_id, "tsc_fix", 58 + attempt * 2, f"tsc retry {attempt}/{MAX_TSC_RETRIES}", job_id=job_id, env=env)
+                fix_ctx = tsc_out[:2400]
+                if attempt >= MAX_TSC_RETRIES:
+                    tsx_path.write_text(_build_safe_fallback_tsx(comp_name, niche_world, title, hook_badge, photos, total_frames), encoding="utf-8")
+                    used_fallback = True
+                    ok_tsc, tsc_out = _run_tsc()
+                    if not ok_tsc:
+                        raise RuntimeError(f"fallback_tsx_tsc_failed:{tsc_out[:400]}")
+                    break
+
+            emit_event(queue_id, "rendering", 68, f"Rendering legacy TSX 1080x1920 (--gl={DEFAULT_GL_BACKEND})", job_id=job_id, env=env)
+            ok_ren, ren_info = _render_and_mux(comp_name, wav_path, out_mp4)
+            if not ok_ren:
+                raise RuntimeError(ren_info)
 
         # 6. Contact-Sheet Vision QA
         emit_event(queue_id, "qa", 82, "Running contact-sheet Vision QA (start+5f & mid-beat)", job_id=job_id, env=env)
         qa_dir = job_dir / "qa_frames"
         sheets = build_contact_sheets(_extract_qa_frames(out_mp4, merged_beats, qa_dir), job_dir)
         vision_ran, vision_status, fix_inst = _vision_qa_contact_sheet(sheets, env)
-        if vision_ran and vision_status.startswith("VISION_QA_DEFECTS") and fix_inst and not used_fallback:
+        if render_mode == "legacy_fallback_tsx" and vision_ran and vision_status.startswith("VISION_QA_DEFECTS") and fix_inst and not used_fallback:
             prev_tsx = tsx_path.read_text(encoding="utf-8")
             try:
                 patched = _generate_tsx(
@@ -893,13 +1375,20 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
 
         # 7. Sources log, SEO Packaging, Cover Frame, Cleanup
         emit_event(queue_id, "packaging", 90, "Extracting sharpest cover frame & generating SEO metadata", job_id=job_id, env=env)
+        tsx_mode_label = (
+            "studio_kit_json"
+            if render_mode == "studio_kit"
+            else ("safe_deterministic_fallback" if used_fallback else "bespoke_llm_generated")
+        )
+        tpl_summary = ", ".join(templates_used) if templates_used else "(legacy)"
         src_lines = [
             f"JOB_ID: {job_id}",
-            f"RUNNER: github_mini_agent ([GH FALLBACK])",
+            "RUNNER: github_mini_agent ([GH FALLBACK])",
             f"TOPIC: {topic}",
             f"NICHE_WORLD: {niche_world}",
             f"COMPLIANCE: {comp_res['status']} ({comp_res['score']}/100)",
-            f"TSX_MODE: {'safe_deterministic_fallback' if used_fallback else 'bespoke_llm_generated'}",
+            f"RENDER_MODE: {tsx_mode_label}",
+            f"TEMPLATES_USED: {tpl_summary}",
             f"VISION_QA: {vision_status}",
             f"DURATION_SEC: {total_sec:.2f}",
             f"RENDER: {ren_info}",
@@ -916,8 +1405,17 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         )
         seo_packager.cleanup_old_assets(keep_latest=3, protected_job_ids={job_id})
 
-        _record_recent_style(job_id, niche_world, "safe_photo_desk" if used_fallback else "llm_bespoke_desk", [])
-        bundle["gh_fallback"] = {"vision_qa": vision_status, "tsx_fallback": used_fallback, "duration_sec": round(total_sec, 2), "compliance_status": comp_res["status"]}
+        hook_prop = templates_used[0] if templates_used else ("safe_photo_desk" if used_fallback else "llm_bespoke_desk")
+        _record_recent_style(job_id, niche_world, hook_prop, sorted(set(templates_used)))
+        bundle["gh_fallback"] = {
+            "render_mode": tsx_mode_label,
+            "templates_used": templates_used,
+            "unique_photos": len(photos),
+            "vision_qa": vision_status,
+            "tsx_fallback": used_fallback,
+            "duration_sec": round(total_sec, 2),
+            "compliance_status": comp_res["status"],
+        }
         (job_dir / "audit_bundle.json").write_text(json.dumps(bundle, indent=2, ensure_ascii=False), encoding="utf-8")
         sync_audit_bundle(job_dir / "audit_bundle.json")
 

@@ -1,0 +1,203 @@
+import { staticFile } from "remotion";
+import type { DeskMood } from "../components/EditorialDeskKit";
+
+export type StudioTemplateName =
+  | "HeroPoster"
+  | "MapOrGlobeCorridor"
+  | "NewspaperQuote"
+  | "CollageGrid"
+  | "BarChart3D"
+  | "CounterSkyline"
+  | "WaffleGrid3D"
+  | "SplitCompare"
+  | "PinnedTimeline"
+  | "OutroCard";
+
+export type StudioNicheWorld =
+  | "finance_policy"
+  | "crime_noir"
+  | "tech_ai"
+  | "space_science"
+  | "sports_culture"
+  | "history_archive";
+
+export type StudioBeatTheme = "dark" | "cream";
+
+export interface StudioCaptionWord {
+  text: string;
+  startFrame: number;
+  endFrame: number;
+}
+
+export interface StudioCaptionSeg {
+  startFrame: number;
+  endFrame: number;
+  words: StudioCaptionWord[];
+}
+
+export interface StudioBarItem {
+  label: string;
+  valueLabel: string;
+  value: number;
+  isPeak?: boolean;
+}
+
+export interface StudioCollageItem {
+  name: string;
+  sub?: string;
+  highlight?: boolean;
+}
+
+export interface StudioTimelineItem {
+  date: string;
+  title: string;
+  desc: string;
+}
+
+export interface StudioMetricChip {
+  label: string;
+  sub?: string;
+}
+
+export interface StudioSfxPaths {
+  whoosh?: string;
+  pop?: string;
+  paper?: string;
+  impact?: string;
+  tick?: string;
+}
+
+export interface StudioBeatSpec {
+  id: number;
+  template: StudioTemplateName;
+  theme?: StudioBeatTheme;
+  start_frame: number;
+  duration_frames: number;
+  eyebrow?: string;
+  headline: string;
+  accent_word?: string;
+  subline?: string;
+  badge?: string;
+  stamp?: string;
+  source_credit?: string;
+  /** Relative path under public/ (e.g. episodes/foo/photo_01.jpg) OR https/data URI OR empty string */
+  photo?: string;
+  secondary_photo?: string;
+  cutout_photo?: string;
+  photo_credit?: string;
+  object_position?: string;
+  /* HeroPoster / OutroCard / CounterSkyline / BarChart3D / WaffleGrid3D */
+  stat_value?: string;
+  stat_label?: string;
+  stat_prefix?: string;
+  stat_suffix?: string;
+  stat_from?: number;
+  stat_to?: number;
+  stat_decimals?: number;
+  secondary_stat_label?: string;
+  secondary_stat_prefix?: string;
+  secondary_stat_suffix?: string;
+  secondary_stat_from?: number;
+  secondary_stat_to?: number;
+  /* MapOrGlobeCorridor */
+  from_label?: string;
+  from_sub?: string;
+  to_label?: string;
+  to_sub?: string;
+  from_coords?: [number, number];
+  to_coords?: [number, number];
+  distance_label?: string;
+  highlight_india?: boolean;
+  /* NewspaperQuote */
+  masthead?: string;
+  date_label?: string;
+  quote?: string;
+  highlight_phrase?: string;
+  quote_author?: string;
+  quote_role?: string;
+  /* CollageGrid */
+  collage_items?: StudioCollageItem[];
+  footnote_left?: string;
+  footnote_right?: string;
+  /* BarChart3D */
+  bars?: StudioBarItem[];
+  /* WaffleGrid3D */
+  waffle_caption_left?: string;
+  waffle_caption_right?: string;
+  waffle_highlight_count?: number;
+  waffle_sub_number?: string;
+  waffle_sub_unit?: string;
+  waffle_sub_desc?: string;
+  /* SplitCompare */
+  old_title?: string;
+  old_badge?: string;
+  old_tags?: string[];
+  old_desc?: string;
+  new_title?: string;
+  new_badge?: string;
+  new_from_code?: string;
+  new_to_code?: string;
+  new_desc?: string;
+  /* PinnedTimeline */
+  timeline_items?: StudioTimelineItem[];
+  /* Shared chips */
+  chips?: StudioMetricChip[];
+}
+
+export interface StudioPalette {
+  world: StudioNicheWorld;
+  darkBg: string;
+  creamBg: string;
+  inkDark: string;
+  inkCream: string;
+  primary: string;
+  primaryBright: string;
+  primarySoft: string;
+  accent: string;
+  accentBright: string;
+  accentSoft: string;
+  crimson: string;
+  crimsonSoft: string;
+  darkMood: DeskMood;
+}
+
+export interface StudioKitProps {
+  title: string;
+  kicker?: string;
+  niche_world?: StudioNicheWorld;
+  fps?: number;
+  total_frames: number;
+  beats: StudioBeatSpec[];
+  captions?: StudioCaptionSeg[];
+  sfx_paths?: StudioSfxPaths;
+  sfx_volume?: number;
+}
+
+export const CREAM_DEFAULT_TEMPLATES: ReadonlySet<StudioTemplateName> = new Set([
+  "NewspaperQuote",
+  "PinnedTimeline",
+]);
+
+export function resolveMediaSrc(raw?: string): string {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s.startsWith("http://") || s.startsWith("https://") || s.startsWith("data:")) {
+    return s;
+  }
+  return staticFile(s.replace(/^\/+/, ""));
+}
+
+export function isCreamBeat(beat: Pick<StudioBeatSpec, "template" | "theme">): boolean {
+  if (beat.theme === "cream") return true;
+  if (beat.theme === "dark") return false;
+  return CREAM_DEFAULT_TEMPLATES.has(beat.template);
+}
+
+export function resolveDeskMood(
+  beat: Pick<StudioBeatSpec, "template" | "theme">,
+  palette: StudioPalette
+): DeskMood {
+  if (isCreamBeat(beat)) return "warm_archive";
+  if (beat.template === "CollageGrid") return "corkboard";
+  return palette.darkMood;
+}

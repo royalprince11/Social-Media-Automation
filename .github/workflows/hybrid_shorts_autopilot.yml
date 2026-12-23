@@ -117,6 +117,7 @@ jobs:
         id: guard
         env:
           FORCE_RUN_INPUT: ${{ github.event.inputs.force_run }}
+          DISPATCH_QUEUE_ID_INPUT: ${{ github.event.inputs.queue_id }}
         run: |
           python -c "
           import json, os
@@ -124,12 +125,16 @@ jobs:
           rel = job_queue.release_stale_claims(stale_minutes=40)
           print('[GUARD] Stale release:', json.dumps(rel))
           force_run = os.environ.get('FORCE_RUN_INPUT', '').lower() == 'true'
+          explicit_qid = os.environ.get('DISPATCH_QUEUE_ID_INPUT', '').strip()
           paused = job_queue.is_automation_paused()
           if paused and not force_run:
               print('[GUARD] automation_paused=true — exiting cleanly.')
               should_run = False
           elif force_run:
               print('[GUARD] force_run=true — proceeding.')
+              should_run = True
+          elif explicit_qid:
+              print(f'[GUARD] explicit workflow_dispatch queue_id={explicit_qid} — proceeding (claim still enforces runner_preference in (auto,github)).')
               should_run = True
           else:
               info = job_queue.get_today_activity('Asia/Kolkata')
