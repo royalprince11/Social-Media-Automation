@@ -195,13 +195,15 @@ export interface Bar3DDatum {
   isPeak?: boolean;
 }
 
-function getBarsCamera(frame: number, dur: number): { pos: THREE.Vector3; target: THREE.Vector3 } {
+function getBarsCamera(frame: number, dur: number, count: number): { pos: THREE.Vector3; target: THREE.Vector3; spacing: number } {
   const t = Math.min(1, Math.max(0, frame / Math.max(1, dur)));
   const e = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-  const az = interpolate(e, [0, 1], [-0.42, 0.24]);
-  const dist = interpolate(e, [0, 1], [10.4, 9.6]);
+  const az = interpolate(e, [0, 1], [-0.28, 0.16]);
+  const spacing = count >= 5 ? 1.32 : count >= 4 ? 1.52 : 1.72;
+  const baseDist = count >= 5 ? 12.2 : count >= 4 ? 11.2 : 10.2;
+  const dist = interpolate(e, [0, 1], [baseDist, baseDist - 0.55]);
   const pos = new THREE.Vector3(Math.sin(az) * dist, 3.6 + (1 - e) * 0.45, Math.cos(az) * dist);
-  return { pos, target: new THREE.Vector3(0, 1.55, 0) };
+  return { pos, target: new THREE.Vector3(0, 1.55, 0), spacing };
 }
 
 const BarsSceneInner: React.FC<{
@@ -212,7 +214,7 @@ const BarsSceneInner: React.FC<{
   hi: number;
 }> = ({ items, frame, dur, lo, hi }) => {
   const { camera, gl, scene } = useThree();
-  const { pos, target } = getBarsCamera(frame, dur);
+  const { pos, target, spacing } = getBarsCamera(frame, dur, items.length);
 
   useEffect(() => {
     camera.position.copy(pos);
@@ -221,7 +223,6 @@ const BarsSceneInner: React.FC<{
     gl.render(scene, camera);
   }, [camera, gl, scene, frame, pos.x, pos.y, pos.z]);
 
-  const spacing = 1.68;
   const x0 = -((items.length - 1) * spacing) / 2;
   const rise = interpolate(frame, [0, Math.min(40, dur * 0.42)], [0.42, 1.0], {
     extrapolateLeft: "clamp",
@@ -282,9 +283,8 @@ export const ThreeExtrudedBars3D: React.FC<{
 }> = ({ items, lo, hi, width = 992, height = 740, durationFrames = 130 }) => {
   const frame = useCurrentFrame();
   const dur = Math.max(30, durationFrames);
-  const { pos, target } = getBarsCamera(frame, dur);
+  const { pos, target, spacing } = getBarsCamera(frame, dur, items.length);
 
-  const spacing = 1.68;
   const x0 = -((items.length - 1) * spacing) / 2;
   const rise = interpolate(frame, [0, Math.min(40, dur * 0.42)], [0.42, 1.0], {
     extrapolateLeft: "clamp",
@@ -333,7 +333,7 @@ export const ThreeExtrudedBars3D: React.FC<{
           <div
             style={{
               position: "absolute",
-              left: lb.tx - 68,
+              left: Math.max(8, Math.min(width - 144, lb.tx - 68)),
               top: Math.max(12, Math.min(height - 90, lb.ty - 32)),
               width: 136,
               textAlign: "center",
@@ -354,7 +354,7 @@ export const ThreeExtrudedBars3D: React.FC<{
           <div
             style={{
               position: "absolute",
-              left: lb.bx - 64,
+              left: Math.max(8, Math.min(width - 136, lb.bx - 64)),
               top: lb.by - 8,
               width: 128,
               textAlign: "center",

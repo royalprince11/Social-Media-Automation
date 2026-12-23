@@ -24,7 +24,7 @@ const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
-/** Template 1: Bold poster title + accent card + hand-drawn circle/arrow (UPI-Canada Beat 01 craft). */
+/** Template 1: Bold poster title + optional graphic card + opt-in graphic annotations (never over faces). */
 export const HeroPoster: React.FC<{
   beat: StudioBeatSpec;
   palette: StudioPalette;
@@ -35,14 +35,23 @@ export const HeroPoster: React.FC<{
   const drift = useOrganicDrift(`sk-hero-${beat.id}`, 4, 3, 0.3);
   const slam = spring({ frame, fps, config: { damping: 14, stiffness: 200 } });
   const titleScale = interpolate(slam, [0, 1], [1.08, 1], CLAMP);
-  const cardTilt = interpolate(frame, [0, dur], [-4.5, 1.5], CLAMP);
+  const cardTilt = interpolate(frame, [0, dur], [-3.2, 1.2], CLAMP);
   const photoSrc = resolveMediaSrc(beat.photo);
 
-  const headline = String(beat.headline || "KEY UPDATE");
+  const headline = String(beat.headline || "").trim();
   const accentWord = String(beat.accent_word || "").trim();
-  const parts = accentWord && headline.toLowerCase().includes(accentWord.toLowerCase())
-    ? headline.split(new RegExp(`(${accentWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "i"))
-    : [headline];
+  const parts =
+    accentWord && headline.toLowerCase().includes(accentWord.toLowerCase())
+      ? headline.split(
+          new RegExp(`(${accentWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "i")
+        )
+      : [headline];
+
+  const statVal = String(beat.stat_value || "").trim();
+  const statLabel = String(beat.stat_label || "").trim();
+  const showStatCard = Boolean(statVal || statLabel);
+  // Pointer annotations are ONLY allowed when explicitly requested AND targeting a graphic card (never over a photo/face)
+  const allowGraphicAnnotations = Boolean(beat.show_annotations && !photoSrc && showStatCard);
 
   return (
     <StageBox>
@@ -62,11 +71,11 @@ export const HeroPoster: React.FC<{
           <EditorialPhotoFrame
             src={photoSrc}
             durationFrames={dur}
-            objectPosition={beat.object_position || "50% 40%"}
+            objectPosition={beat.object_position || "50% 28%"}
             grade="cinema_rich"
-            halftoneOpacity={0.16}
-            zoomFrom={1.05}
-            zoomTo={1.17}
+            halftoneOpacity={0.14}
+            zoomFrom={1.04}
+            zoomTo={1.15}
             panXFrom={-10}
             panXTo={10}
             borderRadius={0}
@@ -77,7 +86,7 @@ export const HeroPoster: React.FC<{
                 position: "absolute",
                 inset: 0,
                 background:
-                  "linear-gradient(180deg, rgba(16,14,12,0.86) 0%, rgba(16,14,12,0.34) 44%, rgba(6,24,20,0.88) 100%)",
+                  "linear-gradient(180deg, rgba(16,14,12,0.84) 0%, rgba(16,14,12,0.18) 46%, rgba(6,24,20,0.86) 100%)",
               }}
             />
           </EditorialPhotoFrame>
@@ -91,46 +100,24 @@ export const HeroPoster: React.FC<{
               backgroundSize: "54px 54px",
             }}
           >
-            <div
-              style={{
-                position: "absolute",
-                right: -36,
-                bottom: 220,
-                fontFamily: FONT_DISPLAY,
-                fontSize: 280,
-                lineHeight: 0.85,
-                color: "rgba(255,255,255,0.06)",
-                pointerEvents: "none",
-              }}
-            >
-              {(beat.stat_value || "BRIEF").slice(0, 6)}
-            </div>
+            {statVal && (
+              <div
+                style={{
+                  position: "absolute",
+                  right: -24,
+                  bottom: 240,
+                  fontFamily: FONT_DISPLAY,
+                  fontSize: 250,
+                  lineHeight: 0.85,
+                  color: "rgba(255,255,255,0.06)",
+                  pointerEvents: "none",
+                }}
+              >
+                {statVal.slice(0, 6)}
+              </div>
+            )}
           </div>
         )}
-
-        {/* Hand-drawn red ink circle + amber pointer arrow */}
-        <InkAnnotation
-          kind="circle"
-          width={420}
-          height={290}
-          color="#EF4444"
-          strokeWidth={8}
-          delayFrames={2}
-          drawFrames={18}
-          seed={11 + beat.id}
-          style={{ left: 96, top: 536, zIndex: 14 }}
-        />
-        <InkAnnotation
-          kind="arrow"
-          width={150}
-          height={120}
-          color={palette.accentBright}
-          strokeWidth={7}
-          delayFrames={8}
-          drawFrames={16}
-          seed={17 + beat.id}
-          style={{ left: 492, top: 500, transform: "rotate(116deg)", zIndex: 14 }}
-        />
 
         {/* Giant kinetic poster title */}
         <div
@@ -145,13 +132,17 @@ export const HeroPoster: React.FC<{
           }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-            <TapeStripLabel
-              text={(beat.eyebrow || "BREAKING REPORT").slice(0, 30)}
-              bg={palette.accentBright}
-              color="#141210"
-              accent="#141210"
-              rotate={-1.5}
-            />
+            {beat.eyebrow ? (
+              <TapeStripLabel
+                text={beat.eyebrow.slice(0, 30)}
+                bg={palette.accentBright}
+                color="#141210"
+                accent="#141210"
+                rotate={-1.5}
+              />
+            ) : (
+              <span />
+            )}
             {(beat.photo_credit || beat.source_credit) && (
               <span
                 style={{
@@ -174,7 +165,7 @@ export const HeroPoster: React.FC<{
             style={{
               marginTop: 22,
               fontFamily: FONT_DISPLAY,
-              fontSize: headline.length > 26 ? 86 : 108,
+              fontSize: headline.length > 26 ? 84 : 106,
               lineHeight: 0.92,
               color: palette.inkDark,
               textShadow: "0 14px 36px rgba(0,0,0,0.72)",
@@ -200,8 +191,8 @@ export const HeroPoster: React.FC<{
                 fontSize: 30,
                 fontWeight: 700,
                 color: palette.accentBright,
-                textShadow: "0 4px 16px rgba(0,0,0,0.85)",
-                maxWidth: 820,
+                textShadow: "0 4px 16px rgba(0,0,0,0.88)",
+                maxWidth: 840,
               }}
             >
               {beat.subline}
@@ -209,48 +200,67 @@ export const HeroPoster: React.FC<{
           )}
         </div>
 
-        {/* Tilted tactile accent callout card in lower half */}
-        <div
-          style={{
-            position: "absolute",
-            left: "50%",
-            marginLeft: -370,
-            bottom: 186,
-            width: 740,
-            zIndex: 16,
-            transform: `rotate(${cardTilt}deg) translate3d(${drift.x * 0.4}px, ${drift.y * 0.6}px, 0)`,
-            background: `linear-gradient(135deg, ${palette.primary}EE 0%, #0D1614F2 100%)`,
-            border: `2.5px solid ${palette.accentBright}`,
-            borderRadius: 22,
-            padding: "28px 34px",
-            boxShadow: "0 26px 56px rgba(0,0,0,0.58)",
-          }}
-        >
+        {/* Tilted tactile accent card — rendered ONLY when real stat/label exists (zero ad-like "WATCH NOW") */}
+        {showStatCard && (
           <div
             style={{
-              fontFamily: FONT_MONO,
-              fontSize: 16,
-              fontWeight: 900,
-              color: palette.primaryBright,
-              letterSpacing: "0.14em",
+              position: "absolute",
+              left: "50%",
+              marginLeft: -370,
+              bottom: 182,
+              width: 740,
+              zIndex: 16,
+              transform: `rotate(${cardTilt}deg) translate3d(${drift.x * 0.4}px, ${drift.y * 0.6}px, 0)`,
+              background: `linear-gradient(135deg, ${palette.primary}EE 0%, #0D1614F2 100%)`,
+              border: `2.5px solid ${palette.accentBright}`,
+              borderRadius: 22,
+              padding: "28px 34px",
+              boxShadow: "0 26px 56px rgba(0,0,0,0.58)",
             }}
           >
-            {String(beat.stat_label || beat.badge || "KEY TAKEAWAY").toUpperCase()}
+            {statLabel && (
+              <div
+                style={{
+                  fontFamily: FONT_MONO,
+                  fontSize: 16,
+                  fontWeight: 900,
+                  color: palette.primaryBright,
+                  letterSpacing: "0.14em",
+                }}
+              >
+                {statLabel.toUpperCase()}
+              </div>
+            )}
+            {statVal && (
+              <div
+                style={{
+                  marginTop: statLabel ? 8 : 0,
+                  fontFamily: FONT_DISPLAY,
+                  fontSize: statVal.length > 10 ? 64 : 82,
+                  lineHeight: 0.94,
+                  color: "#FFFFFF",
+                }}
+              >
+                {statVal.slice(0, 22)}
+              </div>
+            )}
+            {allowGraphicAnnotations && (
+              <InkAnnotation
+                kind="underline"
+                width={320}
+                height={20}
+                color={palette.accentBright}
+                strokeWidth={6}
+                delayFrames={6}
+                drawFrames={16}
+                seed={19 + beat.id}
+                style={{ left: 32, bottom: -14 }}
+              />
+            )}
           </div>
-          <div
-            style={{
-              marginTop: 8,
-              fontFamily: FONT_DISPLAY,
-              fontSize: 82,
-              lineHeight: 0.92,
-              color: "#FFFFFF",
-            }}
-          >
-            {String(beat.stat_value || beat.badge || "WATCH NOW").slice(0, 18)}
-          </div>
-        </div>
+        )}
 
-        {/* Bottom tape & rubber stamp */}
+        {/* Bottom tape & rubber stamp (real source/stamp only) */}
         <div
           style={{
             position: "absolute",
@@ -263,14 +273,18 @@ export const HeroPoster: React.FC<{
             alignItems: "flex-end",
           }}
         >
-          <TapeStripLabel
-            text={String(beat.source_credit || beat.eyebrow || "EDITORIAL BRIEF").slice(0, 26)}
-            sub={beat.subline ? beat.subline.slice(0, 28) : undefined}
-            bg="#FAF2DC"
-            color="#141210"
-            accent={palette.primary}
-            rotate={-2}
-          />
+          {beat.source_credit ? (
+            <TapeStripLabel
+              text={beat.source_credit.slice(0, 26)}
+              sub={beat.badge ? beat.badge.slice(0, 26) : undefined}
+              bg="#FAF2DC"
+              color="#141210"
+              accent={palette.primary}
+              rotate={-2}
+            />
+          ) : (
+            <span />
+          )}
           {beat.stamp && (
             <DeskStamp
               label={beat.stamp.slice(0, 18)}

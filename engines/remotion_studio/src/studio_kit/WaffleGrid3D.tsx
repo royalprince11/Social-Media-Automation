@@ -228,23 +228,27 @@ export const WaffleGrid3D: React.FC<{
                 {beat.waffle_sub_desc || beat.subline}
               </div>
             )}
-            <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
-              <TapeStripLabel
-                text={String(beat.badge || "GLOBAL BENCHMARK").slice(0, 22)}
-                sub={beat.source_credit ? beat.source_credit.slice(0, 24) : undefined}
-                bg={palette.accentBright}
-                color="#141210"
-                accent="#141210"
-                rotate={1.8}
-              />
-              <DeskStamp
-                label={String(beat.stamp || "DATA PROOF").slice(0, 14)}
-                color={palette.primaryBright}
-                bg="rgba(6,44,34,0.85)"
-                rotate={-5}
-                delayFrames={4}
-                fontSize={19}
-              />
+          <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+              {beat.badge && (
+                <TapeStripLabel
+                  text={beat.badge.slice(0, 22)}
+                  sub={beat.source_credit ? beat.source_credit.slice(0, 24) : undefined}
+                  bg={palette.accentBright}
+                  color="#141210"
+                  accent="#141210"
+                  rotate={1.8}
+                />
+              )}
+              {beat.stamp && (
+                <DeskStamp
+                  label={beat.stamp.slice(0, 14)}
+                  color={palette.primaryBright}
+                  bg="rgba(6,44,34,0.85)"
+                  rotate={-5}
+                  delayFrames={4}
+                  fontSize={19}
+                />
+              )}
             </div>
           </div>
         </div>

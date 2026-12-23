@@ -28,6 +28,7 @@ library/
 cloud_output/
 *.mp4
 *.wav
+!assets/sfx/*.wav
 *.mp3
 *.db
 *.sqlite3

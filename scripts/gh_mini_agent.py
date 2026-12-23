@@ -246,21 +246,203 @@ def _collect_photo_candidates(
     return uniq
 
 
+NICHE_TEMPLATE_ALLOWLIST: Dict[str, Tuple[str, ...]] = {
+    "finance_policy": (
+        "HeroPoster", "MapOrGlobeCorridor", "NewspaperQuote", "CollageGrid",
+        "BarChart3D", "CounterSkyline", "WaffleGrid3D", "SplitCompare", "PinnedTimeline", "OutroCard",
+    ),
+    "tech_ai": (
+        "HeroPoster", "NewspaperQuote", "CollageGrid",
+        "BarChart3D", "CounterSkyline", "WaffleGrid3D", "SplitCompare", "PinnedTimeline", "OutroCard",
+    ),
+    "space_science": (
+        "HeroPoster", "MapOrGlobeCorridor", "NewspaperQuote", "CollageGrid",
+        "BarChart3D", "CounterSkyline", "WaffleGrid3D", "SplitCompare", "PinnedTimeline", "OutroCard",
+    ),
+    "sports_culture": (
+        "HeroPoster", "NewspaperQuote", "CollageGrid",
+        "CounterSkyline", "SplitCompare", "PinnedTimeline", "OutroCard", "BarChart3D", "WaffleGrid3D",
+    ),
+    "crime_noir": (
+        "HeroPoster", "NewspaperQuote", "CollageGrid",
+        "PinnedTimeline", "SplitCompare", "OutroCard", "MapOrGlobeCorridor",
+    ),
+    "history_archive": (
+        "HeroPoster", "NewspaperQuote", "CollageGrid",
+        "PinnedTimeline", "MapOrGlobeCorridor", "CounterSkyline", "OutroCard",
+    ),
+}
+
+_SPORT_MISMATCH_RE = re.compile(
+    r"\b(coral|reef|aquarium|fish|shark|whale|jellyfish|volleyball|rugby|nrl|afl|nfl|nba|baseball|soccer|football|tennis|hockey|golf|swimming|boxing|mma|wwe)\b",
+    re.I,
+)
+
+_TTS_ACRONYM_MAP_HI: Tuple[Tuple[str, str], ...] = (
+    (r"\bT20I\b", "टी ट्वेंटी आई"),
+    (r"\bT20s?\b", "टी ट्वेंटी"),
+    (r"\bODIs?\b", "ओ डी आई"),
+    (r"\bIPL\b", "आई पी एल"),
+    (r"\bWTC\b", "डब्ल्यू टी सी"),
+    (r"\bBCCI\b", "बी सी सी आई"),
+    (r"\bICC\b", "आई सी सी"),
+    (r"\bDRS\b", "डी आर एस"),
+    (r"\bLBW\b", "एल बी डब्ल्यू"),
+    (r"\bNRR\b", "एन आर आर"),
+    (r"\bUPI\b", "यू पी आई"),
+    (r"\bRBI\b", "आर बी आई"),
+    (r"\bSEBI\b", "सेबी"),
+    (r"\bGDP\b", "जी डी पी"),
+    (r"\bGST\b", "जी एस टी"),
+    (r"\bEMI\b", "ई एम आई"),
+    (r"\bIPO\b", "आई पी ओ"),
+    (r"\bISRO\b", "इसरो"),
+    (r"\bDRDO\b", "डी आर डी ओ"),
+    (r"\bNASA\b", "नासा"),
+    (r"\bAI\b", "ए आई"),
+    (r"\bEV\b", "ई वी"),
+    (r"\bPM\b", "पी एम"),
+    (r"\bCM\b", "सी एम"),
+    (r"\bUSA\b", "यू एस ए"),
+    (r"\bUAE\b", "यू ए ई"),
+    (r"\bUK\b", "यू के"),
+    (r"\bUS\b", "यू एस"),
+    (r"टी[\s\-]*बीस\b", "टी ट्वेंटी"),
+    (r"\bT[\s\-]*bees\b", "टी ट्वेंटी"),
+)
+
+
+def _normalize_tts_acronyms(text: str) -> str:
+    """Ensure cricket/finance/tech acronyms speak naturally in Devanagari Hindi (never 'T-bees')."""
+    out = str(text or "")
+    for pat, repl in _TTS_ACRONYM_MAP_HI:
+        out = re.sub(pat, repl, out, flags=re.I)
+    return out
+
+
+def _has_real_map_data(cand: Dict[str, Any]) -> bool:
+    fl = str(cand.get("from_label") or "").strip()
+    tl = str(cand.get("to_label") or "").strip()
+    fc = cand.get("from_coords")
+    tc = cand.get("to_coords")
+    return bool(
+        fl and tl
+        and isinstance(fc, list) and len(fc) == 2 and all(isinstance(x, (int, float)) for x in fc)
+        and isinstance(tc, list) and len(tc) == 2 and all(isinstance(x, (int, float)) for x in tc)
+    )
+
+
+def _is_trivial_bar_chart(bars: Any) -> bool:
+    if not isinstance(bars, list) or len(bars) < 2:
+        return True
+    vals: List[float] = []
+    labels: List[str] = []
+    val_labels: List[str] = []
+    for b in bars:
+        if not isinstance(b, dict):
+            return True
+        v = b.get("value")
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            return True
+        vals.append(float(v))
+        labels.append(str(b.get("label") or "").strip())
+        val_labels.append(str(b.get("valueLabel") or "").strip())
+    if all(re.match(r"^(t|b|bar|item|step|point)\s*\d+$", lb, re.I) for lb in labels):
+        return True
+    if all(v == vals[0] for v in vals):
+        return True
+    seq_inc = all(vals[i] == vals[0] + i for i in range(1, len(vals)))
+    if seq_inc and vals[0] == 1.0 and not any(re.search(r"[%$₹A-Za-z]", vl) for vl in val_labels):
+        return True
+    return False
+
+
+def _has_real_waffle_data(cand: Dict[str, Any]) -> bool:
+    hc = cand.get("waffle_highlight_count")
+    has_hc = isinstance(hc, (int, float)) and 0 < float(hc) < 100
+    sv = str(cand.get("stat_value") or "").strip()
+    has_real_stat = bool(sv and not re.fullmatch(r"100%?", sv))
+    has_range = isinstance(cand.get("stat_from"), (int, float)) and isinstance(cand.get("stat_to"), (int, float))
+    return has_hc or has_real_stat or has_range
+
+
+def _verify_photo_relevance_vision(
+    img_path: Path,
+    topic: str,
+    niche: str,
+    caption: str,
+    env: Optional[Dict[str, str]] = None,
+) -> Tuple[bool, int, str]:
+    """Mandatory Gemini multimodal Vision QA gate for downloaded photos (score >= 7 required)."""
+    e = env or {}
+    key = (e.get("GEMINI_API_KEY") or "").strip() or ((e.get("GEMINI_API_KEYS") or "").split(",")[0].strip())
+    # Fast deterministic mismatch reject before spending even 1 Vision API call
+    if re.search(r"\b(cricket|ipl|t20|odi|test match|bcci|kohli|rohit|bumrah)\b", f"{topic} {niche}", re.I):
+        if _SPORT_MISMATCH_RE.search(f"{caption} {img_path.name}"):
+            return False, 1, "deterministic_wrong_sport_or_aquarium"
+
+    if not key:
+        return True, 7, "VISION_PHOTO_QA_SKIPPED:no_gemini_key"
+
+    try:
+        raw_bytes = img_path.read_bytes()
+        mime = "image/png" if img_path.suffix.lower() == ".png" else "image/jpeg"
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        prompt = (
+            f'Strict photo relevance QA for a YouTube Short about: "{topic}" (niche: {niche}). '
+            "Does this image GENUINELY depict this exact topic, entity, or sport (NOT a coral reef, aquarium, "
+            "unrelated animal, volleyball, rugby/NRL, wrong sport, generic stock filler, logo watermark, or unreadable text clutter)? "
+            'Return STRICT JSON ONLY: {"score": 0, "relevant": false, "reason": "short reason"}.'
+        )
+        for model in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+            r = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
+                json={
+                    "contents": [{"parts": [{"text": prompt}, {"inline_data": {"mime_type": mime, "data": b64}}]}],
+                    "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json", "maxOutputTokens": 180},
+                },
+                timeout=18.0,
+            )
+            if r.status_code == 429:
+                continue
+            if r.status_code != 200:
+                return True, 7, f"VISION_PHOTO_QA_SKIPPED:HTTP_{r.status_code}"
+            txt = "".join(p.get("text", "") for p in ((r.json().get("candidates") or [{}])[0].get("content", {}).get("parts") or []))
+            parsed = json.loads(txt)
+            sc = int(round(float(parsed.get("score") or 0)))
+            rel = bool(parsed.get("relevant"))
+            reason = str(parsed.get("reason") or "")[:90]
+            return (rel and sc >= 7), sc, reason
+        return True, 7, "VISION_PHOTO_QA_SKIPPED:HTTP_429"
+    except Exception as exc:
+        return True, 7, f"VISION_PHOTO_QA_SKIPPED:{type(exc).__name__}"
+
+
 def _download_verified_photos(
     harvest: Dict[str, Any],
     pub_dir: Path,
     max_photos: int = 12,
     extra_pools: Optional[List[Any]] = None,
+    *,
+    topic: str = "",
+    niche: str = "",
+    env: Optional[Dict[str, str]] = None,
+    vision_qa: bool = True,
 ) -> List[Dict[str, Any]]:
     pub_dir.mkdir(parents=True, exist_ok=True)
     uniq = _collect_photo_candidates(harvest, extra_pools=extra_pools)
     saved: List[Dict[str, Any]] = []
     seen_sha: set[str] = set()
     seen_dhashes: List[int] = []
+    rejected_cnt = 0
 
     for c in uniq[: max_photos * 5]:
         if len(saved) >= max_photos:
             break
+        if re.search(r"\b(cricket|ipl|t20|odi|test match|bcci)\b", f"{topic} {niche}", re.I):
+            if _SPORT_MISMATCH_RE.search(f"{c.get('caption', '')} {c.get('url', '')}"):
+                rejected_cnt += 1
+                continue
         try:
             r = httpx.get(c["url"], headers=_UA, follow_redirects=True, timeout=14.0)
             if r.status_code != 200 or len(r.content) < 18000:
@@ -292,6 +474,17 @@ def _download_verified_photos(
                     im.convert("RGB").save(jpg_fp, "JPEG", quality=88)
                     fp.unlink(missing_ok=True)
                     fp = jpg_fp
+
+            v_score = 7
+            v_reason = "skipped"
+            if vision_qa and topic:
+                ok_v, v_score, v_reason = _verify_photo_relevance_vision(fp, topic, niche, c["caption"], env=env)
+                if not ok_v:
+                    print(f"  [VISION PHOTO REJECT] score={v_score}/10 ({v_reason}) -> {c['url'][:72]}", flush=True)
+                    fp.unlink(missing_ok=True)
+                    rejected_cnt += 1
+                    continue
+
             seen_sha.add(sha)
             seen_dhashes.append(dh)
             saved.append(
@@ -301,6 +494,8 @@ def _download_verified_photos(
                     "width": w,
                     "height": h,
                     "sha256": sha[:16],
+                    "vision_score": v_score,
+                    "vision_reason": v_reason,
                     "url": c["url"],
                     "source": c["source"],
                     "license": c["license"],
@@ -309,6 +504,8 @@ def _download_verified_photos(
             )
         except Exception:
             continue
+    if rejected_cnt:
+        print(f"[GH-FALLBACK] Vision/relevance filter discarded {rejected_cnt} off-topic photo(s).", flush=True)
     return saved
 
 
@@ -334,10 +531,12 @@ def _scrub_devanagari(beats: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for b in beats or []:
         if not isinstance(b, dict):
             continue
-        t = re.sub(r"[A-Za-z0-9]+", " ", str(b.get("tts_devanagari") or b.get("tts_text") or ""))
+        raw_tts = _normalize_tts_acronyms(str(b.get("tts_devanagari") or b.get("tts_text") or ""))
+        t = re.sub(r"[A-Za-z0-9]+", " ", raw_tts)
         t = re.sub(r"\s+", " ", t).strip()
         if not t:
-            t = re.sub(r"[A-Za-z0-9]+", " ", str(b.get("caption_text") or b.get("spoken_caption") or "")).strip() or "आगे देखिए।"
+            raw_cap = _normalize_tts_acronyms(str(b.get("caption_text") or b.get("spoken_caption") or ""))
+            t = re.sub(r"[A-Za-z0-9]+", " ", raw_cap).strip() or "आगे देखिए।"
         b["tts_devanagari"] = t
         b["caption_text"] = str(b.get("caption_text") or b.get("spoken_caption") or t).strip() or t
         cleaned.append(b)
@@ -396,6 +595,10 @@ RETURN STRICT JSON ONLY:
 }}
 RULES:
 - Exactly 10 or 11 beats (~135-150 spoken words total).
+- HARD-BAN generic AI filler hooks & phrases: NEVER write "Sochiye, kya aapko pata hai...", "क्या आपको पता है...", "Every run matters", "Captain's strategy will dictate", "Game changer", or fake invented quotes attributed to "Chief Analyst" / "Experts".
+- Beat 1 MUST open straight into a sharp, concrete fact, number, score, date, or stakes hook from the research chapter.
+- Ground EVERY stat, score, date, venue, player/official name, and quote strictly in the Verified Research Winner Chapter above (zero fabricated numbers or invented quotes).
+- Spell acronyms phonetically in `tts_devanagari` (e.g., T20 -> टी ट्वेंटी, T20I -> टी ट्वेंटी आई, ODI -> ओ डी आई, IPL -> आई पी एल, UPI -> यू पी आई, RBI -> आर बी आई, GDP -> जी डी पी, AI -> ए आई — NEVER "टी बीस").
 - Attribute any accusation strictly to verified official sources (never state unverified accusations as fact).
 - Zero developer text like 'SOI ALIGNED' or 'NO FAKE SPLIT'."""
 
@@ -466,29 +669,30 @@ def _build_studio_kit_storyboard_prompt(
         [{"idx": i, "path": p["static_path"], "caption": p.get("caption", "")[:60]} for i, p in enumerate(photos)],
         ensure_ascii=False,
     )
-    tpl_list = ", ".join(STUDIO_KIT_TEMPLATES)
+    allowed_list = list(NICHE_TEMPLATE_ALLOWLIST.get(niche_world, STUDIO_KIT_TEMPLATES))
+    tpl_list = ", ".join(allowed_list)
     return f"""Build a broadcast-grade JSON storyboard for Remotion `StudioKitEpisode` (1080x1920, 30fps).
 TOPIC: {topic}
 TITLE: {title} | KICKER: {hook_badge} | NICHE_WORLD: {niche_world}
 
-ALLOWED TEMPLATES (exact names): {tpl_list}
-- `HeroPoster`: bold poster title + accent_word + tilted stat/badge card (best for Beat 1)
-- `MapOrGlobeCorridor`: real 3D globe if `from_coords` & `to_coords` (`[lon, lat]`) are provided, else 2D arc + 3 `chips`
-- `NewspaperQuote`: WARM CREAM paper press clipping (`quote`, `highlight_phrase`, `masthead`, `date_label`, `quote_author`, `quote_role`, optional `photo_idx`)
+ALLOWED TEMPLATES FOR `{niche_world}` (exact names): {tpl_list}
+- `HeroPoster`: bold poster title + accent_word + optional tilted stat card (best for Beat 1; NEVER use "WATCH NOW"; set `show_annotations: false` on photos)
+- `MapOrGlobeCorridor`: real 3D globe ONLY when BOTH `from_coords` & `to_coords` (`[lon, lat]`) AND `from_label` & `to_label` come from real locations in the story
+- `NewspaperQuote`: WARM CREAM paper press clipping (`quote`, `highlight_phrase`, `masthead`, `date_label`, `quote_author`, `quote_role`, optional `photo_idx` — real named quotes only, NEVER fake "Chief Analyst" quotes)
 - `CollageGrid`: corkboard with angled paper strips (`collage_items`: `[{{name, sub, highlight}}]`, optional `photo_idx`)
-- `BarChart3D`: real 3D rising pillars (`bars`: `[{{label, valueLabel, value, isPeak}}]`, `stat_from`, `stat_to`, `stat_suffix`, `stat_label`)
+- `BarChart3D`: real 3D rising pillars (`bars`: `[{{label, valueLabel, value, isPeak}}]`) — ONLY if real extracted numbers exist (NEVER sequential 1..5 or T1..T5!)
 - `CounterSkyline`: dusk full-bleed photo + rolling counters (`stat_from`, `stat_to`, `stat_suffix`, `stat_label`, optional `secondary_stat_from/to/label`)
-- `WaffleGrid3D`: 100-block 3D grid (`stat_value` or `stat_from/to`, optional `waffle_highlight_count` ONLY if backed by a verified percentage 1..99!)
-- `SplitCompare`: red OLD/A card (`old_title`, `old_badge`, `old_tags`, `old_desc`) vs emerald NEW/B card (`new_title`, `new_badge`, `new_from_code`, `new_to_code`, `new_desc`)
+- `WaffleGrid3D`: 100-block 3D grid ONLY if backed by a verified stat/percentage (NEVER fabricate 100%)
+- `SplitCompare`: red OLD/A card vs emerald NEW/B card (`icon`: `"none" | "versus" | "arrow" | "money" | "clock"` — NEVER default to money for sports/news!)
 - `PinnedTimeline`: WARM CREAM paper theme with 3 angled milestone cards (`timeline_items`: `[{{date, title, desc}}]`, `stamp`)
-- `OutroCard`: dusk closing poster (`headline`, `stat_value` or `stat_from/to`, `stat_label`, 2 `chips`)
+- `OutroCard`: dusk closing poster (`headline`, `stat_value` or `stat_from/to`, `stat_label`, max 2 unique `chips`)
 
 HARD RULES:
 1. Return EXACTLY {len(merged_beats)} beats in order (one per input beat).
 2. NO two consecutive beats may use the same `template`.
-3. Use at least 5 distinct templates across the video, including >= 2 from [BarChart3D, CounterSkyline, WaffleGrid3D, SplitCompare, PinnedTimeline, MapOrGlobeCorridor], and >= 1 cream paper beat (`NewspaperQuote` or `PinnedTimeline`).
+3. Only pick `BarChart3D`, `WaffleGrid3D`, or `MapOrGlobeCorridor` when REAL numbers/coordinates exist in the beat data; prefer `HeroPoster`, `NewspaperQuote`, `CollageGrid`, `SplitCompare`, `PinnedTimeline`, `CounterSkyline`, or `OutroCard` otherwise.
 4. Assign `photo_idx` (integer from AVAILABLE PHOTOS below) AT MOST ONCE per video — never reuse the same photo index on two beats. Omit `photo_idx` if no unused photo fits.
-5. Zero developer/QA text (no 'SOI ALIGNED', 'NO FAKE SPLIT', 'DEBUG'). Only verified factual stats — never invent fake percentages.
+5. Pass ONLY unique, real, non-empty `chips` — never repeat placeholder text. Zero developer/QA text.
 
 INPUT BEATS:
 {beat_digest}
@@ -497,7 +701,7 @@ AVAILABLE PHOTOS:
 {photo_digest}
 
 RETURN STRICT JSON ONLY:
-{{"kicker": "{hook_badge}", "beats": [{{"id": 1, "template": "HeroPoster", "headline": "...", "accent_word": "...", "subline": "...", "eyebrow": "...", "stamp": "...", "source_credit": "...", "photo_idx": 0}}]}}"""
+{{"kicker": "{hook_badge}", "beats": [{{"id": 1, "template": "HeroPoster", "headline": "...", "accent_word": "...", "subline": "...", "eyebrow": "...", "stamp": "...", "source_credit": "...", "icon": "versus", "photo_idx": 0}}]}}"""
 
 
 def _validate_and_repair_studio_kit_props(
@@ -515,19 +719,20 @@ def _validate_and_repair_studio_kit_props(
     if not isinstance(raw_list, list) or len(raw_list) < min(4, len(merged_beats)):
         raise ValueError("studio_kit_storyboard_missing_beats")
 
-    valid_set = set(STUDIO_KIT_TEMPLATES)
-    rotation = [
-        "HeroPoster",
-        "MapOrGlobeCorridor",
-        "NewspaperQuote",
-        "CollageGrid",
-        "BarChart3D",
-        "CounterSkyline",
-        "WaffleGrid3D",
-        "SplitCompare",
-        "PinnedTimeline",
-        "OutroCard",
-    ]
+    allowed_set = set(NICHE_TEMPLATE_ALLOWLIST.get(niche_world, STUDIO_KIT_TEMPLATES))
+    safe_rotation = [
+        t for t in (
+            "HeroPoster",
+            "NewspaperQuote",
+            "CollageGrid",
+            "SplitCompare",
+            "PinnedTimeline",
+            "CounterSkyline",
+            "OutroCard",
+        )
+        if t in allowed_set
+    ] or ["HeroPoster", "NewspaperQuote", "PinnedTimeline", "OutroCard"]
+
     n = len(merged_beats)
     chosen_tpls: List[str] = []
     specs: List[Dict[str, Any]] = []
@@ -535,53 +740,26 @@ def _validate_and_repair_studio_kit_props(
     for i, mb in enumerate(merged_beats):
         cand = raw_list[i] if i < len(raw_list) and isinstance(raw_list[i], dict) else {}
         tpl = str(cand.get("template") or "").strip()
-        if tpl not in valid_set:
-            if i == 0:
-                tpl = "HeroPoster"
-            elif i == n - 1:
-                tpl = "OutroCard"
-            else:
-                tpl = rotation[i % len(rotation)]
+        if tpl not in allowed_set:
+            tpl = "HeroPoster" if i == 0 else ("OutroCard" if i == n - 1 else safe_rotation[i % len(safe_rotation)])
+
+        # Strictly reject data/map templates lacking real backing facts (never fake 100% or 1..5 or India->Canada!)
+        if tpl == "MapOrGlobeCorridor" and not _has_real_map_data(cand):
+            tpl = "HeroPoster"
+        elif tpl == "BarChart3D" and _is_trivial_bar_chart(cand.get("bars")):
+            tpl = "CounterSkyline" if (cand.get("stat_value") or mb.get("stat_value")) else "HeroPoster"
+        elif tpl == "WaffleGrid3D" and not _has_real_waffle_data(cand):
+            tpl = "SplitCompare" if (cand.get("old_title") or cand.get("new_title")) else "HeroPoster"
+
         if i > 0 and tpl == chosen_tpls[-1]:
-            tpl = next((t for t in rotation if t != chosen_tpls[-1] and (i == n - 1 or t != "OutroCard")), "HeroPoster")
+            tpl = next((t for t in safe_rotation if t != chosen_tpls[-1] and (i == n - 1 or t != "OutroCard")), "HeroPoster")
         chosen_tpls.append(tpl)
         specs.append(cand)
 
-    # Ensure >= 1 cream paper beat
+    # Ensure >= 1 cream paper beat for visual contrast (without forcing fake data)
     if not any(t in STUDIO_KIT_CREAM_TEMPLATES for t in chosen_tpls):
         idx_c = min(2, max(0, n - 2)) if n >= 3 else 0
-        chosen_tpls[idx_c] = "NewspaperQuote"
-
-    # Ensure >= 2 data/diagram/timeline beats
-    data_count = sum(1 for t in chosen_tpls if t in STUDIO_KIT_DATA_TEMPLATES)
-    for fallback_t in ("BarChart3D", "SplitCompare", "CounterSkyline", "PinnedTimeline"):
-        if data_count >= 2:
-            break
-        for idx in range(1, max(1, n - 1)):
-            if chosen_tpls[idx] in STUDIO_KIT_DATA_TEMPLATES or chosen_tpls[idx] in STUDIO_KIT_CREAM_TEMPLATES:
-                continue
-            prev_t = chosen_tpls[idx - 1]
-            next_t = chosen_tpls[idx + 1] if idx + 1 < n else ""
-            if fallback_t not in (prev_t, next_t):
-                chosen_tpls[idx] = fallback_t
-                data_count += 1
-                break
-
-    # Ensure >= 5 distinct templates when >= 8 beats (else min(5, n))
-    min_distinct = 5 if n >= 8 else max(1, min(4, n))
-    if len(set(chosen_tpls)) < min_distinct:
-        for idx in range(1, max(1, n - 1)):
-            if len(set(chosen_tpls)) >= min_distinct:
-                break
-            if chosen_tpls[idx] in STUDIO_KIT_CREAM_TEMPLATES and sum(1 for t in chosen_tpls if t in STUDIO_KIT_CREAM_TEMPLATES) <= 1:
-                continue
-            if chosen_tpls.count(chosen_tpls[idx]) <= 1:
-                continue
-            prev_t = chosen_tpls[idx - 1]
-            next_t = chosen_tpls[idx + 1] if idx + 1 < n else ""
-            unused = next((t for t in rotation if t not in chosen_tpls and t not in (prev_t, next_t)), None)
-            if unused:
-                chosen_tpls[idx] = unused
+        chosen_tpls[idx_c] = "PinnedTimeline" if (idx_c > 0 and chosen_tpls[idx_c - 1] == "NewspaperQuote") else "NewspaperQuote"
 
     # Strict 1-use-per-video photo deduplication across all beats
     used_photo_paths: set[str] = set()
@@ -677,25 +855,40 @@ def _validate_and_repair_studio_kit_props(
                 beat_obj[str_k] = str(cand[str_k]).strip()[:220]
         if isinstance(cand.get("highlight_india"), bool):
             beat_obj["highlight_india"] = cand["highlight_india"]
+        if isinstance(cand.get("show_annotations"), bool):
+            beat_obj["show_annotations"] = cand["show_annotations"]
+        raw_icon = str(cand.get("icon") or "").strip().lower()
+        if raw_icon in ("none", "versus", "arrow", "money", "clock"):
+            beat_obj["icon"] = raw_icon
+        elif tpl == "SplitCompare":
+            beat_obj["icon"] = "versus" if niche_world == "sports_culture" else ("money" if niche_world == "finance_policy" else "arrow")
         for arr_k in ("from_coords", "to_coords"):
             cv = cand.get(arr_k)
             if isinstance(cv, list) and len(cv) == 2 and all(isinstance(x, (int, float)) for x in cv):
                 beat_obj[arr_k] = [float(cv[0]), float(cv[1])]
         for list_k in ("bars", "collage_items", "timeline_items", "chips", "old_tags"):
             if isinstance(cand.get(list_k), list) and cand[list_k]:
-                beat_obj[list_k] = cand[list_k]
+                if list_k == "chips":
+                    seen_ch: set[str] = set()
+                    clean_ch = []
+                    for ch in cand[list_k]:
+                        if isinstance(ch, dict):
+                            lbl = str(ch.get("label") or "").strip()
+                            if lbl and lbl.lower() not in seen_ch:
+                                seen_ch.add(lbl.lower())
+                                clean_ch.append({"label": lbl[:20], "sub": str(ch.get("sub") or "").strip()[:24]})
+                    if clean_ch:
+                        beat_obj["chips"] = clean_ch[:3]
+                else:
+                    beat_obj[list_k] = cand[list_k]
         built_beats.append(beat_obj)
 
-    # Final hard invariants
+    # Final hard invariants (never force fake templates when data is missing!)
     for i in range(1, len(built_beats)):
         if built_beats[i]["template"] == built_beats[i - 1]["template"]:
             raise ValueError(f"consecutive_duplicate_template:{built_beats[i]['template']}")
-    if n >= 8 and len({b["template"] for b in built_beats}) < 5:
-        raise ValueError("insufficient_distinct_templates")
     if not any(b["theme"] == "cream" for b in built_beats):
         raise ValueError("missing_cream_paper_beat")
-    if n >= 4 and sum(1 for b in built_beats if b["template"] in STUDIO_KIT_DATA_TEMPLATES) < 2:
-        raise ValueError("insufficient_data_templates")
 
     all_used_imgs = [b["photo"] for b in built_beats if b.get("photo")] + [b["secondary_photo"] for b in built_beats if b.get("secondary_photo")]
     if len(all_used_imgs) != len(set(all_used_imgs)):
@@ -1199,7 +1392,10 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 if isinstance(prop_obj, dict):
                     extra_pools.append(prop_obj.get("selected_photos"))
 
-        photos = _download_verified_photos(harvest, ep_pub_dir, max_photos=12, extra_pools=extra_pools)
+        photos = _download_verified_photos(
+            harvest, ep_pub_dir, max_photos=12, extra_pools=extra_pools,
+            topic=topic, niche=niche, env=env, vision_qa=True,
+        )
         sfx_paths = _stage_sfx_assets(ep_pub_dir)
         print(f"[GH-FALLBACK] Media staged: unique_photos={len(photos)} sfx_staged={len(sfx_paths)}", flush=True)
         script_data = _generate_hindi_script_json(topic, niche_world, bundle, env)

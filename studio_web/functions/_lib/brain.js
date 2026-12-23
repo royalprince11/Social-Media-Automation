@@ -21,6 +21,30 @@ const BRAND_SLOGAN_RE = /^\s*the\s+[a-z0-9 ]{2,36}\s+helps\s+(?:us|you|teams|bus
 const NEWS_SIGNAL_RE =
   /\b(india|indian|bharat|isro|drdo|rbi|sebi|upi|gdp|nifty|sensex|parliament|lok sabha|supreme court|high court|govt|government|ministry|police|cbi|ed|nasa|spacex|openai|google|apple|microsoft|meta|nvidia|tesla|tata|reliance|adani|air india|indigo|railway|metro|ipo|crore|lakh|billion|million|percent|launches?|launch|launched|approved?|ban(?:s|ned)?|cut(?:s)?|hike(?:s|d)?|arrest(?:s|ed)?|verdict|probe|deal|mission|record|crisis|strike|war|tariff|policy|bill|law|tax|budget|election|match|cup|ipl|bcci|ai|chip|semiconductor|breach|hack|crash|rescue|recall|fine(?:d)?|penalty|warning|warns?|orders?|announces?|reports?|unveils?|discovers?|202[4-9]|203\d)\b|₹|\$|\d+%/i;
 
+const INDIA_DIRECT_RE =
+  /\b(india|indian|bharat|delhi|mumbai|bengaluru|bangalore|chennai|kolkata|hyderabad|pune|ahmedabad|gujarat|maharashtra|bihar|bengal|kerala|rajasthan|tamil nadu|karnataka|rbi|sebi|isro|drdo|upi|gst|nifty|sensex|bse|nse|rupee|crore|lakh|modi|parliament|lok sabha|rajya sabha|supreme court|ipl|bcci|team india|ind\s+vs?\.?|kohli|rohit|bumrah|tata|reliance|infosys|tcs|swiggy|zomato|zepto|flipkart|air india|indigo|vande bharat|railways|aadhaar|epfo|npci|dgca|trai|meity|pmo|nirmala|sitharaman|jaishankar|iit|iim|chandrayaan|gaganyaan|cepa)\b|₹/i;
+const GLOBAL_INDIA_IMPACT_RE =
+  /\b(world cup|icc|champions trophy|wtc|olympics?|openai|chatgpt|gemini|claude|anthropic|nvidia|apple|iphone|google|microsoft|meta|tesla|spacex|nasa|us tariff|trump tariff|fed rate|crude oil|brent|opec|dollar|bitcoin|semiconductor|tsmc|ai launch|gpt[- ]?5|gpt[- ]?4)\b/i;
+const NON_INDIA_BILATERAL_RE =
+  /\b(?:aus|australia|eng|england|sa|south africa|nz|new zealand|pak|pakistan|sl|sri lanka|wi|west indies|ban|bangladesh|zim|zimbabwe|afg|afghanistan|ire|ireland|sco|scotland)\s+(?:vs?\.?|v)\s+(?:aus|australia|eng|england|sa|south africa|nz|new zealand|pak|pakistan|sl|sri lanka|wi|west indies|ban|bangladesh|zim|zimbabwe|afg|afghanistan|ire|ireland|sco|scotland)\b/i;
+const FOREIGN_DOMESTIC_RE =
+  /\b(nfl|nba|mlb|nhl|afl|nrl|premier league|la liga|bundesliga|county cricket|sheffield shield|big bash|bbl|us senate|governor of|mayor of|uk parliament|french election)\b/i;
+
+export function scoreIndiaRelevance(text) {
+  const s = String(text || "").trim();
+  if (!s || isAdOrSponsoredCopy(s)) return { score: 0, reason: "ad_or_empty" };
+  const hasIndia = INDIA_DIRECT_RE.test(s);
+  if (NON_INDIA_BILATERAL_RE.test(s) && !hasIndia) {
+    if (!/\b(world cup|icc knockout|final|semi[- ]?final|wtc|champions trophy)\b/i.test(s)) {
+      return { score: 2, reason: "non_india_bilateral_sport" };
+    }
+  }
+  if (hasIndia) return { score: 10, reason: "india_direct" };
+  if (GLOBAL_INDIA_IMPACT_RE.test(s)) return { score: 8, reason: "global_mega_event_india_impact" };
+  if (FOREIGN_DOMESTIC_RE.test(s)) return { score: 2, reason: "foreign_domestic_no_india_angle" };
+  return { score: 4, reason: "no_india_angle" };
+}
+
 export function isAdOrSponsoredCopy(text) {
   const s = String(text || "").trim();
   if (!s || s.length < 12) return true;
@@ -385,6 +409,17 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         error: "Blocked: promotional slogan / ad / sponsored copy cannot be queued as a video topic. Provide an actual breaking/trending news event or headline.",
       };
     }
+    if (jobType === "create" && !args.bypass_india_gate) {
+      const ind = scoreIndiaRelevance(topic);
+      if (ind.score < 7) {
+        return {
+          ok: false,
+          blocked_reason: `india_relevance_low:${ind.reason}`,
+          india_score: ind.score,
+          error: `Blocked by India-First Audience Gate (score=${ind.score}/10, ${ind.reason}): "${topic}". Pick an India-relevant story or a global mega-event with direct Indian impact.`,
+        };
+      }
+    }
 
     const slug = slugifyTopic(topic);
     if (jobType === "create") {
@@ -525,7 +560,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     if (vo.ok && Array.isArray(vo.data)) {
       for (const r of vo.data) {
         if (!r?.title) continue;
-        if (!hasActualNewsSignal(r.title)) { skippedAds++; continue; }
+        if (!hasActualNewsSignal(r.title) || scoreIndiaRelevance(r.title).score < 7) { skippedAds++; continue; }
         pool.push({ topic: String(r.title), niche: r.niche || detectNicheHeuristic(r.title), from: "viral_outliers" });
       }
     }
@@ -537,7 +572,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         if (Array.isArray(ideas)) {
           for (const it of ideas.slice(0, 2)) {
             if (!it?.topic) continue;
-            if (!hasActualNewsSignal(it.topic)) { skippedAds++; continue; }
+            if (!hasActualNewsSignal(it.topic) || scoreIndiaRelevance(it.topic).score < 7) { skippedAds++; continue; }
             pool.push({ topic: String(it.topic), niche: r.niche || reqNiche, from: "niche_playbooks" });
           }
         }
@@ -971,6 +1006,7 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     `- To cancel an unwanted pending job, call cancel_job(job_id).`,
     `- Telegram/cloud CANNOT wake a sleeping or switched-off laptop! If user says laptop is asleep/off, state that plainly and offer or call update_job_runner(job_id, 'github').`,
     `- NEVER queue ads, PR slogans, sponsored posts, or first-person brand copy (e.g., "helps us grow", "buy now", product taglines). Require an actual breaking/trending news event or headline.`,
+    `- INDIA-FIRST AUDIENCE GATE: Auto-reject non-India bilateral sports (e.g., AUS v ENG, SA v NZ regular series) and foreign domestic news with zero India angle (score < 7/10). Prioritize India-direct news (RBI, UPI, ISRO, IPL, Team India, Parliament, Indian startups) or global mega-events with Indian impact.`,
     `- If the user replies briefly ("Hn", "Haan", "Yes", "ok") to your previous offer, immediately call the corresponding tool rather than just saying "Done".`,
     `- NEVER expose tokens/secrets or fake connected/published statuses.`,
     `- Before switching approval_mode to auto_publish, ask for confirmation unless the user explicitly says "confirm auto_publish".`,

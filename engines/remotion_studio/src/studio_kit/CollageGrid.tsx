@@ -27,22 +27,26 @@ const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
-const SLOT_COORDS = [
-  { x: 34, y: 650, r: -4 },
-  { x: 356, y: 626, r: 3 },
-  { x: 668, y: 662, r: -3 },
-  { x: 54, y: 786, r: 2.5 },
-  { x: 346, y: 760, r: -2.5 },
-  { x: 632, y: 798, r: 4 },
-  { x: 36, y: 924, r: -3.2 },
-  { x: 382, y: 896, r: 2.8 },
-  { x: 642, y: 938, r: -2 },
-  { x: 84, y: 1054, r: 3.5 },
-  { x: 368, y: 1044, r: -3 },
-  { x: 616, y: 1054, r: -4.5 },
-];
+/** Compute balanced, bounded card coordinates inside StageBox (992 x 1320) so strings never dangle off-frame. */
+function layoutCollageCards(count: number): Array<{ x: number; y: number; r: number }> {
+  const cols = count <= 4 ? 2 : count <= 8 ? 2 : 3;
+  const rows = Math.ceil(count / cols);
+  const topY = 670;
+  const availH = 510;
+  const rowStep = rows > 1 ? availH / (rows - 1) : 0;
+  const colXs = cols === 2 ? [92, 540] : [48, 358, 650];
 
-/** Template 4: Archival corkboard + pinned photo header + angled paper strips + circled highlight. */
+  return Array.from({ length: count }).map((_, i) => {
+    const rIdx = Math.floor(i / cols);
+    const cIdx = i % cols;
+    const jitterY = ((i % 3) - 1) * 14;
+    const rot = [-3.2, 2.6, -2.0, 3.0][i % 4];
+    const y = rows === 1 ? 820 : Math.min(1150, Math.max(660, topY + rIdx * rowStep + jitterY));
+    return { x: colXs[cIdx], y, r: rot };
+  });
+}
+
+/** Template 4: Archival corkboard + pinned photo header + balanced paper strips + bounded string web. */
 export const CollageGrid: React.FC<{
   beat: StudioBeatSpec;
   palette: StudioPalette;
@@ -50,20 +54,52 @@ export const CollageGrid: React.FC<{
   const frame = useCurrentFrame();
   const drift = useOrganicDrift(`sk-col-${beat.id}`, 3, 2.5, 0.2);
   const photoSrc = resolveMediaSrc(beat.photo);
-  const pulse = 1 + Math.sin(frame * 0.22) * 0.04;
+  const pulse = 1 + Math.sin(frame * 0.22) * 0.035;
 
-  const rawItems = (beat.collage_items && beat.collage_items.length > 0
-    ? beat.collage_items
-    : [
-        { name: beat.headline.slice(0, 14), sub: "KEY POINT", highlight: true },
-        { name: "DATA", sub: beat.stat_value || "VERIFIED" },
-        { name: "POLICY", sub: "IMPACT" },
-        { name: "SOURCE", sub: beat.source_credit || "REPORT" },
-      ]
-  ).slice(0, 12);
+  const rawItems = (beat.collage_items || [])
+    .filter((x) => x && String(x.name || "").trim())
+    .slice(0, 9);
 
+  if (rawItems.length === 0) {
+    return (
+      <StageBox>
+        <div
+          style={{
+            width: "100%",
+            height: "100%",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "center",
+            padding: 48,
+          }}
+        >
+          {beat.eyebrow && (
+            <TapeStripLabel
+              text={beat.eyebrow.slice(0, 26)}
+              bg={palette.accentBright}
+              color="#141210"
+              accent="#141210"
+              rotate={-1.5}
+            />
+          )}
+          <div style={{ marginTop: 18, fontFamily: FONT_DISPLAY, fontSize: 92, lineHeight: 0.94, color: palette.inkDark, textTransform: "uppercase" }}>
+            {beat.headline}
+          </div>
+          {beat.subline && (
+            <div style={{ marginTop: 16, fontFamily: FONT_MONO, fontSize: 28, fontWeight: 700, color: palette.accentBright }}>
+              {beat.subline}
+            </div>
+          )}
+        </div>
+      </StageBox>
+    );
+  }
+
+  const coords = layoutCollageCards(rawItems.length);
   const highlightIdx = rawItems.findIndex((x) => x.highlight);
   const targetIdx = highlightIdx >= 0 ? highlightIdx : rawItems.length - 1;
+  const anchorX = 496;
+  const anchorY = 204;
 
   return (
     <StageBox>
@@ -82,13 +118,15 @@ export const CollageGrid: React.FC<{
           }}
         >
           <div>
-            <TapeStripLabel
-              text={(beat.eyebrow || "CONNECTED NETWORK").slice(0, 26)}
-              bg={palette.accentBright}
-              color="#141210"
-              accent="#141210"
-              rotate={-1.5}
-            />
+            {beat.eyebrow && (
+              <TapeStripLabel
+                text={beat.eyebrow.slice(0, 26)}
+                bg={palette.accentBright}
+                color="#141210"
+                accent="#141210"
+                rotate={-1.5}
+              />
+            )}
             <div
               style={{
                 marginTop: 10,
@@ -129,7 +167,7 @@ export const CollageGrid: React.FC<{
             <TornPhotoPrint
               src={photoSrc}
               width={956}
-              height={418}
+              height={422}
               objectPosition={beat.object_position || "50% 28%"}
               rotate={-1.2}
               polaroid
@@ -138,15 +176,12 @@ export const CollageGrid: React.FC<{
               tape={false}
               pin
               seed={44 + beat.id}
-            >
-              <InkAnnotation kind="bracket_left" width={36} height={160} color={palette.accentBright} strokeWidth={5} delayFrames={2} drawFrames={16} seed={5} style={{ left: 26, top: 82 }} />
-              <InkAnnotation kind="bracket_right" width={36} height={160} color={palette.accentBright} strokeWidth={5} delayFrames={2} drawFrames={16} seed={6} style={{ right: 26, top: 82 }} />
-            </TornPhotoPrint>
+            />
           ) : (
             <div
               style={{
                 width: 956,
-                height: 390,
+                height: 396,
                 backgroundColor: "#FAF2DC",
                 border: "3px solid #1A1714",
                 borderLeft: `14px solid ${palette.primary}`,
@@ -160,11 +195,13 @@ export const CollageGrid: React.FC<{
               }}
             >
               <RedPushpin x={478} y={12} size={26} />
-              <div style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 900, color: palette.accent }}>
-                {(beat.badge || "FACT BOARD").toUpperCase()}
-              </div>
-              <div style={{ marginTop: 12, fontFamily: FONT_DISPLAY, fontSize: 94, lineHeight: 0.92, color: "#1A1714" }}>
-                {(beat.stat_value || `${rawItems.length} KEY FACTORS`).slice(0, 20)}
+              {beat.badge && (
+                <div style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 900, color: palette.accent }}>
+                  {beat.badge.toUpperCase()}
+                </div>
+              )}
+              <div style={{ marginTop: 12, fontFamily: FONT_DISPLAY, fontSize: 90, lineHeight: 0.94, color: "#1A1714" }}>
+                {String(beat.stat_value || beat.headline).slice(0, 22)}
               </div>
               {beat.subline && (
                 <div style={{ marginTop: 12, fontFamily: FONT_MONO, fontSize: 22, fontWeight: 700, color: "#44403C" }}>
@@ -175,15 +212,31 @@ export const CollageGrid: React.FC<{
           )}
         </div>
 
-        {/* Red & gold string web tucked behind tape strips */}
-        <CorkboardString x1={496} y1={198} x2={160} y2={668} sag={20} delayFrames={0} drawFrames={16} strokeWidth={4} zIndex={10} />
-        <CorkboardString x1={496} y1={198} x2={760} y2={674} sag={22} delayFrames={2} drawFrames={16} strokeWidth={4} zIndex={10} />
-        <CorkboardString x1={496} y1={198} x2={760} y2={1080} sag={40} delayFrames={6} drawFrames={22} color={palette.accentBright} strokeWidth={5.5} zIndex={10} />
+        {/* Bounded red/gold strings connecting strictly from anchor pin -> actual card pushpins */}
+        {coords.map((pt, i) => {
+          const isTarget = i === targetIdx;
+          if (!isTarget && i > 2) return null;
+          return (
+            <CorkboardString
+              key={`str-${i}`}
+              x1={anchorX}
+              y1={anchorY}
+              x2={pt.x + 28}
+              y2={pt.y + 8}
+              sag={18}
+              delayFrames={i * 3}
+              drawFrames={16}
+              color={isTarget ? palette.accentBright : "#DC2626"}
+              strokeWidth={isTarget ? 5.5 : 4}
+              zIndex={10}
+            />
+          );
+        })}
 
-        {/* Organic hand-pinned paper strips */}
+        {/* Balanced hand-pinned paper strips */}
         {rawItems.map((it, i) => {
           const isTarget = i === targetIdx;
-          const pos = SLOT_COORDS[isTarget ? Math.min(11, Math.max(i, rawItems.length - 1)) : i % SLOT_COORDS.length];
+          const pos = coords[i];
           const microPop = interpolate(frame, [0, 8 + i], [0.96, 1.0], CLAMP);
           return (
             <div
@@ -197,54 +250,56 @@ export const CollageGrid: React.FC<{
               }}
             >
               <TapeStripLabel
-                text={String(it.name || "").slice(0, 14).toUpperCase()}
-                sub={it.sub ? String(it.sub).slice(0, 18) : undefined}
+                text={String(it.name || "").slice(0, 16).toUpperCase()}
+                sub={it.sub ? String(it.sub).slice(0, 20) : undefined}
                 bg={isTarget ? palette.accentBright : i % 2 === 0 ? "#FAF2DC" : palette.primarySoft}
                 color="#141210"
                 accent={isTarget ? "#7F1D1D" : palette.primary}
                 rotate={pos.r}
               />
               <RedPushpin
-                x={isTarget ? 110 : 24}
-                y={isTarget ? 4 : 6}
+                x={28}
+                y={6}
                 size={isTarget ? 24 : 18}
-                color={isTarget ? "#DC2626" : i >= 9 ? "#F59E0B" : "#DC2626"}
+                color={isTarget ? "#DC2626" : palette.primary}
               />
               {isTarget && (
                 <InkAnnotation
                   kind="circle"
-                  width={310}
-                  height={140}
+                  width={290}
+                  height={128}
                   color="#EF4444"
-                  strokeWidth={7}
+                  strokeWidth={6}
                   delayFrames={4}
                   drawFrames={18}
                   seed={99 + beat.id}
-                  style={{ left: -36, top: -22 }}
+                  style={{ left: -24, top: -18 }}
                 />
               )}
             </div>
           );
         })}
 
-        <div
-          style={{
-            position: "absolute",
-            left: 16,
-            right: 16,
-            bottom: 26,
-            display: "flex",
-            justifyContent: "space-between",
-            fontFamily: FONT_MONO,
-            fontSize: 15,
-            fontWeight: 900,
-            color: "#FDE68A",
-            textShadow: "0 2px 8px rgba(0,0,0,0.65)",
-          }}
-        >
-          <span>{(beat.footnote_left || `${rawItems.length} LINKED ITEMS`).toUpperCase()}</span>
-          <span>{(beat.footnote_right || beat.source_credit || "EVIDENCE BOARD").toUpperCase()}</span>
-        </div>
+        {(beat.footnote_left || beat.footnote_right || beat.source_credit) && (
+          <div
+            style={{
+              position: "absolute",
+              left: 16,
+              right: 16,
+              bottom: 22,
+              display: "flex",
+              justifyContent: "space-between",
+              fontFamily: FONT_MONO,
+              fontSize: 15,
+              fontWeight: 900,
+              color: "#FDE68A",
+              textShadow: "0 2px 8px rgba(0,0,0,0.65)",
+            }}
+          >
+            <span>{String(beat.footnote_left || "").toUpperCase()}</span>
+            <span>{String(beat.footnote_right || beat.source_credit || "").toUpperCase()}</span>
+          </div>
+        )}
       </div>
     </StageBox>
   );

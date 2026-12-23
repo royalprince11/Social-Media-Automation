@@ -19,7 +19,62 @@ const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
-/** Template 8: Top red OLD/A card with friction hops/tags vs bottom green NEW/B smooth line card. */
+const TrackToken: React.FC<{
+  icon: NonNullable<StudioBeatSpec["icon"]>;
+  x: number;
+  frame: number;
+  fromCode: string;
+  toCode: string;
+}> = ({ icon, x, frame, fromCode, toCode }) => {
+  if (icon === "none") return null;
+  const wobble = Math.sin(frame * 0.22) * 3.5;
+
+  if (icon === "money") {
+    return (
+      <g transform={`translate(${x}, 110) rotate(${wobble})`}>
+        <rect x={-46} y={-28} width={92} height={56} rx={8} fill="#FAF2DC" stroke="#7F1D1D" strokeWidth={4} />
+        <text y={8} textAnchor="middle" fill="#1A1714" fontSize={22} fontFamily={FONT_DISPLAY}>
+          ₹ / $
+        </text>
+      </g>
+    );
+  }
+  if (icon === "clock") {
+    const handRot = (frame * 6) % 360;
+    return (
+      <g transform={`translate(${x}, 110)`}>
+        <circle r={34} fill="#FAF2DC" stroke="#7F1D1D" strokeWidth={5} />
+        <line x1={0} y1={0} x2={0} y2={-18} stroke="#B91C1C" strokeWidth={4} strokeLinecap="round" transform={`rotate(${handRot})`} />
+        <line x1={0} y1={0} x2={12} y2={0} stroke="#1A1714" strokeWidth={4} strokeLinecap="round" />
+        <circle r={4} fill="#1A1714" />
+      </g>
+    );
+  }
+  if (icon === "versus") {
+    return (
+      <g transform={`translate(${x}, 110) rotate(${wobble})`}>
+        <polygon points="0,-34 38,0 0,34 -38,0" fill="#991B1B" stroke="#FCD34D" strokeWidth={4} />
+        <text y={8} textAnchor="middle" fill="#FFFFFF" fontSize={22} fontFamily={FONT_DISPLAY}>
+          VS
+        </text>
+      </g>
+    );
+  }
+  // Default neutral directional chevron ("arrow")
+  return (
+    <g transform={`translate(${x}, 110)`}>
+      <circle r={32} fill="#FAF2DC" stroke="#991B1B" strokeWidth={4} />
+      <path d="M -14 0 L 10 0 M 2 -10 L 14 0 L 2 10" fill="none" stroke="#B91C1C" strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" />
+      {fromCode && toCode && (
+        <text y={48} textAnchor="middle" fill="#FECACA" fontSize={12} fontFamily={FONT_MONO} fontWeight={900}>
+          {fromCode}→{toCode}
+        </text>
+      )}
+    </g>
+  );
+};
+
+/** Template 8: Top red OLD/A card with neutral/niche-appropriate prop vs bottom emerald NEW/B smooth beam. */
 export const SplitCompare: React.FC<{
   beat: StudioBeatSpec;
   palette: StudioPalette;
@@ -27,26 +82,25 @@ export const SplitCompare: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const envX = interpolate(
+  const iconKind: NonNullable<StudioBeatSpec["icon"]> = beat.icon || "arrow";
+  const markerX = interpolate(
     frame % 150,
     [0, 35, 55, 85, 110, 150],
-    [40, 240, 260, 500, 520, 820],
+    [70, 240, 260, 500, 520, 820],
     CLAMP
   );
   const beamT = ((frame * 2.8) % 100) / 100;
-  const beamX = 110 + beamT * 770;
+  const beamX = 120 + beamT * 750;
   const pop = spring({ frame, fps, config: { damping: 14, stiffness: 190 } });
 
-  const oldTags = (beat.old_tags && beat.old_tags.length > 0
-    ? beat.old_tags
-    : ["STEP 1", "FRICTION", "DELAY"]
-  ).slice(0, 3);
-
+  const oldTags = (beat.old_tags || []).map((t) => String(t || "").trim()).filter(Boolean).slice(0, 3);
   const tagPos = [
-    { left: 190, top: 132, rot: -9, delay: 2, color: "#FCA5A5" },
-    { left: 472, top: 214, rot: 7, delay: 10, color: "#FCD34D" },
-    { left: 680, top: 128, rot: -6, delay: 18, color: "#FCA5A5" },
+    { left: 170, top: 122, rot: -8, delay: 2, color: "#FCA5A5" },
+    { left: 452, top: 204, rot: 6, delay: 10, color: "#FCD34D" },
+    { left: 668, top: 120, rot: -5, delay: 18, color: "#FCA5A5" },
   ];
+  const fromCode = String(beat.new_from_code || "A").slice(0, 4).toUpperCase();
+  const toCode = String(beat.new_to_code || "B").slice(0, 4).toUpperCase();
 
   return (
     <StageBox>
@@ -61,18 +115,20 @@ export const SplitCompare: React.FC<{
         }}
       >
         <div>
-          <TapeStripLabel
-            text={(beat.eyebrow || "SIDE-BY-SIDE COMPARISON").slice(0, 28)}
-            bg="#FAF2DC"
-            color="#141210"
-            accent={palette.crimson}
-            rotate={-1.4}
-          />
+          {beat.eyebrow && (
+            <TapeStripLabel
+              text={beat.eyebrow.slice(0, 28)}
+              bg="#FAF2DC"
+              color="#141210"
+              accent={palette.crimson}
+              rotate={-1.4}
+            />
+          )}
           <div
             style={{
               marginTop: 12,
               fontFamily: FONT_DISPLAY,
-              fontSize: beat.headline.length > 26 ? 76 : 90,
+              fontSize: beat.headline.length > 26 ? 74 : 88,
               lineHeight: 0.92,
               color: palette.inkDark,
               textShadow: "0 8px 24px rgba(0,0,0,0.55)",
@@ -83,7 +139,7 @@ export const SplitCompare: React.FC<{
           </div>
         </div>
 
-        {/* TOP CARD: OLD / A (Red friction path) */}
+        {/* TOP CARD: OLD / A */}
         <div
           style={{
             position: "relative",
@@ -97,29 +153,25 @@ export const SplitCompare: React.FC<{
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span style={{ fontFamily: FONT_DISPLAY, fontSize: 48, color: "#FCA5A5", textTransform: "uppercase" }}>
-              {beat.old_title || "OLD SYSTEM"}
+              {beat.old_title || "SIDE A"}
             </span>
-            <TapeStripLabel
-              text={(beat.old_badge || "SLOW · FRICTION").slice(0, 18)}
-              bg="#991B1B"
-              color="#FFFFFF"
-              accent="#FEE2E2"
-              rotate={2}
-            />
+            {beat.old_badge && (
+              <TapeStripLabel
+                text={beat.old_badge.slice(0, 18)}
+                bg="#991B1B"
+                color="#FFFFFF"
+                accent="#FEE2E2"
+                rotate={2}
+              />
+            )}
           </div>
 
           <svg width="920" height="220" viewBox="0 0 920 220" style={{ marginTop: 22, overflow: "visible" }}>
-            <line x1={30} y1={130} x2={890} y2={130} stroke="#EF4444" strokeWidth={8} strokeDasharray="18 14" opacity={0.55} />
+            <line x1={30} y1={110} x2={890} y2={110} stroke="#EF4444" strokeWidth={8} strokeDasharray="18 14" opacity={0.55} />
             {[290, 560, 770].map((bx, i) => (
-              <line key={i} x1={bx} y1={42} x2={bx} y2={190} stroke="#F87171" strokeWidth={5} strokeDasharray="8 6" opacity={0.75} />
+              <line key={i} x1={bx} y1={36} x2={bx} y2={184} stroke="#F87171" strokeWidth={5} strokeDasharray="8 6" opacity={0.75} />
             ))}
-            <g transform={`translate(${envX}, 94) rotate(${Math.sin(frame * 0.25) * 4})`}>
-              <rect x={-48} y={-28} width={96} height={58} rx={4} fill="#FAF2DC" stroke="#7F1D1D" strokeWidth={4} />
-              <path d="M -46 -26 L 0 8 L 46 -26" fill="none" stroke="#B91C1C" strokeWidth={4} />
-              <text x={0} y={24} textAnchor="middle" fill="#1A1714" fontSize={14} fontFamily={FONT_MONO} fontWeight={900}>
-                {String(beat.new_from_code || "A").slice(0, 4)}→{String(beat.new_to_code || "B").slice(0, 4)}
-              </text>
-            </g>
+            <TrackToken icon={iconKind} x={markerX} frame={frame} fromCode={fromCode} toCode={toCode} />
           </svg>
 
           {oldTags.map((tag, i) => {
@@ -127,7 +179,7 @@ export const SplitCompare: React.FC<{
             return (
               <DeskStamp
                 key={i}
-                label={String(tag || "").slice(0, 14)}
+                label={tag.slice(0, 14)}
                 color={p.color}
                 bg="rgba(69,10,10,0.92)"
                 rotate={p.rot}
@@ -138,12 +190,14 @@ export const SplitCompare: React.FC<{
             );
           })}
 
-          <div style={{ fontFamily: FONT_SANS, fontSize: 25, fontWeight: 700, color: "#FECACA", marginTop: 18 }}>
-            {beat.old_desc || "Multiple bottlenecks, delays & hidden overhead"}
-          </div>
+          {beat.old_desc && (
+            <div style={{ fontFamily: FONT_SANS, fontSize: 25, fontWeight: 700, color: "#FECACA", marginTop: 18 }}>
+              {beat.old_desc}
+            </div>
+          )}
         </div>
 
-        {/* BOTTOM CARD: NEW / B (Emerald smooth beam) */}
+        {/* BOTTOM CARD: NEW / B */}
         <div
           style={{
             position: "relative",
@@ -158,15 +212,17 @@ export const SplitCompare: React.FC<{
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <span style={{ fontFamily: FONT_DISPLAY, fontSize: 48, color: "#6EE7B7", textTransform: "uppercase" }}>
-              {beat.new_title || "NEW SYSTEM"}
+              {beat.new_title || "SIDE B"}
             </span>
-            <TapeStripLabel
-              text={(beat.new_badge || "DIRECT · FAST").slice(0, 18)}
-              bg="#065F46"
-              color="#FEF3C7"
-              accent="#FCD34D"
-              rotate={-1.8}
-            />
+            {beat.new_badge && (
+              <TapeStripLabel
+                text={beat.new_badge.slice(0, 18)}
+                bg="#065F46"
+                color="#FEF3C7"
+                accent="#FCD34D"
+                rotate={-1.8}
+              />
+            )}
           </div>
 
           <svg width="920" height="190" viewBox="0 0 920 190" style={{ marginTop: 24, overflow: "visible" }}>
@@ -176,13 +232,13 @@ export const SplitCompare: React.FC<{
             <g transform="translate(88, 95)">
               <circle r={52} fill="#141210" stroke="#FCD34D" strokeWidth={6} />
               <text y={8} textAnchor="middle" fill="#FCD34D" fontSize={24} fontFamily={FONT_DISPLAY}>
-                {String(beat.new_from_code || "A").slice(0, 4).toUpperCase()}
+                {fromCode}
               </text>
             </g>
             <g transform="translate(832, 95)">
               <circle r={52} fill="#065F46" stroke="#6EE7B7" strokeWidth={6} />
               <text y={8} textAnchor="middle" fill="#FFFFFF" fontSize={24} fontFamily={FONT_DISPLAY}>
-                {String(beat.new_to_code || "B").slice(0, 4).toUpperCase()}
+                {toCode}
               </text>
             </g>
 
@@ -191,14 +247,18 @@ export const SplitCompare: React.FC<{
             <circle cx={beamX} cy={95} r={12} fill="#FFFFFF" stroke="#065F46" strokeWidth={4} />
           </svg>
 
-          <div style={{ fontFamily: FONT_SANS, fontSize: 25, fontWeight: 700, color: "#D1FAE5", marginTop: 22 }}>
-            {beat.new_desc || "Streamlined direct path with fewer intermediaries"}
-          </div>
+          {beat.new_desc && (
+            <div style={{ fontFamily: FONT_SANS, fontSize: 25, fontWeight: 700, color: "#D1FAE5", marginTop: 22 }}>
+              {beat.new_desc}
+            </div>
+          )}
         </div>
 
-        <div style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 900, color: "rgba(250,245,232,0.72)", textAlign: "right" }}>
-          {String(beat.source_credit ? `SOURCE: ${beat.source_credit}` : "STRUCTURAL COMPARISON").toUpperCase()}
-        </div>
+        {beat.source_credit && (
+          <div style={{ fontFamily: FONT_MONO, fontSize: 14, fontWeight: 900, color: "rgba(250,245,232,0.72)", textAlign: "right" }}>
+            {`SOURCE: ${beat.source_credit}`.toUpperCase()}
+          </div>
+        )}
       </div>
     </StageBox>
   );

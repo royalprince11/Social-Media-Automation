@@ -13,7 +13,7 @@ import {
   sendTelegram as _cmdSendTg,
 } from "./commander.js";
 import { dispatchEditorialWorkflow as _dispatchEditorial } from "./boardroom.js";
-import { runSharedBrain, handleEpisodeCallbackAction, isAdOrSponsoredCopy } from "../_lib/brain.js";
+import { runSharedBrain, handleEpisodeCallbackAction, isAdOrSponsoredCopy, scoreIndiaRelevance } from "../_lib/brain.js";
 
 const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "style": "style", "cfg": "run_config_json", "cat": "custom_category"};
 const INBOX_STATE_PATH = "_state/tg_inbox.json";
@@ -295,7 +295,7 @@ async function loadLiveContext(env) {
       }
       if (Array.isArray(ideas)) {
         for (const it of ideas.slice(0, 2)) {
-          if (it?.topic && !isAdOrSponsoredCopy(it.topic)) {
+          if (it?.topic && !isAdOrSponsoredCopy(it.topic) && scoreIndiaRelevance(it.topic).score >= 7) {
             trendingPool.push({ niche: row.niche || "breaking_news", topic: String(it.topic), style: it.style || "auto", source: "daily_playbook" });
           }
         }
@@ -305,7 +305,7 @@ async function loadLiveContext(env) {
   if (vo.ok && Array.isArray(vo.data)) {
     for (const v of vo.data.slice(0, 8)) {
       const t = String(v.title || v.topic || "").trim();
-      if (t && !isAdOrSponsoredCopy(t)) {
+      if (t && !isAdOrSponsoredCopy(t) && scoreIndiaRelevance(t).score >= 7) {
         trendingPool.push({ niche: v.niche || detectNicheHeuristic(t), topic: t, style: "auto", source: "youtube_outlier" });
       }
     }

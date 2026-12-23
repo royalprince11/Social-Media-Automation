@@ -57,6 +57,44 @@ _AD_SPONSORED_RE = re.compile(
 )
 
 
+_NON_INDIA_BILATERAL_RE = re.compile(
+    r"\b(?:aus|australia|eng|england|sa|south africa|nz|new zealand|pak|pakistan|sl|sri lanka|"
+    r"wi|west indies|ban|bangladesh|zim|zimbabwe|afg|afghanistan|ire|ireland|sco|scotland)"
+    r"\s+(?:vs?\.?|v)\s+"
+    r"(?:aus|australia|eng|england|sa|south africa|nz|new zealand|pak|pakistan|sl|sri lanka|"
+    r"wi|west indies|ban|bangladesh|zim|zimbabwe|afg|afghanistan|ire|ireland|sco|scotland)\b",
+    re.I,
+)
+_GLOBAL_INDIA_IMPACT_RE = re.compile(
+    r"\b(world cup|icc|champions trophy|wtc|olympics?|openai|chatgpt|gemini|claude|anthropic|"
+    r"nvidia|apple|iphone|google|microsoft|meta|tesla|spacex|nasa|us tariff|trump tariff|fed rate|"
+    r"crude oil|brent|opec|dollar|rupee|bitcoin|semiconductor|tsmc|ai launch|gpt[- ]?5|gpt[- ]?4)\b",
+    re.I,
+)
+
+
+def score_india_relevance(title: str, source: str = "", is_india_hint: bool = False) -> Tuple[int, str]:
+    """Hard India-First Audience Gate (0-10 score; auto-reject < 7)."""
+    t = str(title or "").strip()
+    if not t or is_ad_or_sponsored(t):
+        return 0, "ad_or_empty"
+    has_india = bool(_INDIA_BOOST_RE.search(t)) or bool(re.search(r"\b(ind|india|team india|bharat|bcci|ipl)\b", t, re.I))
+    # Hard reject non-India bilateral sports (e.g., AUS v ENG, SA v NZ regular series)
+    if _NON_INDIA_BILATERAL_RE.search(t) and not has_india:
+        if not re.search(r"\b(world cup|icc knockout|final|semi[- ]?final|wtc|champions trophy)\b", t, re.I):
+            return 2, "non_india_bilateral_sport"
+    if has_india:
+        return 10, "india_direct"
+    if _GLOBAL_INDIA_IMPACT_RE.search(t):
+        return 8, "global_mega_event_india_impact"
+    src_low = str(source or "").lower()
+    if is_india_hint and ("google_news_in" in src_low or "yt_india" in src_low):
+        if re.search(r"\b(senate|governor|nfl|nba|mlb|nhl|afl|nrl|premier league|la liga|bundesliga|uk parliament|brexit|mayor of)\b", t, re.I):
+            return 3, "foreign_domestic_no_india_angle"
+        return 7, "india_trending_feed"
+    return 4, "no_india_angle"
+
+
 def is_ad_or_sponsored(text: str) -> bool:
     """Block promotional taglines, ads, sponsored posts, and first-person brand copy."""
     t = str(text or "").strip()
@@ -361,6 +399,13 @@ def fetch_indian_trends(
             continue
         if _NOISE_TITLE_RE.search(title) or is_ad_or_sponsored(title):
             continue
+        in_rel_score, in_rel_reason = score_india_relevance(
+            title,
+            source=str(it.get("source") or ""),
+            is_india_hint=bool(it.get("is_india")),
+        )
+        if in_rel_score < 7:
+            continue
         # Ensure topic contains at least 3 ASCII words so downstream English media scrapers & slugs work reliably
         ascii_words = re.findall(r"[A-Za-z]{3,}", title)
         if len(ascii_words) < 3:
@@ -395,6 +440,8 @@ def fetch_indian_trends(
             "niche": inferred,
             "age_hours": round(age_h, 1),
             "is_india": bool(india_score > 0),
+            "india_relevance_score": in_rel_score,
+            "india_relevance_reason": in_rel_reason,
             "score": score,
         }
         seen_titles.add(low_t)

@@ -4,7 +4,7 @@ import { ScenarioLottieAsset } from "../components/ScenarioMotionAddon";
 import { TapeStripLabel } from "../components/EditorialDeskKit";
 import { EditorialPhotoFrame } from "../components/EditorialTextures";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, STAGE_BOX } from "./tokens";
-import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { cleanUniqueChips, resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -36,13 +36,7 @@ export const OutroCard: React.FC<{
     ? `${beat.stat_prefix || ""}${interpolate(frame, [0, 28], [Number(beat.stat_from), Number(beat.stat_to)], CLAMP).toFixed(dec)}${beat.stat_suffix || ""}`
     : String(beat.stat_value || "2026");
 
-  const chips = (beat.chips && beat.chips.length > 0
-    ? beat.chips
-    : [
-        { label: beat.badge || "KEY TAKEAWAY", sub: "SUMMARY" },
-        { label: heroStat, sub: beat.stat_label || "HEADLINE STAT" },
-      ]
-  ).slice(0, 2);
+  const chips = cleanUniqueChips(beat.chips, 2);
 
   return (
     <StageBox>

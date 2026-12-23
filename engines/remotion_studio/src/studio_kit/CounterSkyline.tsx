@@ -212,40 +212,46 @@ export const CounterSkyline: React.FC<{
         </div>
 
         {/* Bottom attribution strip */}
-        <div
-          style={{
-            position: "absolute",
-            left: 36,
-            right: 36,
-            bottom: 32,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
-          <TapeStripLabel
-            text={String(beat.badge || beat.source_credit || "DAILY SCALE").slice(0, 24)}
-            bg="#FAF2DC"
-            color="#141210"
-            accent={palette.accent}
-            rotate={-1.4}
-          />
-          {(beat.photo_credit || beat.source_credit) && (
-            <span
-              style={{
-                backgroundColor: "rgba(10,12,14,0.78)",
-                color: "#E2E8F0",
-                fontFamily: FONT_MONO,
-                fontSize: 13,
-                fontWeight: 800,
-                padding: "5px 12px",
-                borderRadius: 4,
-              }}
-            >
-              {String(beat.photo_credit || beat.source_credit).slice(0, 24).toUpperCase()}
-            </span>
-          )}
-        </div>
+        {(beat.badge || beat.photo_credit || beat.source_credit) && (
+          <div
+            style={{
+              position: "absolute",
+              left: 36,
+              right: 36,
+              bottom: 32,
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            {beat.badge ? (
+              <TapeStripLabel
+                text={beat.badge.slice(0, 24)}
+                bg="#FAF2DC"
+                color="#141210"
+                accent={palette.accent}
+                rotate={-1.4}
+              />
+            ) : (
+              <span />
+            )}
+            {(beat.photo_credit || beat.source_credit) && (
+              <span
+                style={{
+                  backgroundColor: "rgba(10,12,14,0.78)",
+                  color: "#E2E8F0",
+                  fontFamily: FONT_MONO,
+                  fontSize: 13,
+                  fontWeight: 800,
+                  padding: "5px 12px",
+                  borderRadius: 4,
+                }}
+              >
+                {String(beat.photo_credit || beat.source_credit).slice(0, 24).toUpperCase()}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </StageBox>
   );

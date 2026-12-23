@@ -2,8 +2,9 @@ import React from "react";
 import { Img, interpolate, useCurrentFrame } from "remotion";
 import { DeskStamp, TapeStripLabel } from "../components/EditorialDeskKit";
 import { ThreeExtrudedBars3D, type Bar3DDatum } from "../components/ThreeEditorialScenes";
+import { HeroPoster } from "./HeroPoster";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, STAGE_BOX } from "./tokens";
-import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { cleanUniqueChips, resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -20,7 +21,23 @@ const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
-/** Template 5: Real Three.js rising 3D bars + peak highlight + rolling headline stat. */
+/** Reject trivial sequential fake charts like [1,2,3,4,5] or labels T1..T5 with no real metric. */
+export function isTrivialBarData(bars?: Bar3DDatum[]): boolean {
+  if (!Array.isArray(bars) || bars.length < 2) return true;
+  const vals = bars.map((b) => Number(b?.value));
+  if (vals.some((v) => !Number.isFinite(v))) return true;
+  const labels = bars.map((b) => String(b?.label || "").trim());
+  const placeholderLabels = labels.every((lb) => /^(t|b|bar|item|step|point)\s*\d+$/i.test(lb));
+  const seqInc = vals.every((v, i) => i === 0 || v === vals[0] + i);
+  const allEqual = vals.every((v) => v === vals[0]);
+  if (placeholderLabels || allEqual) return true;
+  if (seqInc && vals[0] === 1 && bars.every((b) => !/[%$₹A-Za-z]/.test(String(b.valueLabel || "")))) {
+    return true;
+  }
+  return false;
+}
+
+/** Template 5: Real Three.js rising 3D bars with generous side padding (zero right-edge clipping). */
 export const BarChart3D: React.FC<{
   beat: StudioBeatSpec;
   palette: StudioPalette;
@@ -29,16 +46,11 @@ export const BarChart3D: React.FC<{
   const dur = Math.max(30, beat.duration_frames || 130);
   const photoSrc = resolveMediaSrc(beat.photo);
 
-  const rawBars: Bar3DDatum[] =
-    beat.bars && beat.bars.length >= 2
-      ? beat.bars.slice(0, 5)
-      : [
-          { label: "Q1", valueLabel: "42", value: 42 },
-          { label: "Q2", valueLabel: "64", value: 64 },
-          { label: "Q3", valueLabel: "88", value: 88, isPeak: true },
-          { label: "Q4", valueLabel: "76", value: 76 },
-        ];
+  if (isTrivialBarData(beat.bars)) {
+    return <HeroPoster beat={beat} palette={palette} />;
+  }
 
+  const rawBars: Bar3DDatum[] = (beat.bars || []).slice(0, 5);
   const vals = rawBars.map((b) => Number(b.value) || 0);
   const minV = Math.min(...vals);
   const maxV = Math.max(...vals);
@@ -56,13 +68,7 @@ export const BarChart3D: React.FC<{
     ? `${beat.stat_prefix || ""}${rolled.toFixed(decimals)}${beat.stat_suffix || ""}`
     : String(beat.stat_value || peakBar.valueLabel);
 
-  const chips = (beat.chips && beat.chips.length > 0
-    ? beat.chips
-    : [
-        { label: `PEAK ${peakBar.valueLabel}`, sub: peakBar.label },
-        { label: beat.badge || "VERIFIED", sub: beat.source_credit || "SOURCE DATA" },
-      ]
-  ).slice(0, 2);
+  const chips = cleanUniqueChips(beat.chips, 2);
 
   return (
     <StageBox>
@@ -87,7 +93,7 @@ export const BarChart3D: React.FC<{
               width: "100%",
               height: "100%",
               objectFit: "cover",
-              opacity: 0.22,
+              opacity: 0.20,
               filter: "grayscale(65%) blur(2px) contrast(1.15)",
               transform: `scale(${interpolate(frame, [0, dur], [1.05, 1.14], CLAMP)})`,
             }}
@@ -104,18 +110,20 @@ export const BarChart3D: React.FC<{
 
         {/* Rolling Headline Stat */}
         <div style={{ position: "absolute", top: 32, left: 36, right: 36, zIndex: 10 }}>
-          <TapeStripLabel
-            text={(beat.eyebrow || "KEY METRIC TREND").slice(0, 28)}
-            bg={palette.primary}
-            color="#FFFFFF"
-            accent={palette.accentBright}
-            rotate={-1.2}
-          />
+          {beat.eyebrow && (
+            <TapeStripLabel
+              text={beat.eyebrow.slice(0, 28)}
+              bg={palette.primary}
+              color="#FFFFFF"
+              accent={palette.accentBright}
+              rotate={-1.2}
+            />
+          )}
           <div style={{ marginTop: 14, display: "flex", alignItems: "baseline", gap: 20, flexWrap: "wrap" }}>
             <span
               style={{
                 fontFamily: FONT_DISPLAY,
-                fontSize: heroStat.length > 8 ? 104 : 134,
+                fontSize: heroStat.length > 8 ? 102 : 132,
                 lineHeight: 0.86,
                 color: palette.accentBright,
                 textShadow: "0 10px 26px rgba(0,0,0,0.5)",
@@ -152,51 +160,69 @@ export const BarChart3D: React.FC<{
           </div>
         </div>
 
-        {/* True Three.js Extruded 3D Bar Pillars */}
-        <div style={{ position: "absolute", top: 292, left: 0, right: 0, height: 828, zIndex: 12 }}>
+        {/* Centered padded 3D canvas container — prevents right-edge bar clipping */}
+        <div
+          style={{
+            position: "absolute",
+            top: 292,
+            left: 28,
+            right: 28,
+            height: 828,
+            zIndex: 12,
+            display: "flex",
+            justifyContent: "center",
+          }}
+        >
           <ThreeExtrudedBars3D
             items={rawBars}
             lo={lo}
             hi={hi}
-            width={992}
+            width={930}
             height={828}
             durationFrames={dur}
           />
         </div>
 
-        {/* Bottom proof chips & stamp */}
-        <div
-          style={{
-            position: "absolute",
-            left: 32,
-            right: 32,
-            bottom: 32,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            zIndex: 20,
-          }}
-        >
-          {chips.map((c, idx) => (
-            <TapeStripLabel
-              key={idx}
-              text={String(c.label || "").slice(0, 18)}
-              sub={c.sub ? String(c.sub).slice(0, 22) : undefined}
-              bg={idx === 0 ? palette.primarySoft : palette.accentSoft}
-              color="#141210"
-              accent={idx === 0 ? palette.primary : palette.accent}
-              rotate={idx === 0 ? -1.6 : 1.4}
-            />
-          ))}
-          <DeskStamp
-            label={String(beat.stamp || beat.source_credit || "VERIFIED").slice(0, 14)}
-            color={palette.primaryBright}
-            bg="rgba(16,14,12,0.84)"
-            rotate={-4}
-            delayFrames={4}
-            fontSize={17}
-          />
-        </div>
+        {/* Bottom strip — unique chips & source stamp only (zero placeholder repetition) */}
+        {(chips.length > 0 || beat.stamp || beat.source_credit) && (
+          <div
+            style={{
+              position: "absolute",
+              left: 32,
+              right: 32,
+              bottom: 32,
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: 14,
+              zIndex: 20,
+            }}
+          >
+            <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
+              {chips.map((c, idx) => (
+                <TapeStripLabel
+                  key={idx}
+                  text={c.label.slice(0, 18)}
+                  sub={c.sub ? c.sub.slice(0, 22) : undefined}
+                  bg={idx === 0 ? palette.primarySoft : palette.accentSoft}
+                  color="#141210"
+                  accent={idx === 0 ? palette.primary : palette.accent}
+                  rotate={idx === 0 ? -1.6 : 1.4}
+                />
+              ))}
+            </div>
+            {(beat.stamp || beat.source_credit) && (
+              <DeskStamp
+                label={String(beat.stamp || beat.source_credit).slice(0, 16)}
+                color={palette.primaryBright}
+                bg="rgba(16,14,12,0.84)"
+                rotate={-4}
+                delayFrames={4}
+                fontSize={17}
+              />
+            )}
+          </div>
+        )}
       </div>
     </StageBox>
   );

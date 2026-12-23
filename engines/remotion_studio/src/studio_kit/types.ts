@@ -80,6 +80,10 @@ export interface StudioBeatSpec {
   badge?: string;
   stamp?: string;
   source_credit?: string;
+  /** Optional neutral icon mode for SplitCompare (never bank-wire by default) */
+  icon?: "none" | "versus" | "arrow" | "money" | "clock";
+  /** Only render hand-drawn pointer shapes when explicitly aligned to a graphic card */
+  show_annotations?: boolean;
   /** Relative path under public/ (e.g. episodes/foo/photo_01.jpg) OR https/data URI OR empty string */
   photo?: string;
   secondary_photo?: string;
@@ -191,6 +195,26 @@ export function isCreamBeat(beat: Pick<StudioBeatSpec, "template" | "theme">): b
   if (beat.theme === "cream") return true;
   if (beat.theme === "dark") return false;
   return CREAM_DEFAULT_TEMPLATES.has(beat.template);
+}
+
+/** Return unique, non-empty chips only (zero placeholder/repeated fallback text). */
+export function cleanUniqueChips(
+  chips?: StudioMetricChip[],
+  limit = 3
+): StudioMetricChip[] {
+  const seen = new Set<string>();
+  const out: StudioMetricChip[] = [];
+  for (const c of chips || []) {
+    const label = String(c?.label || "").trim();
+    if (!label) continue;
+    const k = label.toLowerCase();
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const sub = String(c?.sub || "").trim();
+    out.push(sub ? { label, sub } : { label });
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 export function resolveDeskMood(
