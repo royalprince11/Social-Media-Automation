@@ -107,6 +107,8 @@ export interface StudioBeatSpec {
   cutout_photo?: string;
   photo_credit?: string;
   object_position?: string;
+  subject_type?: "person" | "scene" | "object" | "graphic";
+  photo_aspect?: number;
   /* HeroPoster / OutroCard / CounterSkyline / BarChart3D / WaffleGrid3D */
   stat_value?: string;
   stat_label?: string;
@@ -253,6 +255,53 @@ export function resolveMediaSrc(raw?: string): string {
     return s;
   }
   return staticFile(s.replace(/^\/+/, ""));
+}
+
+/** Smart head-safe focal positioning: top-weighted for people, balanced center-top otherwise. */
+export function resolveObjectPosition(
+  beat: Pick<StudioBeatSpec, "object_position" | "subject_type">,
+  fallback = "50% 35%"
+): string {
+  if (beat.object_position && String(beat.object_position).trim()) {
+    return String(beat.object_position).trim();
+  }
+  if (beat.subject_type === "person") return "50% 20%";
+  return fallback;
+}
+
+/** Format numeric counters with Indian commas and clean spacing before multi-letter units (e.g., "10,000 GPUs"). */
+export function formatStatWithUnit(
+  value: number,
+  decimals = 0,
+  prefix = "",
+  suffix = ""
+): string {
+  const dec = Math.max(0, Math.min(4, Math.round(decimals || 0)));
+  const numStr = value.toLocaleString("en-IN", {
+    minimumFractionDigits: dec,
+    maximumFractionDigits: dec,
+  });
+  const rawSuf = String(suffix || "");
+  const trimSuf = rawSuf.trim();
+  const needsSpace = trimSuf.length >= 2 && /^[A-Za-z]/.test(trimSuf) && !/^(cr|lk|bn|mn|kg|km|gb|tb|mb|mw|gw|kw|rs|hr|ms)$/i.test(trimSuf) && !rawSuf.startsWith(" ");
+  const sufOut = needsSpace ? ` ${trimSuf}` : rawSuf;
+  return `${prefix || ""}${numStr}${sufOut}`;
+}
+
+/** Clean pre-formatted stat string so e.g. "10000GPUs" -> "10,000 GPUs". */
+export function normalizeStatString(raw?: string): string {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const m = s.match(/^([^\d\-+]*)(\d+(?:\.\d+)?)\s*([A-Za-z%]+.*)$/);
+  if (!m) return s;
+  const [, pre, numPart, rest] = m;
+  const n = Number(numPart);
+  if (!Number.isFinite(n)) return s;
+  const dec = numPart.includes(".") ? numPart.split(".")[1].length : 0;
+  const formatted = n >= 1000 ? n.toLocaleString("en-IN", { minimumFractionDigits: dec, maximumFractionDigits: dec }) : numPart;
+  const rTrim = rest.trim();
+  const needsSpace = rTrim.length >= 2 && /^[A-Za-z]/.test(rTrim) && !/^(cr|lk|bn|mn|kg|km|gb|tb|mb|mw|gw|kw|ms|bps)$/i.test(rTrim);
+  return `${pre}${formatted}${needsSpace ? " " : ""}${rTrim}`;
 }
 
 export function isCreamBeat(beat: Pick<StudioBeatSpec, "template" | "theme">): boolean {

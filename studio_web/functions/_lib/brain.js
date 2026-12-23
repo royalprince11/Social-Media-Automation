@@ -75,7 +75,6 @@ const VALID_NICHES = [
   "finance_policy",
   "crime_noir",
   "tech_ai",
-  "space_science",
   "sports_culture",
   "history_archive",
   "breaking_news",
@@ -155,7 +154,7 @@ export function pickDiverseTrendCandidate(pool, recentNiches = []) {
 
 function detectNicheHeuristic(text) {
   const t = String(text || "").toLowerCase();
-  if (/\b(isro|nasa|gaganyaan|chandrayaan|space|rocket|orbit|quantum|science|mars|satellite)\b/.test(t)) return "space_science";
+  if (/\b(isro|nasa|gaganyaan|chandrayaan|space|rocket|orbit|quantum|science|mars|satellite)\b/.test(t)) return "ai_tech";
   if (/\b(ai|llm|openai|gemini|chip|semiconductor|gpu|nvidia|apple|tech|cyber|software|robot)\b/.test(t)) return "tech_ai";
   if (/\b(rbi|sebi|upi|repo|emi|gdp|nifty|sensex|stock|rupee|finance|bank|tax|economy|startup|tariff|trade)\b/.test(t)) return "finance_policy";
   if (/\b(cricket|ipl|bcci|kohli|rohit|bumrah|icc|t20|odi|football|olympic|sports)\b/.test(t)) return "sports_culture";
@@ -342,7 +341,7 @@ export const TOOL_DECLARATIONS = [
     parameters: {
       type: "OBJECT",
       properties: {
-        niche: { type: "STRING", description: "Niche key like space_science, tech_ai, finance_policy, sports_culture, history_archive, crime_noir, breaking_news, or all" },
+        niche: { type: "STRING", description: "Canonical niche Theme Pack key: ai_tech, geopolitics, cricket_sports, bollywood_ent, finance_business, breaking_disaster, india_stories, history_culture, or all" },
       },
     },
   },

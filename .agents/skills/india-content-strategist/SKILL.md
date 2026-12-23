@@ -24,12 +24,13 @@ Implementation references: `boardroom_engine/trends_radar.py` (`score_india_rele
 3. **Escalation / Twist (12-38s):** Verified facts, named quotes, or `SocialPostCard` official statements with varied pacing (mix short punchy beats with data/clip beats).
 4. **Satisfying Payoff & Closing (last 6-8s):** Resolve Beat 1 cleanly (callback to the opening hook OR punchy payoff + natural comment-inviting question like `"Aapki kya ray hai? Comments mein batao"`). No abrupt textbook cut.
 
-- **Real facts only:** Every stat, score, date, venue, player/official name, and quote must come directly from the scraped research bundle. Zero invented numbers, zero fabricated quotes.
-- **8-Niche Rotation:** Rotate auto-picks across `ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, and `history_culture` (penalize repeating any niche twice in a row).
-- **Banned AI Filler:** NEVER use:
+- **Real facts only (`>= 4-5` distinct facts):** Every stat, score, date, venue, player/official name, cost, and quote must come directly from scraped research articles (`shared_harvest` / `winner_bundle`). Never repeat the same single number more than once across the script (max 1 reuse). Zero invented numbers, zero fabricated quotes.
+- **Natural Indian Hindi:** Use everyday conversational terms (`एआई मॉडल्स` / `AI मॉडल्स`, `सिस्टम`, `टेक्नोलॉजी`, `ग्लोबल`, `इकॉनमी`) — avoid stiff literal translations like `"बड़े भाषा मॉडल"`, `"प्रौद्योगिकी"`, `"अर्थव्यवस्था"`, `"वैश्विक"`, `"अनुसंधान"`.
+- **8-Niche Rotation (Canonical Names Only):** Rotate auto-picks strictly across `ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, and `history_culture` (never emit legacy `space_science`; penalize repeating any niche twice in a row).
+- **Banned AI Filler & Fake Quotes:** NEVER use:
   - `"Sochiye, kya aapko pata hai..."` / `"क्या आपको पता है..."`
-  - `"Every run matters"` / `"Captain's strategy will dictate"` / `"Game changer"`
-  - Fake attributions like `"Chief Analyst"`, `"Market Desk"`, `"Financial Analyst"`, or `"Experts say"` without a named person/report.
+  - `"Every run matters"` / `"Captain's strategy will dictate"` / `"Game changer"` / `"transform the technological landscape"`
+  - Generic/anonymous attributions (`Expert Panel`, `Technology Analyst`, `Industry Expert`, `Chief Analyst`, `Market Desk`, `Financial Analyst`, `Analysts`, `Experts`, `Observers`, `Sources`, `Officials`, `Report`, `Desk`). Downgrade to `SocialPostCard` (official/PIB statement) or `NumberedCauseCards` if no real named quote exists.
 
 ## 3. Natural Hindi TTS Acronym Normalization
 - For Gemini TTS (`Puck`, `1.00x`, NO `systemInstruction`, NO English direction prompts):

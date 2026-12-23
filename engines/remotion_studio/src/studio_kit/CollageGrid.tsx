@@ -9,8 +9,8 @@ import {
   TornPhotoPrint,
 } from "../components/EditorialDeskKit";
 import { useOrganicDrift } from "../components/EditorialTextures";
-import { CLAMP, FONT_DISPLAY, FONT_MONO, STAGE_BOX } from "./tokens";
-import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, STAGE_BOX } from "./tokens";
+import { resolveMediaSrc, resolveObjectPosition, type StudioBeatSpec, type StudioPalette } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -27,22 +27,32 @@ const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
-/** Compute balanced, bounded card coordinates inside StageBox (992 x 1320) so strings never dangle off-frame. */
-function layoutCollageCards(count: number): Array<{ x: number; y: number; r: number }> {
-  const cols = count <= 4 ? 2 : count <= 8 ? 2 : 3;
+/** Compute balanced, generously spaced card coordinates across the lower StageBox (992 x 1320). */
+function layoutCollageCards(count: number): Array<{ x: number; y: number; w: number; r: number }> {
+  if (count === 1) return [{ x: 146, y: 740, w: 700, r: -1.6 }];
+  if (count === 2) return [{ x: 38, y: 690, w: 438, r: -2.2 }, { x: 516, y: 890, w: 438, r: 2.0 }];
+  if (count === 3) {
+    return [
+      { x: 34, y: 706, w: 444, r: -2.4 },
+      { x: 514, y: 748, w: 444, r: 2.1 },
+      { x: 96, y: 1006, w: 800, r: -1.2 },
+    ];
+  }
+  const cols = count <= 8 ? 2 : 3;
   const rows = Math.ceil(count / cols);
-  const topY = 670;
-  const availH = 510;
+  const topY = 668;
+  const availH = rows <= 2 ? 320 : 470;
   const rowStep = rows > 1 ? availH / (rows - 1) : 0;
-  const colXs = cols === 2 ? [92, 540] : [48, 358, 650];
+  const colXs = cols === 2 ? [36, 514] : [26, 344, 662];
+  const cardW = cols === 2 ? 442 : 302;
 
   return Array.from({ length: count }).map((_, i) => {
     const rIdx = Math.floor(i / cols);
     const cIdx = i % cols;
-    const jitterY = ((i % 3) - 1) * 14;
-    const rot = [-3.2, 2.6, -2.0, 3.0][i % 4];
-    const y = rows === 1 ? 820 : Math.min(1150, Math.max(660, topY + rIdx * rowStep + jitterY));
-    return { x: colXs[cIdx], y, r: rot };
+    const jitterY = ((i % 3) - 1) * 12;
+    const rot = [-2.6, 2.2, -1.8, 2.4][i % 4];
+    const y = Math.min(1120, Math.max(660, topY + rIdx * rowStep + jitterY));
+    return { x: colXs[cIdx], y, w: cardW, r: rot };
   });
 }
 
@@ -194,7 +204,7 @@ export const CollageGrid: React.FC<{
               src={photoSrc}
               width={956}
               height={422}
-              objectPosition={beat.object_position || "50% 28%"}
+              objectPosition={resolveObjectPosition(beat, "50% 35%")}
               rotate={-1.2}
               polaroid
               caption={(beat.subline || beat.headline).slice(0, 40)}
@@ -259,11 +269,12 @@ export const CollageGrid: React.FC<{
           );
         })}
 
-        {/* Balanced hand-pinned paper strips */}
+        {/* Balanced, mobile-legible hand-pinned evidence cards */}
         {rawItems.map((it, i) => {
           const isTarget = i === targetIdx;
           const pos = coords[i];
           const microPop = interpolate(frame, [0, 8 + i], [0.96, 1.0], CLAMP);
+          const bg = isTarget ? palette.accentBright : i % 2 === 0 ? "#FAF2DC" : palette.primarySoft;
           return (
             <div
               key={`${it.name}-${i}`}
@@ -271,35 +282,68 @@ export const CollageGrid: React.FC<{
                 position: "absolute",
                 left: pos.x,
                 top: pos.y,
+                width: pos.w,
                 zIndex: isTarget ? 26 : 18 + (i % 3),
-                transform: isTarget ? `scale(${pulse})` : `scale(${microPop})`,
+                transform: `${isTarget ? `scale(${pulse})` : `scale(${microPop})`} rotate(${pos.r}deg)`,
               }}
             >
-              <TapeStripLabel
-                text={String(it.name || "").slice(0, 16).toUpperCase()}
-                sub={it.sub ? String(it.sub).slice(0, 20) : undefined}
-                bg={isTarget ? palette.accentBright : i % 2 === 0 ? "#FAF2DC" : palette.primarySoft}
-                color="#141210"
-                accent={isTarget ? "#7F1D1D" : palette.primary}
-                rotate={pos.r}
-              />
-              <RedPushpin
-                x={28}
-                y={6}
-                size={isTarget ? 24 : 18}
-                color={isTarget ? "#DC2626" : palette.primary}
-              />
+              <div
+                style={{
+                  position: "relative",
+                  backgroundColor: bg,
+                  border: "3px solid #141210",
+                  borderLeft: `12px solid ${isTarget ? "#7F1D1D" : palette.primary}`,
+                  borderRadius: 6,
+                  padding: "28px 26px 24px 28px",
+                  boxShadow: "0 18px 34px rgba(0,0,0,0.42)",
+                  boxSizing: "border-box",
+                }}
+              >
+                <div
+                  style={{
+                    fontFamily: FONT_DISPLAY,
+                    fontSize: pos.w >= 600 ? 48 : 38,
+                    lineHeight: 0.98,
+                    color: "#141210",
+                    textTransform: "uppercase",
+                    overflowWrap: "break-word",
+                  }}
+                >
+                  {String(it.name || "").slice(0, 26)}
+                </div>
+                {it.sub && (
+                  <div
+                    style={{
+                      marginTop: 8,
+                      fontFamily: FONT_SANS,
+                      fontSize: pos.w >= 600 ? 24 : 20,
+                      fontWeight: 700,
+                      lineHeight: 1.24,
+                      color: isTarget ? "#1C1917" : "#44403C",
+                      overflowWrap: "break-word",
+                    }}
+                  >
+                    {String(it.sub).slice(0, 48)}
+                  </div>
+                )}
+                <RedPushpin
+                  x={pos.w / 2}
+                  y={6}
+                  size={isTarget ? 26 : 20}
+                  color={isTarget ? "#DC2626" : palette.primary}
+                />
+              </div>
               {isTarget && (
                 <InkAnnotation
-                  kind="circle"
-                  width={290}
-                  height={128}
+                  kind="underline"
+                  width={Math.min(360, pos.w - 40)}
+                  height={22}
                   color="#EF4444"
-                  strokeWidth={6}
+                  strokeWidth={7}
                   delayFrames={4}
                   drawFrames={18}
                   seed={99 + beat.id}
-                  style={{ left: -24, top: -18 }}
+                  style={{ left: 22, bottom: -16 }}
                 />
               )}
             </div>

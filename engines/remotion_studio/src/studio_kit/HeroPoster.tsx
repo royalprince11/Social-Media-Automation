@@ -7,7 +7,7 @@ import {
 } from "../components/EditorialDeskKit";
 import { EditorialPhotoFrame, useOrganicDrift } from "../components/EditorialTextures";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, STAGE_BOX } from "./tokens";
-import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { normalizeStatString, resolveMediaSrc, resolveObjectPosition, type StudioBeatSpec, type StudioPalette } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -47,9 +47,16 @@ export const HeroPoster: React.FC<{
         )
       : [headline];
 
-  const statVal = String(beat.stat_value || "").trim();
+  const rawStatVal = normalizeStatString(beat.stat_value);
   const statLabel = String(beat.stat_label || "").trim();
-  const showStatCard = Boolean(statVal || statLabel);
+  const isShortUnit =
+    Boolean(rawStatVal && statLabel) &&
+    statLabel.split(/\s+/).length <= 2 &&
+    statLabel.length <= 14 &&
+    !rawStatVal.toLowerCase().includes(statLabel.toLowerCase());
+  const statVal = isShortUnit ? `${rawStatVal} ${statLabel}` : rawStatVal;
+  const pillEyebrow = isShortUnit ? "" : statLabel;
+  const showStatCard = Boolean(statVal || pillEyebrow);
   // Pointer annotations are ONLY allowed when explicitly requested AND targeting a graphic card (never over a photo/face)
   const allowGraphicAnnotations = Boolean(beat.show_annotations && !photoSrc && showStatCard);
 
@@ -71,7 +78,8 @@ export const HeroPoster: React.FC<{
           <EditorialPhotoFrame
             src={photoSrc}
             durationFrames={dur}
-            objectPosition={beat.object_position || "50% 28%"}
+            objectPosition={resolveObjectPosition(beat, "50% 35%")}
+            photoAspect={beat.photo_aspect}
             grade="cinema_rich"
             halftoneOpacity={0.14}
             zoomFrom={1.03}
@@ -200,63 +208,76 @@ export const HeroPoster: React.FC<{
           )}
         </div>
 
-        {/* Tilted tactile accent card — rendered ONLY when real stat/label exists (zero ad-like "WATCH NOW") */}
+        {/* Tilted tactile accent card — fit-content badge joining number + unit cleanly */}
         {showStatCard && (
           <div
             style={{
               position: "absolute",
-              left: "50%",
-              marginLeft: -370,
+              left: 34,
+              right: 34,
               bottom: 182,
-              width: 740,
               zIndex: 16,
-              transform: `rotate(${cardTilt}deg) translate3d(${drift.x * 0.4}px, ${drift.y * 0.6}px, 0)`,
-              background: `linear-gradient(135deg, ${palette.primary}EE 0%, #0D1614F2 100%)`,
-              border: `2.5px solid ${palette.accentBright}`,
-              borderRadius: 22,
-              padding: "28px 34px",
-              boxShadow: "0 26px 56px rgba(0,0,0,0.58)",
+              display: "flex",
+              justifyContent: "center",
+              pointerEvents: "none",
             }}
           >
-            {statLabel && (
-              <div
-                style={{
-                  fontFamily: FONT_MONO,
-                  fontSize: 16,
-                  fontWeight: 900,
-                  color: palette.primaryBright,
-                  letterSpacing: "0.14em",
-                }}
-              >
-                {statLabel.toUpperCase()}
-              </div>
-            )}
-            {statVal && (
-              <div
-                style={{
-                  marginTop: statLabel ? 8 : 0,
-                  fontFamily: FONT_DISPLAY,
-                  fontSize: statVal.length > 10 ? 64 : 82,
-                  lineHeight: 0.94,
-                  color: "#FFFFFF",
-                }}
-              >
-                {statVal.slice(0, 22)}
-              </div>
-            )}
-            {allowGraphicAnnotations && (
-              <InkAnnotation
-                kind="underline"
-                width={320}
-                height={20}
-                color={palette.accentBright}
-                strokeWidth={6}
-                delayFrames={6}
-                drawFrames={16}
-                seed={19 + beat.id}
-                style={{ left: 32, bottom: -14 }}
-              />
-            )}
+            <div
+              style={{
+                position: "relative",
+                width: "fit-content",
+                minWidth: 260,
+                maxWidth: 860,
+                transform: `rotate(${cardTilt}deg) translate3d(${drift.x * 0.4}px, ${drift.y * 0.6}px, 0)`,
+                background: `linear-gradient(135deg, ${palette.primary}EE 0%, #0D1614F2 100%)`,
+                border: `2.5px solid ${palette.accentBright}`,
+                borderRadius: 22,
+                padding: "24px 38px",
+                boxShadow: "0 26px 56px rgba(0,0,0,0.58)",
+                textAlign: "center",
+              }}
+            >
+              {pillEyebrow && (
+                <div
+                  style={{
+                    fontFamily: FONT_MONO,
+                    fontSize: 16,
+                    fontWeight: 900,
+                    color: palette.primaryBright,
+                    letterSpacing: "0.14em",
+                    marginBottom: statVal ? 8 : 0,
+                  }}
+                >
+                  {pillEyebrow.toUpperCase()}
+                </div>
+              )}
+              {statVal && (
+                <div
+                  style={{
+                    fontFamily: FONT_DISPLAY,
+                    fontSize: statVal.length > 14 ? 58 : statVal.length > 10 ? 68 : 84,
+                    lineHeight: 0.94,
+                    color: "#FFFFFF",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {statVal.slice(0, 26)}
+                </div>
+              )}
+              {allowGraphicAnnotations && (
+                <InkAnnotation
+                  kind="underline"
+                  width={260}
+                  height={20}
+                  color={palette.accentBright}
+                  strokeWidth={6}
+                  delayFrames={6}
+                  drawFrames={16}
+                  seed={19 + beat.id}
+                  style={{ left: "50%", marginLeft: -130, bottom: -14 }}
+                />
+              )}
+            </div>
           </div>
         )}
 

@@ -478,16 +478,21 @@ async function getDraftById(env, draftId, fallbackDrafts = []) {
 // --- HYBRID 24/7 EPISODE QUEUE HELPERS (Supabase `episode_queue`) ---
 const HYBRID_WORKFLOW_FILE = "hybrid_shorts_autopilot.yml";
 const VALID_HYBRID_NICHES = [
+  "ai_tech",
+  "geopolitics",
+  "cricket_sports",
+  "bollywood_ent",
+  "finance_business",
+  "breaking_disaster",
+  "india_stories",
+  "history_culture",
   "finance_policy",
   "crime_noir",
   "tech_ai",
-  "space_science",
   "sports_culture",
   "history_archive",
   "breaking_news",
-  "finance_business",
   "india_geopolitics",
-  "cricket_sports",
   "science_mystery",
   "history_untold",
 ];

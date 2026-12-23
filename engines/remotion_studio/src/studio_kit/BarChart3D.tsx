@@ -21,16 +21,18 @@ const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
-/** Reject trivial sequential fake charts like [1,2,3,4,5] or labels T1..T5 with no real metric. */
+/** Reject trivial/placeholder charts ([1,2,3,4,5], T1..T5, flat equal values, 0 vs X two-bar, or LEGACY placeholders). */
 export function isTrivialBarData(bars?: Bar3DDatum[]): boolean {
   if (!Array.isArray(bars) || bars.length < 2) return true;
   const vals = bars.map((b) => Number(b?.value));
-  if (vals.some((v) => !Number.isFinite(v))) return true;
+  if (vals.some((v) => !Number.isFinite(v) || v < 0)) return true;
   const labels = bars.map((b) => String(b?.label || "").trim());
   const placeholderLabels = labels.every((lb) => /^(t|b|bar|item|step|point)\s*\d+$/i.test(lb));
+  const hasPlaceholderWord = labels.some((lb) => /\b(legacy|baseline|dummy|placeholder|sample|none|n\/a|tbd)\b/i.test(lb));
   const seqInc = vals.every((v, i) => i === 0 || v === vals[0] + i);
   const allEqual = vals.every((v) => v === vals[0]);
-  if (placeholderLabels || allEqual) return true;
+  const zeroVsXTwoBar = bars.length === 2 && vals.some((v) => v === 0);
+  if (placeholderLabels || hasPlaceholderWord || allEqual || zeroVsXTwoBar) return true;
   if (seqInc && vals[0] === 1 && bars.every((b) => !/[%$₹A-Za-z]/.test(String(b.valueLabel || "")))) {
     return true;
   }
@@ -203,9 +205,12 @@ export const BarChart3D: React.FC<{
                 }}
               >
                 {rawBars.map((b, i) => {
-                  const pct = Math.max(0.14, Math.min(1, (Number(b.value) - lo) / Math.max(0.01, hi - lo)));
-                  const animH = interpolate(frame, [i * 4, i * 4 + 24], [8, Math.round(pct * 560)], CLAMP);
-                  const isHi = Boolean(b.isPeak || Number(b.value) === maxV);
+                  const numVal = Number(b.value) || 0;
+                  const isZero = numVal <= 0;
+                  const baseLo = minV <= 0 ? 0 : lo;
+                  const pct = isZero ? 0 : Math.max(0.08, Math.min(1, (numVal - baseLo) / Math.max(0.01, hi - baseLo)));
+                  const animH = isZero ? 0 : interpolate(frame, [i * 4, i * 4 + 24], [8, Math.round(pct * 560)], CLAMP);
+                  const isHi = !isZero && Boolean(b.isPeak || numVal === maxV);
                   const fillTop = isHi ? palette.accentBright : palette.primaryBright;
                   const fillBot = isHi ? palette.accent : palette.primary;
                   return (
@@ -237,10 +242,12 @@ export const BarChart3D: React.FC<{
                         style={{
                           width: "100%",
                           height: animH,
-                          borderRadius: "12px 12px 2px 2px",
-                          background: `linear-gradient(180deg, ${fillTop} 0%, ${fillBot} 100%)`,
-                          border: isHi ? "2.5px solid #FFFFFF" : "1.5px solid rgba(255,255,255,0.28)",
-                          boxShadow: isHi
+                          borderRadius: isZero ? 0 : "12px 12px 2px 2px",
+                          background: isZero ? "transparent" : `linear-gradient(180deg, ${fillTop} 0%, ${fillBot} 100%)`,
+                          border: isZero ? "none" : isHi ? "2.5px solid #FFFFFF" : "1.5px solid rgba(255,255,255,0.28)",
+                          boxShadow: isZero
+                            ? "none"
+                            : isHi
                             ? `14px -10px 0 rgba(0,0,0,0.34), 0 0 28px ${palette.accentBright}55`
                             : "12px -8px 0 rgba(0,0,0,0.30)",
                           position: "relative",

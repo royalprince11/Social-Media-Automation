@@ -4,7 +4,7 @@ import { ScenarioLottieAsset } from "../components/ScenarioMotionAddon";
 import { TapeStripLabel } from "../components/EditorialDeskKit";
 import { EditorialPhotoFrame } from "../components/EditorialTextures";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, STAGE_BOX } from "./tokens";
-import { cleanUniqueChips, resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { cleanUniqueChips, formatStatWithUnit, normalizeStatString, resolveMediaSrc, resolveObjectPosition, type StudioBeatSpec, type StudioPalette } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -33,8 +33,13 @@ export const OutroCard: React.FC<{
   const hasRange = Number.isFinite(beat.stat_from) && Number.isFinite(beat.stat_to);
   const dec = beat.stat_decimals ?? 0;
   const heroStat = hasRange
-    ? `${beat.stat_prefix || ""}${interpolate(frame, [0, 28], [Number(beat.stat_from), Number(beat.stat_to)], CLAMP).toFixed(dec)}${beat.stat_suffix || ""}`
-    : String(beat.stat_value || "2026");
+    ? formatStatWithUnit(
+        interpolate(frame, [0, 28], [Number(beat.stat_from), Number(beat.stat_to)], CLAMP),
+        dec,
+        beat.stat_prefix || "",
+        beat.stat_suffix || ""
+      )
+    : normalizeStatString(beat.stat_value || "2026");
 
   const chips = cleanUniqueChips(beat.chips, 2);
 
@@ -56,7 +61,8 @@ export const OutroCard: React.FC<{
           <EditorialPhotoFrame
             src={photoSrc}
             durationFrames={dur}
-            objectPosition={beat.object_position || "50% 44%"}
+            objectPosition={resolveObjectPosition(beat, "50% 35%")}
+            photoAspect={beat.photo_aspect}
             grade="cinema_rich"
             halftoneOpacity={0.12}
             zoomFrom={1.02}
@@ -132,6 +138,7 @@ export const OutroCard: React.FC<{
                 fontWeight: 900,
                 color: palette.primaryBright,
                 letterSpacing: "0.14em",
+                marginBottom: 12,
               }}
             >
               {String(beat.stat_label || beat.source_credit || "HEADLINE NUMBER").toUpperCase()}
@@ -165,41 +172,43 @@ export const OutroCard: React.FC<{
             </div>
           </div>
 
-          <div
-            style={{
-              position: "relative",
-              width: 176,
-              height: 176,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-            }}
-          >
-            <svg
-              width={176}
-              height={176}
-              viewBox="0 0 176 176"
-              style={{ position: "absolute", inset: 0, transform: `rotate(${frame * 1.5}deg)` }}
-            >
-              <circle cx={88} cy={88} r={80} fill="none" stroke={palette.primaryBright} strokeWidth={3} strokeDasharray="16 12" opacity={0.85} />
-              <circle cx={88} cy={88} r={66} fill="none" stroke={palette.accentBright} strokeWidth={2} strokeDasharray="6 10" opacity={0.7} />
-            </svg>
+          {palette.world === "geopolitics" && (
             <div
               style={{
-                width: 122,
-                height: 122,
-                borderRadius: 999,
-                backgroundColor: "rgba(6,44,34,0.65)",
-                border: "2px solid rgba(167,243,208,0.4)",
+                position: "relative",
+                width: 176,
+                height: 176,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
+                flexShrink: 0,
               }}
             >
-              <ScenarioLottieAsset lottieFile="lottie/globe_asia.json" size={98} />
+              <svg
+                width={176}
+                height={176}
+                viewBox="0 0 176 176"
+                style={{ position: "absolute", inset: 0, transform: `rotate(${frame * 1.5}deg)` }}
+              >
+                <circle cx={88} cy={88} r={80} fill="none" stroke={palette.primaryBright} strokeWidth={3} strokeDasharray="16 12" opacity={0.85} />
+                <circle cx={88} cy={88} r={66} fill="none" stroke={palette.accentBright} strokeWidth={2} strokeDasharray="6 10" opacity={0.7} />
+              </svg>
+              <div
+                style={{
+                  width: 122,
+                  height: 122,
+                  borderRadius: 999,
+                  backgroundColor: "rgba(6,44,34,0.65)",
+                  border: "2px solid rgba(167,243,208,0.4)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <ScenarioLottieAsset lottieFile="lottie/globe_asia.json" size={98} />
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Bottom tape chips */}

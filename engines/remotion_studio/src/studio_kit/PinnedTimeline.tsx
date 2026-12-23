@@ -10,7 +10,7 @@ import {
 } from "../components/EditorialDeskKit";
 import { useOrganicDrift } from "../components/EditorialTextures";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, FONT_SERIF, STAGE_BOX } from "./tokens";
-import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { resolveMediaSrc, resolveObjectPosition, type StudioBeatSpec, type StudioPalette } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -46,11 +46,17 @@ export const PinnedTimeline: React.FC<{
       ]
   ).slice(0, 3);
 
-  const positions = [
-    { x: 24, y: 690, rot: -1.6, bg: palette.primarySoft, ac: palette.primary, px: 156 },
-    { x: 186, y: 862, rot: 1.8, bg: palette.accentSoft, ac: palette.accent, px: 334 },
-    { x: 34, y: 1034, rot: -1.2, bg: "#FAF2DC", ac: "#1A1714", px: 226 },
-  ];
+  const positions = photo1
+    ? [
+        { x: 24, y: 690, w: 786, rot: -1.6, bg: palette.primarySoft, ac: palette.primary, px: 156, pad: "18px 26px" },
+        { x: 186, y: 862, w: 786, rot: 1.8, bg: palette.accentSoft, ac: palette.accent, px: 334, pad: "18px 26px" },
+        { x: 34, y: 1034, w: 786, rot: -1.2, bg: "#FAF2DC", ac: "#1A1714", px: 226, pad: "18px 26px" },
+      ]
+    : [
+        { x: 26, y: 238, w: 928, rot: -1.1, bg: palette.primarySoft, ac: palette.primary, px: 464, pad: "38px 40px" },
+        { x: 40, y: 556, w: 920, rot: 1.2, bg: palette.accentSoft, ac: palette.accent, px: 460, pad: "38px 40px" },
+        { x: 28, y: 874, w: 926, rot: -0.9, bg: "#FAF2DC", ac: "#1A1714", px: 463, pad: "38px 40px" },
+      ];
 
   return (
     <StageBox>
@@ -91,8 +97,8 @@ export const PinnedTimeline: React.FC<{
           </div>
         </div>
 
-        {/* Taped primary polaroid OR clean dossier banner if no photo */}
-        {photo1 ? (
+        {/* Taped primary polaroid (when photo exists — otherwise expanded milestone cards fill the whole stage) */}
+        {photo1 && (
           <div
             style={{
               position: "absolute",
@@ -108,7 +114,7 @@ export const PinnedTimeline: React.FC<{
               height={438}
               caption={(beat.subline || beat.badge || "Key Milestone").slice(0, 36)}
               credit={(beat.photo_credit || beat.source_credit || "ARCHIVE").slice(0, 18).toUpperCase()}
-              objectPosition={beat.object_position || "50% 24%"}
+              objectPosition={resolveObjectPosition(beat, "50% 35%")}
               rotate={-1.8}
               polaroid
               tape={false}
@@ -117,39 +123,6 @@ export const PinnedTimeline: React.FC<{
             >
               <InkAnnotation kind="underline" width={260} height={24} color={palette.accentBright} strokeWidth={5} delayFrames={2} drawFrames={16} seed={82} style={{ left: 182, bottom: 26 }} />
             </TornPhotoPrint>
-          </div>
-        ) : (
-          <div
-            style={{
-              position: "absolute",
-              top: 204,
-              left: 24,
-              right: 24,
-              height: 360,
-              zIndex: 16,
-              backgroundColor: "#FAF2DC",
-              border: "3px solid #1A1714",
-              borderLeft: `12px solid ${palette.accent}`,
-              boxShadow: "0 18px 34px rgba(24,16,8,0.22)",
-              transform: "rotate(-1.2deg)",
-              padding: "38px 46px",
-              display: "flex",
-              flexDirection: "column",
-              justifyContent: "center",
-            }}
-          >
-            <RedPushpin x={460} y={8} size={24} />
-            <div style={{ fontFamily: FONT_MONO, fontSize: 18, fontWeight: 900, color: palette.accent }}>
-              {(beat.badge || "CHRONOLOGY").toUpperCase()}
-            </div>
-            <div style={{ marginTop: 10, fontFamily: FONT_DISPLAY, fontSize: 82, lineHeight: 0.94, color: "#1A1714" }}>
-              {String(beat.stat_value || `${items.length} MILESTONES`).slice(0, 22)}
-            </div>
-            {beat.subline && (
-              <div style={{ marginTop: 12, fontFamily: FONT_SANS, fontSize: 28, fontWeight: 700, color: "#44403C" }}>
-                {beat.subline}
-              </div>
-            )}
           </div>
         )}
 
@@ -172,9 +145,18 @@ export const PinnedTimeline: React.FC<{
         )}
 
         {/* Red string behind milestone cards */}
-        <CorkboardString x1={325} y1={198} x2={180} y2={710} sag={26} delayFrames={0} drawFrames={14} strokeWidth={5} zIndex={12} />
-        <CorkboardString x1={180} y1={710} x2={520} y2={880} sag={22} delayFrames={8} drawFrames={16} strokeWidth={5} zIndex={12} />
-        <CorkboardString x1={520} y1={880} x2={260} y2={1060} sag={22} delayFrames={14} drawFrames={16} strokeWidth={5} zIndex={12} />
+        {photo1 ? (
+          <>
+            <CorkboardString x1={325} y1={198} x2={180} y2={710} sag={26} delayFrames={0} drawFrames={14} strokeWidth={5} zIndex={12} />
+            <CorkboardString x1={180} y1={710} x2={520} y2={880} sag={22} delayFrames={8} drawFrames={16} strokeWidth={5} zIndex={12} />
+            <CorkboardString x1={520} y1={880} x2={260} y2={1060} sag={22} delayFrames={14} drawFrames={16} strokeWidth={5} zIndex={12} />
+          </>
+        ) : (
+          <>
+            <CorkboardString x1={490} y1={246} x2={500} y2={564} sag={22} delayFrames={0} drawFrames={14} strokeWidth={5} zIndex={12} />
+            <CorkboardString x1={500} y1={564} x2={492} y2={882} sag={22} delayFrames={8} drawFrames={16} strokeWidth={5} zIndex={12} />
+          </>
+        )}
 
         {/* 3 Angled Milestone Dossier Cards */}
         {items.map((st, idx) => {
@@ -187,14 +169,15 @@ export const PinnedTimeline: React.FC<{
                 position: "absolute",
                 left: p.x,
                 top: p.y,
-                width: 786,
+                width: p.w,
                 zIndex: 22 + idx,
                 transform: `translateX(${microSlide}px) rotate(${p.rot}deg)`,
                 backgroundColor: p.bg,
                 border: "2.5px solid #1A1714",
                 borderLeft: `10px solid ${p.ac}`,
-                padding: "18px 26px",
+                padding: p.pad,
                 boxShadow: "0 16px 32px rgba(24,16,8,0.28)",
+                boxSizing: "border-box",
               }}
             >
               <RedPushpin
@@ -203,14 +186,14 @@ export const PinnedTimeline: React.FC<{
                 size={22}
                 color={idx === 0 ? palette.primary : idx === 1 ? palette.accent : "#DC2626"}
               />
-              <div style={{ fontFamily: FONT_MONO, fontSize: 15, fontWeight: 900, color: p.ac }}>
+              <div style={{ fontFamily: FONT_MONO, fontSize: photo1 ? 15 : 18, fontWeight: 900, color: p.ac }}>
                 {String(st.date || "").toUpperCase()}
               </div>
-              <div style={{ fontFamily: FONT_SERIF, fontSize: 33, fontWeight: 900, color: "#1A1714", marginTop: 2 }}>
-                {String(st.title || "").slice(0, 40)}
+              <div style={{ fontFamily: FONT_SERIF, fontSize: photo1 ? 33 : 42, fontWeight: 900, color: "#1A1714", marginTop: photo1 ? 2 : 6, lineHeight: 1.12 }}>
+                {String(st.title || "").slice(0, 44)}
               </div>
-              <div style={{ fontFamily: FONT_SANS, fontSize: 21, fontWeight: 600, color: "#44403C", marginTop: 2 }}>
-                {String(st.desc || "").slice(0, 74)}
+              <div style={{ fontFamily: FONT_SANS, fontSize: photo1 ? 21 : 27, fontWeight: 600, color: "#44403C", marginTop: photo1 ? 2 : 8, lineHeight: 1.28 }}>
+                {String(st.desc || "").slice(0, 96)}
               </div>
             </div>
           );

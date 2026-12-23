@@ -247,6 +247,9 @@ export const EditorialPhotoFrame: React.FC<{
   height?: number | string;
   width?: number | string;
   objectPosition?: string;
+  /** Optional natural width/height ratio; >2.0x mismatch vs containerAspect triggers blurred contain backdrop. */
+  photoAspect?: number;
+  containerAspect?: number;
   grade?: PhotoGrade;
   halftoneOpacity?: number;
   durationFrames: number;
@@ -263,6 +266,8 @@ export const EditorialPhotoFrame: React.FC<{
   height = "100%",
   width = "100%",
   objectPosition = "50% 45%",
+  photoAspect,
+  containerAspect = 992 / 1320,
   grade = "color_warm",
   halftoneOpacity = 0.14,
   durationFrames,
@@ -295,6 +300,12 @@ export const EditorialPhotoFrame: React.FC<{
       ? "contrast(1.10) saturate(1.16) brightness(0.94)"
       : "contrast(1.06) saturate(1.08) sepia(6%)";
 
+  const ratioMismatch =
+    photoAspect && photoAspect > 0 && containerAspect && containerAspect > 0
+      ? Math.max(photoAspect / containerAspect, containerAspect / photoAspect)
+      : 1;
+  const useContainBlur = ratioMismatch > 2.0;
+
   return (
     <div
       style={{
@@ -307,17 +318,47 @@ export const EditorialPhotoFrame: React.FC<{
         ...style,
       }}
     >
-      <Img
-        src={src}
-        style={{
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          objectPosition,
-          transform: `scale(${scale}) translate3d(${panX}px, 0, 0)`,
-          filter,
-        }}
-      />
+      {useContainBlur ? (
+        <>
+          <Img
+            src={src}
+            style={{
+              position: "absolute",
+              inset: -24,
+              width: "calc(100% + 48px)",
+              height: "calc(100% + 48px)",
+              objectFit: "cover",
+              objectPosition: "50% 50%",
+              filter: "blur(24px) brightness(0.45) saturate(1.15)",
+              transform: `scale(${scale * 1.06})`,
+            }}
+          />
+          <Img
+            src={src}
+            style={{
+              position: "relative",
+              width: "100%",
+              height: "100%",
+              objectFit: "contain",
+              objectPosition: "50% 50%",
+              transform: `scale(${Math.min(1.06, scale)})`,
+              filter,
+            }}
+          />
+        </>
+      ) : (
+        <Img
+          src={src}
+          style={{
+            width: "100%",
+            height: "100%",
+            objectFit: "cover",
+            objectPosition,
+            transform: `scale(${scale}) translate3d(${panX}px, 0, 0)`,
+            filter,
+          }}
+        />
+      )}
 
       {grade === "emerald_duo" && (
         <div

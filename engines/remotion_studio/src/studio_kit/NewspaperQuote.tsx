@@ -14,7 +14,7 @@ import {
   useOrganicDrift,
 } from "../components/EditorialTextures";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, FONT_SERIF, STAGE_BOX } from "./tokens";
-import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { resolveMediaSrc, resolveObjectPosition, type StudioBeatSpec, type StudioPalette } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -57,28 +57,10 @@ export const NewspaperQuote: React.FC<{
   const before = qIdx >= 0 ? quoteText.slice(0, qIdx) : "";
   const hit = qIdx >= 0 ? quoteText.slice(qIdx, qIdx + phrase.length) : quoteText;
   const after = qIdx >= 0 ? quoteText.slice(qIdx + phrase.length) : "";
-  const bgWord = String(beat.quote_author || beat.badge || "PRESS").split(/\s+/).slice(-1)[0].toUpperCase();
 
   return (
     <StageBox>
       <div style={{ position: "relative", width: "100%", height: "100%" }}>
-        {/* Giant background kinetic word layered behind foreground elements */}
-        <div
-          style={{
-            position: "absolute",
-            left: -14,
-            bottom: 30,
-            fontFamily: FONT_DISPLAY,
-            fontSize: 204,
-            lineHeight: 0.82,
-            color: "rgba(26, 23, 20, 0.08)",
-            letterSpacing: "-0.01em",
-            pointerEvents: "none",
-          }}
-        >
-          {bgWord.slice(0, 8)}
-        </div>
-
         {/* Top-left Headline */}
         <div style={{ position: "absolute", top: 6, left: 4, maxWidth: photoSrc ? 610 : 940, zIndex: 15 }}>
           <TapeStripLabel
@@ -119,7 +101,7 @@ export const NewspaperQuote: React.FC<{
               height={420}
               caption={(beat.badge || beat.quote_author || "Archive").slice(0, 20)}
               credit={(beat.photo_credit || beat.source_credit || "PRESS").slice(0, 18).toUpperCase()}
-              objectPosition={beat.object_position || "50% 20%"}
+              objectPosition={resolveObjectPosition(beat, "50% 20%")}
               rotate={4.2}
               polaroid
               tape={false}

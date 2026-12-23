@@ -54,7 +54,7 @@ env:
 
 jobs:
   morning_trend_scout:
-    if: github.event_name == 'schedule' && github.event.schedule == '30 1 * * *'
+    if: (github.event_name == 'schedule' && github.event.schedule == '30 1 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -98,7 +98,7 @@ jobs:
           "
 
   evening_fallback_render:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 15 * * *') || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 15 * * *') || (github.event_name == 'workflow_dispatch' && !(github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -143,7 +143,7 @@ jobs:
               info = job_queue.get_today_activity('Asia/Kolkata')
               print('[GUARD] Today activity:', json.dumps(info, ensure_ascii=False))
               if info.get('has_completed_or_active'):
-                  print('Already completed or active on local laptop — skipping fallback')
+                  print('Already completed or active today — skipping fallback')
                   should_run = False
               else:
                   should_run = True

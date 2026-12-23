@@ -199,7 +199,7 @@ export const StudioKitEpisode: React.FC<StudioKitProps> = ({
   const palette = getPalette(niche_world);
   const safeBeats = beats.length > 0 ? beats : STUDIO_KIT_DEFAULT_PROPS.beats;
   const lastBeatEnd = Math.max(...safeBeats.map((b) => b.start_frame + Math.max(12, b.duration_frames)));
-  const tailFrames = Math.max(0, Number(outro_tail_frames) ?? 54);
+  const tailFrames = Math.max(0, Number.isFinite(Number(outro_tail_frames)) ? Number(outro_tail_frames) : 54);
   const computedTotal = Math.max(lastBeatEnd, Number(total_frames) || (lastBeatEnd + tailFrames));
 
   const inOutroTail = tailFrames > 0 && frame >= lastBeatEnd;
@@ -258,39 +258,53 @@ export const StudioKitEpisode: React.FC<StudioKitProps> = ({
         })}
       </AbsoluteFill>
 
-      {/* Subtle closing CTA lockup during the 1.8s outro tail */}
+      {/* Subtle closing CTA lockup during the 1.8s outro tail (visibly animated in BEFORE 0.6s fade-to-black) */}
       {inOutroTail && (
         <div
           style={{
             position: "absolute",
-            left: 56,
-            right: 56,
-            top: 1524,
-            bottom: 148,
+            left: 48,
+            right: 48,
+            top: 1510,
+            bottom: 138,
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
             justifyContent: "center",
             gap: 10,
-            opacity: interpolate(frame, [lastBeatEnd + 4, lastBeatEnd + 16], [0, 1], CLAMP),
+            opacity: interpolate(frame, [lastBeatEnd, lastBeatEnd + 10], [0, 1], CLAMP),
+            transform: `translateY(${interpolate(frame, [lastBeatEnd, lastBeatEnd + 12], [18, 0], CLAMP)}px) scale(${interpolate(frame, [lastBeatEnd, lastBeatEnd + 12], [0.94, 1], CLAMP)})`,
             zIndex: 75,
             pointerEvents: "none",
           }}
         >
           <div
             style={{
-              backgroundColor: "rgba(10,12,18,0.92)",
-              border: `2.5px solid ${palette.accentBright}`,
-              borderRadius: 16,
-              padding: "16px 34px",
+              backgroundColor: "rgba(10,12,18,0.95)",
+              border: `3px solid ${palette.accentBright}`,
+              borderRadius: 18,
+              padding: "18px 36px",
               textAlign: "center",
-              boxShadow: "0 18px 42px rgba(0,0,0,0.65)",
+              boxShadow: "0 20px 48px rgba(0,0,0,0.72)",
             }}
           >
-            <div style={{ fontFamily: FONT_SANS, fontSize: 32, fontWeight: 800, color: "#FFFFFF" }}>
+            <div style={{ fontFamily: FONT_SANS, fontSize: 34, fontWeight: 800, color: "#FFFFFF", lineHeight: 1.2 }}>
               {outro_cta}
             </div>
-            <div style={{ fontFamily: FONT_MONO, fontSize: 15, fontWeight: 900, color: palette.accentBright, marginTop: 6, letterSpacing: "0.08em" }}>
+            <div
+              style={{
+                display: "inline-block",
+                marginTop: 10,
+                padding: "4px 14px",
+                borderRadius: 999,
+                backgroundColor: `${palette.primary}CC`,
+                fontFamily: FONT_MONO,
+                fontSize: 15,
+                fontWeight: 900,
+                color: palette.accentBright,
+                letterSpacing: "0.08em",
+              }}
+            >
               {`${kicker || title}`.slice(0, 40).toUpperCase()}
             </div>
           </div>

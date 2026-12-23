@@ -3,7 +3,7 @@ import { interpolate, useCurrentFrame } from "remotion";
 import { TapeStripLabel } from "../components/EditorialDeskKit";
 import { EditorialPhotoFrame } from "../components/EditorialTextures";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, STAGE_BOX } from "./tokens";
-import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { resolveMediaSrc, resolveObjectPosition, type StudioBeatSpec, type StudioPalette } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div style={{ position: "absolute", top: STAGE_BOX.top, bottom: STAGE_BOX.bottom, left: STAGE_BOX.left, right: STAGE_BOX.right, overflow: "hidden" }}>
@@ -42,7 +42,8 @@ export const NumberedCauseCards: React.FC<{
           <EditorialPhotoFrame
             src={photoSrc}
             durationFrames={dur}
-            objectPosition={beat.object_position || "50% 28%"}
+            objectPosition={resolveObjectPosition(beat, "50% 35%")}
+            photoAspect={beat.photo_aspect}
             grade="cinema_rich"
             halftoneOpacity={0.14}
             zoomFrom={1.03}

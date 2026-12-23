@@ -3,7 +3,7 @@ import { interpolate, useCurrentFrame } from "remotion";
 import { InkAnnotation, TapeStripLabel } from "../components/EditorialDeskKit";
 import { EditorialPhotoFrame, useOrganicDrift } from "../components/EditorialTextures";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, STAGE_BOX } from "./tokens";
-import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { formatStatWithUnit, normalizeStatString, resolveMediaSrc, resolveObjectPosition, type StudioBeatSpec, type StudioPalette } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -33,14 +33,22 @@ export const CounterSkyline: React.FC<{
   const hasRange1 = Number.isFinite(beat.stat_from) && Number.isFinite(beat.stat_to);
   const dec1 = beat.stat_decimals ?? 0;
   const val1 = hasRange1
-    ? `${beat.stat_prefix || ""}${interpolate(frame, [0, 34], [Number(beat.stat_from), Number(beat.stat_to)], CLAMP).toFixed(dec1)}${beat.stat_suffix || ""}`
-    : String(beat.stat_value || "").trim();
+    ? formatStatWithUnit(
+        interpolate(frame, [0, 34], [Number(beat.stat_from), Number(beat.stat_to)], CLAMP),
+        dec1,
+        beat.stat_prefix || "",
+        beat.stat_suffix || ""
+      )
+    : normalizeStatString(beat.stat_value);
 
   const hasRange2 = Number.isFinite(beat.secondary_stat_from) && Number.isFinite(beat.secondary_stat_to);
   const val2 = hasRange2
-    ? `${beat.secondary_stat_prefix || ""}${Math.round(
-        interpolate(frame, [0, 36], [Number(beat.secondary_stat_from), Number(beat.secondary_stat_to)], CLAMP)
-      ).toLocaleString("en-IN")}${beat.secondary_stat_suffix || ""}`
+    ? formatStatWithUnit(
+        Math.round(interpolate(frame, [0, 36], [Number(beat.secondary_stat_from), Number(beat.secondary_stat_to)], CLAMP)),
+        0,
+        beat.secondary_stat_prefix || "",
+        beat.secondary_stat_suffix || ""
+      )
     : "";
 
   const particles = Array.from({ length: 14 }).map((_, i) => ({
@@ -68,7 +76,8 @@ export const CounterSkyline: React.FC<{
           <EditorialPhotoFrame
             src={photoSrc}
             durationFrames={dur}
-            objectPosition={beat.object_position || "50% 44%"}
+            objectPosition={resolveObjectPosition(beat, "50% 35%")}
+            photoAspect={beat.photo_aspect}
             grade="cinema_rich"
             halftoneOpacity={0.14}
             zoomFrom={1.04}
