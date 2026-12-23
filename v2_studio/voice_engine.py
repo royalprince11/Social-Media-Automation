@@ -1015,6 +1015,29 @@ def _synthesize_chunk_gemini_tts(
     raise RuntimeError("Gemini TTS failed: " + " | ".join(errors[:8]))
 
 
+def _beat_id_of(beat: Dict[str, Any], idx: int) -> Any:
+    """Resolve beat identifier defensively without crashing on missing beat_id."""
+    bid = beat.get("beat_id")
+    if bid is None or bid == "":
+        bid = beat.get("id")
+    if bid is None or bid == "":
+        bid = beat.get("shot_id")
+    return bid if (bid is not None and bid != "") else (idx + 1)
+
+
+def _caption_text_of(beat: Dict[str, Any]) -> str:
+    """Resolve readable caption text defensively across heterogeneous beat schemas."""
+    return str(
+        beat.get("caption_text")
+        or beat.get("spoken_caption")
+        or beat.get("caption")
+        or beat.get("tts_devanagari")
+        or beat.get("tts_text")
+        or beat.get("headline")
+        or ""
+    ).strip()
+
+
 def _synthesize_all_gemini_single_shot(
     client: httpx.Client,
     beats: List[Dict[str, Any]],
@@ -1057,11 +1080,11 @@ def _synthesize_all_gemini_single_shot(
         voice_raw = np.concatenate([pcm_all, tail])
         beat_timings: List[Dict[str, Any]] = []
         all_captions: List[Dict[str, Any]] = []
-        for b, (s_sec, e_sec) in zip(beats, spans):
+        for idx, (b, (s_sec, e_sec)) in enumerate(zip(beats, spans)):
             sf = int(round(s_sec * fps))
             ef = max(sf + 12, int(round(e_sec * fps)))
             beat_timings.append({
-                "beat_id": b["beat_id"],
+                "beat_id": _beat_id_of(b, idx),
                 "role": b.get("role", ""),
                 "archetype": b.get("archetype", "real_photo"),
                 "start_sec": round(s_sec, 3),
@@ -1070,7 +1093,7 @@ def _synthesize_all_gemini_single_shot(
                 "end_frame": ef,
                 "duration_frames": max(12, ef - sf),
             })
-            all_captions.extend(_build_beat_captions(b["caption_text"], s_sec, e_sec, fps=fps))
+            all_captions.extend(_build_beat_captions(_caption_text_of(b), s_sec, e_sec, fps=fps))
         print(f"[V2-Voice] 1-SHOT Gemini TTS SUCCESS ({g_mod}/{resolved_voice}, tempo={gem_tempo:.2f}x): {len(beats)} beats in 1 API call ({full_dur:.2f}s)!")
         return voice_raw, beat_timings, all_captions, f"Gemini 1-Shot TTS ({g_mod}/{resolved_voice}, {gem_tempo:.2f}x)"
 
@@ -1086,14 +1109,15 @@ def _synthesize_all_gemini_single_shot(
     last_mod = g_mod
 
     for c_idx, (c_beats, c_texts) in enumerate(chunks):
+        b_offset = 0 if c_idx == 0 else mid
         r_c, m_c, last_mod = _synthesize_chunk_gemini_tts(client, "\n\n".join(c_texts), speaker, voice_name_override=resolved_voice)
         c_pcm = _trim_silence(_audio_bytes_to_pcm44k(r_c, m_c, work_dir, 90 + c_idx, atempo=gem_tempo), pad_ms=145)
         c_spans = _align_single_shot_beats(c_pcm, c_beats, offset_sec=cursor_sec)
-        for b, (s_sec, e_sec) in zip(c_beats, c_spans):
+        for j, (b, (s_sec, e_sec)) in enumerate(zip(c_beats, c_spans)):
             sf = int(round(s_sec * fps))
             ef = max(sf + 12, int(round(e_sec * fps)))
             beat_timings.append({
-                "beat_id": b["beat_id"],
+                "beat_id": _beat_id_of(b, b_offset + j),
                 "role": b.get("role", ""),
                 "archetype": b.get("archetype", "real_photo"),
                 "start_sec": round(s_sec, 3),
@@ -1102,7 +1126,7 @@ def _synthesize_all_gemini_single_shot(
                 "end_frame": ef,
                 "duration_frames": max(12, ef - sf),
             })
-            all_captions.extend(_build_beat_captions(b["caption_text"], s_sec, e_sec, fps=fps))
+            all_captions.extend(_build_beat_captions(_caption_text_of(b), s_sec, e_sec, fps=fps))
         parts.append(c_pcm)
         cursor_sec += c_pcm.size / float(SAMPLE_RATE)
         if c_idx == 0:
@@ -1169,11 +1193,11 @@ def _synthesize_all_elevenlabs(
                 parts.append(np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32))
                 cursor_sec = e_sec + 0.10
             beat_timings.append({
-                "beat_id": b["beat_id"], "archetype": b.get("archetype", "real_photo"),
+                "beat_id": _beat_id_of(b, idx), "archetype": b.get("archetype", "real_photo"),
                 "start_sec": round(s_sec, 3), "end_sec": round(e_sec, 3),
                 "start_frame": sf, "end_frame": ef, "duration_frames": max(12, ef - sf),
             })
-            all_captions.extend(_build_beat_captions(b["caption_text"], s_sec, e_sec, fps=fps))
+            all_captions.extend(_build_beat_captions(_caption_text_of(b), s_sec, e_sec, fps=fps))
         if parts:
             print(f"[V12-Voice] Non-SynthID ElevenLabs Studio Voice SUCCESS ({len(beats)} beats)!")
             return np.concatenate(parts), beat_timings, all_captions, "ElevenLabs Studio Neural (Non-SynthID)"
@@ -1294,7 +1318,7 @@ def _synthesize_all_edge_neural(
                 parts.append(np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32))
                 cursor_sec = e_sec + 0.10
             beat_timings.append({
-                "beat_id": b["beat_id"],
+                "beat_id": _beat_id_of(b, idx),
                 "archetype": arch,
                 "start_sec": round(s_sec, 3),
                 "end_sec": round(e_sec, 3),
@@ -1302,7 +1326,7 @@ def _synthesize_all_edge_neural(
                 "end_frame": ef,
                 "duration_frames": max(10, ef - sf),
             })
-            all_captions.extend(_build_beat_captions(b["caption_text"], s_sec, e_sec, fps=fps))
+            all_captions.extend(_build_beat_captions(_caption_text_of(b), s_sec, e_sec, fps=fps))
 
         if parts:
             print(f"[V13-Voice] Male Non-SynthID ({chosen_voice}) SUCCESS: {len(chosen_files)} beats!")
@@ -1429,7 +1453,9 @@ def synthesize_v2_audio(
         print("[V12-Voice] Running in 0-cost Edge Neural fallback mode.")
 
     work_dir.mkdir(parents=True, exist_ok=True)
-    beats = script_plan["beats"]
+    beats = [b for b in (script_plan.get("beats") or []) if isinstance(b, dict)]
+    if not beats:
+        raise ValueError("synthesize_v2_audio received no valid beat dicts")
     endpoint = "https://api.sarvam.ai/text-to-speech"
     tts_provider_label = "Sarvam Bulbul v3"
 
@@ -1478,7 +1504,7 @@ def synthesize_v2_audio(
                             beat_audio_parts.append(np.zeros(int(SAMPLE_RATE * 0.10), dtype=np.float32))
                             cursor_sec = end_sec + 0.10
                         beat_timings.append({
-                            "beat_id": b["beat_id"],
+                            "beat_id": _beat_id_of(b, idx),
                             "archetype": b.get("archetype", "real_photo"),
                             "start_sec": round(start_sec, 3),
                             "end_sec": round(end_sec, 3),
@@ -1486,7 +1512,7 @@ def synthesize_v2_audio(
                             "end_frame": ef,
                             "duration_frames": max(12, ef - sf),
                         })
-                        all_captions.extend(_build_beat_captions(b["caption_text"], start_sec, end_sec, fps=fps))
+                        all_captions.extend(_build_beat_captions(_caption_text_of(b), start_sec, end_sec, fps=fps))
                         continue
                 elif resp.status_code == 402:
                     _SARVAM_TTS_OUT_OF_CREDITS = True

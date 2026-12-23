@@ -225,14 +225,42 @@ def _download_verified_photos(harvest: Dict[str, Any], pub_dir: Path, max_photos
 
 
 def _scrub_devanagari(beats: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    for b in beats:
-        t = re.sub(r"[A-Za-z0-9]+", " ", str(b.get("tts_devanagari") or ""))
+    cleaned: List[Dict[str, Any]] = []
+    for b in beats or []:
+        if not isinstance(b, dict):
+            continue
+        t = re.sub(r"[A-Za-z0-9]+", " ", str(b.get("tts_devanagari") or b.get("tts_text") or ""))
         t = re.sub(r"\s+", " ", t).strip()
         if not t:
-            t = re.sub(r"[A-Za-z0-9]+", " ", str(b.get("caption_text") or "")).strip() or "आगे देखिए।"
+            t = re.sub(r"[A-Za-z0-9]+", " ", str(b.get("caption_text") or b.get("spoken_caption") or "")).strip() or "आगे देखिए।"
         b["tts_devanagari"] = t
-        b.setdefault("caption_text", t)
-    return beats
+        b["caption_text"] = str(b.get("caption_text") or b.get("spoken_caption") or t).strip() or t
+        cleaned.append(b)
+    return cleaned
+
+
+def _normalize_beats_for_tts(beats: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Guarantee exact beat dict schema expected by v2_studio.voice_engine.synthesize_v2_audio."""
+    normalized: List[Dict[str, Any]] = []
+    for idx, raw_b in enumerate(_scrub_devanagari(beats)):
+        b = dict(raw_b)
+        bid = b.get("beat_id")
+        if bid is None or bid == "":
+            bid = b.get("id")
+        if bid is None or bid == "":
+            bid = b.get("shot_id")
+        if bid is None or bid == "":
+            bid = idx + 1
+        b["beat_id"] = bid
+        b["id"] = b.get("id") if b.get("id") not in (None, "") else bid
+        b["role"] = str(b.get("role") or "context").strip() or "context"
+        b["archetype"] = str(b.get("archetype") or "real_photo").strip() or "real_photo"
+        b["headline"] = str(b.get("headline") or "").strip()
+        b["subline"] = str(b.get("subline") or "").strip()
+        b["stat_value"] = str(b.get("stat_value") or "").strip()
+        b["source_credit"] = str(b.get("source_credit") or "").strip()
+        normalized.append(b)
+    return normalized
 
 
 def _generate_hindi_script_json(topic: str, niche_world: str, winner_bundle: Dict[str, Any], env: Dict[str, str]) -> Dict[str, Any]:
@@ -361,7 +389,7 @@ AVAILABLE REUSABLE IMPORTS:
 - `ThreePaymentCard3D, ThreeExtrudedBars3D, ThreeBullionStack3D` from `../../components/ThreeEditorialScenes`
 - `ViralEffectsLayer` from `../../components/effects/ViralEffectsLayer`
 
-PHOTOS IN `public/`: {photo_list} (load via `staticFile(...)`)
+PHOTOS IN `public/`: {photo_list} (load via `staticFile(...)`). If PHOTOS is empty (`[]`), build pure typography / ArchivalDeskSurface / InkAnnotation / TapeStripLabel / DeskStamp / RealGlobeArc / ThreeEditorialScenes beats — NEVER pass `""` to `<Img src={{staticFile(...)}} />`.
 TITLE: {title} | BADGE: {hook_badge}
 BEATS: {beat_summary}
 
@@ -386,6 +414,8 @@ def _generate_tsx(prompt: str, env: Dict[str, str]) -> str:
 def _build_safe_fallback_tsx(comp_name: str, niche_world: str, title: str, hook_badge: str, photos: List[Dict[str, Any]], total_frames: int) -> str:
     tok = NICHE_DESK_TOKENS.get(niche_world, NICHE_DESK_TOKENS["finance_policy"])
     photo_arr = json.dumps([p["static_path"] for p in photos])
+    title_lit = json.dumps(str(title or "Episode Update"), ensure_ascii=False)
+    badge_lit = json.dumps(str(hook_badge or "BRIEFING"), ensure_ascii=False)
     return f'''import React from "react";
 import {{ AbsoluteFill, Img, Sequence, interpolate, staticFile, useCurrentFrame }} from "remotion";
 import {{ ArchivalDeskSurface, DeskStamp, TapeStripLabel }} from "../../components/EditorialDeskKit";
@@ -394,6 +424,8 @@ import timings from "./timings.json";
 
 export const {comp_name.upper()}_TOTAL_FRAMES = {int(total_frames)};
 const PHOTOS: string[] = {photo_arr};
+const EPISODE_TITLE = {title_lit};
+const HOOK_BADGE = {badge_lit};
 
 const BeatView: React.FC<{{ beat: any; idx: number }}> = ({{ beat, idx }}) => {{
   const frame = useCurrentFrame();
@@ -408,9 +440,9 @@ const BeatView: React.FC<{{ beat: any; idx: number }}> = ({{ beat, idx }}) => {{
         </div>
       ) : null}}
       <div style={{{{ position: "relative", zIndex: 10, padding: 36 }}}}>
-        <TapeStripLabel text={{String(beat.source_credit || "{hook_badge}").slice(0, 28)}} />
+        <TapeStripLabel text={{String(beat.source_credit || HOOK_BADGE).slice(0, 28)}} />
         <div style={{{{ marginTop: 22, fontFamily: "Anton, Impact, sans-serif", fontSize: 72, lineHeight: 1.04, color: "#FFFFFF", textShadow: "0 6px 24px rgba(0,0,0,0.85)" }}}}>
-          {{String(beat.headline || "{title}")}}
+          {{String(beat.headline || EPISODE_TITLE)}}
         </div>
         {{beat.subline ? (
           <div style={{{{ marginTop: 18, fontFamily: "Poppins, sans-serif", fontSize: 34, fontWeight: 600, color: "{tok['accent']}", textShadow: "0 4px 16px rgba(0,0,0,0.9)" }}}}>
@@ -442,7 +474,7 @@ export const {comp_name}: React.FC = () => {{
     <ArchivalDeskSurface mood="{tok['mood']}">
       <div style={{{{ position: "absolute", top: 44, left: 48, right: 48, zIndex: 40, display: "flex", justifyContent: "space-between", alignItems: "center" }}}}>
         <div style={{{{ padding: "10px 22px", borderRadius: 999, background: "rgba(10,12,16,0.78)", color: "{tok['accent']}", fontFamily: "Consolas, monospace", fontSize: 22, fontWeight: 800, letterSpacing: 2 }}}}>
-          {hook_badge}
+          {{HOOK_BADGE}}
         </div>
         <div style={{{{ width: 220, height: 8, borderRadius: 99, background: "rgba(255,255,255,0.22)", overflow: "hidden" }}}}>
           <div style={{{{ width: `${{prog}}%`, height: "100%", background: "{tok['accent']}" }}}} />
@@ -578,6 +610,8 @@ def _extract_qa_frames(mp4_path: Path, beat_timings: List[Dict[str, Any]], out_d
 
 
 def _vision_qa_contact_sheet(sheet_paths: List[Path], env: Dict[str, str]) -> Tuple[bool, str, str]:
+    if not sheet_paths:
+        return False, "VISION_QA_SKIPPED:no_frames", ""
     key = (env.get("GEMINI_API_KEY") or "").strip() or ((env.get("GEMINI_API_KEYS") or "").split(",")[0].strip())
     if not key:
         return False, "VISION_QA_SKIPPED:no_gemini_key", ""
@@ -662,14 +696,17 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         edit_instructions = ""
         if args.queue_id:
             job = job_queue.claim_next_job("gh", wid, target_queue_id=args.queue_id, env=env)
-            if job:
-                queue_id = int(job["id"])
-                job_type = str(job.get("job_type") or "create")
-                target_job_id = str(job.get("target_job_id") or "")
-                edit_instructions = str(job.get("edit_instructions") or "")
+            if not job:
+                print(f"[GH-FALLBACK] queue_id={args.queue_id} not claimable (already claimed/done or paused) — exiting cleanly.", flush=True)
+                return 0
+            queue_id = int(job["id"])
+            job_type = str(job.get("job_type") or "create")
+            target_job_id = str(job.get("target_job_id") or "")
+            edit_instructions = str(job.get("edit_instructions") or "")
     else:
         job_queue.release_stale_claims(stale_minutes=40, env=env)
-        job = job_queue.claim_next_job("gh", wid, env=env)
+        target_qid = args.queue_id if args.queue_id > 0 else None
+        job = job_queue.claim_next_job("gh", wid, target_queue_id=target_qid, env=env)
         if not job:
             print("[GH-FALLBACK] No claimable pending jobs (or automation_paused=true) — exiting cleanly.", flush=True)
             return 0
@@ -736,10 +773,11 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         # 3. Pure 1.00x Puck Audio (<= 58.0s)
         emit_event(queue_id, "audio", 40, "Synthesizing 1.00x pure Devanagari Puck audio", job_id=job_id, env=env)
         audio_dir = job_dir / "_gh_audio"
+        beats = _normalize_beats_for_tts(beats)
         voice_res = synthesize_v2_audio({"beats": beats}, audio_dir, fps=30, pace=1.0, voice_name="Puck")
         total_sec = float(voice_res.get("duration_sec") or 0.0)
         if total_sec > HARD_MAX_SEC:
-            beats = beats[:9]
+            beats = _normalize_beats_for_tts(beats[:9])
             voice_res = synthesize_v2_audio({"beats": beats}, audio_dir, fps=30, pace=1.0, voice_name="Puck")
             total_sec = float(voice_res.get("duration_sec") or 0.0)
 
@@ -747,19 +785,30 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         beat_timings = voice_res.get("beat_timings") or []
         captions = []
         for seg in (voice_res.get("captions") or []):
-            words = seg.get("words") or []
+            raw_words = seg.get("words") or []
+            norm_words = [
+                {
+                    "text": str(w.get("text") or w.get("word") or ""),
+                    "startFrame": int(w.get("startFrame", w.get("start_frame", 0))),
+                    "endFrame": int(w.get("endFrame", w.get("end_frame", 0))),
+                }
+                for w in raw_words
+                if isinstance(w, dict)
+            ]
             sf = int(seg.get("startFrame", seg.get("start_frame", 0)))
             ef = int(seg.get("endFrame", seg.get("end_frame", sf + 12)))
-            txt = str(seg.get("text") or " ".join(str(w.get("text") or "") for w in words)).strip()
-            captions.append({"text": txt, "startFrame": sf, "endFrame": ef, "start_frame": sf, "end_frame": ef, "words": words})
+            txt = str(seg.get("text") or " ".join(w["text"] for w in norm_words)).strip()
+            captions.append({"text": txt, "startFrame": sf, "endFrame": ef, "start_frame": sf, "end_frame": ef, "words": norm_words})
         total_frames = int(voice_res.get("total_frames") or round(total_sec * 30))
 
         merged_beats = []
         for i, b in enumerate(beats):
             bt = beat_timings[i] if i < len(beat_timings) else {}
-            sf = int(bt.get("start_frame") or i * 90)
-            ef = int(bt.get("end_frame") or (sf + 90))
-            merged_beats.append({**b, "start_frame": sf, "end_frame": ef, "duration_frames": max(12, ef - sf), "start_sec": float(bt.get("start_sec") or sf / 30.0), "end_sec": float(bt.get("end_sec") or ef / 30.0)})
+            sf = int(bt["start_frame"]) if bt.get("start_frame") is not None else i * 90
+            ef = int(bt["end_frame"]) if bt.get("end_frame") is not None else (sf + 90)
+            s_sec = float(bt["start_sec"]) if bt.get("start_sec") is not None else sf / 30.0
+            e_sec = float(bt["end_sec"]) if bt.get("end_sec") is not None else ef / 30.0
+            merged_beats.append({**b, "start_frame": sf, "end_frame": ef, "duration_frames": max(12, ef - sf), "start_sec": s_sec, "end_sec": e_sec})
 
         timings_payload = {"total_frames": total_frames, "total_duration_sec": total_sec, "fps": 30, "beats": merged_beats, "captions": captions}
         ep_src_dir.mkdir(parents=True, exist_ok=True)
@@ -794,9 +843,11 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
             ok_tsc, tsc_out = _run_tsc()
             if ok_tsc:
                 break
+            if used_fallback:
+                raise RuntimeError(f"fallback_tsx_tsc_failed:{tsc_out[:400]}")
             emit_event(queue_id, "tsc_fix", 58 + attempt * 2, f"tsc retry {attempt}/{MAX_TSC_RETRIES}", job_id=job_id, env=env)
             fix_ctx = tsc_out[:2400]
-            if attempt >= MAX_TSC_RETRIES or used_fallback:
+            if attempt >= MAX_TSC_RETRIES:
                 tsx_path.write_text(_build_safe_fallback_tsx(comp_name, niche_world, title, hook_badge, photos, total_frames), encoding="utf-8")
                 used_fallback = True
                 ok_tsc, tsc_out = _run_tsc()
@@ -817,6 +868,7 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         sheets = build_contact_sheets(_extract_qa_frames(out_mp4, merged_beats, qa_dir), job_dir)
         vision_ran, vision_status, fix_inst = _vision_qa_contact_sheet(sheets, env)
         if vision_ran and vision_status.startswith("VISION_QA_DEFECTS") and fix_inst and not used_fallback:
+            prev_tsx = tsx_path.read_text(encoding="utf-8")
             try:
                 patched = _generate_tsx(
                     _build_episode_tsx_prompt(comp_name, slug, niche_world, title, hook_badge, merged_beats, timings_payload, photos, recent_info, fix_context=f"Visual QA defect: {fix_inst}"),
@@ -824,11 +876,19 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 )
                 tsx_path.write_text(patched, encoding="utf-8")
                 if _run_tsc()[0]:
-                    ok_r2, r2_info = _render_and_mux(comp_name, wav_path, out_mp4)
-                    if ok_r2:
+                    cand_mp4 = out_mp4.with_name(out_mp4.stem + "_qafix.mp4")
+                    ok_r2, r2_info = _render_and_mux(comp_name, wav_path, cand_mp4)
+                    if ok_r2 and cand_mp4.is_file():
+                        cand_mp4.replace(out_mp4)
                         ren_info = r2_info
                         sheets = build_contact_sheets(_extract_qa_frames(out_mp4, merged_beats, qa_dir), job_dir)
+                    else:
+                        cand_mp4.unlink(missing_ok=True)
+                        tsx_path.write_text(prev_tsx, encoding="utf-8")
+                else:
+                    tsx_path.write_text(prev_tsx, encoding="utf-8")
             except Exception as exc:
+                tsx_path.write_text(prev_tsx, encoding="utf-8")
                 print(f"[GH-FALLBACK WARN] Vision fix pass skipped: {exc}", flush=True)
 
         # 7. Sources log, SEO Packaging, Cover Frame, Cleanup
@@ -867,7 +927,7 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
             ok_tmp, tmp_info = upload_temp_video_for_publish(out_mp4, job_id, env=env)
             print(f"[GH-FALLBACK] temp_video_bucket ok={ok_tmp} info={tmp_info[:80]}", flush=True)
         except Exception as tmp_exc:
-            print(f"[GH-FALLBACK WARN] temp_video_bucket skipped: {type(tmp_exc).__name__}", flush=True)
+            print(f"[GH-FALLBACK WARN] temp_video_bucket skipped: {type(tmp_exc).__name__}: {str(tmp_exc)[:160]}", flush=True)
 
         emit_event(queue_id, "uploading", 95, "Uploading final MP4 to Telegram [GH FALLBACK]", job_id=job_id, env=env)
         mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)

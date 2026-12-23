@@ -37,7 +37,7 @@ export function hasActualNewsSignal(text) {
 }
 
 const ACTION_CLAIM_RE =
-  /\b(queued|re-?queued|dispatched|updated|switched|moved to github|cancelled|canceled|rejected|approved|scheduled|paused|resumed|queue kar diya|cancel kar diya|update kar diya|dispatch kar diya|switch kar diya|chala diya|bhej diya hai|hata diya|reject kar diya)\b/i;
+  /\b(queued|re-?queued|dispatched|already dispatched|triggered|updated|switched|moved to github|cancelled|canceled|rejected|approved|scheduled|paused|resumed|in progress|already running|running on github|processing chal rahi hai|process ho raha hai|render chal raha hai|run ho raha hai|chal raha hai|chal rahi hai|ban raha hai|ban rahi hai|workflow dispatch ho rakha hai|dispatch ho rakha hai|dispatch ho chuka|dispatch ho gaya|ho rakha hai|queue kar diya|cancel kar diya|update kar diya|dispatch kar diya|switch kar diya|start kar diya|shuru kar diya|chala diya|bhej diya(?: hai)?|hata diya|reject kar diya)\b/i;
 const SHORT_CONFIRM_RE = /^(hn|haan|han|ha|yes|yep|yeah|ok|okay|sure|k|kar do|kardo|kr do|krdo|theek hai|thik hai|sahi hai|go ahead|chalao|do it|confirm)[!. ]*$/i;
 const VALID_NICHES = [
   "finance_policy",
@@ -444,21 +444,29 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     }
     if (!qid) return { ok: false, error: "No pending job found in episode_queue to update." };
 
+    const prevCheck = await rest(env, `episode_queue?id=eq.${qid}&status=eq.pending&select=id,topic,niche,status,runner_preference&limit=1`);
+    const prevRow = prevCheck.ok && Array.isArray(prevCheck.data) ? prevCheck.data[0] : null;
+    if (!prevRow) {
+      return { ok: false, error: `Job #${qid} could not be updated (it may no longer be pending).` };
+    }
+    const alreadySamePref = prevRow.runner_preference === pref;
+
     const upd = await rest(env, `episode_queue?id=eq.${qid}&status=eq.pending`, {
       method: "PATCH",
       prefer: "return=representation",
       body: { runner_preference: pref },
     });
     if (!upd.ok) return { ok: false, error: `DB update failed: ${upd.error}` };
-    const row = Array.isArray(upd.data) ? upd.data[0] : null;
-    if (!row) {
-      return { ok: false, error: `Job #${qid} could not be updated (it may no longer be pending).` };
-    }
+    const row = (Array.isArray(upd.data) ? upd.data[0] : null) || prevRow;
 
     let dispatched = null;
     if (pref === "github") {
+      // Always trigger a fresh workflow_dispatch even if runner_preference was already 'github'
       dispatched = await dispatchHybridWorkflow(env, { topic: row.topic, niche: row.niche, forceRun: true, queueId: row.id });
     }
+    const statusLead = alreadySamePref
+      ? `Job #${row.id} already had runner_preference='${pref}'.`
+      : `Updated job #${row.id} runner_preference -> '${pref}'.`;
     const dispatchNote =
       pref === "github"
         ? dispatched?.ok
@@ -470,10 +478,11 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     return {
       ok: true,
       job: row,
+      already_same_pref: alreadySamePref,
       runner_preference: pref,
       gh_dispatched: Boolean(dispatched?.ok),
       gh_dispatch_error: dispatched && !dispatched.ok ? dispatched.error : "",
-      summary: `Updated job #${row.id} runner_preference -> '${pref}'. ${dispatchNote}`,
+      summary: `${statusLead} ${dispatchNote}`,
     };
   }
 
@@ -990,7 +999,8 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     await appendChatHistory(env, src, "tool", `${toolUsed} -> ${JSON.stringify(toolResult).slice(0, 800)}`);
     const toolText = summarizeToolResultForUser(toolUsed, toolResult);
     // Strict anti-bluff: if tool failed OR github dispatch failed, NEVER show optimistic LLM text!
-    const failedDispatch = (toolUsed === "update_job_runner" || toolUsed === "create_or_edit_video") && toolResult?.runner_preference === "github" && toolResult?.gh_dispatched === false;
+    const targetPref = toolResult?.runner_preference || toolResult?.job?.runner_preference || "";
+    const failedDispatch = (toolUsed === "update_job_runner" || toolUsed === "create_or_edit_video") && targetPref === "github" && toolResult?.gh_dispatched === false;
     if (!toolResult?.ok || failedDispatch) {
       finalReply = toolText;
     } else {
