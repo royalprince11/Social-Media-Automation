@@ -1,4 +1,4 @@
-// === SMART_BOT_GUARD_V1 ===
+﻿// === SMART_BOT_GUARD_V1 ===
 const ACK_ONLY_RE = /^(ok|okay|k|kk|okey|thik hai|theek hai|sahi hai|accha|acha|hmm|hm|nice|great|cool|done|thanks|thank you|shukriya)[.!?]*$/i;
 const DESTRUCTIVE_INTENT_RE = /\b(cancel|stop|ruko|band|reject|delete|hatao|kill|abort|pause|mat banao)\b/i;
 
