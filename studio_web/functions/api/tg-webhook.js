@@ -563,7 +563,7 @@ async function enqueueEpisodeJob(env, { topic, niche = "", source = "telegram", 
 async function getEpisodeQueueSummary(env) {
   const dayStart = getIstDayStartUtcIso();
   const [recentRes, allRes, compRes] = await Promise.all([
-    sbRest(env, "episode_queue?select=id,topic,niche,status,source,force_gh,runner_used,created_at&order=created_at.desc&limit=10"),
+    sbRest(env, "episode_queue?select=id,topic,niche,status,source,runner_preference,runner_used,created_at&order=created_at.desc&limit=10"),
     sbRest(env, "episode_queue?select=status&order=created_at.desc&limit=200"),
     sbRest(env, `episode_queue?status=eq.completed&completed_at=gte.${encodeURIComponent(dayStart)}&select=id`),
   ]);
@@ -703,7 +703,7 @@ async function processTelegramUpdate(update, env, origin = "") {
           _ql.push("(Queue is empty. Send /make <topic> or /trend)");
         } else {
           for (const _it of _q.recent.slice(0, 10)) {
-            const _flag = _it.force_gh ? " [GH]" : "";
+            const _flag = _it.runner_preference === "github" ? " [GH]" : "";
             const _run = _it.runner_used ? ` · ${_it.runner_used === "antigravity_local" ? "LOCAL" : "GH"}` : "";
             _ql.push(`#${_it.id} [${_it.status}${_flag}${_run}] (${_it.niche}) ${String(_it.topic || "").slice(0, 62)}`);
           }

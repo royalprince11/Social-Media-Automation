@@ -64,3 +64,6 @@ models_cache/
 boardroom_output/
 _backup_after_mess_20261218/
 *.pyc
+data/yt_channel_ids_cache.json
+data/local_worker.log
+_state/agent_env.local

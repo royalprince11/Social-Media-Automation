@@ -25,9 +25,10 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import httpx
 
@@ -42,6 +43,8 @@ from studio_v14.telemetry import emit_event  # noqa: E402
 
 AGENTAPI_BAT = Path(r"C:\Users\Prince\.gemini\antigravity\bin\agentapi.bat")
 LOCK_FILE = ROOT_DIR / "data" / "local_hybrid_worker.lock"
+WORKER_LOG_FILE = ROOT_DIR / "data" / "local_worker.log"
+AGENT_ENV_FILE = ROOT_DIR / "_state" / "agent_env.local"
 PROMPTS_DIR = ROOT_DIR / "data" / "worker_prompts"
 
 DEFAULT_POLL_SEC = 120
@@ -59,6 +62,118 @@ OPTIONAL_SCHTASKS_CMD = (
     + str(ROOT_DIR / "scripts" / "local_hybrid_worker.py")
     + '\\" --once" /SC DAILY /ST 14:00 /RL LIMITED /F'
 )
+
+
+_LOG_LOCK = threading.Lock()
+
+
+class _TeeStream:
+    """Thread-safe stdout/stderr tee to data/local_worker.log (handles pythonw.exe where console stream is None)."""
+
+    def __init__(self, orig_stream: Any, log_path: Path) -> None:
+        self._orig = orig_stream
+        self._log_path = log_path
+        self._log_path.parent.mkdir(parents=True, exist_ok=True)
+        self._need_ts = True
+
+    def write(self, data: str) -> int:
+        if not data:
+            return 0
+        txt = str(data)
+        try:
+            if self._orig is not None:
+                self._orig.write(txt)
+                self._orig.flush()
+        except Exception:
+            pass
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with _LOG_LOCK:
+            try:
+                with self._log_path.open("a", encoding="utf-8", errors="replace") as fh:
+                    for chunk in txt.splitlines(keepends=True):
+                        if self._need_ts and chunk.strip():
+                            fh.write(f"[{ts}] {chunk}")
+                        else:
+                            fh.write(chunk)
+                        self._need_ts = chunk.endswith("\n")
+                    fh.flush()
+            except Exception:
+                pass
+        return len(txt)
+
+    def flush(self) -> None:
+        try:
+            if self._orig is not None:
+                self._orig.flush()
+        except Exception:
+            pass
+
+
+def _install_file_logging() -> None:
+    if not isinstance(sys.stdout, _TeeStream):
+        sys.stdout = _TeeStream(sys.stdout, WORKER_LOG_FILE)  # type: ignore[assignment]
+    if not isinstance(sys.stderr, _TeeStream):
+        sys.stderr = _TeeStream(sys.stderr, WORKER_LOG_FILE)  # type: ignore[assignment]
+
+    def _excepthook(exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        tb_txt = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
+        print(f"[LOCAL-WORKER FATAL]\n{tb_txt}", flush=True)
+
+    sys.excepthook = _excepthook
+    if hasattr(threading, "excepthook"):
+        def _thr_hook(args: Any) -> None:
+            tb_txt = "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback))
+            print(f"[LOCAL-WORKER THREAD-ERROR]\n{tb_txt}", flush=True)
+
+        threading.excepthook = _thr_hook
+
+
+def _read_agent_env_local() -> Dict[str, str]:
+    """Read gitignored _state/agent_env.local (JSON or KEY=VALUE). Never prints values."""
+    out: Dict[str, str] = {}
+    if not AGENT_ENV_FILE.is_file():
+        return out
+    try:
+        raw = AGENT_ENV_FILE.read_text(encoding="utf-8-sig", errors="ignore").strip()
+        if not raw:
+            return out
+        if raw.startswith("{"):
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                for k in ("ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID"):
+                    v = str(obj.get(k) or "").strip()
+                    if v:
+                        out[k] = v
+        else:
+            for ln in raw.splitlines():
+                s = ln.strip()
+                if s and not s.startswith("#") and "=" in s:
+                    k, v = s.split("=", 1)
+                    kk = k.strip()
+                    if kk in ("ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID"):
+                        vv = v.strip().strip('"').strip("'")
+                        if vv:
+                            out[kk] = vv
+    except Exception:
+        pass
+    return out
+
+
+def _persist_agent_env_local(addr: str, csrf: str, proj: str = "") -> None:
+    """Silently refresh gitignored _state/agent_env.local when env vars are live."""
+    if not addr or not csrf:
+        return
+    try:
+        AGENT_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+        payload: Dict[str, str] = {
+            "ANTIGRAVITY_LS_ADDRESS": addr,
+            "ANTIGRAVITY_CSRF_TOKEN": csrf,
+        }
+        if proj:
+            payload["ANTIGRAVITY_PROJECT_ID"] = proj
+        AGENT_ENV_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _worker_id() -> str:
@@ -363,13 +478,26 @@ def _check_queue_row_status(queue_id: int) -> str:
 
 
 def _resolve_agent_runtime_env(env: Dict[str, str]) -> Tuple[bool, Dict[str, str], str]:
-    """Resolve documented Antigravity ConversationService / agentapi env vars safely.
+    """Resolve documented Antigravity env vars safely.
 
-    Checks current process env first (auto-injected inside Antigravity IDE terminals),
-    then falls back to `.env` (`load_env()`). Never hardcodes secrets or probes
-    undocumented local services. Returns (ready, child_env, reason).
+    Order:
+      1. Live process os.environ (auto-refreshes gitignored _state/agent_env.local silently)
+      2. Gitignored _state/agent_env.local (JSON or KEY=VALUE)
+      3. .env (load_env())
+    Never prints secrets or probes undocumented local services.
     """
     child_env = os.environ.copy()
+    live_addr = str(child_env.get("ANTIGRAVITY_LS_ADDRESS") or "").strip()
+    live_csrf = str(child_env.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
+    live_proj = str(child_env.get("ANTIGRAVITY_PROJECT_ID") or "").strip()
+    if live_addr and live_csrf:
+        _persist_agent_env_local(live_addr, live_csrf, live_proj)
+    else:
+        cached = _read_agent_env_local()
+        for key in ("ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID"):
+            if not str(child_env.get(key) or "").strip() and cached.get(key):
+                child_env[key] = cached[key]
+
     for key in ("ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID"):
         if not str(child_env.get(key) or "").strip() and str(env.get(key) or "").strip():
             child_env[key] = str(env[key]).strip()
@@ -510,6 +638,19 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
         job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
         send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
         return 1
+    except Exception as exc:
+        tb_txt = traceback.format_exc()
+        print(f"[LOCAL-WORKER CRASH] queue_id={qid}\n{tb_txt}", flush=True)
+        reason = f"local_worker_crash:{type(exc).__name__}:{str(exc)[:220]}"
+        try:
+            job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+        except Exception:
+            pass
+        try:
+            send_telegram_alert(f"[LOCAL v15] Worker crash on #{qid} ({topic}): {reason}. Released cleanly.", env=env)
+        except Exception:
+            pass
+        return 1
     finally:
         hb.stop()
 
@@ -577,6 +718,8 @@ def main() -> int:
     ap.add_argument("--mp4", default="")
     ap.add_argument("--title", default="")
     args = ap.parse_args()
+    if not args.dry_run and not args.ship_meta:
+        _install_file_logging()
 
     env = load_env()
     if args.ship_meta:
@@ -640,7 +783,7 @@ def main() -> int:
                 time.sleep(SLEEP_BACKOFF_SEC)
                 continue
             except Exception as loop_exc:
-                print(f"[LOCAL-WORKER WARN] Poll loop exception ({type(loop_exc).__name__}: {str(loop_exc)[:140]}) — retrying in {SLEEP_BACKOFF_SEC}s.", flush=True)
+                print(f"[LOCAL-WORKER WARN] Poll loop exception ({type(loop_exc).__name__})\n{traceback.format_exc()}", flush=True)
                 if args.once:
                     return 1
                 time.sleep(SLEEP_BACKOFF_SEC)

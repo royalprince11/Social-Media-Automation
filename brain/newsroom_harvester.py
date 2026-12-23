@@ -1017,6 +1017,7 @@ def _fetch_yt_rss_videos(channel_id: str, ch_meta: Dict[str, str], niche: str, l
                 "published": pub,
                 "channel_name": str(ch_meta.get("name") or ch_meta.get("handle") or "YouTube"),
                 "handle": str(ch_meta.get("handle") or ""),
+                "region": str(ch_meta.get("region") or "GLOBAL").upper(),
                 "niche": niche,
                 "style_hint": str(ch_meta.get("style") or "explainer"),
                 "thumbnail_url": f"https://i.ytimg.com/vi/{vid}/maxresdefault.jpg",
@@ -1287,7 +1288,12 @@ def curate_vault_packs(
         if not entries:
             continue
         start_idx = slot % len(entries)
-        rot_entries = entries[start_idx:] + entries[:start_idx]
+        # Sort Indian creators first before rotating so global channels (BBC/Vox) never starve India-first feeds
+        in_entries = [e for e in entries if str(e.get("region") or "").upper() == "IN"]
+        gl_entries = [e for e in entries if str(e.get("region") or "").upper() != "IN"]
+        rot_in = in_entries[slot % len(in_entries):] + in_entries[:slot % len(in_entries)] if in_entries else []
+        rot_gl = gl_entries[slot % len(gl_entries):] + gl_entries[:slot % len(gl_entries)] if gl_entries else []
+        rot_entries = rot_in + rot_gl
         for ch in rot_entries[:2]:
             if resolved_count >= 4:
                 break
@@ -1301,7 +1307,10 @@ def curate_vault_packs(
                 raw_cands.append(vid_item)
     _save_yt_cid_cache(cid_cache)
 
-    # 2. Graceful fallback to India-first trending topics (also guarantees coverage if YouTube blocks handle lookup)
+    # Sort candidates so IN-region items are evaluated first
+    raw_cands.sort(key=lambda x: (0 if str(x.get("region") or "").upper() == "IN" else 1))
+
+    # 2. Graceful fallback to India-first trending topics (guarantees coverage if RSS lacks IN videos)
     if len(raw_cands) < 3:
         try:
             for tr in fetch_indian_trends(limit=8, print_candidates=False):
@@ -1318,6 +1327,7 @@ def curate_vault_packs(
                     "url": tu,
                     "title": tt[:160],
                     "channel_name": str(tr.get("source") or "India Trends"),
+                    "region": "IN",
                     "niche": tn,
                     "style_hint": "news_fast",
                     "thumbnail_url": "",
@@ -1330,7 +1340,7 @@ def curate_vault_packs(
         return {"ok": True, "packs_created": 0, "assets_uploaded": 0, "candidates": 0}
 
     analyzed_winners: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
-    for cand in raw_cands[:6]:
+    for cand in raw_cands[:12]:
         if is_ad_or_sponsored(cand.get("title", "")):
             continue
         tx = _fetch_yt_transcript(cand.get("video_id", ""), cand.get("url", "")) if cand.get("kind") == "youtube" else ""
@@ -1343,6 +1353,36 @@ def curate_vault_packs(
         analyzed_winners.append((cand, analysis))
         if len(analyzed_winners) >= max(max_packs * 2, 2):
             break
+
+    # If RSS items all scored < 7 (e.g. foreign news cycle), try India-first trending topics before exiting with 0 packs
+    if not analyzed_winners:
+        try:
+            for tr in fetch_indian_trends(limit=6, print_candidates=False):
+                tt = str(tr.get("title") or "").strip()
+                tu = str(tr.get("url") or "").strip()
+                if not tt or is_ad_or_sponsored(tt) or _title_key(tt) in existing_keys or (tu and tu in existing_urls):
+                    continue
+                tn = str(tr.get("niche") or niche_order[0]).strip().lower()
+                if tn not in ALL_NICHES:
+                    tn = niche_order[0]
+                t_cand = {
+                    "kind": "trend",
+                    "video_id": "",
+                    "url": tu,
+                    "title": tt[:160],
+                    "channel_name": str(tr.get("source") or "India Trends"),
+                    "region": "IN",
+                    "niche": tn,
+                    "style_hint": "news_fast",
+                    "thumbnail_url": "",
+                }
+                t_an = _analyze_candidate_with_llm(t_cand, "")
+                if t_an["india_score"] >= 7 and _title_key(t_an["topic"]) not in existing_keys:
+                    analyzed_winners.append((t_cand, t_an))
+                    if len(analyzed_winners) >= max_packs:
+                        break
+        except Exception:
+            pass
 
     if not analyzed_winners:
         print("[VAULT-CURATOR] 0 candidates passed India-First gate (score >= 7).")
