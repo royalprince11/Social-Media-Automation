@@ -116,7 +116,7 @@ export function isPureAcknowledgment(text) {
   return PURE_ACK_RE.test(s);
 }
 
-function hasExplicitDestructiveIntent(text) {
+export function hasExplicitDestructiveIntent(text) {
   return DESTRUCTIVE_INTENT_RE.test(String(text || ""));
 }
 
