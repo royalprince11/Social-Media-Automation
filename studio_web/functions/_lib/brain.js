@@ -2,24 +2,24 @@
 const ACK_ONLY_RE = /^(ok|okay|k|kk|okey|thik hai|theek hai|sahi hai|accha|acha|hmm|hm|nice|great|cool|done|thanks|thank you|shukriya)[.!?]*$/i;
 const DESTRUCTIVE_INTENT_RE = /\b(cancel|stop|ruko|band|reject|delete|hatao|kill|abort|pause|mat banao)\b/i;
 
-export function isPureAckMessage(text = "") {
+function isPureAckMessage(text = "") {
   const norm = String(text || "").trim().toLowerCase();
   if (!norm || norm.length > 32) return false;
   return ACK_ONLY_RE.test(norm);
 }
 
-export function hasExplicitDestructiveIntent(text = "") {
+function hasExplicitDestructiveIntent(text = "") {
   return DESTRUCTIVE_INTENT_RE.test(String(text || ""));
 }
 
-export function resolveExplicitRunnerOverride(text = "", fallback = "auto") {
+function resolveExplicitRunnerOverride(text = "", fallback = "auto") {
   const t = String(text || "").toLowerCase();
   if (/\b(github|cloud|antigravity mat|laptop mat|system off|pc off)\b/.test(t)) return "github";
   if (/\b(local|laptop|antigravity se)\b/.test(t)) return "local";
   return fallback;
 }
 
-export function formatReplyToContext(replyTo) {
+function formatReplyToContext(replyTo) {
   if (!replyTo) return "";
   const body = String(replyTo.text || replyTo.caption || "").trim();
   if (!body) return "";
@@ -116,7 +116,7 @@ export function isPureAcknowledgment(text) {
   return PURE_ACK_RE.test(s);
 }
 
-export function hasExplicitDestructiveIntent(text) {
+function hasExplicitDestructiveIntent(text) {
   return DESTRUCTIVE_INTENT_RE.test(String(text || ""));
 }
 
