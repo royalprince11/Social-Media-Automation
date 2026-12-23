@@ -241,24 +241,25 @@ def evaluate_compliance(
             '"fix_instructions":"short actionable fix or empty string"}.\n'
             f"DATA:\n{snippet}"
         )
-        res = call_agent_json(
-            "A5_verifier",
-            "You are a strict YouTube/Instagram policy compliance reviewer. Return JSON only.",
-            prompt,
-            env=e,
-            max_tokens=700,
-        )
-        if res.get("ok") and isinstance(res.get("data"), dict):
-            llm_checked = True
-            for ef in (res["data"].get("extra_flags") or [])[:4]:
-                if isinstance(ef, dict) and ef.get("message"):
-                    sv = str(ef.get("severity") or "WARN").upper()
-                    if sv not in ("WARN", "BLOCK"):
-                        sv = "WARN"
-                    _add_flag(flags, str(ef.get("gate") or "policy_llm"), sv, str(ef["message"])[:220])
-                    score -= 25 if sv == "BLOCK" else 8
-        else:
-            _add_flag(flags, "llm_review", "INFO", f"LLM nuance check skipped ({res.get('error', 'unavailable')}); deterministic gates applied.")
+        try:
+            llm_data, _meta = call_agent_json(
+                "A5_verifier",
+                "You are a strict YouTube/Instagram policy compliance reviewer. Return JSON only.",
+                prompt,
+                env=e,
+                max_tokens=700,
+            )
+            if isinstance(llm_data, dict):
+                llm_checked = True
+                for ef in (llm_data.get("extra_flags") or [])[:4]:
+                    if isinstance(ef, dict) and ef.get("message"):
+                        sv = str(ef.get("severity") or "WARN").upper()
+                        if sv not in ("WARN", "BLOCK"):
+                            sv = "WARN"
+                        _add_flag(flags, str(ef.get("gate") or "policy_llm"), sv, str(ef["message"])[:220])
+                        score -= 25 if sv == "BLOCK" else 8
+        except Exception as llm_exc:
+            _add_flag(flags, "llm_review", "INFO", f"LLM nuance check skipped ({str(llm_exc)[:120]}); deterministic gates applied.")
 
     score = max(0, min(100, score))
     has_block = any(f["severity"] == "BLOCK" for f in flags)
@@ -295,17 +296,20 @@ def rewrite_script_for_compliance(
         'Return strict JSON: {"beats": [...]}.\n'
         f"TOPIC: {topic}\nBEATS:\n{json.dumps(beats, ensure_ascii=False)[:3600]}"
     )
-    res = call_agent_json(
-        "agent_6_supervisor",
-        "You fix policy compliance issues in Hindi Shorts scripts without fabricating facts.",
-        prompt,
-        env=e,
-        max_tokens=2600,
-    )
-    if res.get("ok") and isinstance(res.get("data"), dict):
-        new_beats = res["data"].get("beats")
-        if isinstance(new_beats, list) and len(new_beats) >= max(4, len(beats) - 2):
-            return new_beats
+    try:
+        rw_data, _meta = call_agent_json(
+            "agent_6_supervisor",
+            "You fix policy compliance issues in Hindi Shorts scripts without fabricating facts.",
+            prompt,
+            env=e,
+            max_tokens=2600,
+        )
+        if isinstance(rw_data, dict):
+            new_beats = rw_data.get("beats")
+            if isinstance(new_beats, list) and len(new_beats) >= max(4, len(beats) - 2):
+                return new_beats
+    except Exception:
+        return None
     return None
 
 

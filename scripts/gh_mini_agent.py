@@ -32,6 +32,7 @@ import socket
 import subprocess
 import sys
 import threading
+import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -265,31 +266,37 @@ RULES:
 - Attribute any accusation strictly to verified official sources (never state unverified accusations as fact).
 - Zero developer text like 'SOI ALIGNED' or 'NO FAKE SPLIT'."""
 
-    res = call_agent_json(
-        "agent_6_supervisor",
-        "Return strictly valid JSON scripts with 100% pure Devanagari tts_devanagari fields.",
-        prompt,
-        env=env,
-        max_tokens=2800,
-    )
-    if not res.get("ok") or not isinstance(res.get("data"), dict):
-        raise RuntimeError(f"script_llm_failed:{res.get('error', 'unknown')}")
-    data = res["data"]
+    try:
+        data, _meta = call_agent_json(
+            "agent_6_supervisor",
+            "Return strictly valid JSON scripts with 100% pure Devanagari tts_devanagari fields.",
+            prompt,
+            env=env,
+            max_tokens=2800,
+        )
+    except Exception as exc:
+        raise RuntimeError(f"script_llm_failed:{exc}") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError("script_llm_failed:non_dict_response")
     beats = data.get("beats") or []
     if len(beats) < 6:
         raise RuntimeError(f"script_too_short:{len(beats)}_beats")
 
     bad_idx = [i for i, b in enumerate(beats) if not _validate_pure_devanagari(str(b.get("tts_devanagari") or ""))[0]]
     if bad_idx:
-        fx = call_agent_json(
-            "agent_6_supervisor",
-            "Return strict JSON only.",
-            "Rewrite ONLY these tts_devanagari strings into 100% PURE DEVANAGARI (ZERO A-Z, ZERO 0-9). "
-            'Return {"fixes":{"0":"..."}}:\n' + json.dumps({str(i): beats[i].get("tts_devanagari", "") for i in bad_idx}, ensure_ascii=False),
-            env=env,
-            max_tokens=1500,
-        )
-        fixes = (fx.get("data") or {}).get("fixes") if fx.get("ok") else {}
+        try:
+            fx_data, _fx_meta = call_agent_json(
+                "agent_6_supervisor",
+                "Return strict JSON only.",
+                "Rewrite ONLY these tts_devanagari strings into 100% PURE DEVANAGARI (ZERO A-Z, ZERO 0-9). "
+                'Return {"fixes":{"0":"..."}}:\n' + json.dumps({str(i): beats[i].get("tts_devanagari", "") for i in bad_idx}, ensure_ascii=False),
+                env=env,
+                max_tokens=1500,
+            )
+            fixes = fx_data.get("fixes") if isinstance(fx_data, dict) else {}
+        except Exception as fx_exc:
+            print(f"[GH-FALLBACK WARN] Devanagari fix LLM skipped: {fx_exc}", flush=True)
+            fixes = {}
         if isinstance(fixes, dict):
             for k, val in fixes.items():
                 if k.isdigit() and int(k) < len(beats):
@@ -362,18 +369,18 @@ Return STRICT JSON ONLY: {{"tsx": "<full raw TSX>"}}.{err_block}"""
 
 
 def _generate_tsx(prompt: str, env: Dict[str, str]) -> str:
-    res = call_agent_json(
+    tsx_data, _meta = call_agent_json(
         "agent_6_supervisor",
         'You are a senior Remotion 4 / TypeScript engineer. Return strictly JSON {"tsx": "..."}.',
         prompt,
         env=env,
         max_tokens=4096,
     )
-    if res.get("ok") and isinstance(res.get("data"), dict):
-        code = str(res["data"].get("tsx") or res["data"].get("code") or "").strip()
+    if isinstance(tsx_data, dict):
+        code = str(tsx_data.get("tsx") or tsx_data.get("code") or "").strip()
         if ("export const " in code) and ('from "remotion"' in code or "from 'remotion'" in code):
             return code
-    raise RuntimeError(f"tsx_gen_failed:{res.get('error', 'empty_or_invalid_tsx')}")
+    raise RuntimeError("tsx_gen_failed:empty_or_invalid_tsx")
 
 
 def _build_safe_fallback_tsx(comp_name: str, niche_world: str, title: str, hook_badge: str, photos: List[Dict[str, Any]], total_frames: int) -> str:
@@ -690,11 +697,14 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         # 1. Research (5 disjoint agents)
         emit_event(queue_id, "research", 10, f"Running 5-agent disjoint research for: {topic[:70]}", env=env)
         bundle = run_boardroom_session(topic, niche=niche, verify_media_downloads=False, research_only=True)
+        if not isinstance(bundle, dict):
+            raise RuntimeError(f"boardroom_unexpected_return:{type(bundle).__name__}")
         job_id = str(bundle.get("job_id") or f"ed_gh_{slug}")
         job_dir = BOARDROOM_OUT / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
         harvest_path = job_dir / "shared_harvest.json"
-        harvest = json.loads(harvest_path.read_text(encoding="utf-8")) if harvest_path.is_file() else {}
+        raw_harvest = json.loads(harvest_path.read_text(encoding="utf-8")) if harvest_path.is_file() else {}
+        harvest = raw_harvest if isinstance(raw_harvest, dict) else {}
 
         photos = _download_verified_photos(harvest, ep_pub_dir, max_photos=5)
         script_data = _generate_hindi_script_json(topic, niche_world, bundle, env)
@@ -900,6 +910,7 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
             )
         return 0
     except Exception as exc:
+        traceback.print_exc()
         err_msg = f"{type(exc).__name__}:{str(exc)[:360]}"
         print(f"[GH-FALLBACK ERROR] {err_msg}", flush=True)
         if queue_id:

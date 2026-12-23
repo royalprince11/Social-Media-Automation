@@ -178,15 +178,17 @@ def build_seo_package(
             '"yt_hashtags":["#Shorts",... up to 8],"ig_hashtags":["#Reels",... up to 12],'
             '"pinned_comment_question":"1 engaging Hindi/Hinglish question"}'
         )
-        res = call_agent_json(
-            "A3_narrative",
-            "You write accurate, non-clickbait YouTube Shorts & Instagram Reels SEO metadata. JSON only.",
-            prompt,
-            env=e,
-            max_tokens=700,
-        )
-        if res.get("ok") and isinstance(res.get("data"), dict):
-            d = res["data"]
+        try:
+            d, _meta = call_agent_json(
+                "A3_narrative",
+                "You write accurate, non-clickbait YouTube Shorts & Instagram Reels SEO metadata. JSON only.",
+                prompt,
+                env=e,
+                max_tokens=700,
+            )
+        except Exception:
+            d = None
+        if isinstance(d, dict):
             cand_t = str(d.get("yt_title") or "").strip()
             if 10 <= len(cand_t) <= 90:
                 yt_title = cand_t

@@ -283,17 +283,20 @@ def _classify_comment_ai(text: str, env: Dict[str, str]) -> Tuple[str, str]:
     h_sent, h_reply = classify_comment_heuristic(text)
     if h_sent == "spam":
         return h_sent, ""
-    res = call_agent_json(
-        "A3_narrative",
-        "Classify a viewer comment sentiment and write a warm, concise reply (<= 160 chars). Return strict JSON.",
-        f'Comment: "{str(text)[:350]}"\nReturn {{"sentiment":"positive|question|negative|spam|neutral","reply":"warm Hinglish/English reply matching commenter language"}}',
-        env=env,
-        max_tokens=220,
-    )
-    if res.get("ok") and isinstance(res.get("data"), dict):
-        sent = str(res["data"].get("sentiment") or h_sent).lower()
-        if sent in ("positive", "question", "negative", "spam", "neutral"):
-            return sent, "" if sent == "spam" else str(res["data"].get("reply") or h_reply)[:240]
+    try:
+        parsed, _meta = call_agent_json(
+            "A3_narrative",
+            "Classify a viewer comment sentiment and write a warm, concise reply (<= 160 chars). Return strict JSON.",
+            f'Comment: "{str(text)[:350]}"\nReturn {{"sentiment":"positive|question|negative|spam|neutral","reply":"warm Hinglish/English reply matching commenter language"}}',
+            env=env,
+            max_tokens=220,
+        )
+        if isinstance(parsed, dict):
+            sent = str(parsed.get("sentiment") or h_sent).lower()
+            if sent in ("positive", "question", "negative", "spam", "neutral"):
+                return sent, "" if sent == "spam" else str(parsed.get("reply") or h_reply)[:240]
+    except Exception:
+        pass
     return h_sent, h_reply
 
 
