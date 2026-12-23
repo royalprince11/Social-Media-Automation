@@ -63,7 +63,49 @@ export function hasActualNewsSignal(text) {
 
 const ACTION_CLAIM_RE =
   /\b(queued|re-?queued|dispatched|already dispatched|triggered|updated|switched|moved to github|cancelled|canceled|rejected|approved|scheduled|paused|resumed|in progress|already running|running on github|processing chal rahi hai|process ho raha hai|render chal raha hai|run ho raha hai|chal raha hai|chal rahi hai|ban raha hai|ban rahi hai|workflow dispatch ho rakha hai|dispatch ho rakha hai|dispatch ho chuka|dispatch ho gaya|ho rakha hai|queue kar diya|cancel kar diya|update kar diya|dispatch kar diya|switch kar diya|start kar diya|shuru kar diya|chala diya|bhej diya(?: hai)?|hata diya|reject kar diya)\b/i;
-const SHORT_CONFIRM_RE = /^(hn|haan|han|ha|yes|yep|yeah|ok|okay|sure|k|kar do|kardo|kr do|krdo|theek hai|thik hai|sahi hai|go ahead|chalao|do it|confirm)[!. ]*$/i;
+
+// Pure acknowledgments / reactions — MUST NEVER trigger ANY tool call!
+const PURE_ACK_RE =
+  /^(?:ok|okay|k|kk|okey|okey dokey|thik hai|theek hai|sahi hai|accha|acha|achha|hmm+|hm+|nice|great|cool|done|thanks|thank you|thx|ty|shukriya|dhanyavaad|noted|got it|👍|👌|✅|🙏|❤️|🔥)+[!.,\s]*$/iu;
+
+// Explicit destructive intent required in the CURRENT user message before cancel/reject/pause/delete tools may run.
+const DESTRUCTIVE_INTENT_RE =
+  /\b(cancel|stop|ruko|rok\s*do|roko|band(?:\s+karo)?|reject|delete|hatao|hata(?:\s+do)?|kill|abort|pause|mat\s+banao)\b/i;
+
+// Narrow explicit go-ahead regex (never includes "ok"/"okay"/"theek hai"!).
+const SHORT_CONFIRM_RE = /^(hn|haan|han|ha|yes|yep|yeah|sure|kar do|kardo|kr do|krdo|go ahead|chalao|do it|confirm)[!. ]*$/i;
+
+const GH_OVERRIDE_RE =
+  /\b(github|cloud|gh\s+(?:se|pe|par)|antigravity\s+mat|laptop\s+mat|system\s+off|pc\s+off|laptop\s+off)\b/i;
+const LOCAL_OVERRIDE_RE =
+  /\b(local\s+(?:se|pe|par)|laptop\s+(?:se|pe|par)|antigravity\s+(?:se|pe|par)|pc\s+se)\b/i;
+
+export function isPureAcknowledgment(text) {
+  const s = String(text || "").trim();
+  if (!s || s.length > 40) return false;
+  return PURE_ACK_RE.test(s);
+}
+
+export function hasExplicitDestructiveIntent(text) {
+  return DESTRUCTIVE_INTENT_RE.test(String(text || ""));
+}
+
+export function resolveRunnerOverride(userText = "", explicitPref = "") {
+  const t = String(userText || "");
+  if (GH_OVERRIDE_RE.test(t)) return "github";
+  if (LOCAL_OVERRIDE_RE.test(t)) return "local";
+  if (["auto", "local", "github"].includes(explicitPref)) return explicitPref;
+  return "auto";
+}
+
+export function formatPromptWithReply(userText, replyTo = null) {
+  const clean = String(userText || "").trim();
+  const rTxt = String(replyTo?.text || "").replace(/\s+/g, " ").trim().slice(0, 500);
+  if (!rTxt) return clean;
+  const senderLabel = replyTo?.sender === "bot" ? "bot" : "user";
+  const idTag = replyTo?.message_id ? ` (id=${replyTo.message_id})` : "";
+  return `[User is replying directly to this previous ${senderLabel} message${idTag}: "${rTxt}"]\n${clean}`;
+}
 const VALID_NICHES = [
   "ai_tech",
   "geopolitics",
@@ -237,18 +279,18 @@ function getSiteOrigin(env, origin = "") {
 // ---------------------------------------------------------------------------
 // Supabase Chat Memory & Settings Helpers
 // ---------------------------------------------------------------------------
-async function loadChatHistory(env, limit = 10) {
-  const res = await sbRest(env, `chat_history?select=source,role,content,created_at&order=created_at.desc&limit=${limit}`);
+async function loadChatHistory(env, limit = 35, sbRestFn = sbRest) {
+  const res = await sbRestFn(env, `chat_history?select=source,role,content,created_at&order=created_at.desc&limit=${limit}`);
   if (!res.ok || !Array.isArray(res.data)) return [];
   return [...res.data].reverse();
 }
 
-export async function appendChatHistory(env, source, role, content) {
+export async function appendChatHistory(env, source, role, content, sbRestFn = sbRest) {
   const src = source === "telegram" ? "telegram" : "web_ui";
   const rl = ["user", "assistant", "tool"].includes(role) ? role : "assistant";
   const safe = String(content || "").slice(0, 1800);
   if (!safe.trim()) return;
-  await sbRest(env, "chat_history", {
+  await sbRestFn(env, "chat_history", {
     method: "POST",
     body: { source: src, role: rl, content: safe },
   }).catch(() => {});
@@ -459,12 +501,22 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
   const name = String(toolName || "").trim();
   const rest = ctx.sbRestFn || sbRest;
 
+  if (name === "cancel_job" || (name === "approve_schedule_or_reject" && String(args.action || "").toLowerCase() === "reject") || (name === "toggle_setting" && String(args.key || "") === "automation_paused" && String(args.value || "").toLowerCase() === "true")) {
+    if (!ctx.explicitDestructiveConfirmed && !hasExplicitDestructiveIntent(ctx.rawUserText || "")) {
+      return {
+        ok: false,
+        blocked_reason: "missing_explicit_destructive_intent",
+        summary: "Confirm karo bhai — bina explicit command (cancel/reject/stop/pause/hatao) ke main koi job cancel ya automation pause nahi karunga. Agar waqai karna hai toh seedha likho jaise 'cancel job #7' ya 'pause automation'.",
+      };
+    }
+  }
+
   if (name === "create_or_edit_video") {
     const jobType = args.job_type === "edit_episode" ? "edit_episode" : "create";
     const topic = String(args.topic || "").trim().slice(0, 220) || (jobType === "edit_episode" ? "Episode Revision" : "");
     if (!topic) return { ok: false, error: "Topic missing" };
     const niche = VALID_NICHES.includes(args.niche) ? args.niche : detectNicheHeuristic(`${topic} ${args.edit_instructions || ""}`);
-    const pref = ["auto", "local", "github"].includes(args.runner_preference) ? args.runner_preference : "auto";
+    const pref = resolveRunnerOverride(`${ctx.rawUserText || ""} ${args.edit_instructions || ""}`, args.runner_preference);
     let targetJobId = String(args.target_job_id || "").trim();
 
     if (jobType === "edit_episode" && !targetJobId) {
@@ -562,8 +614,8 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
   }
 
   if (name === "update_job_runner") {
-    const pref = ["auto", "local", "github"].includes(args.runner_preference) ? args.runner_preference : "";
-    if (!pref) return { ok: false, error: "Invalid runner_preference (must be 'auto', 'local', or 'github')." };
+    const pref = resolveRunnerOverride(ctx.rawUserText || "", args.runner_preference);
+    if (!["auto", "local", "github"].includes(pref)) return { ok: false, error: "Invalid runner_preference (must be 'auto', 'local', or 'github')." };
     let qid = Number(args.job_id || 0);
     if (!qid) {
       const latest = await rest(env, "episode_queue?status=eq.pending&select=id,topic,niche,status,runner_preference&order=created_at.desc&limit=1");
@@ -873,11 +925,38 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
 // ---------------------------------------------------------------------------
 export async function handleEpisodeCallbackAction({ env, queueId, action }) {
   const act = String(action || "").trim().toLowerCase();
-  if (act === "approve") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "approve" }, { env, source: "telegram" });
-  if (act === "schedule") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "schedule" }, { env, source: "telegram" });
-  if (act === "reject") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "reject" }, { env, source: "telegram" });
-  if (act === "edit") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "request_edit" }, { env, source: "telegram" });
+  const cbCtx = { env, source: "telegram", explicitDestructiveConfirmed: true };
+  if (act === "approve") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "approve" }, cbCtx);
+  if (act === "schedule") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "schedule" }, cbCtx);
+  if (act === "reject") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "reject" }, cbCtx);
+  if (act === "edit") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "request_edit" }, cbCtx);
   return { ok: false, error: `Unknown callback action: ${act}` };
+}
+
+function buildConversationTurns(historyRows, currentUserText, maxTurns = 35) {
+  const merged = [];
+  const pushTurn = (role, text) => {
+    const t = String(text || "").trim();
+    if (!t) return;
+    if (merged.length && merged[merged.length - 1].role === role) {
+      merged[merged.length - 1].text += `\n${t}`;
+    } else {
+      merged.push({ role, text: t });
+    }
+  };
+  for (const h of (historyRows || []).slice(-maxTurns)) {
+    const ts = h?.created_at ? String(h.created_at).slice(11, 16) : "";
+    const tag = ts ? `[${ts} UTC] ` : "";
+    if (h?.role === "assistant") {
+      pushTurn("model", `${tag}${String(h.content || "").slice(0, 700)}`);
+    } else if (h?.role === "tool") {
+      pushTurn("user", `${tag}[TOOL_LOG] ${String(h.content || "").slice(0, 500)}`);
+    } else {
+      pushTurn("user", `${tag}${String(h.content || "").slice(0, 700)}`);
+    }
+  }
+  pushTurn("user", currentUserText);
+  return merged;
 }
 
 // ---------------------------------------------------------------------------
@@ -887,13 +966,8 @@ async function callGeminiWithTools(env, systemPrompt, historyRows, userText) {
   const keys = getGeminiKeys(env);
   if (!keys.length) return { ok: false, error: "no_gemini_key" };
 
-  const contents = [
-    ...historyRows.slice(-8).map((h) => ({
-      role: h.role === "assistant" ? "model" : "user",
-      parts: [{ text: String(h.content || "").slice(0, 600) }],
-    })),
-    { role: "user", parts: [{ text: userText }] },
-  ];
+  const turns = buildConversationTurns(historyRows, userText, 35);
+  const contents = turns.map((t) => ({ role: t.role, parts: [{ text: t.text }] }));
 
   const models = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"];
   const errs = [];
@@ -905,12 +979,12 @@ async function callGeminiWithTools(env, systemPrompt, historyRows, userText) {
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(10000),
+            signal: AbortSignal.timeout(12000),
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
               contents,
               tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
-              generationConfig: { temperature: 0.25, maxOutputTokens: 900 },
+              generationConfig: { temperature: 0.4, maxOutputTokens: 1000 },
             }),
           }
         );
@@ -936,28 +1010,30 @@ async function callGeminiWithTools(env, systemPrompt, historyRows, userText) {
   return { ok: false, error: errs.join(",") || "gemini_failed" };
 }
 
-async function callGroqFallback(env, systemPrompt, userText) {
+async function callGroqFallback(env, systemPrompt, historyRows, userText) {
   const key = String(env.GROQ_API_KEY || "").trim();
   if (!key) return { ok: false, error: "no_groq_key" };
   try {
+    const turns = buildConversationTurns(historyRows, userText, 35);
+    const messages = [
+      {
+        role: "system",
+        content:
+          `${systemPrompt}\nReturn STRICT JSON ONLY: {"reply":"...","tool":null|{"name":"<tool_name>","args":{...}}}.\n` +
+          `Available tools: ${TOOL_DECLARATIONS.map((t) => t.name).join(", ")}.`,
+      },
+      ...turns.map((t) => ({ role: t.role === "model" ? "assistant" : "user", content: t.text })),
+    ];
     const r = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
-        temperature: 0.2,
-        max_tokens: 700,
+        temperature: 0.4,
+        max_tokens: 900,
         response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "system",
-            content:
-              `${systemPrompt}\nReturn STRICT JSON ONLY: {"reply":"...","tool":null|{"name":"<tool_name>","args":{...}}}.\n` +
-              `Available tools: ${TOOL_DECLARATIONS.map((t) => t.name).join(", ")}.`,
-          },
-          { role: "user", content: userText },
-        ],
+        messages,
       }),
     });
     if (!r.ok) return { ok: false, error: `groq:HTTP_${r.status}` };
@@ -1009,46 +1085,63 @@ function summarizeToolResultForUser(toolName, res) {
 }
 
 // ---------------------------------------------------------------------------
-// Short-Confirmation Resolver (e.g., "Hn" / "Haan" / "Yes" / "ok")
+// Short-Confirmation Resolver (STRICT: NEVER fires on "Ok" or status lines!)
 // ---------------------------------------------------------------------------
 export function detectShortConfirmAction(userMsg, historyRows) {
   const clean = String(userMsg || "").trim();
+  if (isPureAcknowledgment(clean)) return null;
   if (!SHORT_CONFIRM_RE.test(clean)) return null;
   const lastAssistant = [...(historyRows || [])].reverse().find((h) => h?.role === "assistant" && String(h.content || "").trim());
   if (!lastAssistant) return null;
   const txt = String(lastAssistant.content || "");
+  // Only confirm when the assistant actually ASKED/OFFERED an action (never raw status readouts!).
+  const looksLikeOffer = /\?|\b(kya main|should i|chahte ho|kar du|bhej du|confirm)\b/i.test(txt);
+  if (!looksLikeOffer) return null;
   const idMatch = txt.match(/(?:job|queue)\s*#?\s*(\d{1,6})/i) || txt.match(/#(\d{1,6})\b/);
   const jobId = idMatch ? Number(idMatch[1]) : 0;
 
   if (/\bconfirm\s+auto[_\s-]?publish\b/i.test(txt)) {
     return { tool: "toggle_setting", args: { key: "approval_mode", value: "auto_publish" }, confirmAutoPublish: true };
   }
-  if (/(cancel|reject|hata|delete)/i.test(txt) && jobId > 0) {
-    return { tool: "cancel_job", args: { job_id: jobId } };
-  }
-  if (/(github|cloud|fallback|switch|chalao|run on github)/i.test(txt)) {
+  // Never trigger cancel_job or pause from a bare confirmation word — require explicit destructive intent!
+  if (/(github|cloud|switch.*github|run on github)/i.test(txt) && jobId > 0) {
     return { tool: "update_job_runner", args: { job_id: jobId, runner_preference: "github" } };
   }
-  if (/(pause|rok)/i.test(txt)) {
-    return { tool: "toggle_setting", args: { key: "automation_paused", value: "true" } };
-  }
   return null;
+}
+
+async function fetchLivePipelineSnapshot(env, rest) {
+  const [eqRes, evRes, pausedRes, modeRes, worker] = await Promise.all([
+    rest(env, "episode_queue?select=id,status,niche,runner_preference,runner_used,topic,error_log,created_at&order=created_at.desc&limit=5"),
+    rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=8"),
+    rest(env, "system_settings?key=eq.automation_paused&select=value_json&limit=1"),
+    rest(env, "system_settings?key=eq.approval_mode&select=value_json&limit=1"),
+    getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest),
+  ]);
+  const jobs = eqRes.ok && Array.isArray(eqRes.data) ? eqRes.data : [];
+  const events = evRes.ok && Array.isArray(evRes.data) ? evRes.data : [];
+  const paused = pausedRes.ok && pausedRes.data?.[0] ? Boolean(pausedRes.data[0].value_json) : false;
+  const approvalMode = modeRes.ok && modeRes.data?.[0] ? String(modeRes.data[0].value_json) : "approve_first";
+  return { jobs, events, paused, approvalMode, worker };
 }
 
 // ---------------------------------------------------------------------------
 // Main Entrypoint: Unified Conversational AI Brain
 // ---------------------------------------------------------------------------
-export async function runSharedBrain({ env, source = "telegram", userText = "", origin = "", sbRestFn = null }) {
+export async function runSharedBrain({ env, source = "telegram", userText = "", replyTo = null, origin = "", sbRestFn = null }) {
   const msg = String(userText || "").trim();
   if (!msg) return { ok: false, reply: "Kuch likho bhai!", tool_used: "", provider: "guard" };
 
   const src = source === "telegram" ? "telegram" : "web_ui";
   const rest = sbRestFn || sbRest;
+  const promptText = formatPromptWithReply(msg, replyTo);
   const ctx = {
     env,
     source: src,
     origin,
     sbRestFn: rest,
+    rawUserText: msg,
+    explicitDestructiveConfirmed: false,
     autoPublishConfirmed: /\bconfirm\s+auto[_\s-]?publish\b/i.test(msg),
   };
 
@@ -1057,73 +1150,108 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
   if (low === "/status" || low === "/health") {
     const res = await executeBrainTool("get_live_status", {}, ctx);
     const reply = summarizeToolResultForUser("get_live_status", res);
-    await appendChatHistory(env, src, "user", msg);
-    await appendChatHistory(env, src, "assistant", reply);
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", reply, rest);
     return { ok: true, reply, tool_used: "get_live_status", tool_result: res, provider: "shortcut" };
   }
   if (low === "/pause") {
+    ctx.explicitDestructiveConfirmed = true;
     const res = await executeBrainTool("toggle_setting", { key: "automation_paused", value: "true" }, ctx);
     const reply = summarizeToolResultForUser("toggle_setting", res);
-    await appendChatHistory(env, src, "user", msg);
-    await appendChatHistory(env, src, "assistant", reply);
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", reply, rest);
     return { ok: true, reply, tool_used: "toggle_setting", tool_result: res, provider: "shortcut" };
   }
   if (low === "/resume") {
     const res = await executeBrainTool("toggle_setting", { key: "automation_paused", value: "false" }, ctx);
     const reply = summarizeToolResultForUser("toggle_setting", res);
-    await appendChatHistory(env, src, "user", msg);
-    await appendChatHistory(env, src, "assistant", reply);
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", reply, rest);
     return { ok: true, reply, tool_used: "toggle_setting", tool_result: res, provider: "shortcut" };
   }
 
-  const history = await loadChatHistory(env, 10);
+  // HARD ACKNOWLEDGMENT GUARD: Pure reactions ("Ok", "Thanks", "👍", etc.) NEVER invoke any tool!
+  if (isPureAcknowledgment(msg)) {
+    const snap = await fetchLivePipelineSnapshot(env, rest);
+    const active = snap.jobs.find((j) => j.status === "claimed_local" || j.status === "claimed_gh");
+    const ackReply = active
+      ? `Done bhai, #${active.id} (${active.status}) chal raha hai — jaise hi update aayega bata dunga.`
+      : "Theek hai bhai, jaise hi koi update aayega ya naya kaam ho bata dena.";
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", ackReply, rest);
+    return { ok: true, reply: ackReply, tool_used: "", tool_result: null, provider: "ack_guard" };
+  }
 
-  // Resolve short confirmations ("Hn" / "Haan" / "Yes" / "ok") against last assistant message
+  const [history, snap] = await Promise.all([
+    loadChatHistory(env, 35, rest),
+    fetchLivePipelineSnapshot(env, rest),
+  ]);
+
+  // Narrow explicit offer confirmation (never cancels/pauses, never fires on "Ok" or status lines!)
   const confirmAction = detectShortConfirmAction(msg, history);
   if (confirmAction) {
     if (confirmAction.confirmAutoPublish) ctx.autoPublishConfirmed = true;
-    await appendChatHistory(env, src, "user", msg);
+    await appendChatHistory(env, src, "user", promptText, rest);
     const toolResult = await executeBrainTool(confirmAction.tool, confirmAction.args, ctx);
-    await appendChatHistory(env, src, "tool", `${confirmAction.tool} -> ${JSON.stringify(toolResult).slice(0, 800)}`);
+    await appendChatHistory(env, src, "tool", `${confirmAction.tool} -> ${JSON.stringify(toolResult).slice(0, 800)}`, rest);
     const reply = summarizeToolResultForUser(confirmAction.tool, toolResult);
-    await appendChatHistory(env, src, "assistant", reply);
+    await appendChatHistory(env, src, "assistant", reply, rest);
     return { ok: true, reply, tool_used: confirmAction.tool, tool_result: toolResult, provider: "short_confirm" };
   }
 
-  const pendingSnap = await rest(env, "episode_queue?status=eq.pending&select=id,topic,runner_preference&order=created_at.desc&limit=5");
-  const pendingSummary =
-    pendingSnap.ok && Array.isArray(pendingSnap.data) && pendingSnap.data.length
-      ? pendingSnap.data.map((r) => `#${r.id} [pref=${r.runner_preference}] ${String(r.topic || "").slice(0, 80)}`).join(" | ")
-      : "(none)";
+  const jobsLine = snap.jobs.length
+    ? snap.jobs
+        .map((j) => `#${j.id} [${j.status}|pref=${j.runner_preference}|used=${j.runner_used || "-"}|${j.niche}] ${String(j.topic || "").slice(0, 64)}${j.error_log ? ` (err=${String(j.error_log).slice(0, 48)})` : ""}`)
+        .join("\n  ")
+    : "(empty)";
+  const eventsLine = snap.events.length
+    ? snap.events
+        .map((e) => `#${e.queue_id || "-"} ${e.stage} ${e.progress_pct}% (${String(e.created_at || "").slice(11, 16)} UTC): ${String(e.message || "").slice(0, 72)}`)
+        .join("\n  ")
+    : "(none)";
+  const wLine = snap.worker.online
+    ? `ONLINE (${snap.worker.age_sec}s ago, antigravity_ready=true, host=${snap.worker.host || "local"})`
+    : `OFFLINE (${snap.worker.reason}${snap.worker.age_sec !== null ? `, ${snap.worker.age_sec}s ago` : ""})`;
 
   const systemPrompt = [
-    `You are Shorts Empire's 24/7 AI Studio Manager for Prince (male creator).`,
+    `You are Shorts Empire's smart, context-aware AI Studio Co-Founder chatting with Prince (male creator) on ${src === "telegram" ? "Telegram" : "Web Studio"}.`,
     `Current IST time: ${istNow().display}.`,
-    `Current pending episode_queue rows: ${pendingSummary}.`,
-    `Understand Hindi, Hinglish, and English naturally. Match the user's language (masculine Hindi/Hinglish: "kar raha hoon", "bhej raha hoon").`,
-    `STRICT ANTI-BLUFF RULES:`,
+    `Style: Talk naturally like a sharp Hinglish (Roman script) co-founder (masculine: "kar raha hoon", "dekh raha hoon"). Keep replies crisp, direct, honest, and plain-text friendly.`,
+    `GENERAL INTELLIGENCE:`,
+    `- You can answer ANY general question (coding, strategy, ideas, explanations, facts, brainstorming) freely — do NOT force video commands or refuse just because the user is chatting.`,
+    `- Understand natural Hinglish, follow-ups, sarcasm, "?", "kyu", "kya hua", and references like "isko", "wo wala", "pichla" using the 35-turn history AND live snapshot below.`,
+    `- Clearly distinguish CHATTING/ASKING (answer directly, NO tool call!) vs EXPLICIT ACTION REQUEST (call the right tool).`,
+    `LIVE PIPELINE SNAPSHOT (always check this to explain what happened even when external workers send notifications outside the webhook!):`,
+    `- Automation Paused: ${snap.paused} | Approval Mode: ${snap.approvalMode}`,
+    `- Local Laptop Worker: ${wLine}`,
+    `- Latest 5 episode_queue rows:\n  ${jobsLine}`,
+    `- Latest 8 pipeline_events:\n  ${eventsLine}`,
+    `STRICT SAFETY & ANTI-BLUFF RULES:`,
+    `- NEVER call cancel_job, reject, or pause unless the user's CURRENT message explicitly asks to cancel/stop/reject/delete/pause/hatao.`,
     `- NEVER claim a job was queued, updated, switched, cancelled, approved, scheduled, or dispatched unless a tool call IN THIS SAME TURN actually returned ok:true.`,
+    `- If the user says "github", "cloud", "laptop mat", or "pc off" -> pass runner_preference='github' (triggers GH immediately even if laptop worker is online!).`,
+    `- If the user says "local", "laptop", or "antigravity se" -> pass runner_preference='local'.`,
     `- To switch an existing pending job to GitHub/local/auto, call update_job_runner(job_id, runner_preference) — DO NOT call create_or_edit_video again!`,
-    `- To cancel an unwanted pending job, call cancel_job(job_id).`,
-    `- Telegram/cloud CANNOT wake a sleeping or switched-off laptop! If user says laptop is asleep/off, state that plainly and offer or call update_job_runner(job_id, 'github').`,
-    `- NEVER queue ads, PR slogans, sponsored posts, or first-person brand copy (e.g., "helps us grow", "buy now", product taglines). Require an actual breaking/trending news event or headline.`,
-    `- INDIA-FIRST AUDIENCE GATE: Auto-reject non-India bilateral sports (e.g., AUS v ENG, SA v NZ regular series) and foreign domestic news with zero India angle (score < 7/10). Prioritize India-direct news (RBI, UPI, ISRO, IPL, Team India, Parliament, Indian startups) or global mega-events with Indian impact.`,
-    `- NICHE DIVERSITY ROTATION: Rotate auto-picks across ai_tech, geopolitics, cricket_sports, bollywood_ent, finance_business, breaking_disaster, india_stories, and history_culture — never repeat the same niche twice in a row.`,
-    `- If the user replies briefly ("Hn", "Haan", "Yes", "ok") to your previous offer, immediately call the corresponding tool rather than just saying "Done".`,
+    `- NEVER queue ads, PR slogans, or sponsored copy. Respect India-First gate (>= 7/10) and 8-niche rotation (ai_tech, geopolitics, cricket_sports, bollywood_ent, finance_business, breaking_disaster, india_stories, history_culture).`,
     `- NEVER expose tokens/secrets or fake connected/published statuses.`,
-    `- Before switching approval_mode to auto_publish, ask for confirmation unless the user explicitly says "confirm auto_publish".`,
-    `Keep replies crisp, plain-text friendly (no giant markdown dumps).`,
   ].join("\n");
 
-  await appendChatHistory(env, src, "user", msg);
+  await appendChatHistory(env, src, "user", promptText, rest);
 
-  let llm = await callGeminiWithTools(env, systemPrompt, history, msg);
+  let llm = await callGeminiWithTools(env, systemPrompt, history, promptText);
   if (!llm.ok) {
-    llm = await callGroqFallback(env, systemPrompt, msg);
+    llm = await callGroqFallback(env, systemPrompt, history, promptText);
   }
   if (!llm.ok) {
-    const honest = `Abhi free AI APIs busy hain (${llm.error}). Quick shortcuts kaam karenge: /status, /pause, /resume.`;
-    await appendChatHistory(env, src, "assistant", honest);
+    const latestJob = snap.jobs[0];
+    const latestEv = snap.events[0];
+    const honest = [
+      `Abhi free AI APIs busy hain (${llm.error}).`,
+      latestJob ? `Latest job: #${latestJob.id} [${latestJob.status}] ${String(latestJob.topic || "").slice(0, 60)}` : "",
+      latestEv ? `Latest event: #${latestEv.queue_id || "-"} ${latestEv.stage} ${latestEv.progress_pct}%` : "",
+      `Shortcuts live hain: /status, /pause, /resume.`,
+    ].filter(Boolean).join("\n");
+    await appendChatHistory(env, src, "assistant", honest, rest);
     return { ok: true, reply: honest, tool_used: "", provider: "offline_guard" };
   }
 
@@ -1134,9 +1262,8 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
   if (llm.functionCall?.name) {
     toolUsed = llm.functionCall.name;
     toolResult = await executeBrainTool(toolUsed, llm.functionCall.args || {}, ctx);
-    await appendChatHistory(env, src, "tool", `${toolUsed} -> ${JSON.stringify(toolResult).slice(0, 800)}`);
+    await appendChatHistory(env, src, "tool", `${toolUsed} -> ${JSON.stringify(toolResult).slice(0, 800)}`, rest);
     const toolText = summarizeToolResultForUser(toolUsed, toolResult);
-    // Strict anti-bluff: if tool failed OR github dispatch failed, NEVER show optimistic LLM text!
     const targetPref = toolResult?.runner_preference || toolResult?.job?.runner_preference || "";
     const failedDispatch = (toolUsed === "update_job_runner" || toolUsed === "create_or_edit_video") && targetPref === "github" && toolResult?.gh_dispatched === false;
     if (!toolResult?.ok || failedDispatch) {
@@ -1146,16 +1273,20 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     }
   } else if (
     ACTION_CLAIM_RE.test(finalReply) &&
-    !/\b(nahi|not |can'?t|cannot|unable|failed|would you|chahte ho|kya main|should i)\b|\?/i.test(finalReply)
+    !/\b(nahi|not |can'?t|cannot|unable|failed|would you|chahte ho|kya main|should i|hua tha|ho chuka tha|already|previous)\b|\?/i.test(finalReply)
   ) {
-    // Code-level anti-bluff guard: LLM claimed an action occurred with ZERO tool call in this turn!
     finalReply =
-      "Wait — koi backend tool execute nahi hua hai is turn mein, isliye koi job queue/update/cancel nahi hua. " +
-      "Seedha batao (jaise 'job #1 ko github par switch karo' ya 'cancel job #1') aur main real tool run karunga.";
+      "Wait — is turn mein koi backend tool run nahi hua hai, toh koi naya action execute nahi hua. " +
+      "Seedha batao (jaise 'job #7 ko github pe bhej do' ya 'cancel job #7') aur main real tool chala dunga.";
   }
 
-  if (!finalReply) finalReply = "Samajh gaya bhai — batao aur kya help karoon?";
-  await appendChatHistory(env, src, "assistant", finalReply);
+  if (!finalReply) {
+    const lj = snap.jobs[0];
+    finalReply = lj
+      ? `Abhi latest state: #${lj.id} [${lj.status}] ${String(lj.topic || "").slice(0, 60)}. Batao isko aage kaise badhana hai?`
+      : "Queue abhi khaali hai bhai — batao kya discuss ya execute karna hai.";
+  }
+  await appendChatHistory(env, src, "assistant", finalReply, rest);
 
   return {
     ok: true,

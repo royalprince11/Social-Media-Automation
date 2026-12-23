@@ -13,7 +13,7 @@ import {
   sendTelegram as _cmdSendTg,
 } from "./commander.js";
 import { dispatchEditorialWorkflow as _dispatchEditorial } from "./boardroom.js";
-import { runSharedBrain, handleEpisodeCallbackAction, isAdOrSponsoredCopy, scoreIndiaRelevance } from "../_lib/brain.js";
+import { runSharedBrain, handleEpisodeCallbackAction, isAdOrSponsoredCopy, scoreIndiaRelevance, resolveRunnerOverride } from "../_lib/brain.js";
 
 const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "style": "style", "cfg": "run_config_json", "cat": "custom_category"};
 const INBOX_STATE_PATH = "_state/tg_inbox.json";
@@ -521,11 +521,12 @@ function parseTopicAndNiche(rawArg) {
   return { niche: detectNicheHeuristic(s), topic: s };
 }
 
-async function enqueueEpisodeJob(env, { topic, niche = "", source = "telegram", forceGh = false }) {
+async function enqueueEpisodeJob(env, { topic, niche = "", source = "telegram", forceGh = false, runnerPreference = "" }) {
   const cleanTopic = String(topic || "").replace(/\s+/g, " ").trim().slice(0, 220);
   if (cleanTopic.length < 4) return { ok: false, error: "Topic too short" };
   const cleanNiche = (niche || detectNicheHeuristic(cleanTopic)).toLowerCase();
   const slug = slugifyTopic(cleanTopic);
+  const finalPref = forceGh ? "github" : (["auto", "local", "github"].includes(runnerPreference) ? runnerPreference : "auto");
 
   const dup = await sbRest(
     env,
@@ -551,7 +552,7 @@ async function enqueueEpisodeJob(env, { topic, niche = "", source = "telegram", 
       niche: cleanNiche,
       status: "pending",
       source: source === "force_gh" ? "telegram" : source,
-      runner_preference: forceGh ? "github" : "auto",
+      runner_preference: finalPref,
       retry_count: 0,
     },
   });
@@ -717,7 +718,8 @@ async function processTelegramUpdate(update, env, origin = "") {
           return;
         }
         const _parsed = parseTopicAndNiche(_cArg);
-        const _enq = await enqueueEpisodeJob(env, { topic: _parsed.topic, niche: _parsed.niche, source: "telegram", forceGh: false });
+        const _pref = resolveRunnerOverride(_cArg, "auto");
+        const _enq = await enqueueEpisodeJob(env, { topic: _parsed.topic, niche: _parsed.niche, source: "telegram", forceGh: _pref === "github", runnerPreference: _pref });
         if (!_enq.ok) {
           await _cmdSendTg(env, `[QUEUE] Failed to enqueue: ${_enq.error}`, _cChatId);
           return;
@@ -725,6 +727,21 @@ async function processTelegramUpdate(update, env, origin = "") {
         const _j = _enq.job || {};
         if (_enq.deduped) {
           await _cmdSendTg(env, `[QUEUE] Already exists (#${_j.id} · ${_j.status}): ${_j.topic}`, _cChatId);
+          return;
+        }
+        if (_pref === "github") {
+          const _disp = await dispatchHybridFallback(env, { topic: _j.topic, niche: _j.niche, forceRun: true, queueId: _j.id });
+          await _cmdSendTg(
+            env,
+            _disp.ok
+              ? `[QUEUE] Added #${_j.id} (forced pref=github) & triggered GitHub Cloud immediately!\nTopic: ${_j.topic}\nNiche: ${_j.niche}`
+              : `[QUEUE] Added #${_j.id} (forced pref=github), dispatch skipped (${_disp.error}). 30-min takeover will pick it up.\nTopic: ${_j.topic}`,
+            _cChatId
+          );
+          return;
+        }
+        if (_pref === "local") {
+          await _cmdSendTg(env, `[QUEUE] Added #${_j.id} (forced pref=local) — waiting for local laptop worker.\nTopic: ${_j.topic}\nNiche: ${_j.niche}`, _cChatId);
           return;
         }
         const _w = await getLocalWorkerHeartbeat(env, 240);
@@ -1145,7 +1162,14 @@ async function processTelegramUpdate(update, env, origin = "") {
     const low = userText.toLowerCase();
     // Phase 3B Unified Shared AI Brain for all plain-text Telegram messages
     if (!hasPhoto && !hasImgDoc && !hasVideo && !hasVoice && userText && !low.startsWith("/start") && !low.startsWith("/help") && !replyText.includes("DAILY VIRAL BRAIN REPORT")) {
-      const brainOut = await runSharedBrain({ env, source: "telegram", userText, origin });
+      const replyTo = msg.reply_to_message
+        ? {
+            text: replyText,
+            sender: msg.reply_to_message?.from?.is_bot ? "bot" : "user",
+            message_id: msg.reply_to_message?.message_id || 0,
+          }
+        : null;
+      const brainOut = await runSharedBrain({ env, source: "telegram", userText, replyTo, origin });
       await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: brainOut.reply });
       return;
     }
