@@ -64,6 +64,14 @@ const ACTION_CLAIM_RE =
   /\b(queued|re-?queued|dispatched|already dispatched|triggered|updated|switched|moved to github|cancelled|canceled|rejected|approved|scheduled|paused|resumed|in progress|already running|running on github|processing chal rahi hai|process ho raha hai|render chal raha hai|run ho raha hai|chal raha hai|chal rahi hai|ban raha hai|ban rahi hai|workflow dispatch ho rakha hai|dispatch ho rakha hai|dispatch ho chuka|dispatch ho gaya|ho rakha hai|queue kar diya|cancel kar diya|update kar diya|dispatch kar diya|switch kar diya|start kar diya|shuru kar diya|chala diya|bhej diya(?: hai)?|hata diya|reject kar diya)\b/i;
 const SHORT_CONFIRM_RE = /^(hn|haan|han|ha|yes|yep|yeah|ok|okay|sure|k|kar do|kardo|kr do|krdo|theek hai|thik hai|sahi hai|go ahead|chalao|do it|confirm)[!. ]*$/i;
 const VALID_NICHES = [
+  "ai_tech",
+  "geopolitics",
+  "cricket_sports",
+  "bollywood_ent",
+  "finance_business",
+  "breaking_disaster",
+  "india_stories",
+  "history_culture",
   "finance_policy",
   "crime_noir",
   "tech_ai",
@@ -71,9 +79,7 @@ const VALID_NICHES = [
   "sports_culture",
   "history_archive",
   "breaking_news",
-  "finance_business",
   "india_geopolitics",
-  "cricket_sports",
   "science_mystery",
   "history_untold",
 ];
@@ -106,22 +112,26 @@ export function slugifyTopic(text) {
 }
 
 const ROTATION_BUCKETS = [
-  "breaking_news",
-  "india_stories",
-  "tech_ai",
-  "cricket_sports",
+  "ai_tech",
   "geopolitics",
+  "cricket_sports",
+  "bollywood_ent",
   "finance_business",
+  "breaking_disaster",
+  "india_stories",
+  "history_culture",
 ];
 
 export function canonicalNicheBucket(niche) {
   const n = String(niche || "").trim().toLowerCase();
   if (["finance_policy", "finance_business", "economy", "markets", "business"].includes(n)) return "finance_business";
   if (["cricket_sports", "sports_culture", "sports", "cricket"].includes(n)) return "cricket_sports";
+  if (["bollywood_ent", "bollywood", "entertainment", "cinema", "movies"].includes(n)) return "bollywood_ent";
   if (["india_geopolitics", "geopolitics", "diplomacy", "defense_security", "defense"].includes(n)) return "geopolitics";
-  if (["tech_ai", "space_science", "science_mystery", "tech", "ai", "science"].includes(n)) return "tech_ai";
-  if (["history_archive", "history_untold", "health_medical", "india_stories", "society", "rescue"].includes(n)) return "india_stories";
-  return "breaking_news";
+  if (["ai_tech", "tech_ai", "space_science", "science_mystery", "tech", "ai", "science"].includes(n)) return "ai_tech";
+  if (["history_culture", "history_archive", "history_untold", "history", "culture"].includes(n)) return "history_culture";
+  if (["india_stories", "health_medical", "society", "human_interest"].includes(n)) return "india_stories";
+  return "breaking_disaster";
 }
 
 export function pickDiverseTrendCandidate(pool, recentNiches = []) {
@@ -1052,7 +1062,7 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     `- Telegram/cloud CANNOT wake a sleeping or switched-off laptop! If user says laptop is asleep/off, state that plainly and offer or call update_job_runner(job_id, 'github').`,
     `- NEVER queue ads, PR slogans, sponsored posts, or first-person brand copy (e.g., "helps us grow", "buy now", product taglines). Require an actual breaking/trending news event or headline.`,
     `- INDIA-FIRST AUDIENCE GATE: Auto-reject non-India bilateral sports (e.g., AUS v ENG, SA v NZ regular series) and foreign domestic news with zero India angle (score < 7/10). Prioritize India-direct news (RBI, UPI, ISRO, IPL, Team India, Parliament, Indian startups) or global mega-events with Indian impact.`,
-    `- NICHE DIVERSITY ROTATION: Rotate auto-picks across breaking_news, india_stories, tech_ai, cricket_sports, geopolitics, and finance_business — never repeat finance_business or diplomacy twice in a row.`,
+    `- NICHE DIVERSITY ROTATION: Rotate auto-picks across ai_tech, geopolitics, cricket_sports, bollywood_ent, finance_business, breaking_disaster, india_stories, and history_culture — never repeat the same niche twice in a row.`,
     `- If the user replies briefly ("Hn", "Haan", "Yes", "ok") to your previous offer, immediately call the corresponding tool rather than just saying "Done".`,
     `- NEVER expose tokens/secrets or fake connected/published statuses.`,
     `- Before switching approval_mode to auto_publish, ask for confirmation unless the user explicitly says "confirm auto_publish".`,

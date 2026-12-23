@@ -4,7 +4,7 @@ import { DeskStamp, TapeStripLabel } from "../components/EditorialDeskKit";
 import { ThreeExtrudedBars3D, type Bar3DDatum } from "../components/ThreeEditorialScenes";
 import { HeroPoster } from "./HeroPoster";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, STAGE_BOX } from "./tokens";
-import { cleanUniqueChips, resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { cleanUniqueChips, resolveMediaSrc, type StudioBeatSpec, type StudioPalette, type StudioRenderMode } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -37,11 +37,12 @@ export function isTrivialBarData(bars?: Bar3DDatum[]): boolean {
   return false;
 }
 
-/** Template 5: Real Three.js rising 3D bars with generous side padding (zero right-edge clipping). */
+/** Template 5: Real Three.js rising 3D bars in local_3d, crisp animated 2D SVG/CSS bevel bars in cloud_2d. */
 export const BarChart3D: React.FC<{
   beat: StudioBeatSpec;
   palette: StudioPalette;
-}> = ({ beat, palette }) => {
+  renderMode?: StudioRenderMode;
+}> = ({ beat, palette, renderMode = "local_3d" }) => {
   const frame = useCurrentFrame();
   const dur = Math.max(30, beat.duration_frames || 130);
   const photoSrc = resolveMediaSrc(beat.photo);
@@ -160,7 +161,7 @@ export const BarChart3D: React.FC<{
           </div>
         </div>
 
-        {/* Centered padded 3D canvas container — prevents right-edge bar clipping */}
+        {/* Centered chart container — 2D animated SVG/CSS in cloud_2d (zero WebGL hang), Three.js in local_3d */}
         <div
           style={{
             position: "absolute",
@@ -171,16 +172,123 @@ export const BarChart3D: React.FC<{
             zIndex: 12,
             display: "flex",
             justifyContent: "center",
+            alignItems: "flex-end",
           }}
         >
-          <ThreeExtrudedBars3D
-            items={rawBars}
-            lo={lo}
-            hi={hi}
-            width={930}
-            height={828}
-            durationFrames={dur}
-          />
+          {renderMode === "cloud_2d" ? (
+            <div
+              style={{
+                width: "100%",
+                height: "100%",
+                padding: "36px 28px 20px 28px",
+                boxSizing: "border-box",
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "flex-end",
+              }}
+            >
+              <div
+                style={{
+                  position: "relative",
+                  flex: 1,
+                  display: "flex",
+                  alignItems: "flex-end",
+                  justifyContent: "space-around",
+                  gap: 20,
+                  borderBottom: `4px solid ${palette.accentBright}`,
+                  paddingBottom: 14,
+                  backgroundImage:
+                    "linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px)",
+                  backgroundSize: "100% 130px",
+                }}
+              >
+                {rawBars.map((b, i) => {
+                  const pct = Math.max(0.14, Math.min(1, (Number(b.value) - lo) / Math.max(0.01, hi - lo)));
+                  const animH = interpolate(frame, [i * 4, i * 4 + 24], [8, Math.round(pct * 560)], CLAMP);
+                  const isHi = Boolean(b.isPeak || Number(b.value) === maxV);
+                  const fillTop = isHi ? palette.accentBright : palette.primaryBright;
+                  const fillBot = isHi ? palette.accent : palette.primary;
+                  return (
+                    <div
+                      key={`${b.label}-${i}`}
+                      style={{
+                        flex: 1,
+                        maxWidth: 164,
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        justifyContent: "flex-end",
+                        height: "100%",
+                      }}
+                    >
+                      <div
+                        style={{
+                          fontFamily: FONT_DISPLAY,
+                          fontSize: 34,
+                          color: isHi ? palette.accentBright : "#FFFFFF",
+                          marginBottom: 10,
+                          textShadow: "0 6px 18px rgba(0,0,0,0.7)",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {String(b.valueLabel || b.value)}
+                      </div>
+                      <div
+                        style={{
+                          width: "100%",
+                          height: animH,
+                          borderRadius: "12px 12px 2px 2px",
+                          background: `linear-gradient(180deg, ${fillTop} 0%, ${fillBot} 100%)`,
+                          border: isHi ? "2.5px solid #FFFFFF" : "1.5px solid rgba(255,255,255,0.28)",
+                          boxShadow: isHi
+                            ? `14px -10px 0 rgba(0,0,0,0.34), 0 0 28px ${palette.accentBright}55`
+                            : "12px -8px 0 rgba(0,0,0,0.30)",
+                          position: "relative",
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-around",
+                  gap: 20,
+                  marginTop: 14,
+                }}
+              >
+                {rawBars.map((b, i) => (
+                  <div
+                    key={`lb-${i}`}
+                    style={{
+                      flex: 1,
+                      maxWidth: 164,
+                      textAlign: "center",
+                      fontFamily: FONT_MONO,
+                      fontSize: 22,
+                      fontWeight: 900,
+                      color: b.isPeak ? palette.accentBright : "#E2E8F0",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {String(b.label || "").toUpperCase()}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <ThreeExtrudedBars3D
+              items={rawBars}
+              lo={lo}
+              hi={hi}
+              width={930}
+              height={828}
+              durationFrames={dur}
+            />
+          )}
         </div>
 
         {/* Bottom strip — unique chips & source stamp only (zero placeholder repetition) */}

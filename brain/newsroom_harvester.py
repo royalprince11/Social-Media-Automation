@@ -34,13 +34,14 @@ UA = {"User-Agent": "ShortsEmpireNewsroom/14.3 (+https://github.com/royalprince1
 BROWSER_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
 
 ALL_NICHES = (
-    "breaking_news",
+    "ai_tech",
+    "geopolitics",
     "cricket_sports",
+    "bollywood_ent",
     "finance_business",
-    "tech_ai",
-    "india_geopolitics",
-    "science_mystery",
-    "history_untold",
+    "breaking_disaster",
+    "india_stories",
+    "history_culture",
 )
 
 ROTATING_ANGLES = (
@@ -49,13 +50,19 @@ ROTATING_ANGLES = (
 )
 
 NICHE_DYNAMIC_SEEDS: Dict[str, List[str]] = {
-    "tech_ai": ["AI chip", "OpenAI", "Nvidia", "India tech", "smartphone", "cybersecurity", "robotics", "Apple"],
-    "finance_business": ["RBI", "stock market India", "India startup", "gold price India", "IPO India", "India economy"],
+    "ai_tech": ["AI chip", "OpenAI", "Nvidia", "India tech", "ISRO", "cybersecurity", "robotics", "Apple"],
+    "tech_ai": ["AI chip", "OpenAI", "Nvidia", "India tech", "ISRO", "cybersecurity", "robotics", "Apple"],
+    "finance_business": ["RBI", "stock market India", "India startup", "SEBI", "UPI", "IPO India", "India economy"],
     "cricket_sports": ["India cricket", "BCCI", "IPL", "Virat Kohli", "Rohit Sharma", "Bumrah", "ICC cricket"],
+    "bollywood_ent": ["Bollywood box office", "Hindi film", "OTT India", "Shah Rukh Khan", "Indian cinema"],
+    "geopolitics": ["India defence", "DRDO", "Indian Navy", "India diplomacy", "India China", "global oil"],
     "india_geopolitics": ["India defence", "DRDO", "Indian Navy", "India diplomacy", "India China", "global oil"],
-    "science_mystery": ["ISRO", "NASA", "space discovery", "deep ocean", "quantum", "black hole", "asteroid"],
-    "history_untold": ["ASI excavation India", "archaeology discovery", "ancient temple discovery", "ancient civilization found"],
-    "breaking_news": ["India breaking news", "Supreme Court India", "India policy", "major world crisis"],
+    "breaking_disaster": ["India rescue operation", "NDRF India", "India breaking news", "Supreme Court India"],
+    "breaking_news": ["India breaking news", "Supreme Court India", "India policy", "major India update"],
+    "india_stories": ["India railway story", "Indian innovation", "India human interest", "India policy impact"],
+    "history_culture": ["ASI excavation India", "Indian heritage", "archaeology India", "ancient temple discovery"],
+    "history_untold": ["ASI excavation India", "archaeology discovery", "ancient temple discovery"],
+    "science_mystery": ["ISRO", "NASA", "space discovery", "deep ocean", "quantum"],
 }
 
 NICHE_SUBREDDITS: Dict[str, List[str]] = {
@@ -581,8 +588,16 @@ def _score_and_filter_candidates(
 
     scored: List[Dict[str, Any]] = []
     curiosity_re = re.compile(r"\b(billion|crore|million|secret|ban|crash|record|breakthrough|shock|why|how|first|war|ai|launch|exposed|collapse|discovered|warning|india)\b", re.I)
+    from boardroom_engine.trends_radar import is_ad_or_sponsored, score_india_relevance
 
     for cl in clusters.values():
+        if is_ad_or_sponsored(cl["title"]):
+            continue
+        in_sc, in_why = score_india_relevance(cl["title"], source="newsroom", is_india_hint=True)
+        if in_sc < 7:
+            continue
+        cl["india_score"] = in_sc
+        cl["india_reason"] = in_why
         sc = cl["base_heat"]
         sc += min(18.0, (len(cl["sources"]) - 1) * 7.0)
         sc += min(12.0, (len(cl["layers"]) - 1) * 6.0)
@@ -610,13 +625,15 @@ def _score_and_filter_candidates(
     return scored
 
 
-def harvest_story_packs_for_niche(niche: str, max_packs: int = 1) -> Dict[str, Any]:
+def harvest_story_packs_for_niche(niche: str, max_packs: int = 1, dry_run: bool = False) -> Dict[str, Any]:
     from brain.niche_council import _find_ffmpeg_bin, _search_bing_photo_urls, load_niche_brain, save_niche_brain
     from brain.story_packs import clean_niche, load_story_packs, make_pack_id, upsert_story_pack
     from brain.telegram_vault import get_vault_channel_id, upload_asset_to_vault
+    from brain.vault_client import upsert_vault_pack
 
     nk = clean_niche(niche)
-    if not get_vault_channel_id():
+    vcid = get_vault_channel_id()
+    if not dry_run and not vcid:
         return {"niche": nk, "packs_created": 0, "assets_uploaded": 0, "reason": "no_vault"}
 
     hour_ist = datetime.now(IST).hour
@@ -630,8 +647,13 @@ def harvest_story_packs_for_niche(niche: str, max_packs: int = 1) -> Dict[str, A
 
     winners = _score_and_filter_candidates(nk, cands, gtrends, existing_keys, min_score=65.0)
     if not winners:
-        print(f"[Newsroom:{nk}] Quality Filter: 0 fresh high-signal stories this hour.")
+        print(f"[Newsroom:{nk}] Quality Filter: 0 fresh India-First stories this hour.")
         return {"niche": nk, "packs_created": 0, "assets_uploaded": 0}
+
+    if dry_run:
+        top = winners[0]
+        print(f"[Newsroom DRY-RUN:{nk}] WOULD PACK: india_score={top.get('india_score', 7)} | {top['title'][:80]} | sources={top['sources'][:3]}")
+        return {"niche": nk, "dry_run": True, "candidates_scanned": len(cands), "qualified": len(winners), "top_topic": top["title"]}
 
     ff = _find_ffmpeg_bin()
     brain = load_niche_brain(nk)
@@ -641,57 +663,116 @@ def harvest_story_packs_for_niche(niche: str, max_packs: int = 1) -> Dict[str, A
     for win in winners[:max_packs]:
         topic = win["title"]
         pack_id = make_pack_id(nk, topic)
+        pack_code = f"#PACK_{pack_id[-6:].upper()}"
         tags = _extract_tags(topic, nk) + [pack_id]
         fact_summary = " | ".join(win["verified_facts"][:2])[:240]
+        india_score = int(win.get("india_score") or 7)
+        src_creator = ", ".join(str(s) for s in (win.get("sources") or [])[:2]) or "Newsroom"
 
         vault_clips: List[Dict[str, Any]] = []
         vault_photos: List[Dict[str, Any]] = []
+        header_msg_id: Optional[int] = None
+
+        # Post 1 Structured Header Card (#PACK_XXX) to Telegram Vault
+        tok = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+        if tok and vcid:
+            facts_bullets = "\n".join(f"- {str(f)[:140]}" for f in (win.get("verified_facts") or [])[:5])
+            header_txt = (
+                f"{pack_code} | #{nk}\n"
+                f"TOPIC: {topic[:160]}\n"
+                f"INDIA SCORE: {india_score}/10 | STYLE: {nk}\n"
+                f"SOURCE: {src_creator}\n"
+                f"VERIFIED FACTS:\n{facts_bullets}"
+            )
+            try:
+                hr = httpx.post(
+                    f"https://api.telegram.org/bot{tok}/sendMessage",
+                    json={"chat_id": vcid, "text": header_txt[:3800]},
+                    timeout=15.0,
+                )
+                if hr.status_code == 200:
+                    header_msg_id = int(((hr.json().get("result") or {}).get("message_id") or 0)) or None
+            except Exception:
+                pass
 
         with tempfile.TemporaryDirectory(prefix=f"pack_{nk}_") as tmp_s:
             tmp_dir = Path(tmp_s)
 
-            # 1. Harvest 1 Vision-Verified Real HD Video Clip (Cloud-IP-Safe: NASA + Wikimedia + Mixkit!)
-            clip_p = tmp_dir / f"{pack_id}_clip.mp4"
-            src_clip = _harvest_cloud_safe_clip(nk, topic, clip_p, ff)
-            if src_clip and clip_p.is_file():
-                up_c = upload_asset_to_vault(
-                    file_path=clip_p, niche=nk, media_type="video",
-                    topic=f"[{pack_id}] {topic}", tags=tags + ["hd_clip"],
-                    source_creator=src_clip, verified_facts=fact_summary, quality_score=92,
-                )
-                if up_c:
-                    vault_clips.append({"file_id": up_c["file_id"], "source": src_clip, "type": "hd_clip"})
-                    assets_uploaded += 1
+            # 1. Harvest up to 3 Vision-Verified short copyright-safe HD clips
+            for ci in range(3):
+                clip_p = tmp_dir / f"{pack_id}_clip_{ci+1}.mp4"
+                src_clip = _harvest_cloud_safe_clip(nk, topic if ci == 0 else f"{topic} {ci+1}", clip_p, ff)
+                if src_clip and clip_p.is_file():
+                    up_c = upload_asset_to_vault(
+                        file_path=clip_p, niche=nk, media_type="video",
+                        topic=f"[{pack_code}] {topic}", tags=tags + ["hd_clip"],
+                        source_creator=src_clip, verified_facts=fact_summary, quality_score=90,
+                    )
+                    if up_c:
+                        vault_clips.append({
+                            "file_id": up_c["file_id"],
+                            "message_id": up_c.get("message_id"),
+                            "duration": 5.0,
+                            "source": src_clip,
+                        })
+                        assets_uploaded += 1
+                if ci >= 0 and not src_clip:
+                    break
 
-            # 2. Harvest 2 STRICT Vision-Verified Real Photos (ZERO YouTube thumbnails, ZERO TV logos, ZERO talking heads!)
-            photo_cands: List[Tuple[str, str]] = [(u, "Article") for u in (win.get("image_urls") or [])[:4]]
-            # Clean photo query: append "photo editorial -logo -infographic -youtube"
+            # 2. Harvest up to 8 STRICT Vision-Verified Real Photos (deduped)
+            photo_cands: List[Tuple[str, str]] = [(u, "Article") for u in (win.get("image_urls") or [])[:8]]
             photo_q = " ".join(re.sub(r"[^A-Za-z0-9\s]", " ", topic).split()[:6]) + " photo"
-            photo_cands.extend(_search_bing_photo_urls(photo_q, limit=8))
-            seen_doms: Set[str] = set()
+            photo_cands.extend(_search_bing_photo_urls(photo_q, limit=18))
+            seen_urls_p: Set[str] = set()
 
             for idx_p, (pu, _pdesc) in enumerate(photo_cands):
-                if len(vault_photos) >= 2:
+                if len(vault_photos) >= 8:
                     break
-                pdom = _domain_of(pu)
-                if pdom and pdom in seen_doms:
+                if pu in seen_urls_p:
                     continue
+                seen_urls_p.add(pu)
+                pdom = _domain_of(pu)
                 p_file = tmp_dir / f"{pack_id}_photo_{idx_p}.jpg"
                 ok_p, _why = _download_vision_verified_photo(pu, p_file, topic)
                 if ok_p:
                     up_p = upload_asset_to_vault(
                         file_path=p_file, niche=nk, media_type="photo",
-                        topic=f"[{pack_id}] {topic}", tags=tags + ["verified_photo"],
-                        source_creator=pdom or "NEWS", verified_facts=fact_summary, quality_score=90,
+                        topic=f"[{pack_code}] {topic}", tags=tags + ["verified_photo"],
+                        source_creator=pdom or "NEWS", verified_facts=fact_summary, quality_score=88,
                     )
                     if up_p:
-                        seen_doms.add(pdom)
-                        vault_photos.append({"file_id": up_p["file_id"], "source": pdom or "NEWS", "type": "verified_photo"})
+                        vault_photos.append({
+                            "file_id": up_p["file_id"],
+                            "message_id": up_p.get("message_id"),
+                            "caption": topic[:100],
+                            "source": pdom or "NEWS",
+                            "score": 8,
+                        })
                         assets_uploaded += 1
 
         if not (vault_clips or vault_photos):
             print(f"[Newsroom:{nk}] Vision Gate rejected all media for '{topic[:55]}' -> zero junk saved.")
             continue
+
+        # Index structured pack into Supabase `vault_packs` (fail-soft if table not yet created)
+        vp_ok, vp_info = upsert_vault_pack(
+            {
+                "pack_code": pack_code,
+                "topic": topic,
+                "niche": nk,
+                "india_score": india_score,
+                "source_creator": src_creator,
+                "video_style": nk,
+                "facts_json": win.get("verified_facts") or [],
+                "photos_json": vault_photos,
+                "clips_json": vault_clips,
+                "vault_chat_id": str(vcid),
+                "header_message_id": header_msg_id,
+                "status": "ready",
+            }
+        )
+        if not vp_ok:
+            print(f"[Newsroom WARN] vault_packs index skipped ({vp_info})")
 
         pack = upsert_story_pack(
             nk,
@@ -736,21 +817,22 @@ def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     _load_dotenv()
-    ap = argparse.ArgumentParser(description="Shorts Empire V14.3 Vision-Gated Newsroom Harvester")
+    ap = argparse.ArgumentParser(description="Shorts Empire V15 India-First Vault Pack Harvester")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--niche", type=str, default="")
     ap.add_argument("--max-packs", type=int, default=1)
+    ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
     if args.niche:
-        print(f"[Newsroom Done] {harvest_story_packs_for_niche(args.niche, max_packs=args.max_packs)}")
+        print(f"[Newsroom Done] {harvest_story_packs_for_niche(args.niche, max_packs=args.max_packs, dry_run=args.dry_run)}")
     elif args.all:
         tot_p, tot_a = 0, 0
         for nk in ALL_NICHES:
-            res = harvest_story_packs_for_niche(nk, max_packs=args.max_packs)
+            res = harvest_story_packs_for_niche(nk, max_packs=args.max_packs, dry_run=args.dry_run)
             tot_p += int(res.get("packs_created") or 0)
             tot_a += int(res.get("assets_uploaded") or 0)
-        print(f"[Newsroom V14.3 ALL 7 NICHES] StoryPacksCreated={tot_p} | VisionVerifiedAssets={tot_a}")
+        print(f"[Newsroom V15 ALL {len(ALL_NICHES)} NICHES] StoryPacksCreated={tot_p} | VisionVerifiedAssets={tot_a}")
         try:
             from brain.agent_ledger import record_agent_event
             record_agent_event("A03", f"Harvested {tot_p} fresh Story Pack(s) across 7 niches into Telegram Vault.", status="ok" if tot_p else "warn", niche="all", metrics={"packs": tot_p, "assets": tot_a})

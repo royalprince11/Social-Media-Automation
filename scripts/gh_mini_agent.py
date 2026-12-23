@@ -69,28 +69,52 @@ TG_MAX_MB = 48.5
 DEFAULT_GL_BACKEND = os.environ.get("REMOTION_GL_BACKEND", "swangle").strip() or "swangle"
 
 NICHE_WORLD_MAP = {
-    "finance_policy": "finance_policy",
-    "finance_business": "finance_policy",
-    "crime_noir": "crime_noir",
-    "breaking_news": "crime_noir",
-    "tech_ai": "tech_ai",
-    "space_science": "space_science",
-    "science_mystery": "space_science",
-    "sports_culture": "sports_culture",
-    "cricket_sports": "sports_culture",
-    "history_archive": "history_archive",
-    "history_untold": "history_archive",
-    "india_geopolitics": "history_archive",
+    "ai_tech": "ai_tech",
+    "tech_ai": "ai_tech",
+    "space_science": "ai_tech",
+    "science_mystery": "ai_tech",
+    "geopolitics": "geopolitics",
+    "india_geopolitics": "geopolitics",
+    "defense_security": "geopolitics",
+    "cricket_sports": "cricket_sports",
+    "sports_culture": "cricket_sports",
+    "bollywood_ent": "bollywood_ent",
+    "entertainment": "bollywood_ent",
+    "finance_business": "finance_business",
+    "finance_policy": "finance_business",
+    "breaking_disaster": "breaking_disaster",
+    "breaking_news": "breaking_disaster",
+    "crime_noir": "breaking_disaster",
+    "india_stories": "india_stories",
+    "health_medical": "india_stories",
+    "history_culture": "history_culture",
+    "history_archive": "history_culture",
+    "history_untold": "history_culture",
 }
 
-NICHE_DESK_TOKENS = {
-    "finance_policy": {"bg": "#171614", "card": "#FAF2DC", "primary": "#065F46", "accent": "#F59E0B", "ink": "#1C1917", "mood": "dark_mat"},
-    "crime_noir": {"bg": "#0E0D0F", "card": "#1E1D21", "primary": "#DC2626", "accent": "#F59E0B", "ink": "#F8FAFC", "mood": "corkboard"},
-    "tech_ai": {"bg": "#0B1120", "card": "#1E293B", "primary": "#06B6D4", "accent": "#A3E635", "ink": "#F8FAFC", "mood": "dark_mat"},
-    "space_science": {"bg": "#050814", "card": "#141B2D", "primary": "#FBBF24", "accent": "#38BDF8", "ink": "#F8FAFC", "mood": "dark_mat"},
-    "sports_culture": {"bg": "#0D1117", "card": "#F8FAFC", "primary": "#F97316", "accent": "#22C55E", "ink": "#0F172A", "mood": "dark_mat"},
-    "history_archive": {"bg": "#2A2118", "card": "#EFE3C8", "primary": "#9A3412", "accent": "#B45309", "ink": "#292018", "mood": "warm_archive"},
+NICHE_BGM_MAP = {
+    "ai_tech": "tech_pulse.mp3",
+    "cricket_sports": "tech_pulse.mp3",
+    "geopolitics": "tense_doc.mp3",
+    "breaking_disaster": "tense_doc.mp3",
+    "history_culture": "tense_doc.mp3",
+    "finance_business": "warm_editorial.mp3",
+    "bollywood_ent": "warm_editorial.mp3",
+    "india_stories": "warm_editorial.mp3",
 }
+
+_BASE_DESK = {
+    "ai_tech": {"bg": "#0A0F1A", "card": "#1E293B", "primary": "#0891B2", "accent": "#7C3AED", "ink": "#F8FAFC", "mood": "dark_mat"},
+    "geopolitics": {"bg": "#0F172A", "card": "#F4EDE1", "primary": "#1E3A5F", "accent": "#B45309", "ink": "#F8FAFC", "mood": "dark_mat"},
+    "cricket_sports": {"bg": "#071124", "card": "#F8FAFC", "primary": "#65A30D", "accent": "#D97706", "ink": "#F8FAFC", "mood": "dark_mat"},
+    "bollywood_ent": {"bg": "#180A21", "card": "#FDF2F8", "primary": "#BE185D", "accent": "#CA8A04", "ink": "#FFF7ED", "mood": "dark_mat"},
+    "finance_business": {"bg": "#171614", "card": "#FAF2DC", "primary": "#065F46", "accent": "#F59E0B", "ink": "#1C1917", "mood": "dark_mat"},
+    "breaking_disaster": {"bg": "#0E1217", "card": "#1B222C", "primary": "#DC2626", "accent": "#F59E0B", "ink": "#F8FAFC", "mood": "dark_mat"},
+    "india_stories": {"bg": "#1E1614", "card": "#FBF3E4", "primary": "#C2410C", "accent": "#3730A3", "ink": "#FFF7ED", "mood": "dark_mat"},
+    "history_culture": {"bg": "#241C14", "card": "#EFE3C8", "primary": "#9A3412", "accent": "#92400E", "ink": "#292018", "mood": "warm_archive"},
+}
+NICHE_DESK_TOKENS = {k: _BASE_DESK[v] for k, v in NICHE_WORLD_MAP.items() if v in _BASE_DESK}
+NICHE_DESK_TOKENS.update(_BASE_DESK)
 
 _UA = {"User-Agent": "ShortsEmpireHybridBot/1.0 (+educational-documentary-pipeline)"}
 
@@ -335,7 +359,14 @@ STUDIO_KIT_TEMPLATES: Tuple[str, ...] = (
     "SplitCompare",
     "PinnedTimeline",
     "OutroCard",
+    "VerticalCrossSection",
+    "NumberedCauseCards",
+    "MapPinPolaroid",
+    "AccountabilityStack",
+    "VideoClipBeat",
+    "SocialPostCard",
 )
+OUTRO_TAIL_FRAMES = 54  # 1.8s @ 30fps
 STUDIO_KIT_DATA_TEMPLATES = {
     "BarChart3D",
     "CounterSkyline",
@@ -343,6 +374,8 @@ STUDIO_KIT_DATA_TEMPLATES = {
     "SplitCompare",
     "PinnedTimeline",
     "MapOrGlobeCorridor",
+    "VerticalCrossSection",
+    "MapPinPolaroid",
 }
 STUDIO_KIT_CREAM_TEMPLATES = {"NewspaperQuote", "PinnedTimeline"}
 STUDIO_KIT_SFX_MAP = {
@@ -407,32 +440,49 @@ def _collect_photo_candidates(
     return uniq
 
 
+_ALL_16 = STUDIO_KIT_TEMPLATES
 NICHE_TEMPLATE_ALLOWLIST: Dict[str, Tuple[str, ...]] = {
-    "finance_policy": (
-        "HeroPoster", "MapOrGlobeCorridor", "NewspaperQuote", "CollageGrid",
-        "BarChart3D", "CounterSkyline", "WaffleGrid3D", "SplitCompare", "PinnedTimeline", "OutroCard",
+    "ai_tech": (
+        "HeroPoster", "VideoClipBeat", "SocialPostCard", "NewspaperQuote", "CollageGrid",
+        "BarChart3D", "CounterSkyline", "WaffleGrid3D", "SplitCompare", "NumberedCauseCards",
+        "VerticalCrossSection", "PinnedTimeline", "AccountabilityStack", "OutroCard",
     ),
-    "tech_ai": (
-        "HeroPoster", "NewspaperQuote", "CollageGrid",
-        "BarChart3D", "CounterSkyline", "WaffleGrid3D", "SplitCompare", "PinnedTimeline", "OutroCard",
+    "geopolitics": (
+        "HeroPoster", "VideoClipBeat", "MapOrGlobeCorridor", "MapPinPolaroid", "NewspaperQuote",
+        "SocialPostCard", "CollageGrid", "NumberedCauseCards", "PinnedTimeline", "AccountabilityStack",
+        "SplitCompare", "CounterSkyline", "OutroCard",
     ),
-    "space_science": (
-        "HeroPoster", "MapOrGlobeCorridor", "NewspaperQuote", "CollageGrid",
-        "BarChart3D", "CounterSkyline", "WaffleGrid3D", "SplitCompare", "PinnedTimeline", "OutroCard",
+    "cricket_sports": (
+        "HeroPoster", "VideoClipBeat", "SocialPostCard", "NewspaperQuote", "CollageGrid",
+        "CounterSkyline", "SplitCompare", "NumberedCauseCards", "PinnedTimeline", "BarChart3D",
+        "WaffleGrid3D", "OutroCard",
     ),
-    "sports_culture": (
-        "HeroPoster", "NewspaperQuote", "CollageGrid",
-        "CounterSkyline", "SplitCompare", "PinnedTimeline", "OutroCard", "BarChart3D", "WaffleGrid3D",
+    "bollywood_ent": (
+        "HeroPoster", "VideoClipBeat", "SocialPostCard", "NewspaperQuote", "CollageGrid",
+        "CounterSkyline", "SplitCompare", "PinnedTimeline", "NumberedCauseCards", "OutroCard",
     ),
-    "crime_noir": (
-        "HeroPoster", "NewspaperQuote", "CollageGrid",
-        "PinnedTimeline", "SplitCompare", "OutroCard", "MapOrGlobeCorridor",
+    "finance_business": _ALL_16,
+    "breaking_disaster": (
+        "HeroPoster", "VideoClipBeat", "MapPinPolaroid", "VerticalCrossSection", "NumberedCauseCards",
+        "NewspaperQuote", "SocialPostCard", "PinnedTimeline", "AccountabilityStack", "CounterSkyline",
+        "CollageGrid", "OutroCard",
     ),
-    "history_archive": (
-        "HeroPoster", "NewspaperQuote", "CollageGrid",
-        "PinnedTimeline", "MapOrGlobeCorridor", "CounterSkyline", "OutroCard",
+    "india_stories": (
+        "HeroPoster", "VideoClipBeat", "MapPinPolaroid", "SocialPostCard", "NewspaperQuote",
+        "CollageGrid", "NumberedCauseCards", "PinnedTimeline", "AccountabilityStack", "CounterSkyline",
+        "OutroCard",
+    ),
+    "history_culture": (
+        "HeroPoster", "VideoClipBeat", "MapPinPolaroid", "NewspaperQuote", "CollageGrid",
+        "PinnedTimeline", "VerticalCrossSection", "NumberedCauseCards", "CounterSkyline", "OutroCard",
     ),
 }
+NICHE_TEMPLATE_ALLOWLIST["finance_policy"] = NICHE_TEMPLATE_ALLOWLIST["finance_business"]
+NICHE_TEMPLATE_ALLOWLIST["tech_ai"] = NICHE_TEMPLATE_ALLOWLIST["ai_tech"]
+NICHE_TEMPLATE_ALLOWLIST["space_science"] = NICHE_TEMPLATE_ALLOWLIST["ai_tech"]
+NICHE_TEMPLATE_ALLOWLIST["sports_culture"] = NICHE_TEMPLATE_ALLOWLIST["cricket_sports"]
+NICHE_TEMPLATE_ALLOWLIST["crime_noir"] = NICHE_TEMPLATE_ALLOWLIST["breaking_disaster"]
+NICHE_TEMPLATE_ALLOWLIST["history_archive"] = NICHE_TEMPLATE_ALLOWLIST["history_culture"]
 
 _SPORT_MISMATCH_RE = re.compile(
     r"\b(coral|reef|aquarium|fish|shark|whale|jellyfish|volleyball|rugby|nrl|afl|nfl|nba|baseball|soccer|football|tennis|hockey|golf|swimming|boxing|mma|wwe)\b",
@@ -897,6 +947,154 @@ def _stage_sfx_assets(pub_dir: Path) -> Dict[str, str]:
     return staged
 
 
+def _stage_bgm_asset(pub_dir: Path, niche_world: str) -> str:
+    """Copy lightweight niche-matched ambient BGM bed (< 400KB MP3) into public/ (graceful empty fallback)."""
+    bgm_name = NICHE_BGM_MAP.get(niche_world, "tense_doc.mp3")
+    src = ROOT_DIR / "assets" / "bgm" / "studio_kit" / bgm_name
+    if not src.is_file():
+        return ""
+    dst_dir = pub_dir / "_bgm"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst_fp = dst_dir / bgm_name
+    shutil.copy2(src, dst_fp)
+    return f"episodes/{pub_dir.name}/_bgm/{bgm_name}"
+
+
+def _transcode_broll_clip(raw_path: Path, out_mp4: Path, max_sec: float = 5.5) -> bool:
+    """Trim/transcode copyright-safe B-roll clip to lightweight muted 720p H.264 MP4 (< 8 MB)."""
+    if not raw_path.is_file() or raw_path.stat().st_size < 40000:
+        return False
+    try:
+        r = subprocess.run(
+            [
+                _ffmpeg_cmd(), "-y", "-ss", "0.5", "-i", str(raw_path),
+                "-t", f"{max_sec:.1f}", "-an", "-r", "30",
+                "-vf", "scale='min(1080,iw)':-2",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+                "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out_mp4),
+            ],
+            capture_output=True, text=True, timeout=60,
+        )
+        if r.returncode != 0 or not out_mp4.is_file():
+            out_mp4.unlink(missing_ok=True)
+            return False
+        sz = out_mp4.stat().st_size
+        if sz < 30000 or sz > 8 * 1024 * 1024:
+            out_mp4.unlink(missing_ok=True)
+            return False
+        return True
+    except Exception:
+        out_mp4.unlink(missing_ok=True)
+        return False
+
+
+def _download_verified_clips(
+    harvest: Dict[str, Any],
+    pub_dir: Path,
+    max_clips: int = 4,
+    extra_pools: Optional[List[Any]] = None,
+    *,
+    topic: str = "",
+    env: Optional[Dict[str, str]] = None,
+) -> List[Dict[str, Any]]:
+    """Pull ONLY copyright-safe clips (wikimedia_videos, internet_archive, optional Pexels/Pixabay)."""
+    pub_dir.mkdir(parents=True, exist_ok=True)
+    e = env or {}
+    cands: List[Dict[str, str]] = []
+    for bucket in ("wikimedia_videos", "internet_archive", "videos", "clips"):
+        rows = harvest.get(bucket)
+        if isinstance(rows, list):
+            for it in rows:
+                if isinstance(it, dict):
+                    u = str(it.get("url") or it.get("video_url") or "").strip()
+                    if u.startswith("http") and not compliance_agent.WATERMARK_BLOCK_RE.search(u):
+                        cands.append({"url": u, "source": str(it.get("source") or bucket)})
+    for pool in (extra_pools or []):
+        if isinstance(pool, list):
+            for it in pool:
+                if isinstance(it, dict):
+                    u = str(it.get("url") or it.get("video_url") or "").strip()
+                    if u.startswith("http") and any(x in u.lower() for x in (".mp4", ".webm", ".ogv")):
+                        if not compliance_agent.WATERMARK_BLOCK_RE.search(u):
+                            cands.append({"url": u, "source": str(it.get("source") or "Archive")})
+
+    q_words = " ".join(re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", topic or "")[:4])
+    # Optional Pexels Video API (fail-soft if key absent)
+    px_key = str(e.get("PEXELS_API_KEY") or "").strip()
+    if px_key and q_words and len(cands) < max_clips * 2:
+        try:
+            rp = httpx.get(
+                "https://api.pexels.com/videos/search",
+                params={"query": q_words, "per_page": "4", "orientation": "portrait"},
+                headers={"Authorization": px_key},
+                timeout=12.0,
+            )
+            if rp.status_code == 200:
+                for vid in (rp.json().get("videos") or []):
+                    files = [f for f in (vid.get("video_files") or []) if str(f.get("file_type") or "") == "video/mp4"]
+                    files.sort(key=lambda f: abs(int(f.get("height") or 720) - 1280))
+                    if files and files[0].get("link"):
+                        cands.append({"url": str(files[0]["link"]), "source": "Pexels"})
+        except Exception:
+            pass
+
+    # Optional Pixabay Video API (fail-soft if key absent)
+    pb_key = str(e.get("PIXABAY_API_KEY") or "").strip()
+    if pb_key and q_words and len(cands) < max_clips * 2:
+        try:
+            rpb = httpx.get(
+                "https://pixabay.com/api/videos/",
+                params={"key": pb_key, "q": q_words, "per_page": "4"},
+                timeout=12.0,
+            )
+            if rpb.status_code == 200:
+                for hit in (rpb.json().get("hits") or []):
+                    v_obj = (hit.get("videos") or {}).get("medium") or (hit.get("videos") or {}).get("small") or {}
+                    if v_obj.get("url"):
+                        cands.append({"url": str(v_obj["url"]), "source": "Pixabay"})
+        except Exception:
+            pass
+
+    saved: List[Dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    for c in cands[: max_clips * 4]:
+        if len(saved) >= max_clips:
+            break
+        u = c["url"]
+        if u in seen_urls:
+            continue
+        seen_urls.add(u)
+        raw_fp = pub_dir / f"_raw_clip_{len(saved)+1}.bin"
+        out_fp = pub_dir / f"clip_{len(saved)+1:02d}.mp4"
+        try:
+            with httpx.stream("GET", u, headers=_UA, follow_redirects=True, timeout=20.0) as sr:
+                if sr.status_code != 200:
+                    continue
+                buf = bytearray()
+                for chunk in sr.iter_bytes(65536):
+                    buf.extend(chunk)
+                    if len(buf) > 16 * 1024 * 1024:
+                        break
+                if len(buf) < 40000:
+                    continue
+                raw_fp.write_bytes(bytes(buf))
+            if _transcode_broll_clip(raw_fp, out_fp, max_sec=5.5):
+                saved.append(
+                    {
+                        "filename": out_fp.name,
+                        "static_path": f"episodes/{pub_dir.name}/{out_fp.name}",
+                        "source": c["source"],
+                        "url": u,
+                        "temp": True,
+                    }
+                )
+        except Exception:
+            out_fp.unlink(missing_ok=True)
+        finally:
+            raw_fp.unlink(missing_ok=True)
+    return saved
+
+
 def _scrub_devanagari(beats: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     cleaned: List[Dict[str, Any]] = []
     for b in beats or []:
@@ -964,10 +1162,13 @@ RETURN STRICT JSON ONLY:
     }}
   ]
 }}
-RULES:
-- Exactly 10 or 11 beats (~135-150 spoken words total).
-- HARD-BAN generic AI filler hooks & phrases: NEVER write "Sochiye, kya aapko pata hai...", "क्या आपको पता है...", "Every run matters", "Captain's strategy will dictate", "Game changer", or fake invented quotes attributed to "Chief Analyst" / "Experts".
-- Beat 1 MUST open straight into a sharp, concrete fact, number, score, date, or stakes hook from the research chapter.
+RULES (4-PART VIRAL RETENTION ARC):
+- Exactly 10 or 11 beats (~125-140 spoken words total).
+- 1) HOOK (Beat 1, 0-3s): Pattern interrupt — verified shocking stat, contrast, score, date, or direct twist. ZERO generic filler!
+- 2) STAKES (Beats 2-3, 3-12s): Why an Indian viewer should care right now.
+- 3) ESCALATION / TWIST (Beats 4-8, 12-38s): Verified facts, named quotes, or official SocialPostCard statements with varied pacing.
+- 4) PAYOFF & CLOSING (last 6-8s, Beats 9-11): Resolve Beat 1 cleanly (callback to the opening hook OR punchy payoff + natural comment-inviting question). No abrupt textbook cut.
+- HARD-BAN generic AI filler hooks & phrases: NEVER write "Sochiye, kya aapko pata hai...", "क्या आपको पता है...", "Every run matters", "Captain's strategy will dictate", "Game changer", or fake invented quotes attributed to "Chief Analyst" / "Market Desk" / "Financial Analyst" / "Experts".
 - Ground EVERY stat, score, date, venue, player/official name, and quote strictly in the Verified Research Winner Chapter above (zero fabricated numbers or invented quotes).
 - Spell acronyms phonetically in `tts_devanagari` (e.g., T20 -> टी ट्वेंटी, T20I -> टी ट्वेंटी आई, ODI -> ओ डी आई, IPL -> आई पी एल, UPI -> यू पी आई, RBI -> आर बी आई, GDP -> जी डी पी, AI -> ए आई — NEVER "टी बीस").
 - Attribute any accusation strictly to verified official sources (never state unverified accusations as fact).
@@ -1085,6 +1286,9 @@ def _validate_and_repair_studio_kit_props(
     total_frames: int,
     captions: List[Dict[str, Any]],
     sfx_paths: Dict[str, str],
+    clips: Optional[List[Dict[str, Any]]] = None,
+    bgm_src: str = "",
+    render_mode: str = "cloud_2d",
 ) -> Dict[str, Any]:
     raw_list = raw_storyboard.get("beats")
     if not isinstance(raw_list, list) or len(raw_list) < min(4, len(merged_beats)):
@@ -1143,9 +1347,28 @@ def _validate_and_repair_studio_kit_props(
         chosen_tpls.append(tpl)
         specs.append(cand)
 
+    # Enforce copyright-safe clip interleaving: when 1+ verified clips exist, use >= 2 (or 1 if only 1), never back-to-back
+    clip_list = list(clips or [])
+    if clip_list and n >= 3:
+        target_clips = min(2 if len(clip_list) >= 2 else 1, max(1, n // 3))
+        existing_c = [i for i, t in enumerate(chosen_tpls) if t == "VideoClipBeat"]
+        for cand_idx in (1, 4, 6, 3, 5, 2):
+            if len(existing_c) >= target_clips:
+                break
+            if cand_idx >= n - 1:
+                continue
+            if cand_idx in existing_c or chosen_tpls[cand_idx] in STUDIO_KIT_CREAM_TEMPLATES:
+                continue
+            if (cand_idx > 0 and chosen_tpls[cand_idx - 1] == "VideoClipBeat") or (cand_idx + 1 < n and chosen_tpls[cand_idx + 1] == "VideoClipBeat"):
+                continue
+            chosen_tpls[cand_idx] = "VideoClipBeat"
+            existing_c.append(cand_idx)
+
     # Ensure >= 1 cream paper beat for visual contrast (without forcing fake data)
     if not any(t in STUDIO_KIT_CREAM_TEMPLATES for t in chosen_tpls):
         idx_c = min(2, max(0, n - 2)) if n >= 3 else 0
+        if chosen_tpls[idx_c] == "VideoClipBeat" and n >= 4:
+            idx_c = next((j for j in range(1, n - 1) if chosen_tpls[j] != "VideoClipBeat"), idx_c)
         chosen_tpls[idx_c] = "PinnedTimeline" if (idx_c > 0 and chosen_tpls[idx_c - 1] == "NewspaperQuote") else "NewspaperQuote"
 
     # Strict 1-use-per-video photo deduplication across all beats
@@ -1181,7 +1404,11 @@ def _validate_and_repair_studio_kit_props(
         "OutroCard",
         "BarChart3D",
         "WaffleGrid3D",
+        "NumberedCauseCards",
+        "MapPinPolaroid",
+        "SocialPostCard",
     }
+    clip_cursor = 0
 
     built_beats: List[Dict[str, Any]] = []
     for i, (mb, cand, tpl) in enumerate(zip(merged_beats, specs, chosen_tpls)):
@@ -1192,6 +1419,17 @@ def _validate_and_repair_studio_kit_props(
             if isinstance(p_idx, str) and p_idx.isdigit():
                 p_idx = int(p_idx)
             photo_sp, photo_credit = _take_photo(p_idx if isinstance(p_idx, int) else None, fallback_allow=True)
+        video_sp = ""
+        clip_credit = ""
+        if tpl == "VideoClipBeat":
+            if clip_cursor < len(clip_list):
+                cl = clip_list[clip_cursor]
+                clip_cursor += 1
+                video_sp = str(cl.get("static_path") or "")
+                clip_credit = str(cl.get("source") or "ARCHIVE")
+            else:
+                tpl = "HeroPoster"
+                photo_sp, photo_credit = _take_photo(None, fallback_allow=True)
 
         sec_sp = ""
         if tpl == "PinnedTimeline" and cand.get("secondary_photo_idx") is not None:
@@ -1220,6 +1458,8 @@ def _validate_and_repair_studio_kit_props(
             "photo": photo_sp,
             "secondary_photo": sec_sp,
             "photo_credit": photo_credit[:24],
+            "video_src": video_sp,
+            "clip_credit": clip_credit[:24],
             "stat_value": str(cand.get("stat_value") or mb.get("stat_value") or "").strip()[:22],
             "stat_label": str(cand.get("stat_label") or "").strip()[:36],
             "stat_prefix": str(cand.get("stat_prefix") or "").strip()[:6],
@@ -1237,9 +1477,18 @@ def _validate_and_repair_studio_kit_props(
             "footnote_left", "footnote_right",
             "waffle_caption_left", "waffle_caption_right", "waffle_sub_number", "waffle_sub_unit", "waffle_sub_desc",
             "old_title", "old_badge", "old_desc", "new_title", "new_badge", "new_from_code", "new_to_code", "new_desc",
+            "depth_unit", "highlight_zone_label", "highlight_zone_value", "highlight_zone_sub",
+            "secondary_marker_label", "secondary_marker_value", "pin_label", "pin_region",
+            "verdict_label", "verdict_value", "verdict_desc", "audit_label", "audit_title", "audit_desc",
+            "directive_label", "directive_text", "post_platform", "post_author", "post_handle",
+            "post_date", "post_text", "post_highlight",
         ):
             if cand.get(str_k):
-                beat_obj[str_k] = str(cand[str_k]).strip()[:220]
+                beat_obj[str_k] = str(cand[str_k]).strip()[:260]
+        if isinstance(cand.get("post_verified"), bool):
+            beat_obj["post_verified"] = cand["post_verified"]
+        if isinstance(cand.get("post_dark"), bool):
+            beat_obj["post_dark"] = cand["post_dark"]
         if isinstance(cand.get("highlight_india"), bool):
             beat_obj["highlight_india"] = cand["highlight_india"]
         if isinstance(cand.get("show_annotations"), bool):
@@ -1249,11 +1498,11 @@ def _validate_and_repair_studio_kit_props(
             beat_obj["icon"] = raw_icon
         elif tpl == "SplitCompare":
             beat_obj["icon"] = "versus" if niche_world == "sports_culture" else "arrow"
-        for arr_k in ("from_coords", "to_coords"):
+        for arr_k in ("from_coords", "to_coords", "pin_coords"):
             cv = cand.get(arr_k)
             if isinstance(cv, list) and len(cv) == 2 and all(isinstance(x, (int, float)) for x in cv):
                 beat_obj[arr_k] = [float(cv[0]), float(cv[1])]
-        for list_k in ("bars", "collage_items", "timeline_items", "chips", "old_tags"):
+        for list_k in ("bars", "collage_items", "timeline_items", "chips", "old_tags", "depth_layers", "cause_cards", "profile_lines"):
             if isinstance(cand.get(list_k), list) and cand[list_k]:
                 if list_k == "chips":
                     seen_ch: set[str] = set()
@@ -1285,9 +1534,13 @@ def _validate_and_repair_studio_kit_props(
     return {
         "title": title,
         "kicker": kicker_clean,
-        "niche_world": niche_world if niche_world in NICHE_DESK_TOKENS else "finance_policy",
+        "niche_world": niche_world if niche_world in NICHE_DESK_TOKENS else "finance_business",
+        "renderMode": "cloud_2d" if render_mode != "local_3d" else "local_3d",
         "fps": 30,
-        "total_frames": max(90, int(total_frames)),
+        "total_frames": max(90, int(total_frames) + OUTRO_TAIL_FRAMES),
+        "outro_tail_frames": OUTRO_TAIL_FRAMES,
+        "bgm_src": bgm_src,
+        "bgm_volume": 0.085,
         "beats": built_beats,
         "captions": [
             {"startFrame": int(c["startFrame"]), "endFrame": int(c["endFrame"]), "words": c.get("words") or []}
@@ -1708,7 +1961,7 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
 
     approval_mode = job_queue.get_approval_mode(env=env)
     final_status = "approved" if approval_mode == "auto_publish" else "awaiting_approval"
-    niche_world = NICHE_WORLD_MAP.get(niche, "crime_noir")
+    niche_world = NICHE_WORLD_MAP.get(niche, "breaking_disaster")
     slug, comp_name = _slug_comp(target_job_id or topic)
     hb = _Heartbeat(queue_id) if queue_id else None
     if hb:
@@ -1717,8 +1970,24 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
     root_backup = ROOT_TSX.read_text(encoding="utf-8") if ROOT_TSX.is_file() else ""
     ep_src_dir = EPISODES_SRC_DIR / slug
     ep_pub_dir = EPISODES_PUB_DIR / slug
+    matched_vault_pack: Optional[Dict[str, Any]] = None
+    temp_clips_staged: List[Dict[str, Any]] = []
     try:
         send_telegram_alert(f"[GH FALLBACK] Started #{queue_id or 'dispatch'} ({job_type})\nTopic: {topic}\nWorld: {niche_world}", env=env)
+
+        # 0. Check structured Telegram Vault Packs FIRST (fail-soft if missing/empty)
+        photos: List[Dict[str, Any]] = []
+        clips: List[Dict[str, Any]] = []
+        try:
+            from brain.vault_client import download_pack_media, fetch_matching_vault_pack
+            matched_vault_pack = fetch_matching_vault_pack(topic, niche=niche, env=env)
+            if matched_vault_pack:
+                vm = download_pack_media(matched_vault_pack, ep_pub_dir, env=env)
+                photos.extend(vm.get("photos") or [])
+                clips.extend(vm.get("clips") or [])
+                print(f"[GH-FALLBACK] Vault pack hit {matched_vault_pack.get('pack_code')}: photos={len(photos)} clips={len(clips)}", flush=True)
+        except Exception as v_exc:
+            print(f"[GH-FALLBACK WARN] Vault client skipped: {type(v_exc).__name__}", flush=True)
 
         # 1. Research (5 disjoint agents)
         emit_event(queue_id, "research", 10, f"Running 5-agent disjoint research for: {topic[:70]}", env=env)
@@ -1743,12 +2012,21 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 if isinstance(prop_obj, dict):
                     extra_pools.append(prop_obj.get("selected_photos"))
 
-        photos = _download_verified_photos(
-            harvest, ep_pub_dir, max_photos=12, extra_pools=extra_pools,
-            topic=topic, niche=niche, env=env, vision_qa=True,
-        )
+        if len(photos) < 6:
+            live_photos = _download_verified_photos(
+                harvest, ep_pub_dir, max_photos=max(6, 12 - len(photos)), extra_pools=extra_pools,
+                topic=topic, niche=niche, env=env, vision_qa=True,
+            )
+            photos.extend(live_photos)
+        if len(clips) < 2:
+            temp_clips_staged = _download_verified_clips(
+                harvest, ep_pub_dir, max_clips=max(1, 4 - len(clips)), extra_pools=extra_pools,
+                topic=topic, env=env,
+            )
+            clips.extend(temp_clips_staged)
         sfx_paths = _stage_sfx_assets(ep_pub_dir)
-        print(f"[GH-FALLBACK] Media staged: unique_photos={len(photos)} sfx_staged={len(sfx_paths)}", flush=True)
+        bgm_src = _stage_bgm_asset(ep_pub_dir, niche_world)
+        print(f"[GH-FALLBACK] Media staged: unique_photos={len(photos)} clips={len(clips)} sfx={len(sfx_paths)} bgm={bool(bgm_src)}", flush=True)
         script_data = _generate_hindi_script_json(topic, niche_world, bundle, env)
         beats = script_data["beats"]
 
@@ -1840,6 +2118,7 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 raw_sb = _generate_studio_kit_storyboard(topic, niche_world, title, hook_badge, merged_beats, photos, env)
                 sk_props = _validate_and_repair_studio_kit_props(
                     raw_sb, merged_beats, photos, niche_world, title, hook_badge, total_frames, captions, sfx_paths,
+                    clips=clips, bgm_src=bgm_src, render_mode="cloud_2d",
                 )
                 templates_used = [b["template"] for b in sk_props["beats"]]
                 sk_props_path.write_text(json.dumps(sk_props, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -1850,10 +2129,16 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 sk_props = None
 
         if sk_props is not None:
-            emit_event(queue_id, "rendering", 68, f"Rendering StudioKitEpisode 1080x1920 (--gl={DEFAULT_GL_BACKEND})", job_id=job_id, env=env)
+            emit_event(queue_id, "rendering", 68, f"Rendering StudioKitEpisode cloud_2d 1080x1920 (--gl={DEFAULT_GL_BACKEND})", job_id=job_id, env=env)
             ok_ren, ren_info = _render_studio_kit_and_mux(sk_props_path, wav_path, out_mp4)
             if not ok_ren:
                 raise RuntimeError(ren_info)
+            if matched_vault_pack:
+                try:
+                    from brain.vault_client import mark_vault_pack_status
+                    mark_vault_pack_status(matched_vault_pack.get("id") or matched_vault_pack.get("pack_code"), "used", env=env)
+                except Exception:
+                    pass
         else:
             render_mode = "legacy_fallback_tsx"
             existing_tsx = tsx_path.read_text(encoding="utf-8") if (job_type == "edit_episode" and tsx_path.is_file()) else ""
@@ -2025,6 +2310,12 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         send_telegram_alert(f"[GH FALLBACK] Failed #{queue_id or 'dispatch'}\nTopic: {topic}\nError: {err_msg}", env=env)
         return 1
     finally:
+        # Clean up temporary copied clips from public/ after render finishes
+        for cl in clips_to_clean if "clips_to_clean" in locals() else (temp_clips_staged or []):
+            try:
+                (ep_pub_dir / str(cl.get("filename") or "")).unlink(missing_ok=True)
+            except Exception:
+                pass
         if hb:
             hb.stop()
         if root_backup and ROOT_TSX.is_file():

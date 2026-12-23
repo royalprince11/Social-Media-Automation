@@ -11,9 +11,26 @@ export type StudioTemplateName =
   | "WaffleGrid3D"
   | "SplitCompare"
   | "PinnedTimeline"
-  | "OutroCard";
+  | "OutroCard"
+  | "VerticalCrossSection"
+  | "NumberedCauseCards"
+  | "MapPinPolaroid"
+  | "AccountabilityStack"
+  | "VideoClipBeat"
+  | "SocialPostCard";
 
+export type StudioRenderMode = "cloud_2d" | "local_3d";
+
+/** 8 distinct niche theme packs + legacy aliases mapped seamlessly in tokens.ts */
 export type StudioNicheWorld =
+  | "ai_tech"
+  | "geopolitics"
+  | "cricket_sports"
+  | "bollywood_ent"
+  | "finance_business"
+  | "breaking_disaster"
+  | "india_stories"
+  | "history_culture"
   | "finance_policy"
   | "crime_noir"
   | "tech_ai"
@@ -144,6 +161,42 @@ export interface StudioBeatSpec {
   new_desc?: string;
   /* PinnedTimeline */
   timeline_items?: StudioTimelineItem[];
+  /* VerticalCrossSection */
+  depth_unit?: string;
+  depth_layers?: Array<{ depth: string; label: string; highlight?: boolean }>;
+  highlight_zone_label?: string;
+  highlight_zone_value?: string;
+  highlight_zone_sub?: string;
+  secondary_marker_label?: string;
+  secondary_marker_value?: string;
+  /* NumberedCauseCards */
+  cause_cards?: Array<{ code?: string; title: string; desc: string; color?: string }>;
+  /* MapPinPolaroid */
+  pin_coords?: [number, number];
+  pin_label?: string;
+  pin_region?: string;
+  profile_lines?: Array<{ label: string; value: string }>;
+  /* AccountabilityStack */
+  verdict_label?: string;
+  verdict_value?: string;
+  verdict_desc?: string;
+  audit_label?: string;
+  audit_title?: string;
+  audit_desc?: string;
+  directive_label?: string;
+  directive_text?: string;
+  /* VideoClipBeat */
+  video_src?: string;
+  clip_credit?: string;
+  /* SocialPostCard */
+  post_platform?: "x" | "instagram" | "official_press";
+  post_author?: string;
+  post_handle?: string;
+  post_verified?: boolean;
+  post_date?: string;
+  post_text?: string;
+  post_highlight?: string;
+  post_dark?: boolean;
   /* Shared chips */
   chips?: StudioMetricChip[];
 }
@@ -163,14 +216,25 @@ export interface StudioPalette {
   crimson: string;
   crimsonSoft: string;
   darkMood: DeskMood;
+  fontDisplay: string;
+  fontBody: string;
+  textureStyle: "grid" | "press" | "stadium" | "spotlight" | "editorial" | "hazard" | "parchment";
+  bgmTrack: "tense_doc" | "tech_pulse" | "warm_editorial";
 }
 
 export interface StudioKitProps {
   title: string;
   kicker?: string;
   niche_world?: StudioNicheWorld;
+  renderMode?: StudioRenderMode;
   fps?: number;
   total_frames: number;
+  /** Outro tail appended after the final spoken beat (default 54 frames = 1.8s @ 30fps) */
+  outro_tail_frames?: number;
+  outro_cta?: string;
+  /** Optional relative path under public/ (or https URI) to ducked BGM MP3/WAV */
+  bgm_src?: string;
+  bgm_volume?: number;
   beats: StudioBeatSpec[];
   captions?: StudioCaptionSeg[];
   sfx_paths?: StudioSfxPaths;

@@ -1,27 +1,35 @@
 import React from "react";
-import { AbsoluteFill, interpolate, Sequence, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Audio, interpolate, Sequence, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { ArchivalDeskSurface } from "../components/EditorialDeskKit";
 import { AnimatedFilmGrain, EditorialVignette } from "../components/EditorialTextures";
+import { AccountabilityStack } from "./AccountabilityStack";
 import { AdaptiveCaptions, buildJoinedBeatCaptions } from "./AdaptiveCaptions";
 import { BarChart3D } from "./BarChart3D";
 import { CollageGrid } from "./CollageGrid";
 import { CounterSkyline } from "./CounterSkyline";
 import { HeroPoster } from "./HeroPoster";
 import { MapOrGlobeCorridor } from "./MapOrGlobeCorridor";
+import { MapPinPolaroid } from "./MapPinPolaroid";
 import { NewspaperQuote } from "./NewspaperQuote";
+import { NumberedCauseCards } from "./NumberedCauseCards";
 import { OutroCard } from "./OutroCard";
 import { PinnedTimeline } from "./PinnedTimeline";
 import { SegmentedProgress } from "./SegmentedProgress";
 import { pickTransitionSfx, StudioSfxTrigger } from "./sfx";
+import { SocialPostCard } from "./SocialPostCard";
 import { SplitCompare } from "./SplitCompare";
-import { CLAMP, getPalette } from "./tokens";
+import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, getPalette } from "./tokens";
 import {
   isCreamBeat,
   resolveDeskMood,
+  resolveMediaSrc,
   type StudioBeatSpec,
   type StudioKitProps,
   type StudioPalette,
+  type StudioRenderMode,
 } from "./types";
+import { VerticalCrossSection } from "./VerticalCrossSection";
+import { VideoClipBeat } from "./VideoClipBeat";
 import { WaffleGrid3D } from "./WaffleGrid3D";
 
 /** Zero-blank-opening camera settle inside Band 2 (opacity 1 on frame 0). */
@@ -49,26 +57,42 @@ export const BeatCameraWhip: React.FC<{
   );
 };
 
-export const renderStudioBeat = (beat: StudioBeatSpec, palette: StudioPalette) => {
+export const renderStudioBeat = (
+  beat: StudioBeatSpec,
+  palette: StudioPalette,
+  renderMode: StudioRenderMode = "local_3d"
+) => {
   switch (beat.template) {
     case "HeroPoster":
       return <HeroPoster beat={beat} palette={palette} />;
     case "MapOrGlobeCorridor":
-      return <MapOrGlobeCorridor beat={beat} palette={palette} />;
+      return <MapOrGlobeCorridor beat={beat} palette={palette} renderMode={renderMode} />;
     case "NewspaperQuote":
       return <NewspaperQuote beat={beat} palette={palette} />;
     case "CollageGrid":
       return <CollageGrid beat={beat} palette={palette} />;
     case "BarChart3D":
-      return <BarChart3D beat={beat} palette={palette} />;
+      return <BarChart3D beat={beat} palette={palette} renderMode={renderMode} />;
     case "CounterSkyline":
       return <CounterSkyline beat={beat} palette={palette} />;
     case "WaffleGrid3D":
-      return <WaffleGrid3D beat={beat} palette={palette} />;
+      return <WaffleGrid3D beat={beat} palette={palette} renderMode={renderMode} />;
     case "SplitCompare":
       return <SplitCompare beat={beat} palette={palette} />;
     case "PinnedTimeline":
       return <PinnedTimeline beat={beat} palette={palette} />;
+    case "VerticalCrossSection":
+      return <VerticalCrossSection beat={beat} palette={palette} />;
+    case "NumberedCauseCards":
+      return <NumberedCauseCards beat={beat} palette={palette} />;
+    case "MapPinPolaroid":
+      return <MapPinPolaroid beat={beat} palette={palette} />;
+    case "AccountabilityStack":
+      return <AccountabilityStack beat={beat} palette={palette} />;
+    case "VideoClipBeat":
+      return <VideoClipBeat beat={beat} palette={palette} />;
+    case "SocialPostCard":
+      return <SocialPostCard beat={beat} palette={palette} />;
     case "OutroCard":
       return <OutroCard beat={beat} palette={palette} />;
     default:
@@ -79,9 +103,11 @@ export const renderStudioBeat = (beat: StudioBeatSpec, palette: StudioPalette) =
 export const STUDIO_KIT_DEFAULT_PROPS: StudioKitProps = {
   title: "StudioKit Preview",
   kicker: "INDIA BRIEFING · 2026",
-  niche_world: "finance_policy",
+  niche_world: "finance_business",
+  renderMode: "cloud_2d",
   fps: 30,
-  total_frames: 270,
+  total_frames: 324,
+  outro_tail_frames: 54,
   beats: [
     {
       id: 1,
@@ -116,28 +142,29 @@ export const STUDIO_KIT_DEFAULT_PROPS: StudioKitProps = {
       date_label: "2026 EDITION",
       quote: "The framework sets clear benchmarks for transparent review and measured rollout across states.",
       highlight_phrase: "clear benchmarks for transparent review",
-      quote_author: "Official Briefing",
-      quote_role: "Policy Desk",
+      quote_author: "Press Information Bureau",
+      quote_role: "Official Release",
       source_credit: "PIB INDIA",
       stamp: "REPORTED",
     },
     {
       id: 3,
-      template: "SplitCompare",
+      template: "VerticalCrossSection",
       start_frame: 180,
       duration_frames: 90,
-      eyebrow: "STRUCTURAL SHIFT",
-      headline: "OLD MODEL VS NEW RAIL",
-      old_title: "LEGACY PROCESS",
-      old_badge: "SLOW · HOPS",
-      old_tags: ["APPROVAL", "WAIT", "COST"],
-      old_desc: "Multiple intermediary stops and slower settlement windows",
-      new_title: "DIRECT LINK",
-      new_badge: "FAST · CLEAR",
-      new_from_code: "SRC",
-      new_to_code: "DST",
-      new_desc: "Streamlined path reducing turnaround overhead",
-      source_credit: "BRIEFING DESK",
+      eyebrow: "SUBSURFACE PROFILE",
+      headline: "400M DEPTH PROFILE",
+      depth_unit: "m",
+      depth_layers: [
+        { depth: "0", label: "SURFACE" },
+        { depth: "150", label: "UPPER DRIFT" },
+        { depth: "280", label: "MID LEVEL" },
+        { depth: "400", label: "TARGET ZONE", highlight: true },
+      ],
+      highlight_zone_label: "TARGET CHAMBER",
+      highlight_zone_value: "400M DEEP",
+      highlight_zone_sub: "Illustrative vertical cutaway",
+      source_credit: "STUDIOKIT",
     },
   ],
   captions: [
@@ -150,31 +177,19 @@ export const STUDIO_KIT_DEFAULT_PROPS: StudioKitProps = {
         { text: "रिकॉर्ड", startFrame: 59, endFrame: 88 },
       ],
     },
-    {
-      startFrame: 90,
-      endFrame: 178,
-      words: [
-        { text: "आधिकारिक", startFrame: 90, endFrame: 120 },
-        { text: "रिपोर्ट", startFrame: 121, endFrame: 148 },
-        { text: "के अनुसार", startFrame: 149, endFrame: 178 },
-      ],
-    },
-    {
-      startFrame: 180,
-      endFrame: 268,
-      words: [
-        { text: "पुराना", startFrame: 180, endFrame: 210 },
-        { text: "बनाम", startFrame: 211, endFrame: 238 },
-        { text: "नया सिस्टम", startFrame: 239, endFrame: 268 },
-      ],
-    },
   ],
 };
 
 export const StudioKitEpisode: React.FC<StudioKitProps> = ({
+  title,
   kicker = "INDIA BRIEFING · 2026",
-  niche_world = "finance_policy",
+  niche_world = "finance_business",
+  renderMode = "cloud_2d",
   total_frames,
+  outro_tail_frames = 54,
+  outro_cta = "Aapki kya ray hai? Comments mein batao",
+  bgm_src,
+  bgm_volume = 0.085,
   beats = [],
   captions = [],
   sfx_paths,
@@ -183,6 +198,19 @@ export const StudioKitEpisode: React.FC<StudioKitProps> = ({
   const frame = useCurrentFrame();
   const palette = getPalette(niche_world);
   const safeBeats = beats.length > 0 ? beats : STUDIO_KIT_DEFAULT_PROPS.beats;
+  const lastBeatEnd = Math.max(...safeBeats.map((b) => b.start_frame + Math.max(12, b.duration_frames)));
+  const tailFrames = Math.max(0, Number(outro_tail_frames) ?? 54);
+  const computedTotal = Math.max(lastBeatEnd, Number(total_frames) || (lastBeatEnd + tailFrames));
+
+  const inOutroTail = tailFrames > 0 && frame >= lastBeatEnd;
+  const outroProg = inOutroTail ? interpolate(frame, [lastBeatEnd, computedTotal], [0, 1], CLAMP) : 0;
+  const captionOpacity = inOutroTail ? interpolate(frame, [lastBeatEnd, lastBeatEnd + 14], [1, 0], CLAMP) : 1;
+  // Smooth 0.6s (18 frames @ 30fps) fade-to-black at very end
+  const fadeBlack =
+    tailFrames > 0 ? interpolate(frame, [Math.max(lastBeatEnd, computedTotal - 18), computedTotal], [0, 1], CLAMP) : 0;
+  // Gentle continuous zoom-out across the closing tail
+  const stageScale = inOutroTail ? interpolate(outroProg, [0, 1], [1.0, 0.96]) : 1.0;
+
   const activeBeat =
     safeBeats.find(
       (b) => frame >= b.start_frame && frame < b.start_frame + Math.max(12, b.duration_frames)
@@ -191,34 +219,83 @@ export const StudioKitEpisode: React.FC<StudioKitProps> = ({
   const mood = resolveDeskMood(activeBeat, palette);
   const isLight = isCreamBeat(activeBeat);
   const joinedCaptions = buildJoinedBeatCaptions(captions, safeBeats);
-  const computedTotal = Math.max(
-    90,
-    Number(total_frames) ||
-      Math.max(...safeBeats.map((b) => b.start_frame + Math.max(12, b.duration_frames)))
-  );
+  const bgmResolved = resolveMediaSrc(bgm_src);
+
+  // Low-volume BGM bed smoothly ducking to 0 over the 1.8s outro tail
+  const getBgmVol = (f: number) => {
+    const base = Math.max(0, Math.min(0.18, bgm_volume));
+    const fadeIn = interpolate(f, [0, 24], [0, 1], CLAMP);
+    const fadeOut = tailFrames > 0 ? interpolate(f, [lastBeatEnd, computedTotal], [1, 0], CLAMP) : 1;
+    return base * fadeIn * fadeOut;
+  };
 
   return (
     <ArchivalDeskSurface mood={mood}>
+      {/* Subtle ducked ambient BGM bed (fades cleanly to 0 across outro tail) */}
+      {bgmResolved && <Audio src={bgmResolved} volume={getBgmVol} loop />}
+
       {/* Band 2: Prop-driven editorial templates strictly y: 176..1496px */}
-      {safeBeats.map((b, idx) => {
-        const dur = Math.max(15, Number(b.duration_frames) || 90);
-        return (
-          <React.Fragment key={`${b.id}-${idx}`}>
-            <Sequence from={Math.max(0, Math.round(b.start_frame))} durationInFrames={dur}>
-              <BeatCameraWhip dur={dur} beatIdx={idx}>
-                {renderStudioBeat(b, palette)}
-              </BeatCameraWhip>
-            </Sequence>
-            <StudioSfxTrigger
-              sfxPaths={sfx_paths}
-              kind={pickTransitionSfx(b.template, idx)}
-              atFrame={Math.max(0, Math.round(b.start_frame))}
-              volume={sfx_volume}
-              durationFrames={24}
-            />
-          </React.Fragment>
-        );
-      })}
+      <AbsoluteFill style={{ transform: `scale(${stageScale})`, transformOrigin: "center center" }}>
+        {safeBeats.map((b, idx) => {
+          const isLast = idx === safeBeats.length - 1;
+          const dur = Math.max(15, Number(b.duration_frames) || 90) + (isLast ? tailFrames : 0);
+          return (
+            <React.Fragment key={`${b.id}-${idx}`}>
+              <Sequence from={Math.max(0, Math.round(b.start_frame))} durationInFrames={dur}>
+                <BeatCameraWhip dur={dur} beatIdx={idx}>
+                  {renderStudioBeat(b, palette, renderMode)}
+                </BeatCameraWhip>
+              </Sequence>
+              <StudioSfxTrigger
+                sfxPaths={sfx_paths}
+                kind={pickTransitionSfx(b.template, idx)}
+                atFrame={Math.max(0, Math.round(b.start_frame))}
+                volume={sfx_volume}
+                durationFrames={24}
+              />
+            </React.Fragment>
+          );
+        })}
+      </AbsoluteFill>
+
+      {/* Subtle closing CTA lockup during the 1.8s outro tail */}
+      {inOutroTail && (
+        <div
+          style={{
+            position: "absolute",
+            left: 56,
+            right: 56,
+            top: 1524,
+            bottom: 148,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 10,
+            opacity: interpolate(frame, [lastBeatEnd + 4, lastBeatEnd + 16], [0, 1], CLAMP),
+            zIndex: 75,
+            pointerEvents: "none",
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: "rgba(10,12,18,0.92)",
+              border: `2.5px solid ${palette.accentBright}`,
+              borderRadius: 16,
+              padding: "16px 34px",
+              textAlign: "center",
+              boxShadow: "0 18px 42px rgba(0,0,0,0.65)",
+            }}
+          >
+            <div style={{ fontFamily: FONT_SANS, fontSize: 32, fontWeight: 800, color: "#FFFFFF" }}>
+              {outro_cta}
+            </div>
+            <div style={{ fontFamily: FONT_MONO, fontSize: 15, fontWeight: 900, color: palette.accentBright, marginTop: 6, letterSpacing: "0.08em" }}>
+              {`${kicker || title}`.slice(0, 40).toUpperCase()}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Tactile film grain & subtle vignette */}
       <AnimatedFilmGrain opacity={isLight ? 0.055 : 0.045} isDark={!isLight} seed={15} />
@@ -234,8 +311,15 @@ export const StudioKitEpisode: React.FC<StudioKitProps> = ({
         palette={palette}
       />
 
-      {/* Band 3: Adaptive Dark/Cream Word-by-Word Captions (y: 1520..1780px) */}
-      <AdaptiveCaptions segments={joinedCaptions} isLight={isLight} palette={palette} />
+      {/* Band 3: Adaptive Dark/Cream Word-by-Word Captions (smooth fade out at outro tail) */}
+      <div style={{ opacity: captionOpacity }}>
+        <AdaptiveCaptions segments={joinedCaptions} isLight={isLight} palette={palette} />
+      </div>
+
+      {/* Smooth 0.6s fade-to-black at end */}
+      {fadeBlack > 0 && (
+        <AbsoluteFill style={{ backgroundColor: "#000000", opacity: fadeBlack, zIndex: 99, pointerEvents: "none" }} />
+      )}
     </ArchivalDeskSurface>
   );
 };

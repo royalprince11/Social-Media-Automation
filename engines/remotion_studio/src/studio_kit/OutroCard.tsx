@@ -59,10 +59,10 @@ export const OutroCard: React.FC<{
             objectPosition={beat.object_position || "50% 44%"}
             grade="cinema_rich"
             halftoneOpacity={0.12}
-            zoomFrom={1.03}
-            zoomTo={1.16}
-            panXFrom={10}
-            panXTo={-10}
+            zoomFrom={1.02}
+            zoomTo={1.18}
+            panXFrom={16}
+            panXTo={-16}
             borderRadius={0}
             cropMarks
           >

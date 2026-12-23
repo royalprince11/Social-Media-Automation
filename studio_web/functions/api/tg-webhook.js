@@ -236,13 +236,14 @@ async function dispatchWorkflow(env, { action = "auto_render", niche = "tech_ai"
 
 function detectNicheHeuristic(text) {
   const t = String(text || "").toLowerCase();
+  if (/\b(bollywood|shah rukh|salman|aamir|ranbir|deepika|alia|box office|netflix india|ott|hindi film|movie|cinema)\b/.test(t)) return "bollywood_ent";
   if (/\b(cricket|ipl|bcci|kohli|rohit|dhoni|samson|rahul|bumrah|icc|odi|t20|vaibhav|tahir|football|sports)\b/.test(t)) return "cricket_sports";
-  if (/\b(ai|openai|gemini|claude|nvidia|rtx|gpu|chip|dram|semiconductor|memory|samsung|micron|hynix|cxmt|tsmc|intel|amd|steam|gta|gaming|iphone|apple|android|tech|software|camera|nikon|sony|cyber|apache|robot)\b/.test(t)) return "tech_ai";
+  if (/\b(ai|openai|gemini|claude|nvidia|rtx|gpu|chip|dram|semiconductor|memory|samsung|micron|hynix|cxmt|tsmc|intel|amd|steam|gta|gaming|iphone|apple|android|tech|software|camera|nikon|sony|cyber|apache|robot|isro|nasa|space|rocket|quantum)\b/.test(t)) return "ai_tech";
   if (/\b(rbi|repo|emi|nifty|sensex|stock|ipo|rupee|gdp|inflation|tax|startup|billion|crore|finance|bank|economy|business|spicejet|market)\b/.test(t)) return "finance_business";
-  if (/\b(isro|nasa|black hole|space|bacteria|science|quantum|dna|mars|planet|mystery|universe|ocean|physics|psychology|love|relationship|tardigrade|everest)\b/.test(t)) return "science_mystery";
-  if (/\b(ancient|history|fort|asi|excavat|mughal|maurya|harappa|empire|king|temple|archaeolog|alexander|underwater city|century)\b/.test(t)) return "history_untold";
-  if (/\b(defence|defense|army|drdo|china|pakistan|russia|usa|israel|geopolitics|border|missile|navy|air force|diplomacy|exports|modi|parliament|baluchistan)\b/.test(t)) return "india_geopolitics";
-  return "breaking_news";
+  if (/\b(ancient|history|fort|asi|excavat|mughal|maurya|harappa|empire|king|temple|archaeolog|alexander|underwater city|century|heritage)\b/.test(t)) return "history_culture";
+  if (/\b(defence|defense|army|drdo|china|pakistan|russia|usa|israel|geopolitics|border|missile|navy|air force|diplomacy|exports|modi|parliament|baluchistan)\b/.test(t)) return "geopolitics";
+  if (/\b(collapse|rescue|blast|explosion|flood|earthquake|crash|fire|disaster|ndrf|coal mine|cyclone)\b/.test(t)) return "breaking_disaster";
+  return "india_stories";
 }
 
 function computeFutureIstIso(minutesFromNow) {

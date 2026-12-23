@@ -4,7 +4,7 @@ import { DeskStamp, TapeStripLabel, TornPhotoPrint } from "../components/Editori
 import { useOrganicDrift } from "../components/EditorialTextures";
 import { ThreeBullionStack3D } from "../components/ThreeEditorialScenes";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, STAGE_BOX } from "./tokens";
-import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette } from "./types";
+import { resolveMediaSrc, type StudioBeatSpec, type StudioPalette, type StudioRenderMode } from "./types";
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -21,11 +21,12 @@ const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </div>
 );
 
-/** Template 7: 100-block animated 3D grid (ThreeBullionStack3D or factual percentage isometric grid) + key stat. */
+/** Template 7: 100-block animated grid (ThreeBullionStack3D in local_3d, crisp 2D dot/waffle grid in cloud_2d). */
 export const WaffleGrid3D: React.FC<{
   beat: StudioBeatSpec;
   palette: StudioPalette;
-}> = ({ beat, palette }) => {
+  renderMode?: StudioRenderMode;
+}> = ({ beat, palette, renderMode = "local_3d" }) => {
   const frame = useCurrentFrame();
   const dur = Math.max(30, beat.duration_frames || 130);
   const drift = useOrganicDrift(`sk-waf-${beat.id}`, 3, 2, 0.25);
@@ -97,7 +98,7 @@ export const WaffleGrid3D: React.FC<{
             justifyContent: "center",
           }}
         >
-          {useFactualSplit ? (
+          {useFactualSplit || renderMode === "cloud_2d" ? (
             <div
               style={{
                 width: 680,
@@ -105,7 +106,10 @@ export const WaffleGrid3D: React.FC<{
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                transform: `perspective(1100px) rotateX(48deg) rotateZ(${interpolate(frame, [0, dur], [-28, -16], CLAMP)}deg)`,
+                transform:
+                  renderMode === "cloud_2d"
+                    ? `scale(${interpolate(frame, [0, 20], [0.94, 1], CLAMP)})`
+                    : `perspective(1100px) rotateX(48deg) rotateZ(${interpolate(frame, [0, dur], [-28, -16], CLAMP)}deg)`,
               }}
             >
               <div

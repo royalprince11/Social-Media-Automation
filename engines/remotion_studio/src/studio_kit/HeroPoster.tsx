@@ -74,10 +74,10 @@ export const HeroPoster: React.FC<{
             objectPosition={beat.object_position || "50% 28%"}
             grade="cinema_rich"
             halftoneOpacity={0.14}
-            zoomFrom={1.04}
-            zoomTo={1.15}
-            panXFrom={-10}
-            panXTo={10}
+            zoomFrom={1.03}
+            zoomTo={1.17}
+            panXFrom={-16}
+            panXTo={16}
             borderRadius={0}
             cropMarks
           >

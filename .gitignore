@@ -30,6 +30,7 @@ cloud_output/
 *.wav
 !assets/sfx/*.wav
 *.mp3
+!assets/bgm/studio_kit/*.mp3
 *.db
 *.sqlite3
 *.log

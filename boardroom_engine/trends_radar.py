@@ -348,12 +348,14 @@ def _get_live_india_yt_feeds(limit_channels: int = 5) -> List[Tuple[str, str, st
 
 
 _ROTATION_BUCKETS = (
-    "breaking_news",
-    "india_stories",
-    "tech_ai",
-    "cricket_sports",
+    "ai_tech",
     "geopolitics",
+    "cricket_sports",
+    "bollywood_ent",
     "finance_business",
+    "breaking_disaster",
+    "india_stories",
+    "history_culture",
 )
 
 
@@ -363,13 +365,17 @@ def _canonical_niche_bucket(niche: str) -> str:
         return "finance_business"
     if n in ("cricket_sports", "sports_culture", "sports", "cricket"):
         return "cricket_sports"
+    if n in ("bollywood_ent", "bollywood", "entertainment", "cinema", "movies"):
+        return "bollywood_ent"
     if n in ("india_geopolitics", "geopolitics", "diplomacy", "defense_security", "defense"):
         return "geopolitics"
-    if n in ("tech_ai", "space_science", "science_mystery", "tech", "ai", "science"):
-        return "tech_ai"
-    if n in ("history_archive", "history_untold", "health_medical", "india_stories", "society", "rescue"):
+    if n in ("ai_tech", "tech_ai", "space_science", "science_mystery", "tech", "ai", "science"):
+        return "ai_tech"
+    if n in ("history_culture", "history_archive", "history_untold", "history", "culture"):
+        return "history_culture"
+    if n in ("india_stories", "health_medical", "society", "human_interest"):
         return "india_stories"
-    return "breaking_news"
+    return "breaking_disaster"
 
 
 def get_recent_job_niches(limit: int = 2) -> List[str]:
@@ -461,6 +467,8 @@ def fetch_indian_trends(
         (f"https://news.google.com/rss/search?q={quote_plus('India cricket OR IPL OR BCCI OR Team India when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_sports", "cricket_sports"),
         (f"https://news.google.com/rss/search?q={quote_plus('India rescue OR railway OR Supreme Court OR disaster OR story when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_stories", "india_stories"),
         (f"https://news.google.com/rss/search?q={quote_plus('India defence OR border OR diplomacy OR UN OR global tariff when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_geo", "geopolitics"),
+        (f"https://news.google.com/rss/search?q={quote_plus('Bollywood OR Hindi film OR OTT India box office when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_ent", "bollywood_ent"),
+        (f"https://news.google.com/rss/search?q={quote_plus('India history OR heritage OR ASI excavation OR culture when:7d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_hist", "history_culture"),
     ]
     if niche and niche != "editorial_real_media":
         nk = infer_niche_key("", niche)

@@ -18,13 +18,18 @@ Use this skill whenever selecting, scoring, queuing, or writing a Hindi/Hinglish
 
 Implementation references: `boardroom_engine/trends_radar.py` (`score_india_relevance`), `studio_web/functions/_lib/brain.js` (`scoreIndiaRelevance`).
 
-## 2. Viral Hook & Real-Fact Script Rules (10-11 beats, ~135-150 spoken words)
-- **Beat 1 (0-3s):** Jump straight into a concrete score, rupee/dollar number, date, venue, decision, or tension point from verified scraped articles.
+## 2. Viral 4-Part Retention Script Arc (10-11 beats, ~130-145 spoken words)
+1. **Hook (0-3s):** Pattern interrupt — verified shocking stat, contrast, score, date, or direct twist. Zero generic filler.
+2. **Stakes (3-12s):** Why an Indian viewer should care right now (real wallet, policy, pride, or safety impact).
+3. **Escalation / Twist (12-38s):** Verified facts, named quotes, or `SocialPostCard` official statements with varied pacing (mix short punchy beats with data/clip beats).
+4. **Satisfying Payoff & Closing (last 6-8s):** Resolve Beat 1 cleanly (callback to the opening hook OR punchy payoff + natural comment-inviting question like `"Aapki kya ray hai? Comments mein batao"`). No abrupt textbook cut.
+
 - **Real facts only:** Every stat, score, date, venue, player/official name, and quote must come directly from the scraped research bundle. Zero invented numbers, zero fabricated quotes.
+- **8-Niche Rotation:** Rotate auto-picks across `ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, and `history_culture` (penalize repeating any niche twice in a row).
 - **Banned AI Filler:** NEVER use:
   - `"Sochiye, kya aapko pata hai..."` / `"क्या आपको पता है..."`
   - `"Every run matters"` / `"Captain's strategy will dictate"` / `"Game changer"`
-  - Fake attributions like `"Chief Analyst"` or `"Experts say"` without a named person/report.
+  - Fake attributions like `"Chief Analyst"`, `"Market Desk"`, `"Financial Analyst"`, or `"Experts say"` without a named person/report.
 
 ## 3. Natural Hindi TTS Acronym Normalization
 - For Gemini TTS (`Puck`, `1.00x`, NO `systemInstruction`, NO English direction prompts):

@@ -256,13 +256,16 @@ MANDATORY INSTRUCTIONS:
 2. 100% ZERO-COST stack only (NEVER use or suggest Sarvam, ElevenLabs, Pexels, Pixabay, or Firecrawl).
 3. Emit live stage events via `studio_v14.telemetry.emit_event({qid}, stage, pct, msg)` during research, policy_check, audio, coding_tsx, tsc_fix, rendering, qa, packaging, uploading.
 4. Run 5-agent disjoint research (`research_only=True`) -> `winner_bundle.json` (0 duplicate scrapes, `A5_verifier` drops `<2`).
-5. Gather real verified photos + clean `rembg` cutouts (inspect every image/cutout via `read_file`; reject watermarked/stock agencies).
+5. Check `brain/vault_client.py` (`fetch_matching_vault_pack` / `download_pack_media`) FIRST for verified photos & clips, then supplement with live verified photos + clean `rembg` cutouts (inspect every image/cutout via `read_file`; reject watermarked/stock agencies).
 6. Run `studio_v14.compliance_agent.evaluate_compliance(...)` BEFORE rendering:
    - If `BLOCK`, run 1 automatic rewrite (`rewrite_script_for_compliance`); if still `BLOCK`, stop, call `job_queue.py fail {qid} --error "compliance_BLOCK:..."`, and send an honest Telegram alert.
-7. Pure `1.00x` `Puck` Hindi audio (`<= 58.0s`):
+7. Pure `1.00x` `Puck` Hindi audio (`<= 58.0s`) using the 4-part viral retention arc (Hook 0-3s -> Stakes 3-12s -> Escalation/Twist 12-38s -> Payoff & Closing CTA):
    - `tts_devanagari`: 0 Latin letters, 0 Arabic digits. NEVER send `systemInstruction` or English style prompts to Gemini TTS.
    - `caption_text`: readable Arabic digits + joined Devanagari acronyms.
-8. Build bespoke `v15` TSX episode (reuse `RealGlobeArc` + `india_official_outline.json`, `EditorialDeskKit`, `EditorialTextures` narrow-band grain, `ThreeEditorialScenes`, `ViralEffectsLayer`). Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
+8. MANDATORY 2D + 3D HYBRID EPISODE: Build bespoke TSX episode matching one of the 8 theme packs (`ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, `history_culture`):
+   - MUST include **at least 2-3 real 3D explainer scenes** powered by `Three.js` / `React Three Fiber` (`@remotion/three` — e.g. 3D extruded map/globe via `RealGlobeArc` + `india_official_outline.json`, 3D cutaway diagram, 3D orbiting object/device, or 3D glassmorphic chart/timeline).
+   - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat, and the **1.8s (`54` frames) outro tail + smooth 0.6s fade-to-black + BGM fade-out**.
+   - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `SocialPostCard`, `VerticalCrossSection`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
 9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps` (`< 50 MB`), mux master WAV with ffmpeg.
 10. Dual-frame visual QA: extract `start+5f` AND `mid-beat` JPGs, inspect ALL via `read_file`, run 1 auto-fix pass if needed.
 11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.
