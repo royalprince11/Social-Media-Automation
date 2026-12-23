@@ -210,12 +210,16 @@ export const NewspaperQuote: React.FC<{
 
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end" }}>
                 <div>
-                  <div style={{ fontFamily: FONT_SERIF, fontSize: 26, fontWeight: 900, color: "#1A1714" }}>
-                    {beat.quote_author || beat.source_credit || "Official Report"}
-                  </div>
-                  <div style={{ fontFamily: FONT_SANS, fontSize: 18, fontWeight: 600, color: "#57534E" }}>
-                    {beat.quote_role || beat.subline || "Cited Source Record"}
-                  </div>
+                  {(beat.quote_author || beat.source_credit) && (
+                    <div style={{ fontFamily: FONT_SERIF, fontSize: 26, fontWeight: 900, color: "#1A1714" }}>
+                      {beat.quote_author || beat.source_credit}
+                    </div>
+                  )}
+                  {(beat.quote_role || beat.subline) && (
+                    <div style={{ fontFamily: FONT_SANS, fontSize: 18, fontWeight: 600, color: "#57534E" }}>
+                      {beat.quote_role || beat.subline}
+                    </div>
+                  )}
                   <svg width={330} height={10} viewBox="0 0 330 10" style={{ display: "block", marginTop: 4 }}>
                     {roughUl.map((p, i) => (
                       <path key={i} d={p.d} stroke={p.stroke} strokeWidth={p.strokeWidth} fill="none" />

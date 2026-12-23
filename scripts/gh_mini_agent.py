@@ -133,6 +133,167 @@ def _ffmpeg_cmd() -> str:
     return shutil.which("ffmpeg") or "ffmpeg"
 
 
+def _ffprobe_cmd() -> str:
+    found = shutil.which("ffprobe")
+    if found:
+        return found
+    ff = _ffmpeg_cmd()
+    cand = Path(ff).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
+    return str(cand) if cand.is_file() else "ffprobe"
+
+
+def _probe_audio_stream(media_path: Path) -> Tuple[bool, float]:
+    """Return (has_audio_stream, duration_sec) using ffprobe with ffmpeg stderr fallback."""
+    if not media_path.is_file():
+        return False, 0.0
+    try:
+        r = subprocess.run(
+            [
+                _ffprobe_cmd(), "-v", "error",
+                "-show_entries", "stream=codec_type:format=duration",
+                "-of", "json", str(media_path),
+            ],
+            capture_output=True, text=True, timeout=30,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            info = json.loads(r.stdout)
+            streams = info.get("streams") or []
+            has_aud = any(str(s.get("codec_type") or "").lower() == "audio" for s in streams)
+            dur = float((info.get("format") or {}).get("duration") or 0.0)
+            return has_aud, dur
+    except Exception:
+        pass
+    try:
+        r2 = subprocess.run(
+            [_ffmpeg_cmd(), "-hide_banner", "-i", str(media_path)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        )
+        txt = (r2.stderr or "") + "\n" + (r2.stdout or "")
+        has_aud = bool(re.search(r"Stream\s+#\d+:\d+.*:\s*Audio:", txt))
+        dm = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", txt)
+        dur = (int(dm.group(1)) * 3600 + int(dm.group(2)) * 60 + float(dm.group(3))) if dm else 0.0
+        return has_aud, dur
+    except Exception:
+        return False, 0.0
+
+
+def _measure_volumedetect_db(media_path: Path) -> Tuple[Optional[float], Optional[float], str]:
+    """Run ffmpeg volumedetect and return (mean_volume_db, max_volume_db, raw_excerpt)."""
+    if not media_path.is_file():
+        return None, None, "file_missing"
+    r = subprocess.run(
+        [_ffmpeg_cmd(), "-hide_banner", "-i", str(media_path), "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90,
+    )
+    txt = (r.stderr or "") + "\n" + (r.stdout or "")
+    mm = re.search(r"mean_volume:\s*([-\d.]+|[-+]?inf)\s*dB", txt, re.I)
+    mx = re.search(r"max_volume:\s*([-\d.]+|[-+]?inf)\s*dB", txt, re.I)
+
+    def _parse_db(m: Optional[re.Match[str]]) -> Optional[float]:
+        if not m:
+            return None
+        tok = m.group(1).lower()
+        if "inf" in tok:
+            return -99.0 if tok.startswith("-") else 0.0
+        try:
+            return float(tok)
+        except ValueError:
+            return None
+
+    return _parse_db(mm), _parse_db(mx), txt[-320:].strip()
+
+
+def _assert_audible_audio(
+    media_path: Path,
+    label: str,
+    *,
+    min_mean_db: float = -42.0,
+    min_max_db: float = -32.0,
+    min_duration_sec: float = 3.0,
+) -> Dict[str, Any]:
+    """Hard gate: abort loudly if voiceover WAV or final MP4 is missing, too short, or silent."""
+    if not media_path.is_file() or media_path.stat().st_size < 4096:
+        raise RuntimeError(f"silent_audio_{label}:file_missing_or_tiny")
+    has_aud, dur = _probe_audio_stream(media_path)
+    if not has_aud:
+        raise RuntimeError(f"silent_audio_{label}:no_audio_stream")
+    if dur < min_duration_sec:
+        raise RuntimeError(f"silent_audio_{label}:duration_too_short_{dur:.2f}s")
+    mean_db, max_db, tail = _measure_volumedetect_db(media_path)
+    if mean_db is None or max_db is None:
+        raise RuntimeError(f"silent_audio_{label}:volumedetect_unreadable:{tail[:140]}")
+    if mean_db < min_mean_db or max_db < min_max_db:
+        raise RuntimeError(
+            f"silent_audio_{label}:mean={mean_db:.1f}dB max={max_db:.1f}dB dur={dur:.2f}s "
+            f"(min_mean={min_mean_db:.1f}dB min_max={min_max_db:.1f}dB)"
+        )
+    return {"label": label, "duration_sec": round(dur, 2), "mean_db": round(mean_db, 1), "max_db": round(max_db, 1)}
+
+
+def _mux_video_and_audio(raw_mp4: Path, wav_path: Path, out_mp4: Path) -> Tuple[bool, str]:
+    """Explicitly mix Remotion SFX (0:a:0, if present) + narration WAV (1:a:0), NEVER dropping voiceover."""
+    vo_qa = _assert_audible_audio(wav_path, "narration_wav", min_mean_db=-42.0, min_duration_sec=2.0)
+    has_raw_audio, _ = _probe_audio_stream(raw_mp4)
+    sfx_mixed = False
+    mux_err = ""
+
+    if has_raw_audio:
+        fc = (
+            "[0:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=0.80[sfx];"
+            "[1:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.0[vo];"
+            "[vo][sfx]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]"
+        )
+        mux = subprocess.run(
+            [
+                _ffmpeg_cmd(), "-y", "-i", str(raw_mp4), "-i", str(wav_path),
+                "-filter_complex", fc,
+                "-map", "0:v:0", "-map", "[aout]",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-shortest", "-movflags", "+faststart", str(out_mp4),
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+        )
+        if mux.returncode == 0 and out_mp4.is_file():
+            sfx_mixed = True
+        else:
+            mux_err = (mux.stderr or "")[-220:]
+
+    if not sfx_mixed:
+        # Explicit stream map guarantees voiceover WAV (1:a:0) replaces any silent/problematic track in raw_mp4.
+        mux2 = subprocess.run(
+            [
+                _ffmpeg_cmd(), "-y", "-i", str(raw_mp4), "-i", str(wav_path),
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-shortest", "-movflags", "+faststart", str(out_mp4),
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,
+        )
+        if mux2.returncode != 0 or not out_mp4.is_file():
+            raw_mp4.unlink(missing_ok=True)
+            return False, f"ffmpeg_mux_failed:{(mux2.stderr or mux_err)[-260:]}"
+
+    raw_mp4.unlink(missing_ok=True)
+    mb = out_mp4.stat().st_size / (1024 * 1024)
+    if mb > TG_MAX_MB:
+        slim = out_mp4.with_name(out_mp4.stem + "_slim.mp4")
+        c_res = subprocess.run(
+            [_ffmpeg_cmd(), "-y", "-i", str(out_mp4), "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(slim)],
+            capture_output=True, text=True, timeout=300,
+        )
+        if c_res.returncode == 0 and slim.is_file():
+            slim.replace(out_mp4)
+            mb = out_mp4.stat().st_size / (1024 * 1024)
+
+    mp4_qa = _assert_audible_audio(out_mp4, "final_mp4", min_mean_db=-42.0, min_duration_sec=2.0)
+    print(
+        f"[AUDIO QA PASS] vo_mean={vo_qa['mean_db']}dB vo_max={vo_qa['max_db']}dB ({vo_qa['duration_sec']}s) | "
+        f"mp4_mean={mp4_qa['mean_db']}dB mp4_max={mp4_qa['max_db']}dB ({mp4_qa['duration_sec']}s) | sfx_mixed={sfx_mixed}",
+        flush=True,
+    )
+    return True, f"rendered_{mb:.1f}MB_audio_{mp4_qa['mean_db']}dB_sfx_{int(sfx_mixed)}"
+
+
 def _load_recent_styles() -> Dict[str, Any]:
     if RECENT_STYLES_FILE.is_file():
         try:
@@ -357,6 +518,87 @@ def _is_trivial_bar_chart(bars: Any) -> bool:
     return False
 
 
+_PLACEHOLDER_SIDE_RE = re.compile(r"^(side\s*[ab]|option\s*[ab]|old|new|[ab])$", re.I)
+_PLACEHOLDER_CODE_RE = re.compile(r"^(a|b|src|dst|x|y)$", re.I)
+_GENERIC_QUOTE_AUTHOR_RE = re.compile(
+    r"^\s*(market\s+desk|financial\s+analyst|chief\s+analyst|policy\s+desk|senior\s+analyst|"
+    r"industry\s+expert|experts?\s+say|sources?\s+say|analysts?\s+say|briefing\s+desk|"
+    r"editorial\s+desk|news\s+desk|staff\s+reporter|official\s+report|official\s+briefing|"
+    r"anonymous|unknown|insider|market\s+watcher|observer)\s*$",
+    re.I,
+)
+
+
+def _has_real_split_compare(cand: Dict[str, Any]) -> bool:
+    ot = str(cand.get("old_title") or "").strip()
+    nt = str(cand.get("new_title") or "").strip()
+    if not ot or not nt:
+        return False
+    if _PLACEHOLDER_SIDE_RE.match(ot) or _PLACEHOLDER_SIDE_RE.match(nt):
+        return False
+    old_tags = cand.get("old_tags") if isinstance(cand.get("old_tags"), list) else []
+    has_old = bool(str(cand.get("old_desc") or "").strip() or str(cand.get("old_badge") or "").strip() or any(str(t or "").strip() for t in old_tags))
+    fc = str(cand.get("new_from_code") or "").strip()
+    tc = str(cand.get("new_to_code") or "").strip()
+    has_codes = bool(fc and tc and not _PLACEHOLDER_CODE_RE.match(fc) and not _PLACEHOLDER_CODE_RE.match(tc))
+    has_new = bool(str(cand.get("new_desc") or "").strip() or str(cand.get("new_badge") or "").strip() or has_codes)
+    return has_old and has_new
+
+
+def _bar_chart_math_contradiction(cand: Dict[str, Any], beat_ctx: str = "") -> Tuple[bool, str]:
+    """Reject BarChart3D when headline delta (e.g. '50 bps') contradicts bar value delta (e.g. 4.9% -> 6.0%)."""
+    bars = cand.get("bars")
+    if not isinstance(bars, list) or len(bars) < 2:
+        return True, "missing_bars"
+    vals: List[float] = []
+    has_pct_unit = "%" in str(cand.get("stat_suffix") or "") or "%" in str(cand.get("stat_value") or "")
+    for b in bars:
+        if isinstance(b, dict) and isinstance(b.get("value"), (int, float)) and not isinstance(b.get("value"), bool):
+            vals.append(float(b["value"]))
+            if "%" in str(b.get("valueLabel") or ""):
+                has_pct_unit = True
+    if len(vals) < 2:
+        return True, "non_numeric_bars"
+
+    text_blob = " ".join(
+        str(cand.get(k) or "") for k in ("eyebrow", "headline", "subline", "stat_value", "stat_label")
+    ) + " " + str(beat_ctx or "")
+
+    bps_m = re.search(r"(\d+(?:\.\d+)?)\s*(?:bps|basis\s+points?)", text_blob, re.I)
+    if bps_m:
+        stated_bps = float(bps_m.group(1))
+        bar_deltas_bps = [abs(vals[i] - vals[i - 1]) * 100.0 for i in range(1, len(vals))]
+        range_bps = abs(max(vals) - min(vals)) * 100.0
+        all_deltas = bar_deltas_bps + [range_bps]
+        if stated_bps > 0 and all_deltas:
+            tol = max(10.0, stated_bps * 0.25)
+            # Only compare percentage-scale bars (e.g. repo rate 4.9 -> 6.0)
+            if max(vals) <= 30.0 or has_pct_unit:
+                if not any(abs(d - stated_bps) <= tol for d in all_deltas):
+                    return True, f"bps_mismatch:stated={stated_bps:g}_vs_range={range_bps:g}"
+
+    pct_delta_m = re.search(
+        r"(\d+(?:\.\d+)?)\s*(?:%|percent|percentage\s+points?)\s*(?:hike|cut|jump|drop|rise|fall|increase|decrease)",
+        text_blob,
+        re.I,
+    )
+    if pct_delta_m and (has_pct_unit or max(vals) <= 30.0):
+        stated_pp = float(pct_delta_m.group(1))
+        bar_deltas_pp = [abs(vals[i] - vals[i - 1]) for i in range(1, len(vals))] + [abs(max(vals) - min(vals))]
+        if stated_pp > 0 and stated_pp <= 15.0:
+            tol_pp = max(0.15, stated_pp * 0.25)
+            # Ignore when headline mentions absolute rate like "6% hike" only if stated is clearly a delta < 3%
+            if stated_pp < 3.0 and not any(abs(d - stated_pp) <= tol_pp for d in bar_deltas_pp):
+                return True, f"pct_delta_mismatch:stated={stated_pp:g}_vs_range={abs(max(vals) - min(vals)):.2f}"
+
+    return False, "ok"
+
+
+def _is_generic_quote_author(author: str) -> bool:
+    a = str(author or "").strip()
+    return bool(a and _GENERIC_QUOTE_AUTHOR_RE.match(a))
+
+
 def _has_real_waffle_data(cand: Dict[str, Any]) -> bool:
     hc = cand.get("waffle_highlight_count")
     has_hc = isinstance(hc, (int, float)) and 0 < float(hc) < 100
@@ -418,6 +660,122 @@ def _verify_photo_relevance_vision(
         return True, 7, f"VISION_PHOTO_QA_SKIPPED:{type(exc).__name__}"
 
 
+def _search_broader_clean_photos(
+    topic: str,
+    niche: str,
+    needed: int,
+    existing_urls: set[str],
+    env: Optional[Dict[str, str]] = None,
+) -> List[Dict[str, str]]:
+    """Zero-cost broader image fallback when Vision QA leaves < 5 unique photos."""
+    stop = {
+        "the", "and", "for", "with", "from", "that", "this", "how", "why", "what", "who",
+        "amid", "over", "after", "into", "will", "has", "have", "says", "said", "latest",
+        "news", "update", "report", "2024", "2025", "2026", "2027",
+    }
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", topic or "") if w.lower() not in stop]
+    queries: List[str] = []
+    if len(words) >= 3:
+        queries.append(" ".join(words[:5]))
+    if len(words) >= 2:
+        queries.append(" ".join(words[:3]))
+    niche_hint = {
+        "finance_policy": "India economy Reserve Bank",
+        "finance_business": "India economy Reserve Bank",
+        "space_science": "ISRO India space rocket",
+        "tech_ai": "India technology data center",
+        "sports_culture": "India cricket stadium match",
+        "cricket_sports": "India cricket stadium match",
+        "crime_noir": "India police rescue investigation",
+        "breaking_news": "India news",
+    }.get(niche, "India")
+    if words:
+        queries.append(f"{words[0]} {niche_hint}".strip())
+    queries = list(dict.fromkeys(q for q in queries if q))[:3]
+
+    out: List[Dict[str, str]] = []
+    seen: set[str] = set(existing_urls)
+
+    for q in queries:
+        if len(out) >= max(8, needed * 4):
+            break
+        # 1. Wikimedia Commons API (zero-cost, high-res editorial/CC photos)
+        try:
+            r = httpx.get(
+                "https://commons.wikimedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrnamespace": "6",
+                    "gsrlimit": "8",
+                    "gsrsearch": f"{q} filetype:bitmap",
+                    "prop": "imageinfo",
+                    "iiprop": "url|size|mime",
+                    "iiurlwidth": "1200",
+                    "format": "json",
+                },
+                headers=_UA,
+                timeout=12.0,
+            )
+            if r.status_code == 200:
+                pages = ((r.json().get("query") or {}).get("pages") or {}).values()
+                for pg in pages:
+                    ii = (pg.get("imageinfo") or [{}])[0]
+                    mime = str(ii.get("mime") or "").lower()
+                    if mime not in ("image/jpeg", "image/png"):
+                        continue
+                    u = str(ii.get("thumburl") or ii.get("url") or "").strip()
+                    w_i = int(ii.get("width") or 0)
+                    h_i = int(ii.get("height") or 0)
+                    title_pg = str(pg.get("title") or "").replace("File:", "")
+                    if u.startswith("http") and u not in seen and w_i >= 600 and h_i >= 400 and not compliance_agent.WATERMARK_BLOCK_RE.search(u):
+                        seen.add(u)
+                        out.append({"url": u, "source": "Wikimedia Commons", "caption": title_pg[:120], "license": "wikimedia_cc"})
+        except Exception:
+            pass
+
+        # 2. Openverse API (zero-cost CC image search)
+        try:
+            r2 = httpx.get(
+                "https://api.openverse.org/v1/images/",
+                params={"q": q, "page_size": "8"},
+                headers=_UA,
+                timeout=10.0,
+            )
+            if r2.status_code == 200:
+                for it in (r2.json().get("results") or []):
+                    u = str(it.get("url") or "").strip()
+                    if u.startswith("http") and u not in seen and not compliance_agent.WATERMARK_BLOCK_RE.search(u):
+                        seen.add(u)
+                        out.append({
+                            "url": u,
+                            "source": str(it.get("source") or "Openverse"),
+                            "caption": str(it.get("title") or "")[:120],
+                            "license": str(it.get("license") or "cc"),
+                        })
+        except Exception:
+            pass
+
+        # 3. Tavily image search if free-tier key already present in env
+        tkey = str((env or {}).get("TAVILY_API_KEY") or "").strip()
+        if tkey and len(out) < needed * 3:
+            try:
+                rt = httpx.post(
+                    "https://api.tavily.com/search",
+                    json={"api_key": tkey, "query": q, "search_depth": "basic", "include_images": True, "max_results": 4},
+                    timeout=12.0,
+                )
+                if rt.status_code == 200:
+                    for img in (rt.json().get("images") or []):
+                        u = str(img if isinstance(img, str) else (img.get("url") or "")).strip()
+                        if u.startswith("http") and u not in seen and not compliance_agent.WATERMARK_BLOCK_RE.search(u):
+                            seen.add(u)
+                            out.append({"url": u, "source": "Web Press", "caption": q[:120], "license": "editorial"})
+            except Exception:
+                pass
+    return out
+
+
 def _download_verified_photos(
     harvest: Dict[str, Any],
     pub_dir: Path,
@@ -434,76 +792,89 @@ def _download_verified_photos(
     saved: List[Dict[str, Any]] = []
     seen_sha: set[str] = set()
     seen_dhashes: List[int] = []
+    seen_urls: set[str] = {c["url"] for c in uniq}
     rejected_cnt = 0
 
-    for c in uniq[: max_photos * 5]:
-        if len(saved) >= max_photos:
-            break
-        if re.search(r"\b(cricket|ipl|t20|odi|test match|bcci)\b", f"{topic} {niche}", re.I):
-            if _SPORT_MISMATCH_RE.search(f"{c.get('caption', '')} {c.get('url', '')}"):
-                rejected_cnt += 1
-                continue
-        try:
-            r = httpx.get(c["url"], headers=_UA, follow_redirects=True, timeout=14.0)
-            if r.status_code != 200 or len(r.content) < 18000:
-                continue
-            ctype = (r.headers.get("content-type") or "").lower()
-            if not any(t in ctype for t in ("image/jpeg", "image/png", "image/webp")):
-                continue
-            sha = hashlib.sha256(r.content).hexdigest()
-            if sha in seen_sha:
-                continue
-
-            ext = "png" if "png" in ctype else ("webp" if "webp" in ctype else "jpg")
-            fp = pub_dir / f"photo_{len(saved)+1:02d}.{ext}"
-            fp.write_bytes(r.content)
-            with Image.open(fp) as im:
-                w, h = im.size
-                min_w = 500 if len(saved) < 6 else 420
-                min_h = 340 if len(saved) < 6 else 300
-                ratio = w / float(max(1, h))
-                if w < min_w or h < min_h or ratio > 2.8 or ratio < 0.35:
-                    fp.unlink(missing_ok=True)
-                    continue
-                dh = _dhash_64(im)
-                if any(_hamming64(dh, prev_dh) <= 5 for prev_dh in seen_dhashes):
-                    fp.unlink(missing_ok=True)
-                    continue
-                if ext == "webp":
-                    jpg_fp = pub_dir / f"photo_{len(saved)+1:02d}.jpg"
-                    im.convert("RGB").save(jpg_fp, "JPEG", quality=88)
-                    fp.unlink(missing_ok=True)
-                    fp = jpg_fp
-
-            v_score = 7
-            v_reason = "skipped"
-            if vision_qa and topic:
-                ok_v, v_score, v_reason = _verify_photo_relevance_vision(fp, topic, niche, c["caption"], env=env)
-                if not ok_v:
-                    print(f"  [VISION PHOTO REJECT] score={v_score}/10 ({v_reason}) -> {c['url'][:72]}", flush=True)
-                    fp.unlink(missing_ok=True)
+    def _ingest_candidates(cands: List[Dict[str, str]], cap_items: int) -> None:
+        nonlocal rejected_cnt
+        for c in cands[:cap_items]:
+            if len(saved) >= max_photos:
+                break
+            if re.search(r"\b(cricket|ipl|t20|odi|test match|bcci)\b", f"{topic} {niche}", re.I):
+                if _SPORT_MISMATCH_RE.search(f"{c.get('caption', '')} {c.get('url', '')}"):
                     rejected_cnt += 1
                     continue
+            try:
+                r = httpx.get(c["url"], headers=_UA, follow_redirects=True, timeout=14.0)
+                if r.status_code != 200 or len(r.content) < 18000:
+                    continue
+                ctype = (r.headers.get("content-type") or "").lower()
+                if not any(t in ctype for t in ("image/jpeg", "image/png", "image/webp")):
+                    continue
+                sha = hashlib.sha256(r.content).hexdigest()
+                if sha in seen_sha:
+                    continue
 
-            seen_sha.add(sha)
-            seen_dhashes.append(dh)
-            saved.append(
-                {
-                    "filename": fp.name,
-                    "static_path": f"episodes/{pub_dir.name}/{fp.name}",
-                    "width": w,
-                    "height": h,
-                    "sha256": sha[:16],
-                    "vision_score": v_score,
-                    "vision_reason": v_reason,
-                    "url": c["url"],
-                    "source": c["source"],
-                    "license": c["license"],
-                    "caption": c["caption"],
-                }
-            )
-        except Exception:
-            continue
+                ext = "png" if "png" in ctype else ("webp" if "webp" in ctype else "jpg")
+                fp = pub_dir / f"photo_{len(saved)+1:02d}.{ext}"
+                fp.write_bytes(r.content)
+                with Image.open(fp) as im:
+                    w, h = im.size
+                    min_w = 500 if len(saved) < 6 else 420
+                    min_h = 340 if len(saved) < 6 else 300
+                    ratio = w / float(max(1, h))
+                    if w < min_w or h < min_h or ratio > 2.8 or ratio < 0.35:
+                        fp.unlink(missing_ok=True)
+                        continue
+                    dh = _dhash_64(im)
+                    if any(_hamming64(dh, prev_dh) <= 5 for prev_dh in seen_dhashes):
+                        fp.unlink(missing_ok=True)
+                        continue
+                    if ext == "webp":
+                        jpg_fp = pub_dir / f"photo_{len(saved)+1:02d}.jpg"
+                        im.convert("RGB").save(jpg_fp, "JPEG", quality=88)
+                        fp.unlink(missing_ok=True)
+                        fp = jpg_fp
+
+                v_score = 7
+                v_reason = "skipped"
+                if vision_qa and topic:
+                    ok_v, v_score, v_reason = _verify_photo_relevance_vision(fp, topic, niche, c["caption"], env=env)
+                    if not ok_v:
+                        print(f"  [VISION PHOTO REJECT] score={v_score}/10 ({v_reason}) -> {c['url'][:72]}", flush=True)
+                        fp.unlink(missing_ok=True)
+                        rejected_cnt += 1
+                        continue
+
+                seen_sha.add(sha)
+                seen_dhashes.append(dh)
+                saved.append(
+                    {
+                        "filename": fp.name,
+                        "static_path": f"episodes/{pub_dir.name}/{fp.name}",
+                        "width": w,
+                        "height": h,
+                        "sha256": sha[:16],
+                        "vision_score": v_score,
+                        "vision_reason": v_reason,
+                        "url": c["url"],
+                        "source": c["source"],
+                        "license": c["license"],
+                        "caption": c["caption"],
+                    }
+                )
+            except Exception:
+                continue
+
+    _ingest_candidates(uniq, max_photos * 5)
+    # Retry with broader clean zero-cost queries if Vision QA left fewer than 5 unique photos
+    if len(saved) < 5 and topic:
+        need = 5 - len(saved)
+        print(f"[GH-FALLBACK] Only {len(saved)} verified photo(s) after Vision QA — retrying broader clean queries (need +{need}).", flush=True)
+        retry_cands = _search_broader_clean_photos(topic, niche, need, seen_urls, env=env)
+        if retry_cands:
+            _ingest_candidates(retry_cands, max(24, need * 8))
+
     if rejected_cnt:
         print(f"[GH-FALLBACK] Vision/relevance filter discarded {rejected_cnt} off-topic photo(s).", flush=True)
     return saved
@@ -743,13 +1114,29 @@ def _validate_and_repair_studio_kit_props(
         if tpl not in allowed_set:
             tpl = "HeroPoster" if i == 0 else ("OutroCard" if i == n - 1 else safe_rotation[i % len(safe_rotation)])
 
-        # Strictly reject data/map templates lacking real backing facts (never fake 100% or 1..5 or India->Canada!)
+        # Strictly reject data/map/compare/quote templates lacking real or mathematically consistent facts
         if tpl == "MapOrGlobeCorridor" and not _has_real_map_data(cand):
             tpl = "HeroPoster"
-        elif tpl == "BarChart3D" and _is_trivial_bar_chart(cand.get("bars")):
-            tpl = "CounterSkyline" if (cand.get("stat_value") or mb.get("stat_value")) else "HeroPoster"
+        elif tpl == "BarChart3D":
+            if _is_trivial_bar_chart(cand.get("bars")):
+                tpl = "CounterSkyline" if (cand.get("stat_value") or mb.get("stat_value")) else "HeroPoster"
+            else:
+                bad_math, math_why = _bar_chart_math_contradiction(cand, f"{mb.get('headline', '')} {mb.get('subline', '')} {mb.get('caption_text', '')}")
+                if bad_math:
+                    print(f"[GH-FALLBACK] Rejected BarChart3D beat {i+1} ({math_why}) -> downgrading.", flush=True)
+                    tpl = "CounterSkyline" if (cand.get("stat_value") or mb.get("stat_value")) else "HeroPoster"
         elif tpl == "WaffleGrid3D" and not _has_real_waffle_data(cand):
-            tpl = "SplitCompare" if (cand.get("old_title") or cand.get("new_title")) else "HeroPoster"
+            tpl = "SplitCompare" if _has_real_split_compare(cand) else "HeroPoster"
+        elif tpl == "SplitCompare" and not _has_real_split_compare(cand):
+            print(f"[GH-FALLBACK] Rejected placeholder/empty SplitCompare beat {i+1} -> downgrading.", flush=True)
+            tpl = "CounterSkyline" if (cand.get("stat_value") or mb.get("stat_value")) else "HeroPoster"
+        elif tpl == "NewspaperQuote" and _is_generic_quote_author(str(cand.get("quote_author") or "")):
+            print(f"[GH-FALLBACK] Stripped generic quote_author '{cand.get('quote_author')}' on beat {i+1}.", flush=True)
+            cand = dict(cand)
+            cand.pop("quote_author", None)
+            cand.pop("quote_role", None)
+            if not str(cand.get("source_credit") or mb.get("source_credit") or "").strip():
+                tpl = "PinnedTimeline" if "PinnedTimeline" in allowed_set else "HeroPoster"
 
         if i > 0 and tpl == chosen_tpls[-1]:
             tpl = next((t for t in safe_rotation if t != chosen_tpls[-1] and (i == n - 1 or t != "OutroCard")), "HeroPoster")
@@ -861,7 +1248,7 @@ def _validate_and_repair_studio_kit_props(
         if raw_icon in ("none", "versus", "arrow", "money", "clock"):
             beat_obj["icon"] = raw_icon
         elif tpl == "SplitCompare":
-            beat_obj["icon"] = "versus" if niche_world == "sports_culture" else ("money" if niche_world == "finance_policy" else "arrow")
+            beat_obj["icon"] = "versus" if niche_world == "sports_culture" else "arrow"
         for arr_k in ("from_coords", "to_coords"):
             cv = cand.get(arr_k)
             if isinstance(cv, list) and len(cv) == 2 and all(isinstance(x, (int, float)) for x in cv):
@@ -951,25 +1338,7 @@ def _render_studio_kit_and_mux(
     if res.returncode != 0 or not raw_mp4.is_file():
         return False, f"studio_kit_remotion_rc_{res.returncode}:{(res.stderr or res.stdout)[-400:]}"
 
-    mux = subprocess.run(
-        [_ffmpeg_cmd(), "-y", "-i", str(raw_mp4), "-i", str(wav_path), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(out_mp4)],
-        capture_output=True, text=True, timeout=180,
-    )
-    raw_mp4.unlink(missing_ok=True)
-    if mux.returncode != 0 or not out_mp4.is_file():
-        return False, f"ffmpeg_mux_failed:{(mux.stderr or '')[-260:]}"
-
-    mb = out_mp4.stat().st_size / (1024 * 1024)
-    if mb > TG_MAX_MB:
-        slim = out_mp4.with_name(out_mp4.stem + "_slim.mp4")
-        c_res = subprocess.run(
-            [_ffmpeg_cmd(), "-y", "-i", str(out_mp4), "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(slim)],
-            capture_output=True, text=True, timeout=300,
-        )
-        if c_res.returncode == 0 and slim.is_file():
-            slim.replace(out_mp4)
-            mb = out_mp4.stat().st_size / (1024 * 1024)
-    return True, f"studio_kit_rendered_{mb:.1f}MB"
+    return _mux_video_and_audio(raw_mp4, wav_path, out_mp4)
 
 
 def _build_episode_tsx_prompt(
@@ -1181,25 +1550,7 @@ def _render_and_mux(comp_name: str, wav_path: Path, out_mp4: Path, gl_backend: s
     if res.returncode != 0 or not raw_mp4.is_file():
         return False, f"remotion_rc_{res.returncode}:{(res.stderr or res.stdout)[-400:]}"
 
-    mux = subprocess.run(
-        [_ffmpeg_cmd(), "-y", "-i", str(raw_mp4), "-i", str(wav_path), "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(out_mp4)],
-        capture_output=True, text=True, timeout=180,
-    )
-    raw_mp4.unlink(missing_ok=True)
-    if mux.returncode != 0 or not out_mp4.is_file():
-        return False, f"ffmpeg_mux_failed:{(mux.stderr or '')[-260:]}"
-
-    mb = out_mp4.stat().st_size / (1024 * 1024)
-    if mb > TG_MAX_MB:
-        slim = out_mp4.with_name(out_mp4.stem + "_slim.mp4")
-        c_res = subprocess.run(
-            [_ffmpeg_cmd(), "-y", "-i", str(out_mp4), "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", str(slim)],
-            capture_output=True, text=True, timeout=300,
-        )
-        if c_res.returncode == 0 and slim.is_file():
-            slim.replace(out_mp4)
-            mb = out_mp4.stat().st_size / (1024 * 1024)
-    return True, f"rendered_{mb:.1f}MB"
+    return _mux_video_and_audio(raw_mp4, wav_path, out_mp4)
 
 
 def build_contact_sheets(frame_entries: List[Tuple[str, Path]], out_dir: Path, cols: int = 3) -> List[Path]:
@@ -1436,6 +1787,8 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
             total_sec = float(voice_res.get("duration_sec") or 0.0)
 
         wav_path = Path(voice_res["master_audio_path"])
+        vo_chk = _assert_audible_audio(wav_path, "narration_wav", min_mean_db=-42.0, min_duration_sec=3.0)
+        print(f"[GH-FALLBACK] Voiceover WAV verified: dur={vo_chk['duration_sec']}s mean={vo_chk['mean_db']}dB max={vo_chk['max_db']}dB", flush=True)
         beat_timings = voice_res.get("beat_timings") or []
         captions = []
         for seg in (voice_res.get("captions") or []):

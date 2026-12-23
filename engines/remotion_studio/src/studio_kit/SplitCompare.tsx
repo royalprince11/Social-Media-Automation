@@ -1,8 +1,36 @@
 import React from "react";
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { DeskStamp, TapeStripLabel } from "../components/EditorialDeskKit";
+import { HeroPoster } from "./HeroPoster";
 import { CLAMP, FONT_DISPLAY, FONT_MONO, FONT_SANS, STAGE_BOX } from "./tokens";
 import type { StudioBeatSpec, StudioPalette } from "./types";
+
+const PLACEHOLDER_SIDE_RE = /^(side\s*[ab]|option\s*[ab]|old|new|[ab])$/i;
+const PLACEHOLDER_CODE_RE = /^(a|b|src|dst|x|y)$/i;
+
+/** Reject empty or generic placeholder comparisons (e.g. SIDE A / SIDE B / A / B). */
+export function hasValidSplitCompare(beat: StudioBeatSpec): boolean {
+  const oldTitle = String(beat.old_title || "").trim();
+  const newTitle = String(beat.new_title || "").trim();
+  if (!oldTitle || !newTitle) return false;
+  if (PLACEHOLDER_SIDE_RE.test(oldTitle) || PLACEHOLDER_SIDE_RE.test(newTitle)) {
+    return false;
+  }
+  const hasOldDetail = Boolean(
+    String(beat.old_desc || "").trim() ||
+      String(beat.old_badge || "").trim() ||
+      (beat.old_tags || []).some((t) => String(t || "").trim())
+  );
+  const fromCode = String(beat.new_from_code || "").trim();
+  const toCode = String(beat.new_to_code || "").trim();
+  const hasCodes = Boolean(
+    fromCode && toCode && !PLACEHOLDER_CODE_RE.test(fromCode) && !PLACEHOLDER_CODE_RE.test(toCode)
+  );
+  const hasNewDetail = Boolean(
+    String(beat.new_desc || "").trim() || String(beat.new_badge || "").trim() || hasCodes
+  );
+  return hasOldDetail && hasNewDetail;
+}
 
 const StageBox: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div
@@ -32,10 +60,9 @@ const TrackToken: React.FC<{
   if (icon === "money") {
     return (
       <g transform={`translate(${x}, 110) rotate(${wobble})`}>
-        <rect x={-46} y={-28} width={92} height={56} rx={8} fill="#FAF2DC" stroke="#7F1D1D" strokeWidth={4} />
-        <text y={8} textAnchor="middle" fill="#1A1714" fontSize={22} fontFamily={FONT_DISPLAY}>
-          ₹ / $
-        </text>
+        <circle r={34} fill="#FAF2DC" stroke="#7F1D1D" strokeWidth={4} />
+        <circle r={24} fill="none" stroke="#B91C1C" strokeWidth={2.5} strokeDasharray="5 4" />
+        <path d="M -9 -10 H 9 M -9 -2 H 9 M -5 -10 C 4 -10 4 4 -6 4 L 8 14" fill="none" stroke="#1A1714" strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" />
       </g>
     );
   }
@@ -82,6 +109,10 @@ export const SplitCompare: React.FC<{
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
+  if (!hasValidSplitCompare(beat)) {
+    return <HeroPoster beat={beat} palette={palette} />;
+  }
+
   const iconKind: NonNullable<StudioBeatSpec["icon"]> = beat.icon || "arrow";
   const markerX = interpolate(
     frame % 150,
@@ -99,8 +130,15 @@ export const SplitCompare: React.FC<{
     { left: 452, top: 204, rot: 6, delay: 10, color: "#FCD34D" },
     { left: 668, top: 120, rot: -5, delay: 18, color: "#FCA5A5" },
   ];
-  const fromCode = String(beat.new_from_code || "A").slice(0, 4).toUpperCase();
-  const toCode = String(beat.new_to_code || "B").slice(0, 4).toUpperCase();
+  const rawFrom = String(beat.new_from_code || "").trim().slice(0, 4).toUpperCase();
+  const rawTo = String(beat.new_to_code || "").trim().slice(0, 4).toUpperCase();
+  const hasRealCodes = Boolean(
+    rawFrom && rawTo && !PLACEHOLDER_CODE_RE.test(rawFrom) && !PLACEHOLDER_CODE_RE.test(rawTo)
+  );
+  const fromCode = hasRealCodes ? rawFrom : "";
+  const toCode = hasRealCodes ? rawTo : "";
+  const oldTitle = String(beat.old_title || "").trim();
+  const newTitle = String(beat.new_title || "").trim();
 
   return (
     <StageBox>
@@ -151,9 +189,9 @@ export const SplitCompare: React.FC<{
             boxShadow: "0 20px 44px rgba(0,0,0,0.42)",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontFamily: FONT_DISPLAY, fontSize: 48, color: "#FCA5A5", textTransform: "uppercase" }}>
-              {beat.old_title || "SIDE A"}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14 }}>
+            <span style={{ fontFamily: FONT_DISPLAY, fontSize: oldTitle.length > 22 ? 40 : 48, color: "#FCA5A5", textTransform: "uppercase" }}>
+              {oldTitle}
             </span>
             {beat.old_badge && (
               <TapeStripLabel
@@ -210,9 +248,9 @@ export const SplitCompare: React.FC<{
             transform: `scale(${0.97 + pop * 0.03})`,
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <span style={{ fontFamily: FONT_DISPLAY, fontSize: 48, color: "#6EE7B7", textTransform: "uppercase" }}>
-              {beat.new_title || "SIDE B"}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14 }}>
+            <span style={{ fontFamily: FONT_DISPLAY, fontSize: newTitle.length > 22 ? 40 : 48, color: "#6EE7B7", textTransform: "uppercase" }}>
+              {newTitle}
             </span>
             {beat.new_badge && (
               <TapeStripLabel
@@ -229,18 +267,27 @@ export const SplitCompare: React.FC<{
             <line x1={110} y1={95} x2={810} y2={95} stroke="#34D399" strokeWidth={28} strokeLinecap="round" opacity={0.18} />
             <line x1={110} y1={95} x2={810} y2={95} stroke="#6EE7B7" strokeWidth={10} strokeLinecap="round" />
 
-            <g transform="translate(88, 95)">
-              <circle r={52} fill="#141210" stroke="#FCD34D" strokeWidth={6} />
-              <text y={8} textAnchor="middle" fill="#FCD34D" fontSize={24} fontFamily={FONT_DISPLAY}>
-                {fromCode}
-              </text>
-            </g>
-            <g transform="translate(832, 95)">
-              <circle r={52} fill="#065F46" stroke="#6EE7B7" strokeWidth={6} />
-              <text y={8} textAnchor="middle" fill="#FFFFFF" fontSize={24} fontFamily={FONT_DISPLAY}>
-                {toCode}
-              </text>
-            </g>
+            {hasRealCodes ? (
+              <>
+                <g transform="translate(88, 95)">
+                  <circle r={52} fill="#141210" stroke="#FCD34D" strokeWidth={6} />
+                  <text y={8} textAnchor="middle" fill="#FCD34D" fontSize={24} fontFamily={FONT_DISPLAY}>
+                    {fromCode}
+                  </text>
+                </g>
+                <g transform="translate(832, 95)">
+                  <circle r={52} fill="#065F46" stroke="#6EE7B7" strokeWidth={6} />
+                  <text y={8} textAnchor="middle" fill="#FFFFFF" fontSize={24} fontFamily={FONT_DISPLAY}>
+                    {toCode}
+                  </text>
+                </g>
+              </>
+            ) : (
+              <>
+                <circle cx={110} cy={95} r={18} fill="#FCD34D" stroke="#141210" strokeWidth={5} />
+                <circle cx={810} cy={95} r={22} fill="#34D399" stroke="#FFFFFF" strokeWidth={5} />
+              </>
+            )}
 
             <line x1={Math.max(140, beamX - 165)} y1={95} x2={beamX} y2={95} stroke="#FEF3C7" strokeWidth={10} strokeLinecap="round" opacity={0.85} />
             <circle cx={beamX} cy={95} r={22} fill="#FCD34D" fillOpacity={0.35} />

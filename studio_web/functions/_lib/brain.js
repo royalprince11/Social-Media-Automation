@@ -105,6 +105,44 @@ export function slugifyTopic(text) {
     .slice(0, 64) || "untitled";
 }
 
+const ROTATION_BUCKETS = [
+  "breaking_news",
+  "india_stories",
+  "tech_ai",
+  "cricket_sports",
+  "geopolitics",
+  "finance_business",
+];
+
+export function canonicalNicheBucket(niche) {
+  const n = String(niche || "").trim().toLowerCase();
+  if (["finance_policy", "finance_business", "economy", "markets", "business"].includes(n)) return "finance_business";
+  if (["cricket_sports", "sports_culture", "sports", "cricket"].includes(n)) return "cricket_sports";
+  if (["india_geopolitics", "geopolitics", "diplomacy", "defense_security", "defense"].includes(n)) return "geopolitics";
+  if (["tech_ai", "space_science", "science_mystery", "tech", "ai", "science"].includes(n)) return "tech_ai";
+  if (["history_archive", "history_untold", "health_medical", "india_stories", "society", "rescue"].includes(n)) return "india_stories";
+  return "breaking_news";
+}
+
+export function pickDiverseTrendCandidate(pool, recentNiches = []) {
+  if (!Array.isArray(pool) || pool.length === 0) return null;
+  const rec = recentNiches.slice(0, 2).map(canonicalNicheBucket);
+  if (rec.length === 0) return pool[0];
+  const sameTwice = rec.length >= 2 && rec[0] === rec[1];
+  const scored = pool.map((cand, idx) => {
+    const bkt = canonicalNicheBucket(cand.niche);
+    const base = Number(cand.score ?? (pool.length - idx));
+    let delta = 0;
+    if (sameTwice && bkt === rec[0]) delta = -9;
+    else if (bkt === rec[0]) delta = -5.5;
+    else if (rec.length >= 2 && bkt === rec[1]) delta = -3;
+    else if (ROTATION_BUCKETS.includes(bkt)) delta = 2;
+    return { ...cand, niche_bucket: bkt, rotation_score: base + delta };
+  });
+  scored.sort((a, b) => b.rotation_score - a.rotation_score);
+  return scored[0];
+}
+
 function detectNicheHeuristic(text) {
   const t = String(text || "").toLowerCase();
   if (/\b(isro|nasa|gaganyaan|chandrayaan|space|rocket|orbit|quantum|science|mars|satellite)\b/.test(t)) return "space_science";
@@ -550,18 +588,24 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     const reqNiche = String(args.niche || "all").trim().toLowerCase();
     const filter = reqNiche && reqNiche !== "all" ? `&niche=eq.${encodeURIComponent(reqNiche)}` : "";
     const [vo, pb, eq] = await Promise.all([
-      rest(env, `viral_outliers?select=title,niche,outlier_score${filter}&order=outlier_score.desc&limit=12`),
+      rest(env, `viral_outliers?select=title,niche,outlier_score${filter}&order=outlier_score.desc&limit=20`),
       rest(env, `niche_playbooks?select=niche,top_ideas_json&limit=10`),
-      rest(env, "episode_queue?select=topic_slug&order=created_at.desc&limit=60"),
+      rest(env, "episode_queue?select=topic_slug,niche,status,created_at&order=created_at.desc&limit=60"),
     ]);
-    const taken = new Set((eq.ok && Array.isArray(eq.data) ? eq.data : []).map((r) => r.topic_slug));
+    const eqRows = eq.ok && Array.isArray(eq.data) ? eq.data : [];
+    const taken = new Set(eqRows.map((r) => r.topic_slug));
+    const recentNiches = eqRows
+      .filter((r) => ["pending", "claimed_local", "claimed_gh", "awaiting_approval", "approved", "scheduled", "published", "completed"].includes(String(r.status || "")))
+      .slice(0, 2)
+      .map((r) => r.niche)
+      .filter(Boolean);
     const pool = [];
     let skippedAds = 0;
     if (vo.ok && Array.isArray(vo.data)) {
       for (const r of vo.data) {
         if (!r?.title) continue;
         if (!hasActualNewsSignal(r.title) || scoreIndiaRelevance(r.title).score < 7) { skippedAds++; continue; }
-        pool.push({ topic: String(r.title), niche: r.niche || detectNicheHeuristic(r.title), from: "viral_outliers" });
+        pool.push({ topic: String(r.title), niche: r.niche || detectNicheHeuristic(r.title), from: "viral_outliers", score: Number(r.outlier_score || 5) });
       }
     }
     if (pb.ok && Array.isArray(pb.data)) {
@@ -573,12 +617,13 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
           for (const it of ideas.slice(0, 2)) {
             if (!it?.topic) continue;
             if (!hasActualNewsSignal(it.topic) || scoreIndiaRelevance(it.topic).score < 7) { skippedAds++; continue; }
-            pool.push({ topic: String(it.topic), niche: r.niche || reqNiche, from: "niche_playbooks" });
+            pool.push({ topic: String(it.topic), niche: r.niche || reqNiche, from: "niche_playbooks", score: 5 });
           }
         }
       }
     }
-    const pick = pool.find((p) => !taken.has(slugifyTopic(p.topic)));
+    const unseen = pool.filter((p) => !taken.has(slugifyTopic(p.topic)));
+    const pick = reqNiche === "all" ? pickDiverseTrendCandidate(unseen, recentNiches) : unseen[0] || null;
     if (!pick) {
       const disp = await dispatchHybridWorkflow(env, { topic: "", niche: reqNiche === "all" ? "breaking_news" : reqNiche, forceRun: false });
       return {
@@ -1007,6 +1052,7 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     `- Telegram/cloud CANNOT wake a sleeping or switched-off laptop! If user says laptop is asleep/off, state that plainly and offer or call update_job_runner(job_id, 'github').`,
     `- NEVER queue ads, PR slogans, sponsored posts, or first-person brand copy (e.g., "helps us grow", "buy now", product taglines). Require an actual breaking/trending news event or headline.`,
     `- INDIA-FIRST AUDIENCE GATE: Auto-reject non-India bilateral sports (e.g., AUS v ENG, SA v NZ regular series) and foreign domestic news with zero India angle (score < 7/10). Prioritize India-direct news (RBI, UPI, ISRO, IPL, Team India, Parliament, Indian startups) or global mega-events with Indian impact.`,
+    `- NICHE DIVERSITY ROTATION: Rotate auto-picks across breaking_news, india_stories, tech_ai, cricket_sports, geopolitics, and finance_business — never repeat finance_business or diplomacy twice in a row.`,
     `- If the user replies briefly ("Hn", "Haan", "Yes", "ok") to your previous offer, immediately call the corresponding tool rather than just saying "Done".`,
     `- NEVER expose tokens/secrets or fake connected/published statuses.`,
     `- Before switching approval_mode to auto_publish, ask for confirmation unless the user explicitly says "confirm auto_publish".`,

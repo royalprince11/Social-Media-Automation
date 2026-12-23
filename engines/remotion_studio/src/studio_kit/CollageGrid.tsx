@@ -60,6 +60,12 @@ export const CollageGrid: React.FC<{
     .filter((x) => x && String(x.name || "").trim())
     .slice(0, 9);
 
+  const headlineText = String(beat.headline || "").trim();
+  const emptyHeadlineSize =
+    headlineText.length > 36 ? 58 : headlineText.length > 26 ? 70 : headlineText.length > 18 ? 80 : 90;
+  const headerHeadlineSize =
+    headlineText.length > 34 ? 48 : headlineText.length > 26 ? 56 : headlineText.length > 18 ? 64 : 72;
+
   if (rawItems.length === 0) {
     return (
       <StageBox>
@@ -70,7 +76,8 @@ export const CollageGrid: React.FC<{
             display: "flex",
             flexDirection: "column",
             justifyContent: "center",
-            padding: 48,
+            padding: "48px 52px",
+            boxSizing: "border-box",
           }}
         >
           {beat.eyebrow && (
@@ -82,11 +89,23 @@ export const CollageGrid: React.FC<{
               rotate={-1.5}
             />
           )}
-          <div style={{ marginTop: 18, fontFamily: FONT_DISPLAY, fontSize: 92, lineHeight: 0.94, color: palette.inkDark, textTransform: "uppercase" }}>
-            {beat.headline}
+          <div
+            style={{
+              marginTop: 18,
+              fontFamily: FONT_DISPLAY,
+              fontSize: emptyHeadlineSize,
+              lineHeight: 0.96,
+              color: palette.inkDark,
+              textTransform: "uppercase",
+              overflowWrap: "break-word",
+              wordBreak: "break-word",
+              maxWidth: "100%",
+            }}
+          >
+            {headlineText}
           </div>
           {beat.subline && (
-            <div style={{ marginTop: 16, fontFamily: FONT_MONO, fontSize: 28, fontWeight: 700, color: palette.accentBright }}>
+            <div style={{ marginTop: 16, fontFamily: FONT_MONO, fontSize: 28, fontWeight: 700, color: palette.accentBright, overflowWrap: "break-word" }}>
               {beat.subline}
             </div>
           )}
@@ -104,20 +123,22 @@ export const CollageGrid: React.FC<{
   return (
     <StageBox>
       <div style={{ position: "relative", width: "100%", height: "100%" }}>
-        {/* Header pinned top */}
+        {/* Header pinned top (auto-fit headline prevents right-edge clipping) */}
         <div
           style={{
             position: "absolute",
             top: 6,
-            left: 6,
-            right: 6,
+            left: 8,
+            right: 16,
             display: "flex",
             justifyContent: "space-between",
             alignItems: "flex-end",
+            gap: 16,
             zIndex: 20,
+            boxSizing: "border-box",
           }}
         >
-          <div>
+          <div style={{ flex: 1, minWidth: 0, paddingRight: 10 }}>
             {beat.eyebrow && (
               <TapeStripLabel
                 text={beat.eyebrow.slice(0, 26)}
@@ -131,25 +152,30 @@ export const CollageGrid: React.FC<{
               style={{
                 marginTop: 10,
                 fontFamily: FONT_DISPLAY,
-                fontSize: 76,
-                lineHeight: 0.94,
+                fontSize: headerHeadlineSize,
+                lineHeight: 0.96,
                 color: palette.inkDark,
                 textShadow: "0 8px 22px rgba(0,0,0,0.58)",
                 textTransform: "uppercase",
+                overflowWrap: "break-word",
+                wordBreak: "break-word",
+                maxWidth: "100%",
               }}
             >
-              {beat.headline}
+              {headlineText}
             </div>
           </div>
           {beat.stamp && (
-            <DeskStamp
-              label={beat.stamp.slice(0, 16)}
-              color="#FAF5E8"
-              bg="rgba(20,16,12,0.58)"
-              rotate={5}
-              delayFrames={2}
-              fontSize={16}
-            />
+            <div style={{ flexShrink: 0 }}>
+              <DeskStamp
+                label={beat.stamp.slice(0, 16)}
+                color="#FAF5E8"
+                bg="rgba(20,16,12,0.58)"
+                rotate={5}
+                delayFrames={2}
+                fontSize={16}
+              />
+            </div>
           )}
         </div>
 

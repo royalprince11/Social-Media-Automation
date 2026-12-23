@@ -34,7 +34,7 @@ export const CounterSkyline: React.FC<{
   const dec1 = beat.stat_decimals ?? 0;
   const val1 = hasRange1
     ? `${beat.stat_prefix || ""}${interpolate(frame, [0, 34], [Number(beat.stat_from), Number(beat.stat_to)], CLAMP).toFixed(dec1)}${beat.stat_suffix || ""}`
-    : String(beat.stat_value || "100%");
+    : String(beat.stat_value || "").trim();
 
   const hasRange2 = Number.isFinite(beat.secondary_stat_from) && Number.isFinite(beat.secondary_stat_to);
   const val2 = hasRange2
@@ -149,15 +149,19 @@ export const CounterSkyline: React.FC<{
           </div>
         </div>
 
-        {/* Hand-drawn brackets calling out the counters */}
-        <InkAnnotation kind="bracket_left" width={36} height={190} color={palette.primaryBright} strokeWidth={5} delayFrames={0} drawFrames={16} seed={71 + beat.id} style={{ left: 32, top: 690 }} />
-        <InkAnnotation kind="arrow" width={160} height={120} color={palette.accentBright} strokeWidth={5} delayFrames={4} drawFrames={16} seed={72 + beat.id} style={{ left: 320, top: 530 }} />
+        {/* Hand-drawn brackets only when a real photo backdrop exists (no orphan overlays on empty grids) */}
+        {photoSrc && val1 && (
+          <>
+            <InkAnnotation kind="bracket_left" width={36} height={190} color={palette.primaryBright} strokeWidth={5} delayFrames={0} drawFrames={16} seed={71 + beat.id} style={{ left: 32, top: 690 }} />
+            <InkAnnotation kind="arrow" width={160} height={120} color={palette.accentBright} strokeWidth={5} delayFrames={4} drawFrames={16} seed={72 + beat.id} style={{ left: 320, top: 530 }} />
+          </>
+        )}
 
         {/* Rolling Counter Figures directly on dusk backdrop */}
         <div
           style={{
             position: "absolute",
-            left: 74,
+            left: photoSrc ? 74 : 44,
             right: 38,
             bottom: 148,
             display: "flex",
@@ -165,29 +169,37 @@ export const CounterSkyline: React.FC<{
             gap: 36,
           }}
         >
-          <div>
-            <div style={{ fontFamily: FONT_MONO, fontSize: 17, fontWeight: 900, color: palette.primaryBright, letterSpacing: "0.14em" }}>
-              {String(beat.stat_label || "PRIMARY METRIC").toUpperCase()}
-            </div>
-            <div style={{ display: "flex", alignItems: "baseline", gap: 18, flexWrap: "wrap" }}>
-              <span
-                style={{
-                  fontFamily: FONT_DISPLAY,
-                  fontSize: val1.length > 9 ? 112 : 152,
-                  lineHeight: 0.86,
-                  color: "#FFFFFF",
-                  textShadow: "0 12px 34px rgba(0,0,0,0.72)",
-                }}
-              >
-                {val1}
-              </span>
-              {beat.subline && (
-                <span style={{ fontFamily: FONT_SANS, fontSize: 28, fontWeight: 900, color: palette.accentBright }}>
-                  {beat.subline}
+          {val1 ? (
+            <div>
+              <div style={{ fontFamily: FONT_MONO, fontSize: 17, fontWeight: 900, color: palette.primaryBright, letterSpacing: "0.14em" }}>
+                {String(beat.stat_label || "KEY FIGURE").toUpperCase()}
+              </div>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 18, flexWrap: "wrap" }}>
+                <span
+                  style={{
+                    fontFamily: FONT_DISPLAY,
+                    fontSize: val1.length > 9 ? 112 : 152,
+                    lineHeight: 0.86,
+                    color: "#FFFFFF",
+                    textShadow: "0 12px 34px rgba(0,0,0,0.72)",
+                  }}
+                >
+                  {val1}
                 </span>
-              )}
+                {beat.subline && (
+                  <span style={{ fontFamily: FONT_SANS, fontSize: 28, fontWeight: 900, color: palette.accentBright }}>
+                    {beat.subline}
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
+          ) : (
+            beat.subline && (
+              <div style={{ fontFamily: FONT_SANS, fontSize: 38, fontWeight: 800, lineHeight: 1.28, color: "#F8FAFC", textShadow: "0 8px 24px rgba(0,0,0,0.72)" }}>
+                {beat.subline}
+              </div>
+            )
+          )}
 
           {val2 && (
             <div style={{ borderTop: "2.5px dashed rgba(250,245,232,0.34)", paddingTop: 26 }}>

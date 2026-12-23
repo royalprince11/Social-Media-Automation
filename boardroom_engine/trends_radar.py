@@ -347,10 +347,103 @@ def _get_live_india_yt_feeds(limit_channels: int = 5) -> List[Tuple[str, str, st
     return feeds
 
 
+_ROTATION_BUCKETS = (
+    "breaking_news",
+    "india_stories",
+    "tech_ai",
+    "cricket_sports",
+    "geopolitics",
+    "finance_business",
+)
+
+
+def _canonical_niche_bucket(niche: str) -> str:
+    n = str(niche or "").strip().lower()
+    if n in ("finance_policy", "finance_business", "economy", "markets", "business"):
+        return "finance_business"
+    if n in ("cricket_sports", "sports_culture", "sports", "cricket"):
+        return "cricket_sports"
+    if n in ("india_geopolitics", "geopolitics", "diplomacy", "defense_security", "defense"):
+        return "geopolitics"
+    if n in ("tech_ai", "space_science", "science_mystery", "tech", "ai", "science"):
+        return "tech_ai"
+    if n in ("history_archive", "history_untold", "health_medical", "india_stories", "society", "rescue"):
+        return "india_stories"
+    return "breaking_news"
+
+
+def get_recent_job_niches(limit: int = 2) -> List[str]:
+    """Return last N queued/completed job canonical niche buckets (Supabase first, local fallback)."""
+    recent: List[str] = []
+    try:
+        from .brains import load_env
+        from .cloud_sync import _sb_cfg
+        env = load_env()
+        url, key = _sb_cfg(env)
+        if url and key:
+            r = httpx.get(
+                f"{url}/rest/v1/episode_queue"
+                f"?select=niche,status,created_at"
+                f"&status=in.(pending,claimed_local,claimed_gh,awaiting_approval,approved,scheduled,published,completed)"
+                f"&order=created_at.desc&limit={max(4, limit * 2)}",
+                headers={"apikey": key, "Authorization": f"Bearer {key}"},
+                timeout=6.0,
+            )
+            if r.status_code == 200:
+                rows = r.json()
+                if isinstance(rows, list):
+                    for row in rows:
+                        if isinstance(row, dict) and row.get("niche"):
+                            recent.append(_canonical_niche_bucket(str(row["niche"])))
+                            if len(recent) >= limit:
+                                return recent
+    except Exception:
+        pass
+    rs_file = ROOT_DIR / "studio_v14" / "recent_styles.json"
+    if len(recent) < limit and rs_file.is_file():
+        try:
+            eps = (json.loads(rs_file.read_text(encoding="utf-8")).get("episodes") or [])
+            for ep in eps:
+                if isinstance(ep, dict) and ep.get("niche_world"):
+                    recent.append(_canonical_niche_bucket(str(ep["niche_world"])))
+                    if len(recent) >= limit:
+                        break
+        except Exception:
+            pass
+    return recent[:limit]
+
+
+def apply_niche_diversity_rotation(
+    scored: List[Dict[str, Any]],
+    recent_niches: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Penalize repeating the last 2 jobs' niches so auto-picks rotate across all 6 core buckets."""
+    rec = [_canonical_niche_bucket(x) for x in (recent_niches or []) if x][:2]
+    if not rec or not scored:
+        return scored
+    same_twice = len(rec) >= 2 and rec[0] == rec[1]
+    for it in scored:
+        bkt = _canonical_niche_bucket(str(it.get("niche") or ""))
+        penalty = 0.0
+        if same_twice and bkt == rec[0]:
+            penalty = -9.0
+        elif bkt == rec[0]:
+            penalty = -5.5
+        elif len(rec) >= 2 and bkt == rec[1]:
+            penalty = -3.0
+        elif bkt in _ROTATION_BUCKETS:
+            penalty = 2.0
+        it["niche_bucket"] = bkt
+        it["rotation_delta"] = penalty
+        it["score"] = round(float(it.get("score") or 0.0) + penalty, 2)
+    return scored
+
+
 def fetch_indian_trends(
     niche: str = "",
     limit: int = 12,
     print_candidates: bool = True,
+    recent_niches: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch, score, deduplicate, and rank fresh Indian trending topics (100% zero-cost)."""
     existing_slugs, existing_tokens = _collect_existing_topics()
@@ -363,8 +456,11 @@ def fetch_indian_trends(
     # 2. Live zero-cost India Google News RSS + YouTube India watchlist RSS + niche_sources India RSS
     feed_jobs: List[Tuple[str, str, str]] = [
         ("https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN", "breaking_news"),
-        (f"https://news.google.com/rss/search?q={quote_plus('India economy OR RBI OR startup OR ISRO OR SEBI OR UPI when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_biz", "finance_business"),
-        (f"https://news.google.com/rss/search?q={quote_plus('India tech OR AI OR railway OR defence OR cricket when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_tech", "tech_ai"),
+        (f"https://news.google.com/rss/search?q={quote_plus('India economy OR RBI OR startup OR SEBI OR UPI when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_biz", "finance_business"),
+        (f"https://news.google.com/rss/search?q={quote_plus('India tech OR AI OR ISRO OR semiconductor when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_tech", "tech_ai"),
+        (f"https://news.google.com/rss/search?q={quote_plus('India cricket OR IPL OR BCCI OR Team India when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_sports", "cricket_sports"),
+        (f"https://news.google.com/rss/search?q={quote_plus('India rescue OR railway OR Supreme Court OR disaster OR story when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_stories", "india_stories"),
+        (f"https://news.google.com/rss/search?q={quote_plus('India defence OR border OR diplomacy OR UN OR global tariff when:3d')}&hl=en-IN&gl=IN&ceid=IN:en", "google_news_IN_geo", "geopolitics"),
     ]
     if niche and niche != "editorial_real_media":
         nk = infer_niche_key("", niche)
@@ -448,6 +544,9 @@ def fetch_indian_trends(
         seen_toks.append(_token_set(title))
         scored.append(it_out)
 
+    if not req_niche_key:
+        rec = recent_niches if recent_niches is not None else get_recent_job_niches(limit=2)
+        apply_niche_diversity_rotation(scored, rec)
     scored.sort(key=lambda x: (1 if x["is_india"] else 0, x["score"], -x["age_hours"]), reverse=True)
     top = scored[:limit]
     if print_candidates and top:
