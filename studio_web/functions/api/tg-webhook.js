@@ -1,3 +1,4 @@
+import { formatReplyToContext } from "../_lib/brain.js";
 import {
   getGhConfig,
   getSbConfig,
@@ -551,7 +552,7 @@ async function enqueueEpisodeJob(env, { topic, niche = "", source = "telegram", 
       topic_slug: slug,
       niche: cleanNiche,
       status: "pending",
-      source: source === "force_gh" ? "telegram" : source,
+      source: source === "runner_preference" ? "telegram" : source,
       runner_preference: finalPref,
       retry_count: 0,
     },
@@ -807,9 +808,9 @@ async function processTelegramUpdate(update, env, origin = "") {
         await _cmdSendTg(env, _out.reply, _cChatId);
         return;
       }
-      if (_cCmd === "/force_gh") {
+      if (_cCmd === "/runner_preference") {
         if (!_cArg) {
-          await _cmdSendTg(env, "Usage: /force_gh <topic>", _cChatId);
+          await _cmdSendTg(env, "Usage: /runner_preference <topic>", _cChatId);
           return;
         }
         const _parsed = parseTopicAndNiche(_cArg);

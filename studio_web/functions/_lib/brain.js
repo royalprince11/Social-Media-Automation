@@ -1,3 +1,33 @@
+// === SMART_BOT_GUARD_V1 ===
+const ACK_ONLY_RE = /^(ok|okay|k|kk|okey|thik hai|theek hai|sahi hai|accha|acha|hmm|hm|nice|great|cool|done|thanks|thank you|shukriya)[.!?]*$/i;
+const DESTRUCTIVE_INTENT_RE = /\b(cancel|stop|ruko|band|reject|delete|hatao|kill|abort|pause|mat banao)\b/i;
+
+export function isPureAckMessage(text = "") {
+  const norm = String(text || "").trim().toLowerCase();
+  if (!norm || norm.length > 32) return false;
+  return ACK_ONLY_RE.test(norm);
+}
+
+export function hasExplicitDestructiveIntent(text = "") {
+  return DESTRUCTIVE_INTENT_RE.test(String(text || ""));
+}
+
+export function resolveExplicitRunnerOverride(text = "", fallback = "auto") {
+  const t = String(text || "").toLowerCase();
+  if (/\b(github|cloud|antigravity mat|laptop mat|system off|pc off)\b/.test(t)) return "github";
+  if (/\b(local|laptop|antigravity se)\b/.test(t)) return "local";
+  return fallback;
+}
+
+export function formatReplyToContext(replyTo) {
+  if (!replyTo) return "";
+  const body = String(replyTo.text || replyTo.caption || "").trim();
+  if (!body) return "";
+  const sender = replyTo.from?.is_bot ? "bot" : "user";
+  const mid = replyTo.message_id ? ` #${replyTo.message_id}` : "";
+  return `[User is replying directly to this previous ${sender} message${mid}: "${body.slice(0, 600)}"]\n`;
+}
+
 /**
  * Shared Conversational 24/7 AI Brain (Phase 3B)
  * Used identically by BOTH Telegram (`api/tg-webhook.js`) AND Web Studio (`api/chat.js`).
@@ -502,6 +532,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
   const rest = ctx.sbRestFn || sbRest;
 
   if (name === "cancel_job" || (name === "approve_schedule_or_reject" && String(args.action || "").toLowerCase() === "reject") || (name === "toggle_setting" && String(args.key || "") === "automation_paused" && String(args.value || "").toLowerCase() === "true")) {
+  if (!hasExplicitDestructiveIntent(userMessage || "")) return { ok: false, blocked: "BLOCKED_DESTRUCTIVE_WITHOUT_INTENT", message: "Explicit cancel/reject/stop confirmation chahiye." };
     if (!ctx.explicitDestructiveConfirmed && !hasExplicitDestructiveIntent(ctx.rawUserText || "")) {
       return {
         ok: false,
