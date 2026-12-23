@@ -13,7 +13,8 @@ import { getGhConfig, getSbConfig, ghFetch, istNow, sbRest } from "../../_lib/ba
 
 const HYBRID_WORKFLOW = "hybrid_shorts_autopilot.yml";
 const SOCIAL_WORKFLOW = "social_sync_and_publish.yml";
-const NEXT_GH_FALLBACK_DESC = "20:30 IST (15:00 UTC)";
+const NEXT_GH_FALLBACK_DESC = "30-min GitHub Cloud safety-net check";
+const WORKER_ONLINE_MAX_AGE_SEC = 240; // 4 min heartbeat threshold
 
 const AD_SPONSORED_RE =
   /\b(sponsored|advertisement|advertorial|paid partnership|partner content|promoted post|brand post|press release|pr wire|affiliate|promo code|discount code|coupon code|use code|giveaway|limited[- ]time offer|helps us grow|helps you grow|our ideas into|buy now|shop now|order now|sign up free|book a demo|start free trial|free trial|get started today|learn more at|click the link|link in bio|download now|upgrade now|save up to|flat \d+% off|lowest price|best price|unleash your|power your|reimagine your|elevate your|transform your business|next level|built for pros|made for creators|designed to help you|introducing the all[- ]new|dell pro precision|we help|our mission|our vision|our product|our brand)\b/i;
@@ -267,6 +268,30 @@ async function setSystemSetting(env, key, value) {
   });
 }
 
+export async function getLocalWorkerStatus(env, maxAgeSeconds = WORKER_ONLINE_MAX_AGE_SEC, sbRestFn = sbRest) {
+  const r = await sbRestFn(env, "system_settings?key=eq.local_worker_heartbeat&select=value_json&limit=1");
+  const hb = r.ok && Array.isArray(r.data) && r.data[0] ? r.data[0].value_json : null;
+  if (!hb || typeof hb !== "object" || !hb.last_seen_at_utc) {
+    return { online: false, reason: "no_heartbeat", age_sec: null, antigravity_ready: false, host: "", last_seen_at_utc: "" };
+  }
+  const ts = Date.parse(String(hb.last_seen_at_utc));
+  if (!Number.isFinite(ts)) {
+    return { online: false, reason: "invalid_timestamp", age_sec: null, antigravity_ready: false, host: String(hb.host || ""), last_seen_at_utc: String(hb.last_seen_at_utc || "") };
+  }
+  const ageSec = (Date.now() - ts) / 1000;
+  const agReady = hb.antigravity_ready === true;
+  const fresh = ageSec >= -30 && ageSec <= maxAgeSeconds;
+  const online = fresh && agReady;
+  return {
+    online,
+    reason: online ? "online" : !fresh ? "stale_heartbeat" : "antigravity_not_ready",
+    age_sec: Math.round(ageSec),
+    antigravity_ready: agReady,
+    host: String(hb.host || ""),
+    last_seen_at_utc: String(hb.last_seen_at_utc),
+  };
+}
+
 async function dispatchHybridWorkflow(env, { topic = "", niche = "breaking_news", forceRun = true, queueId = "" }) {
   const gh = getGhConfig(env);
   if (!gh.configured) return { ok: false, error: "GITHUB_PAT / GH_TOKEN missing in Cloudflare env" };
@@ -503,16 +528,36 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
 
     let dispatched = null;
+    let workerStatus = null;
     if (pref === "github") {
       dispatched = await dispatchHybridWorkflow(env, { topic, niche, forceRun: true, queueId: row?.id || "" });
+    } else if (pref === "auto") {
+      workerStatus = await getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest);
+      if (!workerStatus.online) {
+        // Laptop is offline / stale heartbeat / Antigravity not ready -> trigger GitHub Cloud immediately!
+        dispatched = await dispatchHybridWorkflow(env, { topic, niche, forceRun: true, queueId: row?.id || "" });
+      }
     }
+    const autoRouteNote =
+      pref === "auto"
+        ? workerStatus?.online
+          ? "Local laptop worker is online and will pick it up shortly."
+          : dispatched?.ok
+            ? `Laptop offline (${workerStatus?.reason || "stale"}) — GitHub Cloud triggered immediately (queue_id=${row?.id}).`
+            : `Laptop offline (${workerStatus?.reason || "stale"}) — immediate GH dispatch skipped (${dispatched?.error || "GITHUB_PAT missing"}; ${NEXT_GH_FALLBACK_DESC}).`
+        : pref === "github"
+          ? dispatched?.ok
+            ? `GitHub Cloud triggered immediately (queue_id=${row?.id}).`
+            : `GH dispatch failed: ${dispatched?.error || "unknown"}; ${NEXT_GH_FALLBACK_DESC}.`
+          : "Waiting for local laptop worker (pref=local).";
     return {
       ok: true,
       job: row,
+      local_worker: workerStatus,
       gh_dispatched: Boolean(dispatched?.ok),
       gh_dispatch_error: dispatched && !dispatched.ok ? dispatched.error : "",
       needs_laptop_note: pref === "local" ? "Note: cloud/Telegram cannot wake a sleeping laptop — local_hybrid_worker.py runs only when your laptop is awake." : "",
-      summary: `Queued #${row?.id} (${jobType}, ${niche}, pref=${pref})${dispatched?.ok ? " & dispatched GitHub workflow immediately" : dispatched ? ` (GH dispatch failed: ${dispatched.error}; next scheduled run: ${NEXT_GH_FALLBACK_DESC})` : ""}: ${topic}`,
+      summary: `Queued #${row?.id} (${jobType}, ${niche}, pref=${pref}): ${topic}\n${autoRouteNote}`,
     };
   }
 
@@ -556,7 +601,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
           : `Could not trigger immediate dispatch (${dispatched?.error || "GITHUB_PAT missing"}). Next scheduled GitHub fallback run: ${NEXT_GH_FALLBACK_DESC}.`
         : pref === "local"
           ? "Note: Telegram/cloud cannot wake a sleeping laptop — this will run once your laptop is awake."
-          : "Local worker will pick it up when awake; otherwise GitHub fallback runs at 20:30 IST.";
+          : "Laptop-first heartbeat routing: local worker picks it up immediately if online; otherwise GitHub Cloud 30-min takeover.";
     return {
       ok: true,
       job: row,
@@ -647,11 +692,12 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
   }
 
   if (name === "get_live_status") {
-    const [eq, ev, pausedRes, modeRes] = await Promise.all([
+    const [eq, ev, pausedRes, modeRes, workerStatus] = await Promise.all([
       rest(env, "episode_queue?select=id,topic,niche,status,runner_preference,runner_used,compliance_status,created_at&order=created_at.desc&limit=15"),
       rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=6"),
       rest(env, "system_settings?key=eq.automation_paused&select=value_json&limit=1"),
       rest(env, "system_settings?key=eq.approval_mode&select=value_json&limit=1"),
+      getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest),
     ]);
     const rows = eq.ok && Array.isArray(eq.data) ? eq.data : [];
     const counts = {};
@@ -664,6 +710,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       time_ist: istNow().display,
       automation_paused: paused,
       approval_mode: mode,
+      local_worker: workerStatus,
       active_job: active,
       counts,
       latest_events: ev.ok && Array.isArray(ev.data) ? ev.data : [],

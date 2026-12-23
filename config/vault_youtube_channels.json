@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "description": "Editable YouTube creator & official channel watchlist for the Telegram Media Vault Curator (8 canonical niches). Runtime resolves @handle -> channel_id automatically (no hardcoded fake UC... IDs) and falls back gracefully to trends_radar.py.",
+  "niches": {
+    "ai_tech": [
+      { "handle": "@varunmayya", "name": "Varun Mayya", "style": "explainer", "region": "IN" },
+      { "handle": "@TechBurner", "name": "Tech Burner", "style": "breakdown", "region": "IN" },
+      { "handle": "@Fireship", "name": "Fireship", "style": "news_fast", "region": "GLOBAL" },
+      { "handle": "@TwoMinutePapers", "name": "Two Minute Papers", "style": "explainer", "region": "GLOBAL" },
+      { "handle": "@ColdFusion", "name": "ColdFusion", "style": "documentary", "region": "GLOBAL" },
+      { "handle": "@Veritasium", "name": "Veritasium", "style": "documentary", "region": "GLOBAL" }
+    ],
+    "geopolitics": [
+      { "handle": "@dhruvrathee", "name": "Dhruv Rathee", "style": "documentary", "region": "IN" },
+      { "handle": "@NitishRajput", "name": "Nitish Rajput", "style": "documentary", "region": "IN" },
+      { "handle": "@mohak_mangal", "name": "Mohak Mangal", "style": "explainer", "region": "IN" },
+      { "handle": "@StudyIQEducationLtd", "name": "StudyIQ", "style": "explainer", "region": "IN" },
+      { "handle": "@Firstpost", "name": "Firstpost", "style": "news_fast", "region": "IN" },
+      { "handle": "@JohnnyHarris", "name": "Johnny Harris", "style": "documentary", "region": "GLOBAL" }
+    ],
+    "cricket_sports": [
+      { "handle": "@AakashChopra", "name": "Aakash Chopra", "style": "breakdown", "region": "IN" },
+      { "handle": "@cricbuzz", "name": "Cricbuzz", "style": "breakdown", "region": "IN" },
+      { "handle": "@SportsTak", "name": "Sports Tak", "style": "news_fast", "region": "IN" },
+      { "handle": "@RJRaunacNoPo", "name": "RJ Raunac", "style": "news_fast", "region": "IN" }
+    ],
+    "bollywood_ent": [
+      { "handle": "@YRF", "name": "Yash Raj Films", "style": "news_fast", "region": "IN" },
+      { "handle": "@TSeries", "name": "T-Series", "style": "news_fast", "region": "IN" },
+      { "handle": "@TheLallantop", "name": "The Lallantop", "style": "explainer", "region": "IN" }
+    ],
+    "finance_business": [
+      { "handle": "@ThinkSchool", "name": "Think School", "style": "documentary", "region": "IN" },
+      { "handle": "@FinologyLegal", "name": "Finology Legal", "style": "explainer", "region": "IN" },
+      { "handle": "@LabourLawAdvisor", "name": "Labour Law Advisor", "style": "explainer", "region": "IN" },
+      { "handle": "@pranjalkamra", "name": "Pranjal Kamra", "style": "breakdown", "region": "IN" },
+      { "handle": "@AevyTV", "name": "Aevy TV", "style": "documentary", "region": "IN" }
+    ],
+    "breaking_disaster": [
+      { "handle": "@WION", "name": "WION", "style": "news_fast", "region": "IN" },
+      { "handle": "@Firstpost", "name": "Firstpost", "style": "news_fast", "region": "IN" },
+      { "handle": "@BBCNews", "name": "BBC News", "style": "news_fast", "region": "GLOBAL" },
+      { "handle": "@Vox", "name": "Vox", "style": "explainer", "region": "GLOBAL" }
+    ],
+    "india_stories": [
+      { "handle": "@AbhiandNiyu", "name": "Abhi and Niyu", "style": "explainer", "region": "IN" },
+      { "handle": "@mohak_mangal", "name": "Mohak Mangal", "style": "documentary", "region": "IN" },
+      { "handle": "@TheLallantop", "name": "The Lallantop", "style": "documentary", "region": "IN" },
+      { "handle": "@AevyTV", "name": "Aevy TV", "style": "explainer", "region": "IN" }
+    ],
+    "history_culture": [
+      { "handle": "@GetsetflyFACT", "name": "GetsetflyFACT", "style": "documentary", "region": "IN" },
+      { "handle": "@GauravThakur-GSF", "name": "Gaurav Thakur", "style": "documentary", "region": "IN" },
+      { "handle": "@RAAAZofficial", "name": "RAAAZ", "style": "documentary", "region": "IN" },
+      { "handle": "@RealLifeLore", "name": "RealLifeLore", "style": "explainer", "region": "GLOBAL" }
+    ]
+  }
+}

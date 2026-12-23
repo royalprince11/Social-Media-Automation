@@ -1,4 +1,4 @@
-name: Hybrid Shorts Autopilot (Morning Trend + Evening GH Fallback)
+name: Hybrid Shorts Autopilot (Morning Trend + Heartbeat GH Takeover)
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ on:
         default: "breaking_news"
         type: string
       force_run:
-        description: "Bypass today-already-completed guard (still respects automation_paused unless true)"
+        description: "Bypass laptop-online/pending guard (still respects automation_paused unless true)"
         required: false
         default: false
         type: boolean
@@ -26,8 +26,8 @@ on:
   schedule:
     # 07:00 IST = 01:30 UTC — Morning Trend Scout
     - cron: "30 1 * * *"
-    # 20:30 IST = 15:00 UTC — Evening Fallback Render
-    - cron: "0 15 * * *"
+    # Every 30 min — lightweight laptop-offline / stale-claim takeover check (exits in ~10s when idle)
+    - cron: "*/30 * * * *"
 
 concurrency:
   group: hybrid-shorts-autopilot
@@ -49,8 +49,6 @@ env:
   TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
   TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
   TELEGRAM_VAULT_CHANNEL_ID: ${{ secrets.TELEGRAM_VAULT_CHANNEL_ID }}
-  PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
-  PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
 
 jobs:
   morning_trend_scout:
@@ -98,7 +96,7 @@ jobs:
           "
 
   evening_fallback_render:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 15 * * *') || (github.event_name == 'workflow_dispatch' && !(github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true))
+    if: (github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *') || (github.event_name == 'workflow_dispatch' && !(github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -116,36 +114,45 @@ jobs:
           python -m pip install --upgrade pip
           pip install httpx
 
-      - name: Release stale claims & check pause/today guard
+      - name: Release stale claims & check heartbeat / pending guard
         id: guard
         env:
           FORCE_RUN_INPUT: ${{ github.event.inputs.force_run }}
           DISPATCH_QUEUE_ID_INPUT: ${{ github.event.inputs.queue_id }}
+          DISPATCH_TOPIC_INPUT: ${{ github.event.inputs.topic }}
         run: |
           python -c "
           import json, os
           from studio_v14 import job_queue
-          rel = job_queue.release_stale_claims(stale_minutes=40)
-          print('[GUARD] Stale release:', json.dumps(rel))
+          rel_local = job_queue.release_stale_claims(stale_minutes=20, runner_status_filter='claimed_local')
+          rel_gh = job_queue.release_stale_claims(stale_minutes=40, runner_status_filter='claimed_gh')
+          print('[GUARD] Stale release local(>20m):', json.dumps(rel_local), '| gh(>40m):', json.dumps(rel_gh))
           force_run = os.environ.get('FORCE_RUN_INPUT', '').lower() == 'true'
           explicit_qid = os.environ.get('DISPATCH_QUEUE_ID_INPUT', '').strip()
+          explicit_topic = os.environ.get('DISPATCH_TOPIC_INPUT', '').strip()
           paused = job_queue.is_automation_paused()
           if paused and not force_run:
               print('[GUARD] automation_paused=true — exiting cleanly.')
               should_run = False
-          elif force_run:
-              print('[GUARD] force_run=true — proceeding.')
+          elif force_run or explicit_topic:
+              print('[GUARD] explicit force_run/topic dispatch — proceeding.')
               should_run = True
           elif explicit_qid:
-              print(f'[GUARD] explicit workflow_dispatch queue_id={explicit_qid} — proceeding (claim still enforces runner_preference in (auto,github)).')
+              print(f'[GUARD] explicit workflow_dispatch queue_id={explicit_qid} — proceeding (claim enforces runner_preference in (auto,github)).')
               should_run = True
           else:
-              info = job_queue.get_today_activity('Asia/Kolkata')
-              print('[GUARD] Today activity:', json.dumps(info, ensure_ascii=False))
-              if info.get('has_completed_or_active'):
-                  print('Already completed or active today — skipping fallback')
+              wstat = job_queue.get_local_worker_status(max_age_seconds=240)
+              elig = job_queue.has_eligible_pending_job('gh')
+              print('[GUARD] Local worker:', json.dumps({k: wstat.get(k) for k in ('online', 'reason', 'age_sec', 'antigravity_ready')}))
+              print('[GUARD] Eligible pending:', json.dumps(elig, ensure_ascii=False))
+              if wstat.get('online'):
+                  print('[GUARD] Local laptop worker online — skipping GH takeover (exiting fast).')
+                  should_run = False
+              elif not elig.get('has_pending'):
+                  print('[GUARD] No eligible pending auto/github job — skipping cleanly (no Node/Remotion install).')
                   should_run = False
               else:
+                  print('[GUARD] Laptop offline & eligible pending job found — taking over immediately!')
                   should_run = True
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
               fh.write(f'should_run={str(should_run).lower()}\n')

@@ -589,7 +589,29 @@ async function getEpisodeQueueSummary(env) {
   };
 }
 
-async function dispatchHybridFallback(env, { topic = "", niche = "breaking_news", forceRun = true }) {
+async function getLocalWorkerHeartbeat(env, maxAgeSeconds = 240) {
+  const r = await sbRest(env, "system_settings?key=eq.local_worker_heartbeat&select=value_json&limit=1");
+  const hb = r.ok && Array.isArray(r.data) && r.data[0] ? r.data[0].value_json : null;
+  if (!hb || typeof hb !== "object" || !hb.last_seen_at_utc) {
+    return { online: false, reason: "no_heartbeat", age_sec: null, antigravity_ready: false };
+  }
+  const ts = Date.parse(String(hb.last_seen_at_utc));
+  if (!Number.isFinite(ts)) {
+    return { online: false, reason: "invalid_timestamp", age_sec: null, antigravity_ready: false };
+  }
+  const ageSec = (Date.now() - ts) / 1000;
+  const agReady = hb.antigravity_ready === true;
+  const fresh = ageSec >= -30 && ageSec <= maxAgeSeconds;
+  const online = fresh && agReady;
+  return {
+    online,
+    reason: online ? "online" : !fresh ? "stale_heartbeat" : "antigravity_not_ready",
+    age_sec: Math.round(ageSec),
+    antigravity_ready: agReady,
+  };
+}
+
+async function dispatchHybridFallback(env, { topic = "", niche = "breaking_news", forceRun = true, queueId = "" }) {
   const { token, repo } = getGhDetails(env);
   if (!token) return { ok: false, error: "GITHUB_PAT / GH_TOKEN missing in Cloudflare env" };
   try {
@@ -607,6 +629,7 @@ async function dispatchHybridFallback(env, { topic = "", niche = "breaking_news"
           topic: String(topic || "").slice(0, 200),
           niche: String(niche || "breaking_news"),
           force_run: Boolean(forceRun),
+          queue_id: queueId ? String(queueId) : "",
         },
       }),
     });
@@ -646,12 +669,16 @@ async function processTelegramUpdate(update, env, origin = "") {
       const _cCmd = _cParts[0].split("@")[0].toLowerCase();
       const _cArg = _cText.slice(_cParts[0].length).trim();
       if (_cCmd === "/health" || _cCmd === "/status") {
-        const [_h, _q] = await Promise.all([_cmdHealth(env), getEpisodeQueueSummary(env)]);
+        const [_h, _q, _w] = await Promise.all([_cmdHealth(env), getEpisodeQueueSummary(env), getLocalWorkerHeartbeat(env, 240)]);
         const _lines = [`[COMMANDER CLOUD · ${_h.score}]`];
         for (const [_k, _v] of Object.entries(_h.checks)) {
           _lines.push(`• ${_k}: ${_v.ok ? "OK" : "FAIL"} (${_v.detail})`);
         }
-        _lines.push("", "[HYBRID EPISODE QUEUE]");
+        _lines.push(
+          "",
+          `[LAPTOP WORKER] ${_w.online ? `ONLINE (${_w.age_sec}s ago, Antigravity ready)` : `OFFLINE (${_w.reason}${_w.age_sec !== null ? `, ${_w.age_sec}s ago` : ""})`}`,
+          "[HYBRID EPISODE QUEUE]"
+        );
         if (_q.ok) {
           _lines.push(`• Pending: ${_q.counts.pending || 0} | Local Active: ${_q.counts.claimed_local || 0} | GH Active: ${_q.counts.claimed_gh || 0}`);
           _lines.push(`• Completed Today (IST): ${_q.completedToday} | Failed: ${_q.counts.failed || 0}`);
@@ -696,13 +723,27 @@ async function processTelegramUpdate(update, env, origin = "") {
           return;
         }
         const _j = _enq.job || {};
-        await _cmdSendTg(
-          env,
-          _enq.deduped
-            ? `[QUEUE] Already exists (#${_j.id} · ${_j.status}): ${_j.topic}`
-            : `[QUEUE] Added #${_j.id} (pending)\nTopic: ${_j.topic}\nNiche: ${_j.niche}\nRunner: Local Antigravity Pro (auto-fallback GH 20:30 IST if laptop stays off)`,
-          _cChatId
-        );
+        if (_enq.deduped) {
+          await _cmdSendTg(env, `[QUEUE] Already exists (#${_j.id} · ${_j.status}): ${_j.topic}`, _cChatId);
+          return;
+        }
+        const _w = await getLocalWorkerHeartbeat(env, 240);
+        if (_w.online) {
+          await _cmdSendTg(
+            env,
+            `[QUEUE] Added #${_j.id} (pending, pref=auto)\nTopic: ${_j.topic}\nNiche: ${_j.niche}\nRunner: Local laptop worker is ONLINE (${_w.age_sec}s ago) and will pick it up shortly!`,
+            _cChatId
+          );
+        } else {
+          const _disp = await dispatchHybridFallback(env, { topic: _j.topic, niche: _j.niche, forceRun: true, queueId: _j.id });
+          await _cmdSendTg(
+            env,
+            _disp.ok
+              ? `[QUEUE] Added #${_j.id} (pref=auto) — Laptop OFFLINE (${_w.reason}), so GitHub Cloud was triggered immediately!\nTopic: ${_j.topic}\nNiche: ${_j.niche}`
+              : `[QUEUE] Added #${_j.id} (pref=auto) — Laptop OFFLINE (${_w.reason}); immediate GH dispatch skipped (${_disp.error}). 30-min safety-net takeover will pick it up.\nTopic: ${_j.topic}`,
+            _cChatId
+          );
+        }
         return;
       }
       if (_cCmd === "/trend") {
@@ -725,9 +766,21 @@ async function processTelegramUpdate(update, env, origin = "") {
           return;
         }
         const _j = _enq.job || {};
+        if (_enq.deduped) {
+          await _cmdSendTg(env, `[TREND] Already queued #${_j.id}\nTopic: ${_j.topic}\nNiche: ${_j.niche}`, _cChatId);
+          return;
+        }
+        const _w = await getLocalWorkerHeartbeat(env, 240);
+        let _routeMsg = `Local laptop worker is ONLINE (${_w.age_sec}s ago) — will pick it up shortly.`;
+        if (!_w.online) {
+          const _disp = await dispatchHybridFallback(env, { topic: _j.topic, niche: _j.niche, forceRun: true, queueId: _j.id });
+          _routeMsg = _disp.ok
+            ? `Laptop OFFLINE (${_w.reason}) — GitHub Cloud triggered immediately!`
+            : `Laptop OFFLINE (${_w.reason}) — dispatch skipped (${_disp.error}); 30-min takeover will pick it up.`;
+        }
         await _cmdSendTg(
           env,
-          `[TREND] ${_enq.deduped ? "Already queued" : "Queued"} #${_j.id}\nTopic: ${_j.topic}\nNiche: ${_j.niche}\nSource: ${_pick.source || "trending_pool"}`,
+          `[TREND] Queued #${_j.id}\nTopic: ${_j.topic}\nNiche: ${_j.niche}\nSource: ${_pick.source || "trending_pool"}\n${_routeMsg}`,
           _cChatId
         );
         return;
@@ -749,7 +802,7 @@ async function processTelegramUpdate(update, env, origin = "") {
           return;
         }
         const _j = _enq.job || {};
-        const _disp = await dispatchHybridFallback(env, { topic: _j.topic, niche: _j.niche, forceRun: true });
+        const _disp = await dispatchHybridFallback(env, { topic: _j.topic, niche: _j.niche, forceRun: true, queueId: _j.id });
         await _cmdSendTg(
           env,
           _disp.ok

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import socket
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -29,6 +31,8 @@ from studio_v14.telemetry import emit_event, get_recent_events  # noqa: E402
 
 TABLE = "episode_queue"
 SETTINGS_TABLE = "system_settings"
+WORKER_HEARTBEAT_KEY = "local_worker_heartbeat"
+DEFAULT_WORKER_ONLINE_MAX_AGE_SEC = 240  # 4 min threshold
 MAX_RETRY_COUNT = 2  # retry_count allowed: 0, 1, 2 (3rd failure dead-letters as `failed`)
 
 VALID_JOB_TYPES = {"create", "edit_episode"}
@@ -156,6 +160,89 @@ def is_automation_paused(env: Optional[Dict[str, str]] = None) -> bool:
 def get_approval_mode(env: Optional[Dict[str, str]] = None) -> str:
     val = str(get_setting("approval_mode", "approve_first", env=env) or "approve_first").strip().lower()
     return val if val in ("approve_first", "auto_publish", "draft_only") else "approve_first"
+
+
+def update_worker_heartbeat(
+    antigravity_ready: bool,
+    *,
+    host: str = "",
+    pid: int = 0,
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Upsert lightweight laptop worker heartbeat inside system_settings (no extra table)."""
+    payload = {
+        "last_seen_at_utc": _utc_iso(),
+        "host": str(host or socket.gethostname())[:80],
+        "antigravity_ready": bool(antigravity_ready),
+        "pid": int(pid or os.getpid()),
+    }
+    res = set_setting(WORKER_HEARTBEAT_KEY, payload, env=env)
+    return {"ok": bool(res.get("ok")), "heartbeat": payload, "error": res.get("error", "")}
+
+
+def get_local_worker_status(
+    max_age_seconds: int = DEFAULT_WORKER_ONLINE_MAX_AGE_SEC,
+    *,
+    require_antigravity_ready: bool = True,
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Return structured laptop worker liveness check from system_settings.local_worker_heartbeat."""
+    hb = get_setting(WORKER_HEARTBEAT_KEY, None, env=env)
+    if not isinstance(hb, dict) or not hb.get("last_seen_at_utc"):
+        return {"online": False, "reason": "no_heartbeat", "age_sec": None, "antigravity_ready": False, "heartbeat": None}
+    raw_ts = str(hb.get("last_seen_at_utc") or "").strip()
+    try:
+        dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        age_sec = (_utc_now() - dt.astimezone(timezone.utc)).total_seconds()
+    except Exception:
+        return {"online": False, "reason": "invalid_timestamp", "age_sec": None, "antigravity_ready": False, "heartbeat": hb}
+
+    ag_ready = bool(hb.get("antigravity_ready"))
+    fresh = (-30.0 <= age_sec <= float(max_age_seconds))
+    online = fresh and (ag_ready or not require_antigravity_ready)
+    reason = "online" if online else ("stale_heartbeat" if not fresh else "antigravity_not_ready")
+    return {
+        "online": online,
+        "reason": reason,
+        "age_sec": round(age_sec, 1),
+        "antigravity_ready": ag_ready,
+        "host": str(hb.get("host") or ""),
+        "pid": hb.get("pid"),
+        "last_seen_at_utc": raw_ts,
+        "heartbeat": hb,
+    }
+
+
+def is_local_worker_online(
+    max_age_seconds: int = DEFAULT_WORKER_ONLINE_MAX_AGE_SEC,
+    *,
+    require_antigravity_ready: bool = True,
+    env: Optional[Dict[str, str]] = None,
+) -> bool:
+    return bool(
+        get_local_worker_status(
+            max_age_seconds=max_age_seconds,
+            require_antigravity_ready=require_antigravity_ready,
+            env=env,
+        ).get("online")
+    )
+
+
+def has_eligible_pending_job(runner_type: str = "gh", *, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Lightweight check whether any pending job exists for runner_type ('gh' or 'local')."""
+    rt = str(runner_type or "gh").strip().lower()
+    allowed_prefs = "in.(auto,local)" if rt in ("local", "antigravity_local") else "in.(auto,github)"
+    query = (
+        f"status=eq.pending&runner_preference={allowed_prefs}&retry_count=lte.{MAX_RETRY_COUNT}"
+        "&select=id,topic,runner_preference,created_at&order=runner_preference.desc,created_at.asc&limit=5"
+    )
+    ok, _, rows, err = _rest_request("GET", TABLE, query, env=env)
+    if not ok:
+        return {"ok": False, "has_pending": False, "count": 0, "jobs": [], "error": err}
+    items = rows if isinstance(rows, list) else []
+    return {"ok": True, "has_pending": len(items) > 0, "count": len(items), "jobs": items}
 
 
 def enqueue_job(
@@ -312,15 +399,25 @@ def update_heartbeat(queue_id: int, *, env: Optional[Dict[str, str]] = None) -> 
     return isinstance(data, list) and len(data) > 0
 
 
-def release_stale_claims(stale_minutes: int = 40, *, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+def release_stale_claims(
+    stale_minutes: int = 40,
+    *,
+    runner_status_filter: Optional[str] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     """Reset stale claimed rows back to pending, or dead-letter to failed if retry_count > MAX_RETRY_COUNT."""
     mins = max(5, int(stale_minutes))
     cutoff = _utc_iso(_utc_now() - timedelta(minutes=mins))
+    st_filter = (
+        f"status=eq.{runner_status_filter}"
+        if runner_status_filter in ("claimed_local", "claimed_gh")
+        else "status=in.(claimed_local,claimed_gh)"
+    )
     or_filter = f"or=(heartbeat_at.lt.{quote(cutoff)},and(heartbeat_at.is.null,claimed_at.lt.{quote(cutoff)}))"
     ok, _, stale_rows, err = _rest_request(
         "GET",
         TABLE,
-        f"status=in.(claimed_local,claimed_gh)&{or_filter}&select=id,retry_count,claimed_by",
+        f"{st_filter}&{or_filter}&select=id,retry_count,claimed_by",
         env=env,
     )
     if not ok:
@@ -542,6 +639,7 @@ def _main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status")
+    sub.add_parser("worker-status")
     sub.add_parser("check-today")
     sub.add_parser("pause")
     sub.add_parser("resume")
@@ -582,6 +680,9 @@ def _main() -> int:
     args = ap.parse_args()
     if args.cmd == "status":
         out = get_queue_status()
+    elif args.cmd == "worker-status":
+        ws = get_local_worker_status()
+        out = {"ok": True, **ws}
     elif args.cmd == "check-today":
         out = get_today_activity()
     elif args.cmd == "pause":

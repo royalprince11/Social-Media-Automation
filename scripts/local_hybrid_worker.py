@@ -45,6 +45,9 @@ LOCK_FILE = ROOT_DIR / "data" / "local_hybrid_worker.lock"
 PROMPTS_DIR = ROOT_DIR / "data" / "worker_prompts"
 
 DEFAULT_POLL_SEC = 120
+WATCH_POLL_SEC = 45
+WORKER_HEARTBEAT_SEC = 150  # 2.5 min (online threshold in Supabase/Cloudflare is 240s = 4 min)
+SLEEP_BACKOFF_SEC = 20  # transient Wi-Fi / DNS reconnect grace after Windows Sleep
 HEARTBEAT_SEC = 180
 JOB_TIMEOUT_SEC = 1800  # 30 min hard cap
 META_POLL_SEC = 25
@@ -152,8 +155,47 @@ class HeartbeatLoop:
 
     def _run(self) -> None:
         while not self._stop.wait(self.interval_sec):
-            ok = job_queue.update_heartbeat(self.queue_id)
-            print(f"[LOCAL-WORKER] heartbeat queue_id={self.queue_id} ok={ok}", flush=True)
+            try:
+                ok = job_queue.update_heartbeat(self.queue_id)
+                print(f"[LOCAL-WORKER] heartbeat queue_id={self.queue_id} ok={ok}", flush=True)
+            except Exception as exc:
+                print(f"[LOCAL-WORKER WARN] job heartbeat transient error: {type(exc).__name__} (will retry)", flush=True)
+
+
+class WorkerHeartbeatDaemon:
+    """Publishes laptop worker liveness into system_settings.local_worker_heartbeat every 150s."""
+
+    def __init__(self, env: Dict[str, str], interval_sec: int = WORKER_HEARTBEAT_SEC) -> None:
+        self.env = env
+        self.interval_sec = interval_sec
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def beat_once(self) -> bool:
+        try:
+            env_ready, _, _ = _resolve_agent_runtime_env(self.env)
+            res = job_queue.update_worker_heartbeat(env_ready, host=socket.gethostname(), pid=os.getpid(), env=self.env)
+            ok = bool(res.get("ok"))
+            print(f"[LOCAL-WORKER] worker_heartbeat ok={ok} antigravity_ready={env_ready}", flush=True)
+            return ok
+        except (httpx.HTTPError, OSError, socket.gaierror) as exc:
+            print(f"[LOCAL-WORKER WARN] worker_heartbeat network blip ({type(exc).__name__}) — keeping alive.", flush=True)
+            return False
+        except Exception as exc:
+            print(f"[LOCAL-WORKER WARN] worker_heartbeat error ({type(exc).__name__}) — keeping alive.", flush=True)
+            return False
+
+    def start(self) -> None:
+        self.beat_once()
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5.0)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval_sec):
+            self.beat_once()
 
 
 def ship_temp_video_and_buttons(
@@ -500,10 +542,12 @@ def run_dry_run(env: Dict[str, str]) -> int:
         "edit_instructions": "Make Beat 03 headline larger and add warmer scrim behind Beat 01 title.",
     }
     env_ready, child_env, env_reason = _resolve_agent_runtime_env(env)
+    w_stat = job_queue.get_local_worker_status(env=env) if sb_ok else {"online": False, "reason": "no_supabase"}
     agy_found = bool(shutil.which("agy"))
     print("[LOCAL-WORKER DRY-RUN]")
     print(f"  worker_id      : {_worker_id()}")
     print(f"  supabase_cfg   : {'OK' if sb_ok else 'MISSING'} ({sb_info})")
+    print(f"  worker_hb      : online={w_stat.get('online')} reason={w_stat.get('reason')} age_sec={w_stat.get('age_sec')}")
     print(f"  agentapi_bat   : {'OK' if bat_ok else 'MISSING'} ({AGENTAPI_BAT})")
     print(f"  ls_env_ready   : {'OK' if env_ready else 'MISSING'} (addr_set={bool(child_env.get('ANTIGRAVITY_LS_ADDRESS'))}, csrf_set={bool(child_env.get('ANTIGRAVITY_CSRF_TOKEN'))}, reason={env_reason})")
     print(f"  agy_cli_path   : {'FOUND' if agy_found else 'NOT_IN_PATH'}")
@@ -523,8 +567,9 @@ def run_dry_run(env: Dict[str, str]) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Local Antigravity Hybrid Worker (Phase 3A)")
+    ap = argparse.ArgumentParser(description="Local Antigravity Hybrid Worker (Heartbeat Laptop-First)")
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--watch", action="store_true", help="Continuous 45s polling with 150s worker heartbeat & sleep/resume resilience")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--interval", type=int, default=DEFAULT_POLL_SEC)
     ap.add_argument("--ship-meta", type=int, default=0, help="Upload MP4 to rendered-videos (non-fatal) + send Telegram inline buttons for queue_id")
@@ -547,41 +592,66 @@ def main() -> int:
         return 1
 
     wid = _worker_id()
-    print(f"[LOCAL-WORKER] Starting worker={wid} once={args.once} interval={args.interval}s", flush=True)
-    while True:
-        lock = SingleJobLock()
-        ok_lock, lock_info = lock.acquire()
-        if not ok_lock:
-            print(f"[LOCAL-WORKER] Busy: {lock_info}", flush=True)
-            if args.once:
-                return 0
-            time.sleep(max(30, args.interval))
-            continue
+    poll_sec = WATCH_POLL_SEC if args.watch else max(30, args.interval)
+    print(f"[LOCAL-WORKER] Starting worker={wid} once={args.once} watch={args.watch} poll={poll_sec}s hb={WORKER_HEARTBEAT_SEC}s", flush=True)
 
-        try:
-            rel = job_queue.release_stale_claims(stale_minutes=40, env=env)
-            if rel.get("released") or rel.get("dead_lettered"):
-                print(f"[LOCAL-WORKER] Stale maintenance: {rel}", flush=True)
+    whb = WorkerHeartbeatDaemon(env, interval_sec=WORKER_HEARTBEAT_SEC)
+    if args.once:
+        whb.beat_once()
+    else:
+        whb.start()
 
-            env_ready, _, env_reason = _resolve_agent_runtime_env(env)
-            if not env_ready:
-                print(f"[LOCAL-WORKER] Skipping claim — {_actionable_missing_env_msg(env_reason)}", flush=True)
+    try:
+        while True:
+            lock = SingleJobLock()
+            ok_lock, lock_info = lock.acquire()
+            if not ok_lock:
+                print(f"[LOCAL-WORKER] Busy: {lock_info}", flush=True)
+                if args.once:
+                    return 0
+                time.sleep(poll_sec)
+                continue
+
+            try:
+                rel = job_queue.release_stale_claims(stale_minutes=40, env=env)
+                if rel.get("released") or rel.get("dead_lettered"):
+                    print(f"[LOCAL-WORKER] Stale maintenance: {rel}", flush=True)
+
+                env_ready, _, env_reason = _resolve_agent_runtime_env(env)
+                if not env_ready:
+                    print(f"[LOCAL-WORKER] Skipping claim — {_actionable_missing_env_msg(env_reason)}", flush=True)
+                    if args.once:
+                        return 1
+                else:
+                    job = job_queue.claim_next_job("local", wid, env=env)
+                    if not job:
+                        print("[LOCAL-WORKER] No claimable pending jobs (or automation_paused=true).", flush=True)
+                        if args.once:
+                            return 0
+                    else:
+                        rc = execute_one_job(job, env)
+                        if args.once:
+                            return rc
+            except (httpx.HTTPError, OSError, socket.gaierror) as net_exc:
+                # Sleep/resume Wi-Fi reconnect grace: NEVER crash on transient DNS/socket drops!
+                print(f"[LOCAL-WORKER WARN] Transient network drop ({type(net_exc).__name__}: {str(net_exc)[:120]}) — retrying in {SLEEP_BACKOFF_SEC}s.", flush=True)
                 if args.once:
                     return 1
-            else:
-                job = job_queue.claim_next_job("local", wid, env=env)
-                if not job:
-                    print("[LOCAL-WORKER] No claimable pending jobs (or automation_paused=true).", flush=True)
-                    if args.once:
-                        return 0
-                else:
-                    rc = execute_one_job(job, env)
-                    if args.once:
-                        return rc
-        finally:
-            lock.release()
+                time.sleep(SLEEP_BACKOFF_SEC)
+                continue
+            except Exception as loop_exc:
+                print(f"[LOCAL-WORKER WARN] Poll loop exception ({type(loop_exc).__name__}: {str(loop_exc)[:140]}) — retrying in {SLEEP_BACKOFF_SEC}s.", flush=True)
+                if args.once:
+                    return 1
+                time.sleep(SLEEP_BACKOFF_SEC)
+                continue
+            finally:
+                lock.release()
 
-        time.sleep(max(30, args.interval))
+            time.sleep(poll_sec)
+    finally:
+        if not args.once:
+            whb.stop()
 
 
 if __name__ == "__main__":

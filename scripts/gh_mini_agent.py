@@ -1153,7 +1153,7 @@ def _download_verified_clips(
     niche: str = "",
     env: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
-    """Pull ONLY copyright-safe clips (harvest buckets + live Wikimedia Commons/Internet Archive search + optional Pexels/Pixabay)."""
+    """Pull ONLY copyright-safe zero-key clips (harvest buckets + live Wikimedia Commons & Internet Archive search)."""
     pub_dir.mkdir(parents=True, exist_ok=True)
     e = env or {}
     cands: List[Dict[str, str]] = []
@@ -1252,42 +1252,6 @@ def _download_verified_clips(
                                     break
             except Exception:
                 pass
-
-    # Optional Pexels Video API (fail-soft if key absent)
-    px_key = str(e.get("PEXELS_API_KEY") or "").strip()
-    if px_key and q_words and len(cands) < max_clips * 2:
-        try:
-            rp = httpx.get(
-                "https://api.pexels.com/videos/search",
-                params={"query": q_words, "per_page": "4", "orientation": "portrait"},
-                headers={"Authorization": px_key},
-                timeout=12.0,
-            )
-            if rp.status_code == 200:
-                for vid in (rp.json().get("videos") or []):
-                    files = [f for f in (vid.get("video_files") or []) if str(f.get("file_type") or "") == "video/mp4"]
-                    files.sort(key=lambda f: abs(int(f.get("height") or 720) - 1280))
-                    if files and files[0].get("link"):
-                        cands.append({"url": str(files[0]["link"]), "source": "Pexels"})
-        except Exception:
-            pass
-
-    # Optional Pixabay Video API (fail-soft if key absent)
-    pb_key = str(e.get("PIXABAY_API_KEY") or "").strip()
-    if pb_key and q_words and len(cands) < max_clips * 2:
-        try:
-            rpb = httpx.get(
-                "https://pixabay.com/api/videos/",
-                params={"key": pb_key, "q": q_words, "per_page": "4"},
-                timeout=12.0,
-            )
-            if rpb.status_code == 200:
-                for hit in (rpb.json().get("hits") or []):
-                    v_obj = (hit.get("videos") or {}).get("medium") or (hit.get("videos") or {}).get("small") or {}
-                    if v_obj.get("url"):
-                        cands.append({"url": str(v_obj["url"]), "source": "Pixabay"})
-        except Exception:
-            pass
 
     saved: List[Dict[str, Any]] = []
     seen_urls: set[str] = set()
