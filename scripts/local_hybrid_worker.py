@@ -19,6 +19,7 @@ import ctypes
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -316,7 +317,45 @@ def _check_queue_row_status(queue_id: int) -> str:
     return ""
 
 
-def _poll_agent_until_done(conv_id: str, queue_id: int, timeout_sec: int = JOB_TIMEOUT_SEC) -> Tuple[str, str]:
+def _resolve_agent_runtime_env(env: Dict[str, str]) -> Tuple[bool, Dict[str, str], str]:
+    """Resolve documented Antigravity ConversationService / agentapi env vars safely.
+
+    Checks current process env first (auto-injected inside Antigravity IDE terminals),
+    then falls back to `.env` (`load_env()`). Never hardcodes secrets or probes
+    undocumented local services. Returns (ready, child_env, reason).
+    """
+    child_env = os.environ.copy()
+    for key in ("ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID"):
+        if not str(child_env.get(key) or "").strip() and str(env.get(key) or "").strip():
+            child_env[key] = str(env[key]).strip()
+
+    has_addr = bool(str(child_env.get("ANTIGRAVITY_LS_ADDRESS") or "").strip())
+    has_csrf = bool(str(child_env.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip())
+    if has_addr and has_csrf:
+        return True, child_env, "antigravity_env_ready"
+    missing = [
+        name
+        for name, ok in (("ANTIGRAVITY_LS_ADDRESS", has_addr), ("ANTIGRAVITY_CSRF_TOKEN", has_csrf))
+        if not ok
+    ]
+    return False, child_env, f"missing:{','.join(missing)}"
+
+
+def _actionable_missing_env_msg(reason: str) -> str:
+    return (
+        f"Antigravity agentapi unreachable ({reason}). "
+        "Start local_hybrid_worker.py from an Antigravity IDE terminal (which auto-sets "
+        "ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN), or add them to .env, "
+        "or switch the job to runner_preference='github' to render on GitHub Actions."
+    )
+
+
+def _poll_agent_until_done(
+    conv_id: str,
+    queue_id: int,
+    child_env: Optional[Dict[str, str]] = None,
+    timeout_sec: int = JOB_TIMEOUT_SEC,
+) -> Tuple[str, str]:
     deadline = time.monotonic() + timeout_sec
     last_state = "running"
     while time.monotonic() < deadline:
@@ -329,6 +368,7 @@ def _poll_agent_until_done(conv_id: str, queue_id: int, timeout_sec: int = JOB_T
         try:
             res = subprocess.run(
                 [str(AGENTAPI_BAT), "get-conversation-metadata", conv_id],
+                env=child_env,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -373,6 +413,14 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
             send_telegram_alert(msg, env=env)
             return 1
 
+        env_ready, child_env, env_reason = _resolve_agent_runtime_env(env)
+        if not env_ready:
+            action_msg = _actionable_missing_env_msg(env_reason)
+            print(f"[LOCAL-WORKER] {action_msg}", flush=True)
+            job_queue.mark_failed(qid, env_reason, release_to_pending=True, env=env)
+            send_telegram_alert(f"[LOCAL v15] #{qid} re-queued: {action_msg}", env=env)
+            return 1
+
         prompt_file = _write_prompt_file(qid, build_episode_prompt(job, approval_mode=approval_mode))
         cmd = _build_launch_cmd(qid, prompt_file, topic, job_type=jtype)
         send_telegram_alert(
@@ -381,7 +429,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
         )
 
         try:
-            proc = subprocess.run(cmd, cwd=str(ROOT_DIR), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+            proc = subprocess.run(cmd, cwd=str(ROOT_DIR), env=child_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
         except Exception as exc:
             reason = f"agentapi_launch_exception:{type(exc).__name__}:{str(exc)[:180]}"
             job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
@@ -403,7 +451,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
             return 1
 
         emit_event(qid, "coding_tsx", 12, f"Launched Antigravity Pro conv={conv_id}", env=env)
-        outcome, detail = _poll_agent_until_done(conv_id, qid, timeout_sec=JOB_TIMEOUT_SEC)
+        outcome, detail = _poll_agent_until_done(conv_id, qid, child_env=child_env, timeout_sec=JOB_TIMEOUT_SEC)
         print(f"[LOCAL-WORKER] Finished queue_id={qid} outcome={outcome} detail={detail}", flush=True)
 
         if outcome == "completed":
@@ -448,11 +496,17 @@ def run_dry_run(env: Dict[str, str]) -> int:
         "niche": "finance_policy",
         "edit_instructions": "Make Beat 03 headline larger and add warmer scrim behind Beat 01 title.",
     }
+    env_ready, child_env, env_reason = _resolve_agent_runtime_env(env)
+    agy_found = bool(shutil.which("agy"))
     print("[LOCAL-WORKER DRY-RUN]")
     print(f"  worker_id      : {_worker_id()}")
     print(f"  supabase_cfg   : {'OK' if sb_ok else 'MISSING'} ({sb_info})")
     print(f"  agentapi_bat   : {'OK' if bat_ok else 'MISSING'} ({AGENTAPI_BAT})")
+    print(f"  ls_env_ready   : {'OK' if env_ready else 'MISSING'} (addr_set={bool(child_env.get('ANTIGRAVITY_LS_ADDRESS'))}, csrf_set={bool(child_env.get('ANTIGRAVITY_CSRF_TOKEN'))}, reason={env_reason})")
+    print(f"  agy_cli_path   : {'FOUND' if agy_found else 'NOT_IN_PATH'}")
     print(f"  lock_test      : {'OK' if lock_ok else 'FAIL'} ({lock_info})")
+    if not env_ready:
+        print(f"  NOTE           : {_actionable_missing_env_msg(env_reason)}")
     print(f"  tg_configured  : {'OK' if (env.get('TELEGRAM_BOT_TOKEN') and env.get('TELEGRAM_CHAT_ID')) else 'MISSING'}")
     print(f"  cleanup_dryrun : would_prune_dirs={len(cleanup_preview['removed_dirs'])} files={len(cleanup_preview['removed_files'])}")
     print(f"  create_cmd     : {_build_launch_cmd(0, PROMPTS_DIR / 'dry_create.md', sample_create['topic'], 'create')}")
@@ -506,15 +560,21 @@ def main() -> int:
             if rel.get("released") or rel.get("dead_lettered"):
                 print(f"[LOCAL-WORKER] Stale maintenance: {rel}", flush=True)
 
-            job = job_queue.claim_next_job("local", wid, env=env)
-            if not job:
-                print("[LOCAL-WORKER] No claimable pending jobs (or automation_paused=true).", flush=True)
+            env_ready, _, env_reason = _resolve_agent_runtime_env(env)
+            if not env_ready:
+                print(f"[LOCAL-WORKER] Skipping claim — {_actionable_missing_env_msg(env_reason)}", flush=True)
                 if args.once:
-                    return 0
+                    return 1
             else:
-                rc = execute_one_job(job, env)
-                if args.once:
-                    return rc
+                job = job_queue.claim_next_job("local", wid, env=env)
+                if not job:
+                    print("[LOCAL-WORKER] No claimable pending jobs (or automation_paused=true).", flush=True)
+                    if args.once:
+                        return 0
+                else:
+                    rc = execute_one_job(job, env)
+                    if args.once:
+                        return rc
         finally:
             lock.release()
 

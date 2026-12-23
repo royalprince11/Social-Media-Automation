@@ -317,11 +317,11 @@ def _build_episode_tsx_prompt(
     tok = NICHE_DESK_TOKENS.get(niche_world, NICHE_DESK_TOKENS["finance_policy"])
     last_ep = (recent_info.get("episodes") or [{}])[0]
     if existing_tsx and edit_instructions:
+        fix_block = f"FIX ERRORS:\n{fix_context}\n" if fix_context else ""
         return f"""EDIT this existing Remotion 4.0.545 TSX file ONLY as requested below. Keep all exports (`{comp_name}`, `{comp_name.upper()}_TOTAL_FRAMES`) and untouched beats intact!
 REQUESTED EDIT:
 {edit_instructions}
-{('FIX ERRORS:\n' + fix_context) if fix_context else ''}
-
+{fix_block}
 EXISTING Episode.tsx:
 {existing_tsx[:12000]}
 
