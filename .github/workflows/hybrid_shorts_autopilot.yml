@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      queue_id:
+        description: "Optional episode_queue.id to claim & render immediately"
+        required: false
+        default: ""
+        type: string
   schedule:
     # 07:00 IST = 01:30 UTC — Morning Trend Scout
     - cron: "30 1 * * *"
@@ -165,8 +170,13 @@ jobs:
           REMOTION_GL_BACKEND: "swangle"
           DISPATCH_TOPIC: ${{ github.event.inputs.topic }}
           DISPATCH_NICHE: ${{ github.event.inputs.niche }}
+          DISPATCH_QUEUE_ID: ${{ github.event.inputs.queue_id }}
         run: |
-          if [ -n "$DISPATCH_TOPIC" ]; then
+          if [ -n "$DISPATCH_QUEUE_ID" ] && [ -n "$DISPATCH_TOPIC" ]; then
+            python scripts/gh_mini_agent.py --queue-id "$DISPATCH_QUEUE_ID" --topic "$DISPATCH_TOPIC" --niche "${DISPATCH_NICHE:-breaking_news}"
+          elif [ -n "$DISPATCH_QUEUE_ID" ]; then
+            python scripts/gh_mini_agent.py --queue-id "$DISPATCH_QUEUE_ID"
+          elif [ -n "$DISPATCH_TOPIC" ]; then
             python scripts/gh_mini_agent.py --topic "$DISPATCH_TOPIC" --niche "${DISPATCH_NICHE:-breaking_news}"
           else
             python scripts/gh_mini_agent.py

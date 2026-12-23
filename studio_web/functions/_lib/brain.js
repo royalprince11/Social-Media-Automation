@@ -13,6 +13,32 @@ import { getGhConfig, getSbConfig, ghFetch, istNow, sbRest } from "../../_lib/ba
 
 const HYBRID_WORKFLOW = "hybrid_shorts_autopilot.yml";
 const SOCIAL_WORKFLOW = "social_sync_and_publish.yml";
+const NEXT_GH_FALLBACK_DESC = "20:30 IST (15:00 UTC)";
+
+const AD_SPONSORED_RE =
+  /\b(sponsored|advertisement|advertorial|paid partnership|partner content|promoted post|brand post|press release|pr wire|affiliate|promo code|discount code|coupon code|use code|giveaway|limited[- ]time offer|helps us grow|helps you grow|our ideas into|buy now|shop now|order now|sign up free|book a demo|start free trial|free trial|get started today|learn more at|click the link|link in bio|download now|upgrade now|save up to|flat \d+% off|lowest price|best price|unleash your|power your|reimagine your|elevate your|transform your business|next level|built for pros|made for creators|designed to help you|introducing the all[- ]new|dell pro precision|we help|our mission|our vision|our product|our brand)\b/i;
+const BRAND_SLOGAN_RE = /^\s*the\s+[a-z0-9 ]{2,36}\s+helps\s+(?:us|you|teams|businesses)\b/i;
+const NEWS_SIGNAL_RE =
+  /\b(india|indian|bharat|isro|drdo|rbi|sebi|upi|gdp|nifty|sensex|parliament|lok sabha|supreme court|high court|govt|government|ministry|police|cbi|ed|nasa|spacex|openai|google|apple|microsoft|meta|nvidia|tesla|tata|reliance|adani|air india|indigo|railway|metro|ipo|crore|lakh|billion|million|percent|launches?|launch|launched|approved?|ban(?:s|ned)?|cut(?:s)?|hike(?:s|d)?|arrest(?:s|ed)?|verdict|probe|deal|mission|record|crisis|strike|war|tariff|policy|bill|law|tax|budget|election|match|cup|ipl|bcci|ai|chip|semiconductor|breach|hack|crash|rescue|recall|fine(?:d)?|penalty|warning|warns?|orders?|announces?|reports?|unveils?|discovers?|202[4-9]|203\d)\b|₹|\$|\d+%/i;
+
+export function isAdOrSponsoredCopy(text) {
+  const s = String(text || "").trim();
+  if (!s || s.length < 12) return true;
+  if (AD_SPONSORED_RE.test(s)) return true;
+  if (BRAND_SLOGAN_RE.test(s)) return true;
+  if (/\b#ad\b|\b#sponsored\b|\b#promoted\b/i.test(s)) return true;
+  return false;
+}
+
+export function hasActualNewsSignal(text) {
+  const s = String(text || "").trim();
+  if (isAdOrSponsoredCopy(s)) return false;
+  return NEWS_SIGNAL_RE.test(s);
+}
+
+const ACTION_CLAIM_RE =
+  /\b(queued|re-?queued|dispatched|updated|switched|moved to github|cancelled|canceled|rejected|approved|scheduled|paused|resumed|queue kar diya|cancel kar diya|update kar diya|dispatch kar diya|switch kar diya|chala diya|bhej diya hai|hata diya|reject kar diya)\b/i;
+const SHORT_CONFIRM_RE = /^(hn|haan|han|ha|yes|yep|yeah|ok|okay|sure|k|kar do|kardo|kr do|krdo|theek hai|thik hai|sahi hai|go ahead|chalao|do it|confirm)[!. ]*$/i;
 const VALID_NICHES = [
   "finance_policy",
   "crime_noir",
@@ -170,19 +196,18 @@ async function setSystemSetting(env, key, value) {
   });
 }
 
-async function dispatchHybridWorkflow(env, { topic = "", niche = "breaking_news", forceRun = true }) {
+async function dispatchHybridWorkflow(env, { topic = "", niche = "breaking_news", forceRun = true, queueId = "" }) {
   const gh = getGhConfig(env);
   if (!gh.configured) return { ok: false, error: "GITHUB_PAT / GH_TOKEN missing in Cloudflare env" };
+  const inputs = {
+    topic: String(topic || "").slice(0, 200),
+    niche: String(niche || "breaking_news"),
+    force_run: Boolean(forceRun),
+  };
+  if (queueId) inputs.queue_id = String(queueId);
   return ghFetch(env, `/repos/${gh.repo}/actions/workflows/${HYBRID_WORKFLOW}/dispatches`, {
     method: "POST",
-    body: {
-      ref: "main",
-      inputs: {
-        topic: String(topic || "").slice(0, 200),
-        niche: String(niche || "breaking_news"),
-        force_run: Boolean(forceRun),
-      },
-    },
+    body: { ref: "main", inputs },
   });
 }
 
@@ -201,12 +226,12 @@ async function dispatchSocialSync(env, mode = "all") {
 export const TOOL_DECLARATIONS = [
   {
     name: "create_or_edit_video",
-    description: "Enqueue a new video creation job or an edit request for an existing episode in Supabase episode_queue. Use runner_preference='github' only when user explicitly asks to run on GitHub/cloud.",
+    description: "Enqueue a NEW video creation job or an edit request in Supabase episode_queue. Do NOT use this to modify runner_preference or cancel an existing pending job — use update_job_runner or cancel_job instead. Never pass ads, PR slogans, or sponsored copy.",
     parameters: {
       type: "OBJECT",
       properties: {
         job_type: { type: "STRING", enum: ["create", "edit_episode"] },
-        topic: { type: "STRING", description: "Video topic or headline" },
+        topic: { type: "STRING", description: "Actual news/event headline (NO ad slogans or sponsored copy)" },
         niche: { type: "STRING", enum: VALID_NICHES },
         edit_instructions: { type: "STRING", description: "Exact edit instructions if job_type=edit_episode" },
         target_job_id: { type: "STRING", description: "Existing job_id to edit (optional; latest episode used if omitted)" },
@@ -214,6 +239,29 @@ export const TOOL_DECLARATIONS = [
         runner_preference: { type: "STRING", enum: ["auto", "local", "github"] },
       },
       required: ["job_type", "topic"],
+    },
+  },
+  {
+    name: "update_job_runner",
+    description: "PATCH an existing pending episode_queue row to change runner_preference ('auto' | 'local' | 'github'). If switched to 'github' and GITHUB_PAT is set, immediately dispatches hybrid_shorts_autopilot.yml. Use this whenever user wants to move/switch/run an already-queued job on GitHub or laptop instead of re-enqueuing.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        job_id: { type: "INTEGER", description: "Existing episode_queue.id (0 = latest pending job)" },
+        runner_preference: { type: "STRING", enum: ["auto", "local", "github"] },
+      },
+      required: ["runner_preference"],
+    },
+  },
+  {
+    name: "cancel_job",
+    description: "Cancel/reject an unwanted pending episode_queue row by setting status='rejected'.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        job_id: { type: "INTEGER", description: "Existing episode_queue.id to cancel (0 = latest pending job)" },
+      },
+      required: ["job_id"],
     },
   },
   {
@@ -330,11 +378,25 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       }
     }
 
+    if (jobType === "create" && isAdOrSponsoredCopy(topic)) {
+      return {
+        ok: false,
+        blocked_reason: "ad_or_sponsored_copy",
+        error: "Blocked: promotional slogan / ad / sponsored copy cannot be queued as a video topic. Provide an actual breaking/trending news event or headline.",
+      };
+    }
+
     const slug = slugifyTopic(topic);
     if (jobType === "create") {
       const dup = await rest(env, `episode_queue?topic_slug=eq.${encodeURIComponent(slug)}&job_type=eq.create&status=in.(pending,claimed_local,claimed_gh,awaiting_approval,approved,scheduled,published,completed)&limit=1`);
       if (dup.ok && Array.isArray(dup.data) && dup.data[0]) {
-        return { ok: true, deduped: true, job: dup.data[0], summary: `Already in queue (#${dup.data[0].id} · ${dup.data[0].status}): ${dup.data[0].topic}` };
+        const dRow = dup.data[0];
+        return {
+          ok: true,
+          deduped: true,
+          job: dRow,
+          summary: `Already in queue (#${dRow.id} · ${dRow.status} · pref=${dRow.runner_preference}): ${dRow.topic}\nUse update_job_runner(job_id=${dRow.id}, runner_preference='github') to run on GitHub, or cancel_job(job_id=${dRow.id}) to reject it.`,
+        };
       }
     }
 
@@ -360,15 +422,83 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
 
     let dispatched = null;
     if (pref === "github") {
-      dispatched = await dispatchHybridWorkflow(env, { topic, niche, forceRun: true });
+      dispatched = await dispatchHybridWorkflow(env, { topic, niche, forceRun: true, queueId: row?.id || "" });
     }
     return {
       ok: true,
       job: row,
       gh_dispatched: Boolean(dispatched?.ok),
       gh_dispatch_error: dispatched && !dispatched.ok ? dispatched.error : "",
-      needs_laptop_note: pref === "local" ? "Requires laptop awake running local_hybrid_worker.py." : "",
-      summary: `Queued #${row?.id} (${jobType}, ${niche}, pref=${pref})${dispatched?.ok ? " & dispatched GitHub workflow" : dispatched ? ` (GH dispatch skipped: ${dispatched.error})` : ""}: ${topic}`,
+      needs_laptop_note: pref === "local" ? "Note: cloud/Telegram cannot wake a sleeping laptop — local_hybrid_worker.py runs only when your laptop is awake." : "",
+      summary: `Queued #${row?.id} (${jobType}, ${niche}, pref=${pref})${dispatched?.ok ? " & dispatched GitHub workflow immediately" : dispatched ? ` (GH dispatch failed: ${dispatched.error}; next scheduled run: ${NEXT_GH_FALLBACK_DESC})` : ""}: ${topic}`,
+    };
+  }
+
+  if (name === "update_job_runner") {
+    const pref = ["auto", "local", "github"].includes(args.runner_preference) ? args.runner_preference : "";
+    if (!pref) return { ok: false, error: "Invalid runner_preference (must be 'auto', 'local', or 'github')." };
+    let qid = Number(args.job_id || 0);
+    if (!qid) {
+      const latest = await rest(env, "episode_queue?status=eq.pending&select=id,topic,niche,status,runner_preference&order=created_at.desc&limit=1");
+      if (latest.ok && Array.isArray(latest.data) && latest.data[0]) qid = Number(latest.data[0].id);
+    }
+    if (!qid) return { ok: false, error: "No pending job found in episode_queue to update." };
+
+    const upd = await rest(env, `episode_queue?id=eq.${qid}&status=eq.pending`, {
+      method: "PATCH",
+      prefer: "return=representation",
+      body: { runner_preference: pref },
+    });
+    if (!upd.ok) return { ok: false, error: `DB update failed: ${upd.error}` };
+    const row = Array.isArray(upd.data) ? upd.data[0] : null;
+    if (!row) {
+      return { ok: false, error: `Job #${qid} could not be updated (it may no longer be pending).` };
+    }
+
+    let dispatched = null;
+    if (pref === "github") {
+      dispatched = await dispatchHybridWorkflow(env, { topic: row.topic, niche: row.niche, forceRun: true, queueId: row.id });
+    }
+    const dispatchNote =
+      pref === "github"
+        ? dispatched?.ok
+          ? `GitHub Actions workflow_dispatch triggered right now (queue_id=${row.id}).`
+          : `Could not trigger immediate dispatch (${dispatched?.error || "GITHUB_PAT missing"}). Next scheduled GitHub fallback run: ${NEXT_GH_FALLBACK_DESC}.`
+        : pref === "local"
+          ? "Note: Telegram/cloud cannot wake a sleeping laptop — this will run once your laptop is awake."
+          : "Local worker will pick it up when awake; otherwise GitHub fallback runs at 20:30 IST.";
+    return {
+      ok: true,
+      job: row,
+      runner_preference: pref,
+      gh_dispatched: Boolean(dispatched?.ok),
+      gh_dispatch_error: dispatched && !dispatched.ok ? dispatched.error : "",
+      summary: `Updated job #${row.id} runner_preference -> '${pref}'. ${dispatchNote}`,
+    };
+  }
+
+  if (name === "cancel_job") {
+    let qid = Number(args.job_id || 0);
+    if (!qid) {
+      const latest = await rest(env, "episode_queue?status=eq.pending&select=id,topic&order=created_at.desc&limit=1");
+      if (latest.ok && Array.isArray(latest.data) && latest.data[0]) qid = Number(latest.data[0].id);
+    }
+    if (!qid) return { ok: false, error: "No pending job found to cancel." };
+
+    const upd = await rest(env, `episode_queue?id=eq.${qid}&status=in.(pending,claimed_local,claimed_gh)`, {
+      method: "PATCH",
+      prefer: "return=representation",
+      body: { status: "rejected", error_log: "Cancelled via AI Brain" },
+    });
+    if (!upd.ok) return { ok: false, error: `Cancel failed: ${upd.error}` };
+    const row = Array.isArray(upd.data) ? upd.data[0] : null;
+    if (!row) {
+      return { ok: false, error: `Job #${qid} was not cancelled (not found or already finished/rejected).` };
+    }
+    return {
+      ok: true,
+      job: row,
+      summary: `Cancelled job #${row.id} (status='rejected'): ${row.topic}`,
     };
   }
 
@@ -382,8 +512,13 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     ]);
     const taken = new Set((eq.ok && Array.isArray(eq.data) ? eq.data : []).map((r) => r.topic_slug));
     const pool = [];
+    let skippedAds = 0;
     if (vo.ok && Array.isArray(vo.data)) {
-      for (const r of vo.data) if (r?.title) pool.push({ topic: String(r.title), niche: r.niche || detectNicheHeuristic(r.title), from: "viral_outliers" });
+      for (const r of vo.data) {
+        if (!r?.title) continue;
+        if (!hasActualNewsSignal(r.title)) { skippedAds++; continue; }
+        pool.push({ topic: String(r.title), niche: r.niche || detectNicheHeuristic(r.title), from: "viral_outliers" });
+      }
     }
     if (pb.ok && Array.isArray(pb.data)) {
       for (const r of pb.data) {
@@ -391,7 +526,11 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         let ideas = r.top_ideas_json;
         if (typeof ideas === "string") { try { ideas = JSON.parse(ideas); } catch { ideas = []; } }
         if (Array.isArray(ideas)) {
-          for (const it of ideas.slice(0, 2)) if (it?.topic) pool.push({ topic: String(it.topic), niche: r.niche || reqNiche, from: "niche_playbooks" });
+          for (const it of ideas.slice(0, 2)) {
+            if (!it?.topic) continue;
+            if (!hasActualNewsSignal(it.topic)) { skippedAds++; continue; }
+            pool.push({ topic: String(it.topic), niche: r.niche || reqNiche, from: "niche_playbooks" });
+          }
         }
       }
     }
@@ -401,8 +540,9 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       return {
         ok: true,
         queued: false,
+        skipped_ads: skippedAds,
         scout_dispatched: Boolean(disp.ok),
-        summary: `No unseen trend found in DB pool for '${reqNiche}'.${disp.ok ? " Dispatched trend scout workflow." : " You can send an exact topic to queue immediately."}`,
+        summary: `No unseen real news headline found in DB pool for '${reqNiche}'${skippedAds ? ` (filtered ${skippedAds} ad/PR/non-news item(s))` : ""}.${disp.ok ? " Dispatched trend scout workflow." : " Send an exact breaking news headline to queue immediately."}`,
       };
     }
     return executeBrainTool("create_or_edit_video", { job_type: "create", topic: pick.topic, niche: pick.niche, runner_preference: "auto" }, ctx);
@@ -724,6 +864,33 @@ function summarizeToolResultForUser(toolName, res) {
 }
 
 // ---------------------------------------------------------------------------
+// Short-Confirmation Resolver (e.g., "Hn" / "Haan" / "Yes" / "ok")
+// ---------------------------------------------------------------------------
+export function detectShortConfirmAction(userMsg, historyRows) {
+  const clean = String(userMsg || "").trim();
+  if (!SHORT_CONFIRM_RE.test(clean)) return null;
+  const lastAssistant = [...(historyRows || [])].reverse().find((h) => h?.role === "assistant" && String(h.content || "").trim());
+  if (!lastAssistant) return null;
+  const txt = String(lastAssistant.content || "");
+  const idMatch = txt.match(/(?:job|queue)\s*#?\s*(\d{1,6})/i) || txt.match(/#(\d{1,6})\b/);
+  const jobId = idMatch ? Number(idMatch[1]) : 0;
+
+  if (/\bconfirm\s+auto[_\s-]?publish\b/i.test(txt)) {
+    return { tool: "toggle_setting", args: { key: "approval_mode", value: "auto_publish" }, confirmAutoPublish: true };
+  }
+  if (/(cancel|reject|hata|delete)/i.test(txt) && jobId > 0) {
+    return { tool: "cancel_job", args: { job_id: jobId } };
+  }
+  if (/(github|cloud|fallback|switch|chalao|run on github)/i.test(txt)) {
+    return { tool: "update_job_runner", args: { job_id: jobId, runner_preference: "github" } };
+  }
+  if (/(pause|rok)/i.test(txt)) {
+    return { tool: "toggle_setting", args: { key: "automation_paused", value: "true" } };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Main Entrypoint: Unified Conversational AI Brain
 // ---------------------------------------------------------------------------
 export async function runSharedBrain({ env, source = "telegram", userText = "", origin = "", sbRestFn = null }) {
@@ -731,11 +898,12 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
   if (!msg) return { ok: false, reply: "Kuch likho bhai!", tool_used: "", provider: "guard" };
 
   const src = source === "telegram" ? "telegram" : "web_ui";
+  const rest = sbRestFn || sbRest;
   const ctx = {
     env,
     source: src,
     origin,
-    sbRestFn: sbRestFn || sbRest,
+    sbRestFn: rest,
     autoPublishConfirmed: /\bconfirm\s+auto[_\s-]?publish\b/i.test(msg),
   };
 
@@ -764,14 +932,39 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
   }
 
   const history = await loadChatHistory(env, 10);
+
+  // Resolve short confirmations ("Hn" / "Haan" / "Yes" / "ok") against last assistant message
+  const confirmAction = detectShortConfirmAction(msg, history);
+  if (confirmAction) {
+    if (confirmAction.confirmAutoPublish) ctx.autoPublishConfirmed = true;
+    await appendChatHistory(env, src, "user", msg);
+    const toolResult = await executeBrainTool(confirmAction.tool, confirmAction.args, ctx);
+    await appendChatHistory(env, src, "tool", `${confirmAction.tool} -> ${JSON.stringify(toolResult).slice(0, 800)}`);
+    const reply = summarizeToolResultForUser(confirmAction.tool, toolResult);
+    await appendChatHistory(env, src, "assistant", reply);
+    return { ok: true, reply, tool_used: confirmAction.tool, tool_result: toolResult, provider: "short_confirm" };
+  }
+
+  const pendingSnap = await rest(env, "episode_queue?status=eq.pending&select=id,topic,runner_preference&order=created_at.desc&limit=5");
+  const pendingSummary =
+    pendingSnap.ok && Array.isArray(pendingSnap.data) && pendingSnap.data.length
+      ? pendingSnap.data.map((r) => `#${r.id} [pref=${r.runner_preference}] ${String(r.topic || "").slice(0, 80)}`).join(" | ")
+      : "(none)";
+
   const systemPrompt = [
     `You are Shorts Empire's 24/7 AI Studio Manager for Prince (male creator).`,
     `Current IST time: ${istNow().display}.`,
+    `Current pending episode_queue rows: ${pendingSummary}.`,
     `Understand Hindi, Hinglish, and English naturally. Match the user's language (masculine Hindi/Hinglish: "kar raha hoon", "bhej raha hoon").`,
-    `Use function calling whenever the user wants an action, status, OAuth link, analytics, comments, setting change, or design note.`,
-    `NEVER expose tokens/secrets or fake connected/published statuses.`,
-    `If an action needs manual browser login (OAuth) or the laptop to be on (local_hybrid_worker), state it plainly.`,
-    `Before switching approval_mode to auto_publish, ask for confirmation unless the user explicitly says "confirm auto_publish".`,
+    `STRICT ANTI-BLUFF RULES:`,
+    `- NEVER claim a job was queued, updated, switched, cancelled, approved, scheduled, or dispatched unless a tool call IN THIS SAME TURN actually returned ok:true.`,
+    `- To switch an existing pending job to GitHub/local/auto, call update_job_runner(job_id, runner_preference) — DO NOT call create_or_edit_video again!`,
+    `- To cancel an unwanted pending job, call cancel_job(job_id).`,
+    `- Telegram/cloud CANNOT wake a sleeping or switched-off laptop! If user says laptop is asleep/off, state that plainly and offer or call update_job_runner(job_id, 'github').`,
+    `- NEVER queue ads, PR slogans, sponsored posts, or first-person brand copy (e.g., "helps us grow", "buy now", product taglines). Require an actual breaking/trending news event or headline.`,
+    `- If the user replies briefly ("Hn", "Haan", "Yes", "ok") to your previous offer, immediately call the corresponding tool rather than just saying "Done".`,
+    `- NEVER expose tokens/secrets or fake connected/published statuses.`,
+    `- Before switching approval_mode to auto_publish, ask for confirmation unless the user explicitly says "confirm auto_publish".`,
     `Keep replies crisp, plain-text friendly (no giant markdown dumps).`,
   ].join("\n");
 
@@ -796,7 +989,21 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     toolResult = await executeBrainTool(toolUsed, llm.functionCall.args || {}, ctx);
     await appendChatHistory(env, src, "tool", `${toolUsed} -> ${JSON.stringify(toolResult).slice(0, 800)}`);
     const toolText = summarizeToolResultForUser(toolUsed, toolResult);
-    finalReply = finalReply ? `${finalReply}\n\n${toolText}` : toolText;
+    // Strict anti-bluff: if tool failed OR github dispatch failed, NEVER show optimistic LLM text!
+    const failedDispatch = (toolUsed === "update_job_runner" || toolUsed === "create_or_edit_video") && toolResult?.runner_preference === "github" && toolResult?.gh_dispatched === false;
+    if (!toolResult?.ok || failedDispatch) {
+      finalReply = toolText;
+    } else {
+      finalReply = finalReply ? `${finalReply}\n\n${toolText}` : toolText;
+    }
+  } else if (
+    ACTION_CLAIM_RE.test(finalReply) &&
+    !/\b(nahi|not |can'?t|cannot|unable|failed|would you|chahte ho|kya main|should i)\b|\?/i.test(finalReply)
+  ) {
+    // Code-level anti-bluff guard: LLM claimed an action occurred with ZERO tool call in this turn!
+    finalReply =
+      "Wait — koi backend tool execute nahi hua hai is turn mein, isliye koi job queue/update/cancel nahi hua. " +
+      "Seedha batao (jaise 'job #1 ko github par switch karo' ya 'cancel job #1') aur main real tool run karunga.";
   }
 
   if (!finalReply) finalReply = "Samajh gaya bhai — batao aur kya help karoon?";

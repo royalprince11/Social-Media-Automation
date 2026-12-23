@@ -44,6 +44,29 @@ _NOISE_TITLE_RE = re.compile(
     r"watch live|highlights:|full match|dream11|fantasy team|promo|teaser|trailer)\b",
     re.I,
 )
+_AD_SPONSORED_RE = re.compile(
+    r"\b(sponsored|advertisement|advertorial|paid partnership|partner content|promoted post|"
+    r"brand post|press release|pr wire|affiliate|promo code|discount code|coupon code|use code|"
+    r"giveaway|limited[- ]time offer|helps us grow|helps you grow|our ideas into|buy now|shop now|"
+    r"order now|sign up free|book a demo|start free trial|get started today|learn more at|"
+    r"click the link|link in bio|download now|upgrade now|save up to|flat \d+% off|lowest price|"
+    r"best price|unleash your|power your|reimagine your|elevate your|transform your business|"
+    r"next level|built for pros|made for creators|designed to help you|introducing the all[- ]new|"
+    r"dell pro precision)\b|^\s*the [a-z0-9 ]{2,32} helps (?:us|you|teams|businesses)\b",
+    re.I,
+)
+
+
+def is_ad_or_sponsored(text: str) -> bool:
+    """Block promotional taglines, ads, sponsored posts, and first-person brand copy."""
+    t = str(text or "").strip()
+    if not t:
+        return True
+    if _AD_SPONSORED_RE.search(t):
+        return True
+    if re.search(r"\b(we help|helps us|our mission|our vision|our product|our brand)\b", t, re.I):
+        return True
+    return False
 _LOW_VIRAL_LOCAL_RE = re.compile(
     r"\b(water supply disruption|power cut|power outage|traffic advisory|passes away at|dies at \d+|"
     r"cremation|funeral|obituary|shares in focus|bonus issue|stock to watch|stocks to buy|price target|"
@@ -336,7 +359,7 @@ def fetch_indian_trends(
         title = _clean_headline_title(it.get("title") or "")
         if len(title) < 24 or len(title) > 135:
             continue
-        if _NOISE_TITLE_RE.search(title):
+        if _NOISE_TITLE_RE.search(title) or is_ad_or_sponsored(title):
             continue
         # Ensure topic contains at least 3 ASCII words so downstream English media scrapers & slugs work reliably
         ascii_words = re.findall(r"[A-Za-z]{3,}", title)
