@@ -24,8 +24,8 @@ on:
         default: ""
         type: string
   schedule:
-    # 07:00 IST = 01:30 UTC — Morning Trend Scout
-    - cron: "30 1 * * *"
+    # 05:30 IST = 00:00 UTC — Morning Trend Scout
+    - cron: "0 0 * * *"
     # Every 30 min — lightweight laptop-offline / stale-claim takeover check (exits in ~10s when idle)
     - cron: "*/30 * * * *"
 
@@ -52,7 +52,7 @@ env:
 
 jobs:
   morning_trend_scout:
-    if: (github.event_name == 'schedule' && github.event.schedule == '30 1 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true)
+    if: (github.event_name == 'schedule' && github.event.schedule == '0 0 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

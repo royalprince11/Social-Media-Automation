@@ -21,7 +21,36 @@ import os
 import re
 import shutil
 import socket
+import ctypes
+import os
 import subprocess
+
+_NO_WIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+
+class _SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [
+        ('ACLineStatus', ctypes.c_ubyte),
+        ('BatteryFlag', ctypes.c_ubyte),
+        ('BatteryLifePercent', ctypes.c_ubyte),
+        ('SystemStatusFlag', ctypes.c_ubyte),
+        ('BatteryLifeTime', ctypes.c_ulong),
+        ('BatteryFullLifeTime', ctypes.c_ulong),
+    ]
+
+
+def _get_battery_status():
+    if os.name != 'nt':
+        return (-1, True)
+    try:
+        st = _SYSTEM_POWER_STATUS()
+        if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(st)):
+            on_ac = (st.ACLineStatus != 0)
+            pct = int(st.BatteryLifePercent)
+            return (-1 if pct == 255 else pct, on_ac)
+    except Exception:
+        pass
+    return (-1, True)
 import sys
 import threading
 import time
@@ -467,7 +496,8 @@ def _build_launch_cmd(queue_id: int, prompt_file: Path, topic: str, job_type: st
         f"Read and execute the full assignment in {prompt_file} inside workspace {ROOT_DIR}. "
         f"When done, finalize episode_queue id {queue_id}."
     )
-    return [str(AGENTAPI_BAT), "new-conversation", "--model=pro", f"--title={safe_title}", one_line]
+    model = str(os.environ.get("ANTIGRAVITY_MODEL") or "pro").strip() or "pro"
+    return [str(AGENTAPI_BAT), "new-conversation", f"--model={model}", f"--title={safe_title}", one_line]
 
 
 def _check_queue_row_status(queue_id: int) -> str:
@@ -547,6 +577,7 @@ def _poll_agent_until_done(
                 encoding="utf-8",
                 errors="replace",
                 timeout=30,
+                creationflags=_NO_WIN,
             )
             raw = (res.stdout or "") + "\n" + (res.stderr or "")
             if res.returncode == 0:
@@ -602,7 +633,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
         )
 
         try:
-            proc = subprocess.run(cmd, cwd=str(ROOT_DIR), env=child_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+            proc = subprocess.run(cmd, cwd=str(ROOT_DIR), env=child_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, creationflags=_NO_WIN)
         except Exception as exc:
             reason = f"agentapi_launch_exception:{type(exc).__name__}:{str(exc)[:180]}"
             job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
@@ -766,7 +797,16 @@ def main() -> int:
                     if args.once:
                         return 1
                 else:
-                    job = job_queue.claim_next_job("local", wid, env=env)
+                    try:
+                        min_batt = int(str(env.get("LOCAL_MIN_BATTERY_PCT") or os.environ.get("LOCAL_MIN_BATTERY_PCT") or "30").strip())
+                    except Exception:
+                        min_batt = 30
+                    batt_pct, on_ac = _get_battery_status()
+                    if (not on_ac) and (0 <= batt_pct < min_batt):
+                        print(f"[LOCAL-WORKER] Low battery ({batt_pct}%, unplugged < {min_batt}%) - skipping claim.", flush=True)
+                        job = None
+                    else:
+                        job = job_queue.claim_next_job("local", wid, env=env)
                     if not job:
                         print("[LOCAL-WORKER] No claimable pending jobs (or automation_paused=true).", flush=True)
                         if args.once:
