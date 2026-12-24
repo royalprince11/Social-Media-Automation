@@ -375,7 +375,86 @@ def _upload_instagram_reel(channel: Dict[str, Any], video_url: str, seo: Dict[st
         return False, {}, f"ig_upload_exc:{type(exc).__name__}"
 
 
+def _get_approval_mode_raw(env: Dict[str, str]) -> str:
+    ok, _, rows, _ = _sb_rest("GET", "system_settings?key=eq.approval_mode&select=value_json&limit=1", env=env)
+    if ok and isinstance(rows, list) and rows:
+        val = rows[0].get("value_json")
+        if isinstance(val, str):
+            return val.strip().lower()
+    return "approve_first"
+
+
+def _parse_iso_utc(ts: Any) -> Optional[datetime]:
+    txt = str(ts or "").strip()
+    if not txt:
+        return None
+    if txt.endswith("Z"):
+        txt = txt[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(txt)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _auto_promote_timed_out_approvals(env: Dict[str, str]) -> List[int]:
+    """In approve_with_timeout mode, auto-approve PASS (>=90) items after 30m (breaking) or 120m (normal)."""
+    if _get_approval_mode_raw(env) != "approve_with_timeout":
+        return []
+    ok_c, _, channels, _ = _sb_rest("GET", "channels?select=id&limit=1", env=env)
+    if not (ok_c and isinstance(channels, list) and channels):
+        return []
+    ok, _, rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?status=eq.awaiting_approval&compliance_status=eq.PASS&order=created_at.asc&limit=10",
+        env=env,
+    )
+    if not (ok and isinstance(rows, list) and rows):
+        return []
+    now_dt = _utc_now()
+    promoted: List[int] = []
+    for j in rows:
+        qid = int(j.get("id") or 0)
+        if not qid:
+            continue
+        cj = j.get("compliance_json") if isinstance(j.get("compliance_json"), dict) else {}
+        try:
+            score = float(cj.get("score") if cj.get("score") is not None else 0)
+        except Exception:
+            score = 0.0
+        if score < 90.0:
+            continue
+        ref_dt = _parse_iso_utc(j.get("completed_at") or j.get("created_at"))
+        if not ref_dt:
+            continue
+        niche = str(j.get("niche") or "").strip().lower()
+        wait_min = 30 if niche in ("breaking_news", "breaking_disaster") else 120
+        elapsed_min = (now_dt - ref_dt).total_seconds() / 60.0
+        if elapsed_min < wait_min:
+            continue
+        ok_p, _, _, _ = _sb_rest(
+            "PATCH",
+            f"episode_queue?id=eq.{qid}&status=eq.awaiting_approval",
+            body={"status": "approved"},
+            env=env,
+        )
+        if ok_p:
+            promoted.append(qid)
+            try:
+                send_telegram_alert(
+                    f"[AUTO-POST TIMEOUT] Queue #{qid} ({str(j.get('topic') or '')[:90]}) "
+                    f"auto-approved after {int(elapsed_min)}m (PASS, score {int(score)}).",
+                    env=env,
+                )
+            except Exception:
+                pass
+    return promoted
+
+
 def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
+    promoted_ids = _auto_promote_timed_out_approvals(env)
+    if promoted_ids:
+        print(f"[SOCIAL SYNC] Auto-promoted timed-out PASS jobs: {promoted_ids}", flush=True)
     now_iso = _utc_iso()
     ok, _, jobs, err = _sb_rest(
         "GET",
