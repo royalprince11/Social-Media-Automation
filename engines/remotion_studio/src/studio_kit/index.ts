@@ -25,3 +25,5 @@ export {
   STUDIO_KIT_DEFAULT_PROPS,
   StudioKitEpisode,
 } from "./StudioKitEpisode";
+export { LiveEditionBrand, DiegeticMasthead } from "./LiveEditionBrand";
+export type { LiveEditionBrandProps, DiegeticMastheadProps } from "./LiveEditionBrand";

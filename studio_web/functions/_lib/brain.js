@@ -831,7 +831,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       return { ok: s.ok, key, value: val, summary: val ? "Automation PAUSED (local worker + GitHub cron will skip new runs)." : "Automation RESUMED." };
     }
     if (key === "approval_mode") {
-      const mode = rawVal === "auto_publish" ? "auto_publish" : "approve_first";
+      const mode = rawVal === "auto_publish" ? "auto_publish" : (rawVal === "approve_with_timeout" ? "approve_with_timeout" : "approve_first");
       if (mode === "auto_publish" && !ctx.autoPublishConfirmed) {
         return {
           ok: false,
