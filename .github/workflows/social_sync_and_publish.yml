@@ -15,6 +15,8 @@ on:
           - comments
   schedule:
     # Runs every 3 hours (lightweight Python only — zero Remotion/Chromium!)
+    # Every 30 min: fast publish-only check (for 30m breaking-news timeout)
+    - cron: "*/30 * * * *"
     - cron: "0 */3 * * *"
 
 concurrency:
@@ -58,6 +60,14 @@ jobs:
 
       - name: Run Social Sync / Publish / Analytics / Comments
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
           SYNC_MODE: ${{ github.event.inputs.mode }}
         run: |
-          python scripts/social_sync.py --mode "${SYNC_MODE:-all}"
+          if [ "$EVENT_NAME" = "schedule" ] && [ "$EVENT_SCHEDULE" = "*/30 * * * *" ]; then
+            MODE="publish"
+          else
+            MODE="${SYNC_MODE:-all}"
+          fi
+          echo "[SOCIAL SYNC] Running mode=$MODE (event=$EVENT_NAME, schedule=$EVENT_SCHEDULE)"
+          python scripts/social_sync.py --mode "$MODE"
