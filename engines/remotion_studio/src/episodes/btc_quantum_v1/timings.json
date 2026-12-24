@@ -1,0 +1,989 @@
+{
+  "job_id": "ed_20261223_230906_fear-of-ai-quantum-computing-bitcoin",
+  "slug": "btc_quantum_v1",
+  "tts_provider": "Gemini 1-Shot TTS (gemini-3.8-flash-tts#k1/Puck, 1.00x)",
+  "audio_duration_sec": 46.85,
+  "total_duration_sec": 48.63,
+  "audio_frames": 1405,
+  "outro_tail_frames": 54,
+  "total_frames": 1459,
+  "fps": 30,
+  "master_audio_path": "C:\\Users\\Prince\\.gemini\\antigravity\\scratch\\shorts-reels-empire\\boardroom_output\\ed_20261223_230906_fear-of-ai-quantum-computing-bitcoin\\master_mix_final.wav",
+  "beats": [
+    {
+      "beat_id": 1,
+      "role": "HOOK",
+      "headline": "BTC BELOW $50,000",
+      "subline": "AI & Quantum fear rattles crypto",
+      "source_credit": "Reuters / Indian Express",
+      "caption_text": "बिटकॉइन $50,000 से नीचे गिरा — क्या AI और क्वांटम इसका कवच तोड़ देंगे?",
+      "start_sec": 0.0,
+      "end_sec": 5.33,
+      "start_frame": 0,
+      "end_frame": 160,
+      "duration_frames": 160
+    },
+    {
+      "beat_id": 2,
+      "role": "STAKES",
+      "headline": "DEC 2 · NSA WARNING",
+      "subline": "Post-quantum migration pushed forward",
+      "source_credit": "NSA / ORF Online",
+      "caption_text": "2 दिसंबर को यूएस एनएसए ने पोस्ट-क्वांटम सुरक्षा की चेतावनी दी।",
+      "start_sec": 5.33,
+      "end_sec": 9.77,
+      "start_frame": 160,
+      "end_frame": 293,
+      "duration_frames": 133
+    },
+    {
+      "beat_id": 3,
+      "role": "CRASH",
+      "headline": "BELOW $2 TRILLION",
+      "subline": "Dec 4 break below $50K shook markets",
+      "source_credit": "Reuters / The Hindu",
+      "caption_text": "रॉयटर्स के अनुसार क्रिप्टो मार्केट $2 ट्रिलियन से नीचे फिसला।",
+      "start_sec": 9.77,
+      "end_sec": 13.85,
+      "start_frame": 293,
+      "end_frame": 416,
+      "duration_frames": 123
+    },
+    {
+      "beat_id": 4,
+      "role": "ATH_DROP",
+      "headline": "~60% FROM PEAK",
+      "subline": "$126,080 Oct 2025 ATH to ~$49K Dec 4",
+      "source_credit": "Pluang / Bitkub Reports",
+      "caption_text": "$126K पीक से करीब 60% गिरावट, अरबों के ट्रेड लिक्विडेट हुए।",
+      "start_sec": 13.85,
+      "end_sec": 18.55,
+      "start_frame": 416,
+      "end_frame": 556,
+      "duration_frames": 140
+    },
+    {
+      "beat_id": 5,
+      "role": "SCIENCE",
+      "headline": "SHOR'S ALGORITHM",
+      "subline": "Private keys vs future quantum qubits",
+      "source_credit": "Wikimedia / NIST PQC",
+      "caption_text": "खतरा पीटर शोर के एल्गोरिदम से है, जो प्राइवेट की निकाल सकता है।",
+      "start_sec": 18.55,
+      "end_sec": 22.85,
+      "start_frame": 556,
+      "end_frame": 686,
+      "duration_frames": 130
+    },
+    {
+      "beat_id": 6,
+      "role": "HARDWARE",
+      "headline": "LAB TO REAL WORLD",
+      "subline": "NASA · IBM Quantum · New Delhi demo",
+      "source_credit": "NASA / Wikimedia Commons",
+      "caption_text": "नासा सुपरकंप्यूटर से दिल्ली के आईबीएम डेमो तक, क्वांटम तेज़ी से बढ़ा है।",
+      "start_sec": 22.85,
+      "end_sec": 28.59,
+      "start_frame": 686,
+      "end_frame": 858,
+      "duration_frames": 172
+    },
+    {
+      "beat_id": 7,
+      "role": "EXPOSED",
+      "headline": "4M–7M BTC AT RISK",
+      "subline": "Exposed public keys · $30B shifted",
+      "source_credit": "Chainalysis / Citigroup",
+      "caption_text": "40 से 70 लाख बिटकॉइन एक्सपोज़्ड हैं; एक हफ्ते में $30B मूव हुए।",
+      "start_sec": 28.59,
+      "end_sec": 33.27,
+      "start_frame": 858,
+      "end_frame": 998,
+      "duration_frames": 140
+    },
+    {
+      "beat_id": 8,
+      "role": "INDIA",
+      "headline": "INDIA TAX DOUBLE HIT",
+      "subline": "30% VDA tax · 1% TDS · 0% loss offset",
+      "source_credit": "Income Tax Act / Protax",
+      "caption_text": "भारत में 30% टैक्स, 1% टीडीएस, और नुकसान पर कोई छूट नहीं।",
+      "start_sec": 33.27,
+      "end_sec": 37.31,
+      "start_frame": 998,
+      "end_frame": 1119,
+      "duration_frames": 121
+    },
+    {
+      "beat_id": 9,
+      "role": "TWIST",
+      "headline": "NOT HACKED TODAY",
+      "subline": "Adam Back & BIP-360 / Waystone defense",
+      "source_credit": "BIP-360 / PostQuantum.com",
+      "caption_text": "पर बिटकॉइन हैक नहीं हुआ। डेवलपर्स बीआईपी 360 कवच बना रहे हैं।",
+      "start_sec": 37.31,
+      "end_sec": 41.05,
+      "start_frame": 1119,
+      "end_frame": 1232,
+      "duration_frames": 113
+    },
+    {
+      "beat_id": 10,
+      "role": "OUTRO",
+      "headline": "SURVIVE Q-DAY?",
+      "subline": "Post-quantum upgrade race begins",
+      "source_credit": "Reuters / Indian Express",
+      "caption_text": "क्या बिटकॉइन क्वांटम रेस जीत पाएगा? कमेंट में बताएं।",
+      "start_sec": 41.05,
+      "end_sec": 45.52,
+      "start_frame": 1232,
+      "end_frame": 1405,
+      "duration_frames": 173
+    }
+  ],
+  "captions": [
+    {
+      "startFrame": 0,
+      "endFrame": 46,
+      "words": [
+        {
+          "text": "बिटकॉइन",
+          "startFrame": 0,
+          "endFrame": 20
+        },
+        {
+          "text": "$50,000",
+          "startFrame": 20,
+          "endFrame": 40
+        },
+        {
+          "text": "से",
+          "startFrame": 40,
+          "endFrame": 46
+        }
+      ]
+    },
+    {
+      "startFrame": 46,
+      "endFrame": 80,
+      "words": [
+        {
+          "text": "नीचे",
+          "startFrame": 46,
+          "endFrame": 57
+        },
+        {
+          "text": "गिरा",
+          "startFrame": 57,
+          "endFrame": 69
+        },
+        {
+          "text": "क्या",
+          "startFrame": 69,
+          "endFrame": 80
+        }
+      ]
+    },
+    {
+      "startFrame": 80,
+      "endFrame": 111,
+      "words": [
+        {
+          "text": "AI",
+          "startFrame": 80,
+          "endFrame": 86
+        },
+        {
+          "text": "और",
+          "startFrame": 86,
+          "endFrame": 91
+        },
+        {
+          "text": "क्वांटम",
+          "startFrame": 91,
+          "endFrame": 111
+        }
+      ]
+    },
+    {
+      "startFrame": 111,
+      "endFrame": 131,
+      "words": [
+        {
+          "text": "इसका",
+          "startFrame": 111,
+          "endFrame": 123
+        },
+        {
+          "text": "कवच",
+          "startFrame": 123,
+          "endFrame": 131
+        }
+      ]
+    },
+    {
+      "startFrame": 131,
+      "endFrame": 160,
+      "words": [
+        {
+          "text": "तोड़",
+          "startFrame": 131,
+          "endFrame": 143
+        },
+        {
+          "text": "देंगे?",
+          "startFrame": 143,
+          "endFrame": 160
+        }
+      ]
+    },
+    {
+      "startFrame": 160,
+      "endFrame": 185,
+      "words": [
+        {
+          "text": "2",
+          "startFrame": 160,
+          "endFrame": 165
+        },
+        {
+          "text": "दिसंबर",
+          "startFrame": 165,
+          "endFrame": 180
+        },
+        {
+          "text": "को",
+          "startFrame": 180,
+          "endFrame": 185
+        }
+      ]
+    },
+    {
+      "startFrame": 185,
+      "endFrame": 213,
+      "words": [
+        {
+          "text": "यूएस",
+          "startFrame": 185,
+          "endFrame": 195
+        },
+        {
+          "text": "एनएसए",
+          "startFrame": 195,
+          "endFrame": 208
+        },
+        {
+          "text": "ने",
+          "startFrame": 208,
+          "endFrame": 213
+        }
+      ]
+    },
+    {
+      "startFrame": 213,
+      "endFrame": 268,
+      "words": [
+        {
+          "text": "पोस्ट-क्वांटम",
+          "startFrame": 213,
+          "endFrame": 245
+        },
+        {
+          "text": "सुरक्षा",
+          "startFrame": 245,
+          "endFrame": 263
+        },
+        {
+          "text": "की",
+          "startFrame": 263,
+          "endFrame": 268
+        }
+      ]
+    },
+    {
+      "startFrame": 268,
+      "endFrame": 293,
+      "words": [
+        {
+          "text": "चेतावनी",
+          "startFrame": 268,
+          "endFrame": 285
+        },
+        {
+          "text": "दी।",
+          "startFrame": 285,
+          "endFrame": 293
+        }
+      ]
+    },
+    {
+      "startFrame": 293,
+      "endFrame": 328,
+      "words": [
+        {
+          "text": "रॉयटर्स",
+          "startFrame": 293,
+          "endFrame": 310
+        },
+        {
+          "text": "के",
+          "startFrame": 310,
+          "endFrame": 314
+        },
+        {
+          "text": "अनुसार",
+          "startFrame": 314,
+          "endFrame": 328
+        }
+      ]
+    },
+    {
+      "startFrame": 328,
+      "endFrame": 369,
+      "words": [
+        {
+          "text": "क्रिप्टो",
+          "startFrame": 328,
+          "endFrame": 347
+        },
+        {
+          "text": "मार्केट",
+          "startFrame": 347,
+          "endFrame": 364
+        },
+        {
+          "text": "$2",
+          "startFrame": 364,
+          "endFrame": 369
+        }
+      ]
+    },
+    {
+      "startFrame": 369,
+      "endFrame": 392,
+      "words": [
+        {
+          "text": "ट्रिलियन",
+          "startFrame": 369,
+          "endFrame": 388
+        },
+        {
+          "text": "से",
+          "startFrame": 388,
+          "endFrame": 392
+        }
+      ]
+    },
+    {
+      "startFrame": 392,
+      "endFrame": 416,
+      "words": [
+        {
+          "text": "नीचे",
+          "startFrame": 392,
+          "endFrame": 402
+        },
+        {
+          "text": "फिसला।",
+          "startFrame": 402,
+          "endFrame": 416
+        }
+      ]
+    },
+    {
+      "startFrame": 416,
+      "endFrame": 445,
+      "words": [
+        {
+          "text": "$126K",
+          "startFrame": 416,
+          "endFrame": 430
+        },
+        {
+          "text": "पीक",
+          "startFrame": 430,
+          "endFrame": 439
+        },
+        {
+          "text": "से",
+          "startFrame": 439,
+          "endFrame": 445
+        }
+      ]
+    },
+    {
+      "startFrame": 445,
+      "endFrame": 485,
+      "words": [
+        {
+          "text": "करीब",
+          "startFrame": 445,
+          "endFrame": 456
+        },
+        {
+          "text": "60%",
+          "startFrame": 456,
+          "endFrame": 465
+        },
+        {
+          "text": "गिरावट,",
+          "startFrame": 465,
+          "endFrame": 485
+        }
+      ]
+    },
+    {
+      "startFrame": 485,
+      "endFrame": 519,
+      "words": [
+        {
+          "text": "अरबों",
+          "startFrame": 485,
+          "endFrame": 499
+        },
+        {
+          "text": "के",
+          "startFrame": 499,
+          "endFrame": 505
+        },
+        {
+          "text": "ट्रेड",
+          "startFrame": 505,
+          "endFrame": 519
+        }
+      ]
+    },
+    {
+      "startFrame": 519,
+      "endFrame": 556,
+      "words": [
+        {
+          "text": "लिक्विडेट",
+          "startFrame": 519,
+          "endFrame": 545
+        },
+        {
+          "text": "हुए।",
+          "startFrame": 545,
+          "endFrame": 556
+        }
+      ]
+    },
+    {
+      "startFrame": 556,
+      "endFrame": 584,
+      "words": [
+        {
+          "text": "खतरा",
+          "startFrame": 556,
+          "endFrame": 566
+        },
+        {
+          "text": "पीटर",
+          "startFrame": 566,
+          "endFrame": 576
+        },
+        {
+          "text": "शोर",
+          "startFrame": 576,
+          "endFrame": 584
+        }
+      ]
+    },
+    {
+      "startFrame": 584,
+      "endFrame": 617,
+      "words": [
+        {
+          "text": "के",
+          "startFrame": 584,
+          "endFrame": 589
+        },
+        {
+          "text": "एल्गोरिदम",
+          "startFrame": 589,
+          "endFrame": 612
+        },
+        {
+          "text": "से",
+          "startFrame": 612,
+          "endFrame": 617
+        }
+      ]
+    },
+    {
+      "startFrame": 617,
+      "endFrame": 650,
+      "words": [
+        {
+          "text": "है,",
+          "startFrame": 617,
+          "endFrame": 625
+        },
+        {
+          "text": "जो",
+          "startFrame": 625,
+          "endFrame": 630
+        },
+        {
+          "text": "प्राइवेट",
+          "startFrame": 630,
+          "endFrame": 650
+        }
+      ]
+    },
+    {
+      "startFrame": 650,
+      "endFrame": 668,
+      "words": [
+        {
+          "text": "की",
+          "startFrame": 650,
+          "endFrame": 655
+        },
+        {
+          "text": "निकाल",
+          "startFrame": 655,
+          "endFrame": 668
+        }
+      ]
+    },
+    {
+      "startFrame": 668,
+      "endFrame": 686,
+      "words": [
+        {
+          "text": "सकता",
+          "startFrame": 668,
+          "endFrame": 678
+        },
+        {
+          "text": "है।",
+          "startFrame": 678,
+          "endFrame": 686
+        }
+      ]
+    },
+    {
+      "startFrame": 686,
+      "endFrame": 738,
+      "words": [
+        {
+          "text": "नासा",
+          "startFrame": 686,
+          "endFrame": 697
+        },
+        {
+          "text": "सुपरकंप्यूटर",
+          "startFrame": 697,
+          "endFrame": 732
+        },
+        {
+          "text": "से",
+          "startFrame": 732,
+          "endFrame": 738
+        }
+      ]
+    },
+    {
+      "startFrame": 738,
+      "endFrame": 778,
+      "words": [
+        {
+          "text": "दिल्ली",
+          "startFrame": 738,
+          "endFrame": 755
+        },
+        {
+          "text": "के",
+          "startFrame": 755,
+          "endFrame": 761
+        },
+        {
+          "text": "आईबीएम",
+          "startFrame": 761,
+          "endFrame": 778
+        }
+      ]
+    },
+    {
+      "startFrame": 778,
+      "endFrame": 818,
+      "words": [
+        {
+          "text": "डेमो",
+          "startFrame": 778,
+          "endFrame": 789
+        },
+        {
+          "text": "तक,",
+          "startFrame": 789,
+          "endFrame": 798
+        },
+        {
+          "text": "क्वांटम",
+          "startFrame": 798,
+          "endFrame": 818
+        }
+      ]
+    },
+    {
+      "startFrame": 818,
+      "endFrame": 838,
+      "words": [
+        {
+          "text": "तेज़ी",
+          "startFrame": 818,
+          "endFrame": 832
+        },
+        {
+          "text": "से",
+          "startFrame": 832,
+          "endFrame": 838
+        }
+      ]
+    },
+    {
+      "startFrame": 838,
+      "endFrame": 858,
+      "words": [
+        {
+          "text": "बढ़ा",
+          "startFrame": 838,
+          "endFrame": 849
+        },
+        {
+          "text": "है।",
+          "startFrame": 849,
+          "endFrame": 858
+        }
+      ]
+    },
+    {
+      "startFrame": 858,
+      "endFrame": 874,
+      "words": [
+        {
+          "text": "40",
+          "startFrame": 858,
+          "endFrame": 863
+        },
+        {
+          "text": "से",
+          "startFrame": 863,
+          "endFrame": 869
+        },
+        {
+          "text": "70",
+          "startFrame": 869,
+          "endFrame": 874
+        }
+      ]
+    },
+    {
+      "startFrame": 874,
+      "endFrame": 929,
+      "words": [
+        {
+          "text": "लाख",
+          "startFrame": 874,
+          "endFrame": 883
+        },
+        {
+          "text": "बिटकॉइन",
+          "startFrame": 883,
+          "endFrame": 902
+        },
+        {
+          "text": "एक्सपोज़्ड",
+          "startFrame": 902,
+          "endFrame": 929
+        }
+      ]
+    },
+    {
+      "startFrame": 929,
+      "endFrame": 960,
+      "words": [
+        {
+          "text": "हैं;",
+          "startFrame": 929,
+          "endFrame": 940
+        },
+        {
+          "text": "एक",
+          "startFrame": 940,
+          "endFrame": 946
+        },
+        {
+          "text": "हफ्ते",
+          "startFrame": 946,
+          "endFrame": 960
+        }
+      ]
+    },
+    {
+      "startFrame": 960,
+      "endFrame": 979,
+      "words": [
+        {
+          "text": "में",
+          "startFrame": 960,
+          "endFrame": 968
+        },
+        {
+          "text": "$30B",
+          "startFrame": 968,
+          "endFrame": 979
+        }
+      ]
+    },
+    {
+      "startFrame": 979,
+      "endFrame": 998,
+      "words": [
+        {
+          "text": "मूव",
+          "startFrame": 979,
+          "endFrame": 987
+        },
+        {
+          "text": "हुए।",
+          "startFrame": 987,
+          "endFrame": 998
+        }
+      ]
+    },
+    {
+      "startFrame": 998,
+      "endFrame": 1024,
+      "words": [
+        {
+          "text": "भारत",
+          "startFrame": 998,
+          "endFrame": 1009
+        },
+        {
+          "text": "में",
+          "startFrame": 1009,
+          "endFrame": 1016
+        },
+        {
+          "text": "30%",
+          "startFrame": 1016,
+          "endFrame": 1024
+        }
+      ]
+    },
+    {
+      "startFrame": 1024,
+      "endFrame": 1064,
+      "words": [
+        {
+          "text": "टैक्स,",
+          "startFrame": 1024,
+          "endFrame": 1040
+        },
+        {
+          "text": "1%",
+          "startFrame": 1040,
+          "endFrame": 1045
+        },
+        {
+          "text": "टीडीएस,",
+          "startFrame": 1045,
+          "endFrame": 1064
+        }
+      ]
+    },
+    {
+      "startFrame": 1064,
+      "endFrame": 1090,
+      "words": [
+        {
+          "text": "और",
+          "startFrame": 1064,
+          "endFrame": 1069
+        },
+        {
+          "text": "नुकसान",
+          "startFrame": 1069,
+          "endFrame": 1085
+        },
+        {
+          "text": "पर",
+          "startFrame": 1085,
+          "endFrame": 1090
+        }
+      ]
+    },
+    {
+      "startFrame": 1090,
+      "endFrame": 1119,
+      "words": [
+        {
+          "text": "कोई",
+          "startFrame": 1090,
+          "endFrame": 1098
+        },
+        {
+          "text": "छूट",
+          "startFrame": 1098,
+          "endFrame": 1106
+        },
+        {
+          "text": "नहीं।",
+          "startFrame": 1106,
+          "endFrame": 1119
+        }
+      ]
+    },
+    {
+      "startFrame": 1119,
+      "endFrame": 1146,
+      "words": [
+        {
+          "text": "पर",
+          "startFrame": 1119,
+          "endFrame": 1124
+        },
+        {
+          "text": "बिटकॉइन",
+          "startFrame": 1124,
+          "endFrame": 1139
+        },
+        {
+          "text": "हैक",
+          "startFrame": 1139,
+          "endFrame": 1146
+        }
+      ]
+    },
+    {
+      "startFrame": 1146,
+      "endFrame": 1182,
+      "words": [
+        {
+          "text": "नहीं",
+          "startFrame": 1146,
+          "endFrame": 1155
+        },
+        {
+          "text": "हुआ।",
+          "startFrame": 1155,
+          "endFrame": 1164
+        },
+        {
+          "text": "डेवलपर्स",
+          "startFrame": 1164,
+          "endFrame": 1182
+        }
+      ]
+    },
+    {
+      "startFrame": 1182,
+      "endFrame": 1209,
+      "words": [
+        {
+          "text": "बीआईपी",
+          "startFrame": 1182,
+          "endFrame": 1196
+        },
+        {
+          "text": "360",
+          "startFrame": 1196,
+          "endFrame": 1203
+        },
+        {
+          "text": "कवच",
+          "startFrame": 1203,
+          "endFrame": 1209
+        }
+      ]
+    },
+    {
+      "startFrame": 1209,
+      "endFrame": 1232,
+      "words": [
+        {
+          "text": "बना",
+          "startFrame": 1209,
+          "endFrame": 1216
+        },
+        {
+          "text": "रहे",
+          "startFrame": 1216,
+          "endFrame": 1223
+        },
+        {
+          "text": "हैं।",
+          "startFrame": 1223,
+          "endFrame": 1232
+        }
+      ]
+    },
+    {
+      "startFrame": 1232,
+      "endFrame": 1303,
+      "words": [
+        {
+          "text": "क्या",
+          "startFrame": 1232,
+          "endFrame": 1248
+        },
+        {
+          "text": "बिटकॉइन",
+          "startFrame": 1248,
+          "endFrame": 1275
+        },
+        {
+          "text": "क्वांटम",
+          "startFrame": 1275,
+          "endFrame": 1303
+        }
+      ]
+    },
+    {
+      "startFrame": 1303,
+      "endFrame": 1350,
+      "words": [
+        {
+          "text": "रेस",
+          "startFrame": 1303,
+          "endFrame": 1315
+        },
+        {
+          "text": "जीत",
+          "startFrame": 1315,
+          "endFrame": 1326
+        },
+        {
+          "text": "पाएगा?",
+          "startFrame": 1326,
+          "endFrame": 1350
+        }
+      ]
+    },
+    {
+      "startFrame": 1350,
+      "endFrame": 1405,
+      "words": [
+        {
+          "text": "कमेंट",
+          "startFrame": 1350,
+          "endFrame": 1370
+        },
+        {
+          "text": "में",
+          "startFrame": 1370,
+          "endFrame": 1381
+        },
+        {
+          "text": "बताएं।",
+          "startFrame": 1381,
+          "endFrame": 1405
+        }
+      ]
+    }
+  ]
+}
