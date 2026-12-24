@@ -123,6 +123,7 @@ jobs:
         run: |
           python -c "
           import json, os
+          from datetime import datetime, timezone, timedelta
           from studio_v14 import job_queue
           rel_local = job_queue.release_stale_claims(stale_minutes=20, runner_status_filter='claimed_local')
           rel_gh = job_queue.release_stale_claims(stale_minutes=40, runner_status_filter='claimed_gh')
@@ -152,8 +153,15 @@ jobs:
                   print('[GUARD] No eligible pending auto/github job — skipping cleanly (no Node/Remotion install).')
                   should_run = False
               else:
-                  print('[GUARD] Laptop offline & eligible pending job found — taking over immediately!')
-                  should_run = True
+                  ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+                  ist_min = ist_now.hour * 60 + ist_now.minute
+                  if 330 <= ist_min < 435:
+                      ist_hhmm = ist_now.strftime('%H:%M')
+                      print(f'[GUARD] Pre-wake hold window ({ist_hhmm} IST, waiting for 07:00 AM wake until 07:15 IST) - skipping GH takeover.')
+                      should_run = False
+                  else:
+                      print('[GUARD] Laptop offline & eligible pending job found - taking over immediately!')
+                      should_run = True
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
               fh.write(f'should_run={str(should_run).lower()}\n')
           "

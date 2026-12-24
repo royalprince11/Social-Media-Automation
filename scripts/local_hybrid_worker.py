@@ -413,12 +413,14 @@ Requested Edit Instructions:
 Runner Tag: [LOCAL v15]
 Target Final Queue Status: {final_status} (approval_mode={approval_mode})
 
+Channel Brand: @newspaper.exclusive (Professor of How / FactTechz style, 1 Analogy + Max 3 Facts, avoid repeating the last 2 visual themes, live non-static branding + 2s animated outro).
+
 MANDATORY INSTRUCTIONS:
 1. Locate existing episode files under `boardroom_output/{target_job_id}/` and `engines/remotion_studio/src/episodes/` (do NOT recreate unrelated beats or change working scenes!).
 2. Apply ONLY the exact edits requested above while keeping `studio_v14/EPISODE_DESIGN_RULES.md` intact (zero SaaS cards, zero dev/QA text, pure Devanagari `tts_devanagari` if audio changes, `1.00x` Puck, never send `systemInstruction` or English style prompts).
 3. Run `studio_v14/compliance_agent.py` (`evaluate_compliance(...)`) on the updated script + sources.
    - If `BLOCK`, do 1 auto-rewrite; if still `BLOCK`, stop and call `job_queue.py fail {qid} --error "compliance_BLOCK:..."` + send honest Telegram alert.
-4. Re-compile (`npx --no-install tsc --noEmit` -> exit 0), re-render `1080x1920 @ 30fps` (`< 50 MB`), re-mux master WAV, extract `start+5f` & `mid-beat` JPGs for modified beats, and inspect via `read_file`.
+4. Re-compile (`npx --no-install tsc --noEmit` -> exit 0), re-render `1080x1920 @ 30fps`, re-mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB`), extract `start+5f` & `mid-beat` JPGs for modified beats, and inspect via `read_file`.
 5. Run `studio_v14/seo_packager.py` (`extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, `cleanup_old_assets(keep_latest=3)`).
 6. Update `sources_used.txt`, emit telemetry events (`studio_v14/telemetry.py`), sync Supabase (`boardroom_engine/cloud_sync.py`), upload MP4 to Telegram prefixed EXACTLY with `[LOCAL v15]`, then upload temp MP4 to Supabase `rendered-videos` (non-fatal) & send inline approval buttons:
    python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
@@ -433,6 +435,17 @@ Topic: {topic}
 Niche: {niche}
 Runner Tag: [LOCAL v15]
 Target Final Queue Status: {final_status} (approval_mode={approval_mode})
+
+CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & YouTube Shorts):
+- Tone & Pacing: Professor of How / FactTechz style - educational, interactive, engaging storytelling for Gen Z & general Indian audience + fast real-time news explainers.
+- 1 Analogy + Max 3 Facts Rule: Explain ONE core mechanism clearly using a relatable everyday analogy (e.g., UPI ID vs ATM PIN). NO jargon dumps or 9-topic headline lists. Explain WHY/HOW it works or matters to an Indian viewer.
+- Fact & Visual Accuracy: Double-check all numbers and chart percentages (peak-to-trough drop must match displayed price). Never show mismatched hardware/visuals (e.g., no classical supercomputers for quantum computing). Double-check tricky Hindi TTS words in `tts_devanagari` for natural pronunciation.
+- Anti-Repetition Theme Rotation: NEVER reuse the same dark-slate/orange-cyan rounded card layout or color palette from the last 2 entries in `studio_v14/recent_styles.json`. Rotate across distinct aesthetics (Editorial Broadsheet Cream & Ink, Obsidian Gold, Midnight Blueprint, Crimson Breaking).
+- Live Branding (NO static corner watermark):
+  * Brief gliding pill at 0:01-0:04 & 1 mid-video beat: `LIVE EDITION | @newspaper.exclusive`
+  * 1.8-2.2s micro news-wire strip on a major transition: `NEWSPAPER.EXCLUSIVE`
+  * Subtle diegetic header/footer inside newspaper clippings, dossier cards, or phone mockups
+  * Sleek 1.8-2.2s animated broadsheet-fold or ink-stamp outro: `newspaper.exclusive` + follow CTA
 
 MANDATORY INSTRUCTIONS:
 1. Read and follow EVERY step in:
@@ -452,7 +465,7 @@ MANDATORY INSTRUCTIONS:
    - MUST include **at least 2-3 real 3D explainer scenes** powered by `Three.js` / `React Three Fiber` (`@remotion/three` — e.g. 3D extruded map/globe via `RealGlobeArc` + `india_official_outline.json`, 3D cutaway diagram, 3D orbiting object/device, or 3D glassmorphic chart/timeline).
    - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat, and the **1.8s (`54` frames) outro tail + smooth 0.6s fade-to-black + BGM fade-out**.
    - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `SocialPostCard`, `VerticalCrossSection`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
-9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps` (`< 50 MB`), mux master WAV with ffmpeg.
+9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps`, mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB` to protect Supabase/Telegram quota).
 10. Dual-frame visual QA: extract `start+5f` AND `mid-beat` JPGs, inspect ALL via `read_file`, run 1 auto-fix pass if needed.
 11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.
 12. Write `sources_used.txt`, save `compliance.json`, prepend entry to `studio_v14/recent_styles.json` (max 5), sync Supabase (`boardroom_engine/cloud_sync.py`).
