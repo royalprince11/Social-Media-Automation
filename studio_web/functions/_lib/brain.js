@@ -364,7 +364,7 @@ async function dispatchSocialSync(env, mode = "all") {
 export const TOOL_DECLARATIONS = [
   {
     name: "create_or_edit_video",
-    description: "Enqueue a NEW video creation job or an edit request in Supabase episode_queue. Do NOT use this to modify runner_preference or cancel an existing pending job — use update_job_runner or cancel_job instead. Never pass ads, PR slogans, or sponsored copy.",
+    description: "Enqueue a NEW video creation job or an edit request in Supabase episode_queue. Do NOT use this to modify runner_preference or cancel an existing pending job — use update_job_runner or cancel_job instead. Never pass ads, PR slogans, or sponsored copy. When the user critiques, replies to, or asks to fix/improve a delivered or existing video (even if they say you decide), you MUST call this with job_type=edit_episode and concrete edit_instructions (you may also call add_design_preference for future videos, but NEVER only save a note when an edit was requested).",
     parameters: {
       type: "OBJECT",
       properties: {
@@ -455,7 +455,7 @@ export const TOOL_DECLARATIONS = [
   },
   {
     name: "add_design_preference",
-    description: "Save a permanent/upcoming visual or storytelling preference note into system_settings.custom_design_notes.",
+    description: "Save a permanent/upcoming visual or storytelling preference note into system_settings.custom_design_notes. Use ONLY for global/future preferences; if the user asked to fix or improve an existing/delivered video, you MUST also call create_or_edit_video with job_type=edit_episode.",
     parameters: {
       type: "OBJECT",
       properties: {
