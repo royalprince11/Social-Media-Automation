@@ -443,12 +443,12 @@ export const TOOL_DECLARATIONS = [
   },
   {
     name: "toggle_setting",
-    description: "Change system_settings: automation_paused (bool), approval_mode ('approve_first'|'auto_publish'), or auto_reply_comments (bool on channels). Confirm with user before switching to auto_publish unless user already confirmed.",
+    description: "Change system_settings: automation_paused (bool), approval_mode ('approve_first'|'approve_with_timeout'|'auto_publish'), or auto_reply_comments (bool on channels). Confirm with user before switching to auto_publish unless user already confirmed.",
     parameters: {
       type: "OBJECT",
       properties: {
         key: { type: "STRING", enum: ["automation_paused", "approval_mode", "auto_reply_comments"] },
-        value: { type: "STRING", description: "true/false or approve_first/auto_publish" },
+        value: { type: "STRING", description: "true/false or approve_first/approve_with_timeout/auto_publish" },
       },
       required: ["key", "value"],
     },
