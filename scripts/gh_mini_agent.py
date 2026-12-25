@@ -2097,6 +2097,7 @@ def _build_safe_fallback_tsx(comp_name: str, niche_world: str, title: str, hook_
 import {{ AbsoluteFill, Img, Sequence, interpolate, staticFile, useCurrentFrame }} from "remotion";
 import {{ ArchivalDeskSurface, DeskStamp, TapeStripLabel }} from "../../components/EditorialDeskKit";
 import {{ AnimatedFilmGrain, EditorialVignette }} from "../../components/EditorialTextures";
+import {{ LiveEditionBrand }} from "../../studio_kit/LiveEditionBrand";
 import timings from "./timings.json";
 
 export const {comp_name.upper()}_TOTAL_FRAMES = {int(total_frames)};
@@ -2171,6 +2172,7 @@ export const {comp_name}: React.FC = () => {{
       ) : null}}
       <EditorialVignette strength={{0.24}} />
       <AnimatedFilmGrain opacity={{0.05}} isDark={{true}} />
+      <LiveEditionBrand outroDurationSec={{1.8}} />
     </ArchivalDeskSurface>
   );
 }};
@@ -2376,6 +2378,28 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         target_job_id = str(job.get("target_job_id") or "")
         edit_instructions = str(job.get("edit_instructions") or "")
 
+    # [PATCH] handoff_3d_or_auto_edits_to_local
+    if queue_id and job_type == "edit_episode":
+        import re as _re
+        _rp = str((job or {}).get("runner_preference") or "auto").lower()
+        _needs_3d = bool(_re.search(r"\b(three\.?js|webgl|3d|blender|r3f|geometry)\b", edit_instructions, _re.I))
+        if _rp != "github" or _needs_3d:
+            print(f"[GH-FALLBACK] Releasing edit_episode #{queue_id} to local runner (pref={_rp}, needs_3d={_needs_3d}).", flush=True)
+            _sb_u = (env.get("SUPABASE_URL") or os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+            _sb_k = (env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+            if _sb_u and _sb_k:
+                try:
+                    import httpx as _hx
+                    _hx.patch(
+                        f"{_sb_u}/rest/v1/episode_queue?id=eq.{queue_id}",
+                        headers={"apikey": _sb_k, "Authorization": f"Bearer {_sb_k}", "Content-Type": "application/json"},
+                        json={"status": "pending", "runner_preference": "local", "claimed_by": None},
+                        timeout=15.0,
+                    )
+                except Exception as _re_exc:
+                    print(f"[GH-FALLBACK WARN] Could not release #{queue_id}: {_re_exc}", flush=True)
+            return 0
+
     approval_mode = job_queue.get_approval_mode(env=env)
     final_status = "approved" if approval_mode == "auto_publish" else "awaiting_approval"
     niche_world = NICHE_WORLD_MAP.get(niche, "breaking_disaster")
@@ -2543,6 +2567,7 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 print(f"[GH-FALLBACK] StudioKit validated: {len(templates_used)} beats, {distinct_cnt} distinct -> {templates_used}", flush=True)
             except Exception as sk_exc:
                 print(f"[GH-FALLBACK WARN] StudioKit storyboard validation failed ({sk_exc}) -> falling back to legacy TSX renderer", flush=True)
+                emit_event(queue_id, "coding_tsx", 55, f"StudioKit validation failed: {str(sk_exc)[:180]}", job_id=job_id, env=env)  # [PATCH] log_sk_fail
                 sk_props = None
 
         if sk_props is not None:
@@ -2571,6 +2596,11 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                     )
                 except Exception as exc:
                     print(f"[GH-FALLBACK] LLM TSX attempt {attempt} failed: {exc}", flush=True)
+                    if attempt < MAX_TSC_RETRIES:  # [PATCH] no_silent_slideshow_exc
+                        fix_ctx = f"Previous LLM TSX generation error: {str(exc)[:300]}"
+                        continue
+                    if os.environ.get("ALLOW_BASIC_SLIDESHOW_FALLBACK", "").lower() != "true":
+                        raise RuntimeError(f"legacy_tsx_failed_no_slideshow_fallback: {exc}")
                     tsx_code = _build_safe_fallback_tsx(comp_name, niche_world, title, hook_badge, photos, total_frames)
                     used_fallback = True
                 tsx_path.write_text(tsx_code, encoding="utf-8")
@@ -2583,6 +2613,8 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 emit_event(queue_id, "tsc_fix", 58 + attempt * 2, f"tsc retry {attempt}/{MAX_TSC_RETRIES}", job_id=job_id, env=env)
                 fix_ctx = tsc_out[:2400]
                 if attempt >= MAX_TSC_RETRIES:
+                    if os.environ.get("ALLOW_BASIC_SLIDESHOW_FALLBACK", "").lower() != "true":  # [PATCH] no_silent_slideshow_tsc
+                        raise RuntimeError("legacy_tsx_tsc_exhausted_no_slideshow_fallback")
                     tsx_path.write_text(_build_safe_fallback_tsx(comp_name, niche_world, title, hook_badge, photos, total_frames), encoding="utf-8")
                     used_fallback = True
                     ok_tsc, tsc_out = _run_tsc()

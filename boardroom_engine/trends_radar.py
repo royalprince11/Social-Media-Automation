@@ -108,7 +108,7 @@ def is_ad_or_sponsored(text: str) -> bool:
 _LOW_VIRAL_LOCAL_RE = re.compile(
     r"\b(water supply disruption|power cut|power outage|traffic advisory|passes away at|dies at \d+|"
     r"cremation|funeral|obituary|shares in focus|bonus issue|stock to watch|stocks to buy|price target|"
-    r"brokerage view|buy or sell|q[1-4] results|dividend record date|general manager|zonal office|"
+    r"brokerage view|buy or sell|q[1-4] results|dividend record date|dividend|buyback|stock split|general manager|zonal office|"
     r"felicitated|inaugurates workshop|awareness camp)\b",
     re.I,
 )
@@ -120,7 +120,7 @@ _HIGH_VIRAL_SHORTS_RE = re.compile(
     re.I,
 )
 _BAD_PAST_TOPICS = (
-    "quantum computer", "theranos", "james webb", "rbi repo rate latest update december",
+    "quantum computer", "quantum computing", "bitcoin crashes below", "theranos", "james webb", "rbi repo rate latest update december",
     "raniganj 1989", "1983 cricket world cup",
 )
 
@@ -153,6 +153,40 @@ def _collect_existing_topics() -> Tuple[Set[str], List[Set[str]]]:
                         token_lists.append(_token_set(t))
                 except Exception:
                     pass
+    # [PATCH] supabase_queue_dedup
+    try:
+        import os
+        _sb_url = os.environ.get('SUPABASE_URL', '').strip().rstrip('/')
+        _sb_key = (os.environ.get('SUPABASE_SERVICE_ROLE_KEY', '') or os.environ.get('SUPABASE_KEY', '')).strip()
+        if not (_sb_url and _sb_key) and (ROOT_DIR / '.env').is_file():
+            for _ln in (ROOT_DIR / '.env').read_text(encoding='utf-8', errors='ignore').splitlines():
+                _s = _ln.strip()
+                if _s and not _s.startswith('#') and '=' in _s:
+                    _k, _v = _s.split('=', 1)
+                    _k, _v = _k.strip(), _v.strip().strip('"').strip("'")
+                    if _k == 'SUPABASE_URL' and not _sb_url:
+                        _sb_url = _v.rstrip('/')
+                    elif _k in ('SUPABASE_SERVICE_ROLE_KEY', 'SUPABASE_KEY') and not _sb_key:
+                        _sb_key = _v
+        if _sb_url and _sb_key:
+            _res = httpx.get(
+                f'{_sb_url}/rest/v1/episode_queue?select=topic,topic_slug,status&order=id.desc&limit=100',
+                headers={'apikey': _sb_key, 'Authorization': f'Bearer {_sb_key}'},
+                timeout=6.0,
+            )
+            if _res.status_code == 200:
+                for _row in _res.json():
+                    if str(_row.get('status') or '').lower() == 'failed':
+                        continue
+                    _sl = str(_row.get('topic_slug') or '').strip()
+                    _tp = str(_row.get('topic') or '').strip()
+                    if _sl:
+                        slugs.add(_sl[:36])
+                    if _tp:
+                        slugs.add(_slugify(_tp))
+                        token_lists.append(_token_set(_tp))
+    except Exception:
+        pass
     for bt in _BAD_PAST_TOPICS:
         token_lists.append(_token_set(bt))
     return slugs, token_lists
@@ -260,7 +294,7 @@ def _read_local_brain_trends(max_age_days: float = 10.0) -> List[Dict[str, Any]]
         try:
             cache = json.loads(HOURLY_CACHE.read_text(encoding="utf-8"))
             c_age = _age_hours(str(cache.get("last_refreshed_iso") or ""))
-            if c_age <= max_age_days * 24:
+            if c_age <= min(48.0, max_age_days * 24):  # [PATCH] cap_hourly_cache_48h
                 for it in (cache.get("items") or [])[:40]:
                     t = _clean_headline_title(str(it.get("title") or ""))
                     if len(t) >= 22:

@@ -236,12 +236,25 @@ def has_eligible_pending_job(runner_type: str = "gh", *, env: Optional[Dict[str,
     allowed_prefs = "in.(auto,local)" if rt in ("local", "antigravity_local") else "in.(auto,github)"
     query = (
         f"status=eq.pending&runner_preference={allowed_prefs}&retry_count=lte.{MAX_RETRY_COUNT}"
-        "&select=id,topic,runner_preference,created_at&order=runner_preference.desc,created_at.asc&limit=5"
+        "&select=id,topic,runner_preference,job_type,edit_instructions,created_at&order=runner_preference.desc,created_at.asc&limit=15"
     )
     ok, _, rows, err = _rest_request("GET", TABLE, query, env=env)
     if not ok:
         return {"ok": False, "has_pending": False, "count": 0, "jobs": [], "error": err}
     items = rows if isinstance(rows, list) else []
+    # [PATCH] skip_gh_local_edits
+    if rt not in ("local", "antigravity_local"):
+        _filtered = []
+        for _it in items:
+            _jt = str(_it.get("job_type") or "create").lower()
+            _rp = str(_it.get("runner_preference") or "auto").lower()
+            _ei = str(_it.get("edit_instructions") or "")
+            if _jt == "edit_episode" and (
+                _rp != "github" or re.search(r"\b(three\.?js|webgl|3d|blender|r3f|geometry)\b", _ei, re.I)
+            ):
+                continue
+            _filtered.append(_it)
+        items = _filtered
     return {"ok": True, "has_pending": len(items) > 0, "count": len(items), "jobs": items}
 
 
