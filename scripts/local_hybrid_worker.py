@@ -437,7 +437,8 @@ Runner Tag: [LOCAL v15]
 Target Final Queue Status: {final_status} (approval_mode={approval_mode})
 
 CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & YouTube Shorts):
-- Tone & Pacing: Professor of How / FactTechz style - educational, interactive, engaging storytelling for Gen Z & general Indian audience + fast real-time news explainers.
+- Tone & Pacing: Professor of How / FactTechz clarity + Shubhankar Mishra (News Book) conversational Hindi storytelling.
+- Spoken Delivery (Human Touch, NO Flat News Bulletin): Write like you are explaining an intense story to a friend over chai - natural, warm, grounded North Indian (subtle UP-Bihar cadence, STRICTLY Hindi, NO Bhojpuri). NEVER start with a dry headline drop like 'Bitcoin 50,000 dollar se neeche gira'. Use engaging conversational starters and transitions (written in Devanagari for `tts_devanagari`) such as: 'Dekhiye...', 'Ab zara sochiye...', 'Kahani mein asli mod yahin se aata hai...', 'Matlab saaf hai...'. Keep sentences crisp with natural spoken pauses (`...` and `,`) so TTS breathes like a real narrator.
 - 1 Analogy + Max 3 Facts Rule: Explain ONE core mechanism clearly using a relatable everyday analogy (e.g., UPI ID vs ATM PIN). NO jargon dumps or 9-topic headline lists. Explain WHY/HOW it works or matters to an Indian viewer.
 - Fact & Visual Accuracy: Double-check all numbers and chart percentages (peak-to-trough drop must match displayed price). Never show mismatched hardware/visuals (e.g., no classical supercomputers for quantum computing). Double-check tricky Hindi TTS words in `tts_devanagari` for natural pronunciation.
 - Anti-Repetition Theme Rotation: NEVER reuse the same dark-slate/orange-cyan rounded card layout or color palette from the last 2 entries in `studio_v14/recent_styles.json`. Rotate across distinct aesthetics (Editorial Broadsheet Cream & Ink, Obsidian Gold, Midnight Blueprint, Crimson Breaking).
