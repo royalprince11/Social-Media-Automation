@@ -189,21 +189,21 @@ export const LiveEditionBrand: React.FC<LiveEditionBrandProps> = ({
         <div
           style={{
             position: "absolute",
-            top: 96,
+            top: 166,
             left: "50%",
             transform: `translate(-50%, ${pillSlideY}px)`,
             opacity: pillAlpha,
             display: "flex",
             alignItems: "center",
             gap: 10,
-            padding: "8px 18px",
+            padding: "6px 16px",
             borderRadius: 999,
             backgroundColor: "rgba(18, 18, 20, 0.78)",
             border: "1px solid rgba(255, 255, 255, 0.22)",
             boxShadow: "0 6px 20px rgba(0, 0, 0, 0.28)",
             fontFamily: "Poppins, system-ui, sans-serif",
             color: "#F8F6F1",
-            fontSize: 18,
+            fontSize: 16,
             fontWeight: 600,
             letterSpacing: 0.6,
             whiteSpace: "nowrap",
@@ -231,7 +231,7 @@ export const LiveEditionBrand: React.FC<LiveEditionBrandProps> = ({
         <div
           style={{
             position: "absolute",
-            top: 162,
+            top: 214,
             left: 0,
             right: 0,
             opacity: tickerAlpha,

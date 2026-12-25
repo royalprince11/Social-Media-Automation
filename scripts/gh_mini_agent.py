@@ -2473,11 +2473,11 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         emit_event(queue_id, "audio", 40, "Synthesizing 1.00x pure Devanagari Puck audio", job_id=job_id, env=env)
         audio_dir = job_dir / "_gh_audio"
         beats = _normalize_beats_for_tts(beats)
-        voice_res = synthesize_v2_audio({"beats": beats}, audio_dir, fps=30, pace=1.0, voice_name="Puck")
+        voice_res = synthesize_v2_audio({"beats": beats}, audio_dir, fps=30, pace=1.0, voice_name=(str((env or {}).get("GEMINI_TTS_VOICE") or "Puck").strip() or "Puck"))
         total_sec = float(voice_res.get("duration_sec") or 0.0)
         if total_sec > HARD_MAX_SEC:
             beats = _normalize_beats_for_tts(beats[:9])
-            voice_res = synthesize_v2_audio({"beats": beats}, audio_dir, fps=30, pace=1.0, voice_name="Puck")
+            voice_res = synthesize_v2_audio({"beats": beats}, audio_dir, fps=30, pace=1.0, voice_name=(str((env or {}).get("GEMINI_TTS_VOICE") or "Puck").strip() or "Puck"))
             total_sec = float(voice_res.get("duration_sec") or 0.0)
 
         wav_path = Path(voice_res["master_audio_path"])

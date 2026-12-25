@@ -8,6 +8,7 @@ import { BarChart3D } from "./BarChart3D";
 import { CollageGrid } from "./CollageGrid";
 import { CounterSkyline } from "./CounterSkyline";
 import { HeroPoster } from "./HeroPoster";
+import { LiveEditionBrand } from "./LiveEditionBrand";
 import { MapOrGlobeCorridor } from "./MapOrGlobeCorridor";
 import { MapPinPolaroid } from "./MapPinPolaroid";
 import { NewspaperQuote } from "./NewspaperQuote";
@@ -331,6 +332,10 @@ export const StudioKitEpisode: React.FC<StudioKitProps> = ({
       </div>
 
       {/* Smooth 0.6s fade-to-black at end */}
+      <AbsoluteFill style={{ zIndex: 85, pointerEvents: "none" }}>
+        <LiveEditionBrand outroDurationSec={1.8} />
+      </AbsoluteFill>
+
       {fadeBlack > 0 && (
         <AbsoluteFill style={{ backgroundColor: "#000000", opacity: fadeBlack, zIndex: 99, pointerEvents: "none" }} />
       )}
