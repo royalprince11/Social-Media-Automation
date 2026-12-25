@@ -1403,6 +1403,7 @@ RULES (4-PART VIRAL RETENTION ARC + DEPTH):
 - Ground EVERY stat, score, date, venue, player/official name, and quote strictly in the verified research above (zero fabricated numbers or invented quotes).
 - Spell acronyms phonetically in `tts_devanagari` (e.g., T20 -> टी ट्वेंटी, T20I -> टी ट्वेंटी आई, ODI -> ओ डी आई, IPL -> आई पी एल, UPI -> यू पी आई, RBI -> आर बी आई, GDP -> जी डी पी, AI -> ए आई, GPU -> जी पी यू — NEVER "टी बीस").
 - Attribute any accusation strictly to verified official sources (never state unverified accusations as fact).
+- CONVERSATIONAL STORYTELLING TONE (@newspaper.exclusive): Combine Professor of How / FactTechz clarity (use 1 simple everyday analogy for the core concept) with Shubhankar Mishra (News Book) conversational Hindi storytelling. Write like explaining a gripping story to a friend over chai - warm, grounded North Indian cadence (subtle UP-Bihar warmth, STRICTLY Hindi, NO Bhojpuri). NEVER open with a flat, robotic news-bulletin line. Use natural spoken starters and transitions written in Devanagari inside `tts_devanagari` (e.g., 'Dekhiye...', 'Ab zara samajhiye...', 'Kahani mein asli mod yahin se aata hai...', 'Matlab saaf hai...') without using the banned phrase above. Add natural spoken pauses ('...' and ',') so TTS breathes like a real narrator.
 - Zero developer text like 'SOI ALIGNED' or 'NO FAKE SPLIT'."""
 
     try:
@@ -2666,6 +2667,15 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
 
         hook_prop = templates_used[0] if templates_used else ("safe_photo_desk" if used_fallback else "llm_bespoke_desk")
         _record_recent_style(job_id, niche_world, hook_prop, sorted(set(templates_used)))
+        if str(vision_status).startswith(("VISION_QA_DEFECTS", "VISION_QA_WARN")) or used_media_count < 4:
+            if comp_res.get("status") == "PASS":
+                comp_res = dict(comp_res)
+                comp_res["status"] = "WARN"
+                comp_res["score"] = min(int(comp_res.get("score") or 100), 75)
+                comp_res["vision_qa_downgrade"] = str(vision_status)[:240]
+                print(f"[GH-FALLBACK WARN] Downgraded compliance_status PASS -> WARN ({vision_status}, media={used_media_count})", flush=True)
+            if final_status == "approved":
+                final_status = "awaiting_approval"
         bundle["gh_fallback"] = {
             "render_mode": tsx_mode_label,
             "templates_used": templates_used,
