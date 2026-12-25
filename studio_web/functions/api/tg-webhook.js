@@ -109,6 +109,101 @@ async function submitStructuredEdit({ env, tg, chatId, queueId, mask = 0, custom
   return { ok: true, newId, runner: actualPref, res };
 }
 
+// [PATCH] Patch 4: Direct Edit Caption menu (stateless force_reply, updates seo_json, 0 LLM hallucination)
+async function openCaptionEditorMenu({ env, tg, chatId, queueId }) {
+  const qid = Number(queueId) || 0;
+  const r = await sbRest(env, `episode_queue?id=eq.${qid}&select=id,status,topic,seo_json&limit=1`);
+  const row = (r.ok && Array.isArray(r.data) && r.data[0]) ? r.data[0] : null;
+  if (!row) {
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Queue #${qid} nahi mila.` });
+    return;
+  }
+  const seo = (row.seo_json && typeof row.seo_json === "object") ? row.seo_json : {};
+  const title = String(seo.yt_title || row.topic || "(empty)");
+  const desc = String(seo.description || "(empty)");
+  const tags = Array.isArray(seo.yt_hashtags) ? seo.yt_hashtags.join(" ") : (Array.isArray(seo.ig_hashtags) ? seo.ig_hashtags.join(" ") : "(none)");
+  const text = [
+    `✏️ Edit Caption — Queue #${qid}`,
+    ``,
+    `📌 Title: ${title}`,
+    `📝 Description: ${desc.slice(0, 700)}${desc.length > 700 ? "..." : ""}`,
+    `🏷️ Hashtags: ${tags}`,
+    ``,
+    `Jo change karna hai us button par tap karo:`,
+  ].join("\n");
+  await tgApi(tg.token, "sendMessage", {
+    chat_id: chatId,
+    disable_web_page_preview: true,
+    text,
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "📌 Edit Title", callback_data: `eq_capt:${qid}` },
+          { text: "📝 Edit Description", callback_data: `eq_capd:${qid}` },
+        ],
+        [
+          { text: "🏷️ Edit Hashtags", callback_data: `eq_caph:${qid}` },
+          { text: "❌ Cancel", callback_data: `eq_capx:${qid}` },
+        ],
+      ],
+    },
+  });
+}
+
+async function applyCaptionFieldEdit({ env, tg, chatId, queueId, field, value }) {
+  const qid = Number(queueId) || 0;
+  const val = String(value || "").trim();
+  if (!qid || !val) {
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Empty text — Queue #${qid} caption update cancelled.` });
+    return;
+  }
+  const r = await sbRest(env, `episode_queue?id=eq.${qid}&select=id,status,seo_json,topic&limit=1`);
+  const row = (r.ok && Array.isArray(r.data) && r.data[0]) ? r.data[0] : null;
+  if (!row) {
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Queue #${qid} nahi mila.` });
+    return;
+  }
+  const seo = (row.seo_json && typeof row.seo_json === "object") ? { ...row.seo_json } : {};
+  let preview = "";
+  if (field === "title") {
+    seo.yt_title = val.slice(0, 95);
+    preview = seo.yt_title;
+  } else if (field === "description") {
+    seo.description = val.slice(0, 4800);
+    preview = seo.description.slice(0, 350) + (seo.description.length > 350 ? "..." : "");
+  } else if (field === "hashtags") {
+    const tags = val
+      .split(/[\s,]+/)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .map((t) => (t.startsWith("#") ? t : `#${t}`))
+      .slice(0, 15);
+    if (!tags.length) {
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Valid hashtags nahi mile. Example: #UPI #RBI #Finance` });
+      return;
+    }
+    seo.yt_hashtags = tags;
+    seo.ig_hashtags = tags;
+    preview = tags.join(" ");
+  }
+  const upd = await sbRest(env, `episode_queue?id=eq.${qid}`, {
+    method: "PATCH",
+    body: { seo_json: seo },
+  });
+  if (!upd.ok) {
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Caption save fail hua (#${qid}): ${upd.error || "unknown"}` });
+    return;
+  }
+  const pubNote = row.status === "published"
+    ? "\n⚠️ Ye video pehle hi publish ho chuka hai — DB mein save hua hai, YT/IG par manually update karna padega."
+    : "\nAb publish/schedule hone par yahi updated caption use hoga.";
+  await tgApi(tg.token, "sendMessage", {
+    chat_id: chatId,
+    disable_web_page_preview: true,
+    text: `✅ Queue #${qid} ${field} updated!\n\n${preview}${pubNote}`,
+  });
+}
+
 function getTg(env) {
   return {
     token: String(env.TELEGRAM_BOT_TOKEN || "").trim(),
@@ -1072,6 +1167,34 @@ async function processTelegramUpdate(update, env, origin = "") {
         }
         return;
       }
+      if (cmd === "eq_cap") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Caption #${draftId}` });
+        await openCaptionEditorMenu({ env, tg, chatId, queueId: draftId });
+        return;
+      }
+      if (["eq_capt", "eq_capd", "eq_caph"].includes(cmd)) {
+        const fieldMap = { eq_capt: "title", eq_capd: "description", eq_caph: "hashtags" };
+        const field = fieldMap[cmd];
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Edit ${field}` });
+        const hint = field === "hashtags"
+          ? "Space ya comma se separated hashtags is message par reply karke bhejo (e.g. #UPI #RBI #Finance):"
+          : `Naya ${field} is message par reply karke bhejo:`;
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: `[EDIT_CAPTION #${draftId} | FIELD=${field}]\n${hint}`,
+          reply_markup: { force_reply: true, selective: true },
+        });
+        return;
+      }
+      if (cmd === "eq_capx") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Cancelled" });
+        await tgApi(tg.token, "editMessageText", {
+          chat_id: chatId,
+          message_id: cq.message?.message_id,
+          text: `❌ Caption edit cancelled for #${draftId}.`,
+        });
+        return;
+      }
       if (["eq_approve", "eq_schedule", "eq_reject"].includes(cmd)) {
         const eqAct = cmd.replace(/^eq_/, "");
         const cbRes = await handleEpisodeCallbackAction({ env, queueId: draftId, action: eqAct });
@@ -1316,6 +1439,19 @@ async function processTelegramUpdate(update, env, origin = "") {
         queueId: Number(_editReplyMatch[1]),
         mask: Number(_editReplyMatch[2]),
         customNote: userText,
+      });
+      return;
+    }
+    // [PATCH] Direct handler for Edit Caption force_reply (bypasses LLM)
+    const _capReplyMatch = replyText.match(/\[EDIT_CAPTION\s+#(\d+)\s*\|\s*FIELD=(title|description|hashtags)\]/i);
+    if (_capReplyMatch && userText) {
+      await applyCaptionFieldEdit({
+        env,
+        tg,
+        chatId,
+        queueId: Number(_capReplyMatch[1]),
+        field: String(_capReplyMatch[2]).toLowerCase(),
+        value: userText,
       });
       return;
     }

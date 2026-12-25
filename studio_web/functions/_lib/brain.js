@@ -929,7 +929,9 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       queue_id: qid,
       new_status: patchBody.status,
       scheduled_for: patchBody.scheduled_for || null,
-      summary: `Queue #${qid} updated to ${patchBody.status}${schedNote || (patchBody.scheduled_for ? ` (${patchBody.scheduled_for})` : "")}.`,
+      summary: act === "approve"
+        ? `Queue #${qid} approved — publishing immediately (usually within ~1-2 min).`
+        : `Queue #${qid} updated to ${patchBody.status}${schedNote || (patchBody.scheduled_for ? ` (${patchBody.scheduled_for})` : "")}.`,
     };
   }
 

@@ -2808,24 +2808,11 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         # Attach Phase 3B inline action buttons when tied to an episode_queue row
         if queue_id and env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID"):
             try:
+                from scripts.social_sync import build_approval_card_payload
+                _card = build_approval_card_payload(queue_id, title=str(seo_pkg.get("yt_title") or ""), seo=seo_pkg, env=env)
                 httpx.post(
                     f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN'].strip()}/sendMessage",
-                    json={
-                        "chat_id": env["TELEGRAM_CHAT_ID"].strip(),
-                        "text": f"Queue #{queue_id} actions ({seo_pkg['yt_title']}):",
-                        "reply_markup": {
-                            "inline_keyboard": [
-                                [
-                                    {"text": "Approve & Publish", "callback_data": f"eq_approve:{queue_id}"},
-                                    {"text": "Schedule", "callback_data": f"eq_schedule:{queue_id}"},
-                                ],
-                                [
-                                    {"text": "Request Edit", "callback_data": f"eq_edit:{queue_id}"},
-                                    {"text": "Reject", "callback_data": f"eq_reject:{queue_id}"},
-                                ],
-                            ]
-                        },
-                    },
+                    json={"chat_id": env["TELEGRAM_CHAT_ID"].strip(), "disable_web_page_preview": True, **_card},
                     timeout=15.0,
                 )
             except Exception:

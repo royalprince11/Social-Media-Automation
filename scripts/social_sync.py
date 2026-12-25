@@ -321,7 +321,7 @@ def _get_daily_post_cap(env: Dict[str, str], default_cap: int = 1) -> int:
     return default_cap
 
 
-def _compute_smart_slot_ist(env: Dict[str, str], *, skip_today: bool = False, exclude_qid: int = 0) -> Tuple[str, str]:
+def _compute_smart_slot_ist(env: Dict[str, str], *, skip_today: bool = False, exclude_qid: int = 0, use_jitter: bool = True) -> Tuple[str, str]:
     now_utc = _utc_now()
     cap = _get_daily_post_cap(env, default_cap=1)
     day_counts: Dict[str, set] = {}
@@ -379,8 +379,8 @@ def _compute_smart_slot_ist(env: Dict[str, str], *, skip_today: bool = False, ex
         if best_hour is not None:
             windows.sort(key=lambda w: abs(w[0] - best_hour))
         for hh, mm in windows:
-            jitter_min = random.randint(-12, 18)
-            jitter_sec = random.randint(0, 49)
+            jitter_min = random.randint(-12, 18) if use_jitter else 0
+            jitter_sec = random.randint(0, 49) if use_jitter else 0
             cand_ist = base_ist.replace(hour=hh, minute=mm, second=0, microsecond=0) + timedelta(minutes=jitter_min, seconds=jitter_sec)
             cand_utc = cand_ist.astimezone(timezone.utc)
             if cand_utc < now_utc + timedelta(minutes=25):
@@ -417,6 +417,90 @@ def _count_published_today_ist(env: Dict[str, str]) -> int:
             if dt and dt.astimezone(_IST_TZ).strftime("%Y-%m-%d") == today_dk:
                 seen.add(f"q:{r['id']}")
     return len(seen)
+
+
+# [PATCH] Patch 4: Unified Telegram approval card with full SEO preview, slot preview & privacy status
+def build_approval_card_payload(
+    queue_id: int,
+    *,
+    title: str = "",
+    seo: Optional[Dict[str, Any]] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    e = env if env is not None else load_env()
+    seo_obj: Dict[str, Any] = dict(seo) if isinstance(seo, dict) else {}
+    topic_fb = str(title or "").strip()
+
+    if not seo_obj and queue_id:
+        try:
+            ok_q, _, rows, _ = _sb_rest(
+                "GET",
+                f"episode_queue?id=eq.{int(queue_id)}&select=seo_json,topic&limit=1",
+                env=e,
+            )
+            if ok_q and isinstance(rows, list) and rows:
+                if isinstance(rows[0].get("seo_json"), dict):
+                    seo_obj = dict(rows[0]["seo_json"])
+                if not topic_fb:
+                    topic_fb = str(rows[0].get("topic") or "").strip()
+        except Exception:
+            pass
+
+    yt_title = str(seo_obj.get("yt_title") or topic_fb or f"Queue #{queue_id}").strip()
+    desc = str(seo_obj.get("description") or "").strip()
+    desc_short = (desc[:1100] + "...") if len(desc) > 1100 else (desc or "(no description)")
+    yt_tags = seo_obj.get("yt_hashtags") if isinstance(seo_obj.get("yt_hashtags"), list) else []
+    ig_tags = seo_obj.get("ig_hashtags") if isinstance(seo_obj.get("ig_hashtags"), list) else []
+    tags_line = " ".join(str(t).strip() for t in (yt_tags or ig_tags)[:10] if str(t).strip()) or "(none)"
+
+    cap = _get_daily_post_cap(e, default_cap=1)
+    try:
+        _, slot_lbl = _compute_smart_slot_ist(e, exclude_qid=int(queue_id), use_jitter=False)
+        slot_line = f"~{slot_lbl} (±jitter on click, cap {cap}/day)"
+    except Exception:
+        slot_line = f"Next peak IST slot (cap {cap}/day)"
+
+    yt_priv_line = "🔒 YouTube: Private (YT Studio mein Public flip karna padega)"
+    try:
+        ok_c, _, chs, _ = _sb_rest("GET", "channels?platform=eq.youtube&select=is_verified_app&limit=1", env=e)
+        if ok_c and isinstance(chs, list) and chs and bool(chs[0].get("is_verified_app")):
+            yt_priv_line = "🌐 YouTube: Public (verified app)"
+    except Exception:
+        pass
+
+    text = "\n".join([
+        f"📋 Queue #{queue_id} — Ready for Review",
+        "",
+        f"📌 Title: {yt_title}",
+        "",
+        f"📝 Caption / Description:\n{desc_short}",
+        "",
+        f"🏷️ Hashtags: {tags_line}",
+        "",
+        "🕒 Posting Timing:",
+        "• Approve & Publish → Turant post (~1-2 min)",
+        f"• Schedule → {slot_line}",
+        yt_priv_line,
+    ])[:3900]
+
+    return {
+        "text": text,
+        "reply_markup": {
+            "inline_keyboard": [
+                [
+                    {"text": "Approve & Publish", "callback_data": f"eq_approve:{queue_id}"},
+                    {"text": "Schedule", "callback_data": f"eq_schedule:{queue_id}"},
+                ],
+                [
+                    {"text": "✏️ Edit Caption", "callback_data": f"eq_cap:{queue_id}"},
+                    {"text": "🛠️ Request Edit", "callback_data": f"eq_edit:{queue_id}"},
+                ],
+                [
+                    {"text": "❌ Reject", "callback_data": f"eq_reject:{queue_id}"},
+                ],
+            ]
+        },
+    }
 
 
 def _classify_comment_ai(text: str, env: Dict[str, str]) -> Tuple[str, str]:
@@ -642,6 +726,7 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
 
         any_ok = False
         errs: List[str] = []
+        pub_links: List[str] = []  # [PATCH] pub_alert_links
         for ch in channels:
             if j.get("channel_id") and int(ch["id"]) != int(j["channel_id"]):
                 continue
@@ -657,6 +742,7 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
                 continue
             if ok_u:
                 any_ok = True
+                pub_links.append(f"• {plat.upper()} [{str(meta.get('privacy') or 'unknown').upper()}]: {meta.get('url') or ''}")
                 _sb_rest(
                     "POST",
                     "published_videos?on_conflict=platform,platform_video_id",
@@ -683,7 +769,9 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
             _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"status": "published", "error_log": "; ".join(errs) or None}, env=env)
             delete_temp_video(job_id, env=env)
             emit_event(qid, "done", 100, f"Published queue #{qid} & cleaned temp MP4", job_id=job_id, env=env)
-            send_telegram_alert(f"[SOCIAL SYNC] Published queue #{qid} ({j.get('topic', '')})" + (f"\nNotes: {'; '.join(errs)}" if errs else ""), env=env)
+            _links_txt = ("\n" + "\n".join(pub_links)) if pub_links else ""
+            _priv_warn = "\n⚠️ YouTube Private hai — YT Studio mein flip karo (unverified OAuth app)." if any("YOUTUBE [PRIVATE]" in _x for _x in pub_links) else ""
+            send_telegram_alert(f"✅ Published queue #{qid}: {str(j.get('topic') or '')[:120]}{_links_txt}{_priv_warn}" + (f"\nNotes: {'; '.join(errs)}" if errs else ""), env=env)
         elif errs:
             _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"error_log": "; ".join(errs)[:600]}, env=env)
     return {"ok": True, "published": pub_count}

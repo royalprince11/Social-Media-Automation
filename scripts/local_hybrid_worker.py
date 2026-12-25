@@ -365,24 +365,11 @@ def ship_temp_video_and_buttons(
     cid = str(env.get("TELEGRAM_CHAT_ID") or "").strip()
     if queue_id and tok and cid:
         try:
+            from scripts.social_sync import build_approval_card_payload
+            _card = build_approval_card_payload(queue_id, title=str(title or ""), env=env)
             r = httpx.post(
                 f"https://api.telegram.org/bot{tok}/sendMessage",
-                json={
-                    "chat_id": cid,
-                    "text": f"Queue #{queue_id} actions ({str(title or '')[:120]}):",
-                    "reply_markup": {
-                        "inline_keyboard": [
-                            [
-                                {"text": "Approve & Publish", "callback_data": f"eq_approve:{queue_id}"},
-                                {"text": "Schedule", "callback_data": f"eq_schedule:{queue_id}"},
-                            ],
-                            [
-                                {"text": "Request Edit", "callback_data": f"eq_edit:{queue_id}"},
-                                {"text": "Reject", "callback_data": f"eq_reject:{queue_id}"},
-                            ],
-                        ]
-                    },
-                },
+                json={"chat_id": cid, "disable_web_page_preview": True, **_card},
                 timeout=15.0,
             )
             out["buttons_ok"] = bool(r.status_code == 200 and r.json().get("ok"))
