@@ -2621,9 +2621,10 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         out_mp4 = job_dir / f"{job_id}_gh_fallback_1080p.mp4"
 
         sk_props: Optional[Dict[str, Any]] = None
-        if job_type != "edit_episode":
+        if True:  # [PATCH] studio_kit_for_2d_edits
             try:
-                raw_sb = _generate_studio_kit_storyboard(topic, niche_world, title, hook_badge, merged_beats, photos, env)
+                _sb_topic = f"{topic}\n[EDIT INSTRUCTIONS: {edit_instructions[:600]}]" if (job_type == "edit_episode" and edit_instructions) else topic
+                raw_sb = _generate_studio_kit_storyboard(_sb_topic, niche_world, title, hook_badge, merged_beats, photos, env)
                 sk_props = _validate_and_repair_studio_kit_props(
                     raw_sb, merged_beats, photos, niche_world, title, hook_badge, total_frames, captions, sfx_paths,
                     clips=clips, bgm_src=bgm_src, render_mode="cloud_2d",

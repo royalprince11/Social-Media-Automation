@@ -349,6 +349,110 @@ async function dispatchHybridWorkflow(env, { topic = "", niche = "breaking_news"
   });
 }
 
+// [PATCH] Smart IST Scheduler (peak windows + analytics boost + jitter + daily cap)
+const _IST_OFFSET_MS = 330 * 60 * 1000;
+function _istParts(msUtc) {
+  const d = new Date(msUtc + _IST_OFFSET_MS);
+  const pad = (n) => String(n).padStart(2, "0");
+  return {
+    y: d.getUTCFullYear(),
+    m: d.getUTCMonth() + 1,
+    d: d.getUTCDate(),
+    dow: d.getUTCDay(), // 0=Sun, 6=Sat
+    hh: d.getUTCHours(),
+    mm: d.getUTCMinutes(),
+    dateKey: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`,
+    label: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} IST`,
+  };
+}
+function _istToUtcMs(y, m, d, hh, mm) {
+  return Date.UTC(y, m - 1, d, hh, mm, 0) - _IST_OFFSET_MS;
+}
+async function computeSmartSlotIst(env, rest) {
+  const nowMs = Date.now();
+  const minLeadMs = 25 * 60 * 1000;
+  let dailyCap = 1;
+  try {
+    const sr = await rest(env, "system_settings?key=eq.daily_post_cap&select=value_json&limit=1");
+    if (sr.ok && Array.isArray(sr.data) && sr.data[0] != null) {
+      const n = Number(sr.data[0].value_json);
+      if (Number.isFinite(n) && n >= 1 && n <= 10) dailyCap = Math.floor(n);
+    }
+  } catch {}
+
+  const dayCounts = new Map();
+  const occupiedMs = [];
+  const addDay = (msUtc, keyId) => {
+    if (!Number.isFinite(msUtc)) return;
+    const dk = _istParts(msUtc).dateKey;
+    if (!dayCounts.has(dk)) dayCounts.set(dk, new Set());
+    dayCounts.get(dk).add(String(keyId));
+  };
+
+  let bestHour = null;
+  try {
+    const [eqR, pvR] = await Promise.all([
+      rest(env, "episode_queue?status=in.(scheduled,approved,published)&select=id,status,scheduled_for,completed_at,created_at&order=id.desc&limit=60"),
+      rest(env, "published_videos?select=queue_id,published_at,engagement_rate&order=published_at.desc&limit=50"),
+    ]);
+    if (eqR.ok && Array.isArray(eqR.data)) {
+      for (const r of eqR.data) {
+        const ref = r.status === "scheduled" ? r.scheduled_for : (r.completed_at || r.scheduled_for || r.created_at);
+        const ms = ref ? Date.parse(ref) : NaN;
+        if (Number.isFinite(ms)) {
+          addDay(ms, `q:${r.id}`);
+          if (r.status === "scheduled") occupiedMs.push(ms);
+        }
+      }
+    }
+    if (pvR.ok && Array.isArray(pvR.data)) {
+      const hourStats = new Map();
+      for (const v of pvR.data) {
+        const ms = v.published_at ? Date.parse(v.published_at) : NaN;
+        if (!Number.isFinite(ms)) continue;
+        if (v.queue_id) addDay(ms, `q:${v.queue_id}`);
+        const h = _istParts(ms).hh;
+        const cur = hourStats.get(h) || { sum: 0, cnt: 0 };
+        cur.sum += Number(v.engagement_rate || 0);
+        cur.cnt += 1;
+        hourStats.set(h, cur);
+      }
+      if (pvR.data.length >= 5 && hourStats.size) {
+        let bestAvg = -1;
+        for (const [h, st] of hourStats.entries()) {
+          const avg = st.sum / st.cnt;
+          if (avg > bestAvg) { bestAvg = avg; bestHour = h; }
+        }
+      }
+    }
+  } catch {}
+
+  for (let dayOff = 0; dayOff < 10; dayOff++) {
+    const base = _istParts(nowMs + dayOff * 86400000);
+    if ((dayCounts.get(base.dateKey)?.size || 0) >= dailyCap) continue;
+    const isWknd = base.dow === 0 || base.dow === 6;
+    const windows = isWknd
+      ? [[19, 30], [10, 30], [21, 15], [14, 0]]
+      : [[19, 30], [21, 0], [8, 30], [13, 0]];
+    if (bestHour !== null) {
+      windows.sort((a, b) => Math.abs(a[0] - bestHour) - Math.abs(b[0] - bestHour));
+    }
+    for (const [hh, mm] of windows) {
+      const jitterMin = Math.floor(Math.random() * 31) - 12; // -12 to +18 min
+      const jitterSec = Math.floor(Math.random() * 50);
+      const candMs = _istToUtcMs(base.y, base.m, base.d, hh, mm) + jitterMin * 60000 + jitterSec * 1000;
+      if (candMs < nowMs + minLeadMs) continue;
+      if (occupiedMs.some((oms) => Math.abs(oms - candMs) < 90 * 60000)) continue;
+      const p = _istParts(candMs);
+      const jStr = jitterMin >= 0 ? `+${jitterMin}m` : `${jitterMin}m`;
+      const tag = bestHour !== null ? `analytics-weighted peak` : (isWknd ? "weekend peak" : "weekday peak");
+      return { iso: new Date(candMs).toISOString(), istLabel: p.label, reason: `${tag}, ${jStr} jitter, cap ${dailyCap}/day` };
+    }
+  }
+  const fbMs = nowMs + 2 * 3600000;
+  return { iso: new Date(fbMs).toISOString(), istLabel: _istParts(fbMs).label, reason: "fallback +2h" };
+}
+
 async function dispatchSocialSync(env, mode = "all") {
   const gh = getGhConfig(env);
   if (!gh.configured) return { ok: false, error: "GITHUB_PAT missing" };
@@ -800,11 +904,18 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         summary: `Reply with what you want changed on queue #${qid} (e.g., "Beat 3 headline bigger and darker scrim") and I'll queue an edit_episode job right away.`,
       };
     }
+    let schedNote = "";
+    let schedIso = args.scheduled_for || null;
+    if (act === "schedule" && !schedIso) {
+      const smart = await computeSmartSlotIst(env, rest);
+      schedIso = smart.iso;
+      schedNote = ` — ${smart.istLabel} (${smart.reason})`;
+    }
     const patchBody =
       act === "approve"
         ? { status: "approved" }
         : act === "schedule"
-          ? { status: "scheduled", scheduled_for: args.scheduled_for || new Date(Date.now() + 2 * 3600 * 1000).toISOString() }
+          ? { status: "scheduled", scheduled_for: schedIso }
           : { status: "rejected" };
     const upd = await rest(env, `episode_queue?id=eq.${qid}`, {
       method: "PATCH",
@@ -818,7 +929,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       queue_id: qid,
       new_status: patchBody.status,
       scheduled_for: patchBody.scheduled_for || null,
-      summary: `Queue #${qid} updated to ${patchBody.status}${patchBody.scheduled_for ? ` (${patchBody.scheduled_for})` : ""}.`,
+      summary: `Queue #${qid} updated to ${patchBody.status}${schedNote || (patchBody.scheduled_for ? ` (${patchBody.scheduled_for})` : "")}.`,
     };
   }
 

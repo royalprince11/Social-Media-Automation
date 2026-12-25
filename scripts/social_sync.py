@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -279,15 +281,153 @@ def classify_comment_heuristic(text: str) -> Tuple[str, str]:
     return "neutral", "Thanks for watching and dropping a comment!"
 
 
+# [PATCH] Growth Brain helpers: generic comment filter, daily cap & smart IST scheduler
+_IST_TZ = timezone(timedelta(hours=5, minutes=30))
+_GENERIC_COMMENT_RE = re.compile(
+    r"^(nice|good|great|awesome|super|superb|mast|best|op|wow|ok|okay|first|1st|fire|love|lit|bro|bhai|sir|thanks|thank you|thx|tq|true|sahi|correct|agree|yes|no|hmm|wow bro|nice video|good video|great video|good info|nice info|informative|well said|amazing|fantastic|cool|legend|king|jai hind)$",
+    re.I,
+)
+MAX_AUTO_REPLIES_PER_RUN = 5
+
+
+def _is_generic_short_comment(text: str) -> bool:
+    t = str(text or "").strip()
+    if not t or "?" in t:
+        return False
+    words = re.findall(r"[A-Za-z0-9\u0900-\u097F]+", t)
+    if not words:
+        return True  # emoji/punctuation only
+    joined = " ".join(words).lower()
+    if len(words) <= 2 and (_GENERIC_COMMENT_RE.match(joined) or all(_GENERIC_COMMENT_RE.match(w) for w in words)):
+        return True
+    return len(words) == 1 and len(words[0]) <= 3
+
+
+def _get_daily_post_cap(env: Dict[str, str], default_cap: int = 1) -> int:
+    ok, _, rows, _ = _sb_rest("GET", "system_settings?key=eq.daily_post_cap&select=value_json&limit=1", env=env)
+    if ok and isinstance(rows, list) and rows:
+        try:
+            n = int(rows[0].get("value_json"))
+            if 1 <= n <= 10:
+                return n
+        except Exception:
+            pass
+    try:
+        n = int(env.get("DAILY_POST_CAP") or default_cap)
+        if 1 <= n <= 10:
+            return n
+    except Exception:
+        pass
+    return default_cap
+
+
+def _compute_smart_slot_ist(env: Dict[str, str], *, skip_today: bool = False, exclude_qid: int = 0) -> Tuple[str, str]:
+    now_utc = _utc_now()
+    cap = _get_daily_post_cap(env, default_cap=1)
+    day_counts: Dict[str, set] = {}
+    occupied_utc: List[datetime] = []
+
+    def _add_day(dt_utc: Optional[datetime], key: str) -> None:
+        if not dt_utc:
+            return
+        dk = dt_utc.astimezone(_IST_TZ).strftime("%Y-%m-%d")
+        day_counts.setdefault(dk, set()).add(key)
+
+    ok_e, _, eq_rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?status=in.(scheduled,approved,published)&select=id,status,scheduled_for,completed_at,created_at&order=id.desc&limit=60",
+        env=env,
+    )
+    if ok_e and isinstance(eq_rows, list):
+        for r in eq_rows:
+            if exclude_qid and int(r.get("id") or 0) == exclude_qid:
+                continue
+            ref = r.get("scheduled_for") if r.get("status") == "scheduled" else (r.get("completed_at") or r.get("scheduled_for") or r.get("created_at"))
+            dt = _parse_iso_utc(ref)
+            if dt:
+                _add_day(dt, f"q:{r['id']}")
+                if r.get("status") == "scheduled":
+                    occupied_utc.append(dt)
+
+    ok_p, _, pv_rows, _ = _sb_rest(
+        "GET",
+        "published_videos?select=queue_id,published_at,engagement_rate&order=published_at.desc&limit=50",
+        env=env,
+    )
+    best_hour: Optional[int] = None
+    if ok_p and isinstance(pv_rows, list):
+        h_stats: Dict[int, List[float]] = {}
+        for v in pv_rows:
+            dt = _parse_iso_utc(v.get("published_at"))
+            if not dt:
+                continue
+            if v.get("queue_id"):
+                _add_day(dt, f"q:{v['queue_id']}")
+            h = dt.astimezone(_IST_TZ).hour
+            h_stats.setdefault(h, []).append(float(v.get("engagement_rate") or 0.0))
+        if len(pv_rows) >= 5 and h_stats:
+            best_hour = max(h_stats.keys(), key=lambda h: sum(h_stats[h]) / max(1, len(h_stats[h])))
+
+    start_off = 1 if skip_today else 0
+    for day_off in range(start_off, 10):
+        base_ist = (now_utc + timedelta(days=day_off)).astimezone(_IST_TZ)
+        dk = base_ist.strftime("%Y-%m-%d")
+        if len(day_counts.get(dk, set())) >= cap:
+            continue
+        is_wknd = base_ist.weekday() >= 5
+        windows = [(19, 30), (10, 30), (21, 15), (14, 0)] if is_wknd else [(19, 30), (21, 0), (8, 30), (13, 0)]
+        if best_hour is not None:
+            windows.sort(key=lambda w: abs(w[0] - best_hour))
+        for hh, mm in windows:
+            jitter_min = random.randint(-12, 18)
+            jitter_sec = random.randint(0, 49)
+            cand_ist = base_ist.replace(hour=hh, minute=mm, second=0, microsecond=0) + timedelta(minutes=jitter_min, seconds=jitter_sec)
+            cand_utc = cand_ist.astimezone(timezone.utc)
+            if cand_utc < now_utc + timedelta(minutes=25):
+                continue
+            if any(abs((odt - cand_utc).total_seconds()) < 5400 for odt in occupied_utc):
+                continue
+            return _utc_iso(cand_utc), cand_ist.strftime("%Y-%m-%d %H:%M IST")
+
+    fb = now_utc + timedelta(hours=2)
+    return _utc_iso(fb), fb.astimezone(_IST_TZ).strftime("%Y-%m-%d %H:%M IST")
+
+
+def _count_published_today_ist(env: Dict[str, str]) -> int:
+    today_dk = _utc_now().astimezone(_IST_TZ).strftime("%Y-%m-%d")
+    seen = set()
+    ok_p, _, pv_rows, _ = _sb_rest(
+        "GET",
+        "published_videos?select=queue_id,published_at&order=published_at.desc&limit=30",
+        env=env,
+    )
+    if ok_p and isinstance(pv_rows, list):
+        for v in pv_rows:
+            dt = _parse_iso_utc(v.get("published_at"))
+            if dt and dt.astimezone(_IST_TZ).strftime("%Y-%m-%d") == today_dk:
+                seen.add(f"q:{v.get('queue_id') or v.get('published_at')}")
+    ok_e, _, eq_rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?status=eq.published&select=id,completed_at,created_at&order=id.desc&limit=20",
+        env=env,
+    )
+    if ok_e and isinstance(eq_rows, list):
+        for r in eq_rows:
+            dt = _parse_iso_utc(r.get("completed_at") or r.get("created_at"))
+            if dt and dt.astimezone(_IST_TZ).strftime("%Y-%m-%d") == today_dk:
+                seen.add(f"q:{r['id']}")
+    return len(seen)
+
+
 def _classify_comment_ai(text: str, env: Dict[str, str]) -> Tuple[str, str]:
     h_sent, h_reply = classify_comment_heuristic(text)
-    if h_sent == "spam":
+    if h_sent == "spam" or _is_generic_short_comment(text):  # [PATCH] skip_generic_comment_ai
         return h_sent, ""
     try:
         parsed, _meta = call_agent_json(
             "A3_narrative",
-            "Classify a viewer comment sentiment and write a warm, concise reply (<= 160 chars). Return strict JSON.",
-            f'Comment: "{str(text)[:350]}"\nReturn {{"sentiment":"positive|question|negative|spam|neutral","reply":"warm Hinglish/English reply matching commenter language"}}',
+            "Classify a viewer comment for Newspaper Exclusive (an Indian explainer channel). Write a natural, varied, conversational reply (<= 160 chars) that adds thought or asks a brief follow-up on questions/debates. Avoid robotic templates, excessive emojis, or claiming a 60-second duration. Return strict JSON.",
+            f'Comment: "{str(text)[:350]}"\nReturn {{"sentiment":"positive|question|negative|spam|neutral","reply":"natural Hinglish/English reply matching commenter language"}}',
             env=env,
             max_tokens=220,
         )
@@ -432,10 +572,16 @@ def _auto_promote_timed_out_approvals(env: Dict[str, str]) -> List[int]:
         elapsed_min = (now_dt - ref_dt).total_seconds() / 60.0
         if elapsed_min < wait_min:
             continue
+        is_breaking = niche in ("breaking_news", "breaking_disaster")  # [PATCH] smart_promote_slot
+        if is_breaking:
+            p_body, p_note = {"status": "approved"}, "auto-approved (breaking)"
+        else:
+            s_iso, s_lbl = _compute_smart_slot_ist(env, exclude_qid=qid)
+            p_body, p_note = {"status": "scheduled", "scheduled_for": s_iso}, f"auto-scheduled for {s_lbl}"
         ok_p, _, _, _ = _sb_rest(
             "PATCH",
             f"episode_queue?id=eq.{qid}&status=eq.awaiting_approval",
-            body={"status": "approved"},
+            body=p_body,
             env=env,
         )
         if ok_p:
@@ -443,7 +589,7 @@ def _auto_promote_timed_out_approvals(env: Dict[str, str]) -> List[int]:
             try:
                 send_telegram_alert(
                     f"[AUTO-POST TIMEOUT] Queue #{qid} ({str(j.get('topic') or '')[:90]}) "
-                    f"auto-approved after {int(elapsed_min)}m (PASS, score {int(score)}).",
+                    f"{p_note} after {int(elapsed_min)}m (PASS, score {int(score)}).",
                     env=env,
                 )
             except Exception:
@@ -472,11 +618,18 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
     if not channels:
         return {"ok": True, "published": 0, "note": "no_connected_channels"}
 
+    daily_cap = _get_daily_post_cap(env, default_cap=1)  # [PATCH] enforce_daily_post_cap
+    published_today = _count_published_today_ist(env)
     pub_count = 0
     for j in jobs:
         qid = int(j["id"])
         job_id = str(j.get("job_id") or "")
         if not job_id:
+            continue
+        if str(j.get("status") or "") == "scheduled" and published_today >= daily_cap:
+            next_iso, next_lbl = _compute_smart_slot_ist(env, skip_today=True, exclude_qid=qid)
+            _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"scheduled_for": next_iso}, env=env)
+            print(f"[SOCIAL SYNC] Daily cap ({published_today}/{daily_cap}) reached — rescheduled #{qid} to {next_lbl}.", flush=True)
             continue
         video_url = _temp_video_public_url(job_id, env)
         seo = j.get("seo_json") if isinstance(j.get("seo_json"), dict) else {"yt_title": j.get("topic", "Short")}
@@ -526,6 +679,7 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
 
         if any_ok:
             pub_count += 1
+            published_today += 1
             _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"status": "published", "error_log": "; ".join(errs) or None}, env=env)
             delete_temp_video(job_id, env=env)
             emit_event(qid, "done", 100, f"Published queue #{qid} & cleaned temp MP4", job_id=job_id, env=env)
@@ -675,6 +829,8 @@ def run_comments_sync(env: Dict[str, str]) -> Dict[str, Any]:
     # Post approved replies (or positive/question if channel.auto_reply_comments == True)
     ok_p, _, inbox, _ = _sb_rest("GET", "comments_inbox?reply_status=in.(approved,pending)&select=*&order=fetched_at.asc&limit=30", env=env)
     replied = 0
+    auto_replied = 0  # [PATCH] stagger_comment_replies
+    now_utc_cm = _utc_now()
     for cm in (inbox if ok_p and isinstance(inbox, list) else []):
         ch = ch_map.get(int(cm.get("channel_id") or 0))
         reply_txt = str(cm.get("ai_draft_reply") or "").strip()
@@ -683,6 +839,18 @@ def run_comments_sync(env: Dict[str, str]) -> Dict[str, Any]:
         is_auto_ok = cm.get("reply_status") == "pending" and cm.get("sentiment") in ("positive", "question") and bool(ch.get("auto_reply_comments"))
         if cm.get("reply_status") != "approved" and not is_auto_ok:
             continue
+        if is_auto_ok:
+            if auto_replied >= MAX_AUTO_REPLIES_PER_RUN:
+                continue
+            if _is_generic_short_comment(str(cm.get("comment_text") or "")):
+                continue
+            f_dt = _parse_iso_utc(cm.get("fetched_at"))
+            if f_dt:
+                wait_m = 12 + (int(cm.get("id") or 0) * 7) % 24  # 12-35 min deterministic stagger
+                if (now_utc_cm - f_dt).total_seconds() < wait_m * 60:
+                    continue
+        if replied > 0:
+            time.sleep(random.uniform(4.0, 12.0))
         plat = str(ch.get("platform") or "")
         if plat == "youtube":
             if _get_yt_quota(env) + YT_COST_COMMENT_REPLY > YT_DAILY_QUOTA_SOFT_CAP:
@@ -700,6 +868,8 @@ def run_comments_sync(env: Dict[str, str]) -> Dict[str, Any]:
                 _add_yt_quota(YT_COST_COMMENT_REPLY, env)
                 _sb_rest("PATCH", f"comments_inbox?id=eq.{cm['id']}", body={"reply_status": "replied", "replied_at": _utc_iso()}, env=env)
                 replied += 1
+                if is_auto_ok:
+                    auto_replied += 1
         elif plat == "instagram":
             tok = _refresh_instagram_token_if_due(ch, env)
             if not tok:
@@ -708,7 +878,9 @@ def run_comments_sync(env: Dict[str, str]) -> Dict[str, Any]:
             if r.status_code == 200:
                 _sb_rest("PATCH", f"comments_inbox?id=eq.{cm['id']}", body={"reply_status": "replied", "replied_at": _utc_iso()}, env=env)
                 replied += 1
-    return {"ok": True, "fetched_new": fetched, "replied": replied}
+                if is_auto_ok:
+                    auto_replied += 1
+    return {"ok": True, "fetched_new": fetched, "replied": replied, "auto_replied": auto_replied}
 
 
 def run_dry_run(env: Dict[str, str]) -> int:

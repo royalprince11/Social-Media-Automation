@@ -479,6 +479,143 @@ def apply_niche_diversity_rotation(
     return scored
 
 
+def _load_radar_env() -> Dict[str, str]:
+    import os
+    out = dict(os.environ)
+    ep = ROOT_DIR / ".env"
+    if ep.is_file():
+        for ln in ep.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = ln.strip()
+            if s and not s.startswith("#") and "=" in s:
+                k, v = s.split("=", 1)
+                k = k.strip()
+                if not out.get(k):
+                    out[k] = v.strip().strip('"').strip("'")
+    return out
+
+
+def _select_diverse_top(
+    items: List[Dict[str, Any]],
+    limit: int,
+    max_per_bucket: int = 2,
+) -> List[Dict[str, Any]]:
+    picked: List[Dict[str, Any]] = []
+    overflow: List[Dict[str, Any]] = []
+    counts: Dict[str, int] = {}
+    for it in items:
+        bkt = str(it.get("niche_bucket") or _canonical_niche_bucket(str(it.get("niche") or "")))
+        if counts.get(bkt, 0) < max_per_bucket:
+            picked.append(it)
+            counts[bkt] = counts.get(bkt, 0) + 1
+            if len(picked) >= limit:
+                return picked
+        else:
+            overflow.append(it)
+    for it in overflow:
+        if len(picked) >= limit:
+            break
+        picked.append(it)
+    return picked
+
+
+def _fetch_channel_perf_brief(env: Dict[str, str]) -> str:
+    sb_url = str(env.get("SUPABASE_URL") or "").strip().rstrip("/")
+    sb_key = str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or "").strip()
+    if not (sb_url and sb_key):
+        return ""
+    try:
+        r = httpx.get(
+            f"{sb_url}/rest/v1/published_videos?select=title,views,engagement_rate&order=views.desc&limit=10",
+            headers={"apikey": sb_key, "Authorization": f"Bearer {sb_key}"},
+            timeout=5.0,
+        )
+        if r.status_code != 200:
+            return ""
+        rows = r.json() if isinstance(r.json(), list) else []
+        if not rows:
+            return ""
+        top3 = [f"- {str(x.get('title',''))[:65]} ({x.get('views',0)} views, {x.get('engagement_rate',0)}% eng)" for x in rows[:3]]
+        return "Past top-performing channel videos (boost similar viewer hooks):\n" + "\n".join(top3) + "\n"
+    except Exception:
+        return ""
+
+
+def _ai_rerank_viewer_first(candidates: List[Dict[str, Any]]) -> bool:
+    """Rerank shortlist by Indian Shorts/Reels curiosity, debate/POV, and viewer impact (zero-cost Gemini, safe fallback)."""
+    if len(candidates) < 2:
+        return False
+    env = _load_radar_env()
+    keys = [k.strip() for k in str(env.get("GEMINI_API_KEYS") or "").split(",") if k.strip()]
+    pk = str(env.get("GEMINI_API_KEY") or "").strip()
+    if pk and pk not in keys:
+        keys.insert(0, pk)
+    keys = keys[:3]
+    if not keys:
+        return False
+
+    perf_brief = _fetch_channel_perf_brief(env)
+    cand_lines = "\n".join(
+        f'{i}. [{c.get("niche","")}] ({c.get("age_hours",0)}h old) {c.get("title","")}'
+        for i, c in enumerate(candidates)
+    )
+    prompt = (
+        "You are the viral growth editor for an Indian Hindi/Hinglish visual explainer channel (Newspaper Exclusive — Facts, AI, Business, Big Tech, Geopolitics, India Stories).\n"
+        "Primary goal: what makes an Indian viewer STOP scrolling, watch to the end, and comment — NOT dry academic essays or routine corporate notices.\n"
+        f"{perf_brief}"
+        "Score each headline 1-10 on viewer_score (curiosity gap + debate/POV potential + direct impact on Indian viewers' money/jobs/tech/daily life).\n"
+        "Penalize vague opinion pieces (e.g. 'Why X Must Shape Future') to <= 4. Give crisp hook_angle (<= 10 words, punchy question or tension).\n"
+        f"Candidates:\n{cand_lines}\n"
+        'Return strict JSON: {"scores":[{"idx":0,"viewer_score":8,"hook_angle":"..."}]}'
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+    }
+    resp = None
+    for model in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+        for k in keys:
+            try:
+                r = httpx.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k}",
+                    json=payload,
+                    timeout=14.0,
+                )
+                if r.status_code == 200:
+                    resp = r
+                    break
+                if r.status_code == 400:
+                    break
+            except Exception:
+                continue
+        if resp is not None:
+            break
+    if resp is None:
+        return False
+    try:
+        raw_txt = "".join(
+            p.get("text", "")
+            for p in ((resp.json().get("candidates") or [{}])[0].get("content", {}).get("parts") or [])
+        )
+        parsed = json.loads(raw_txt)
+        rows = parsed.get("scores") if isinstance(parsed, dict) else (parsed if isinstance(parsed, list) else [])
+        applied = 0
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            idx = int(row.get("idx", -1))
+            if 0 <= idx < len(candidates):
+                vs = max(1.0, min(10.0, float(row.get("viewer_score", 5.0))))
+                ang = str(row.get("hook_angle") or "").strip()[:90]
+                candidates[idx]["viewer_score"] = round(vs, 1)
+                if ang:
+                    candidates[idx]["hook_angle"] = ang
+                candidates[idx]["score"] = round(float(candidates[idx].get("score") or 0.0) + (vs - 5.0) * 1.4, 2)
+                applied += 1
+        return applied > 0
+    except Exception:
+        return False
+
+
 def fetch_indian_trends(
     niche: str = "",
     limit: int = 12,
@@ -491,7 +628,7 @@ def fetch_indian_trends(
     raw_items: List[Dict[str, Any]] = []
 
     # 1. Existing local Brain radar (SQLite + hourly cache if fresh)
-    raw_items.extend(_read_local_brain_trends(max_age_days=10.0))
+    raw_items.extend(_read_local_brain_trends(max_age_days=3.0))  # [PATCH] cap_sqlite_3d
 
     # 2. Live zero-cost India Google News RSS + YouTube India watchlist RSS + niche_sources India RSS
     feed_jobs: List[Tuple[str, str, str]] = [
@@ -569,7 +706,7 @@ def fetch_indian_trends(
         viral_bonus = 3.2 if _HIGH_VIRAL_SHORTS_RE.search(title) else 0.0
         local_penalty = -5.5 if _LOW_VIRAL_LOCAL_RE.search(title) else 0.0
         live_bonus = 1.5 if str(it.get("source") or "").startswith(("google_news_IN", "niche_rss", "yt_india")) else 0.0
-        score = round(freshness + india_score + explain_bonus + viral_bonus + local_penalty + live_bonus + min(4.0, float(it.get("heat") or 0) * 0.4), 2)
+        score = round(freshness + india_score + min(3.4, explain_bonus + viral_bonus) + local_penalty + live_bonus + min(4.0, float(it.get("heat") or 0) * 0.4), 2)  # [PATCH] cap_kw_bonus
 
         it_out = {
             "title": title,
@@ -590,10 +727,27 @@ def fetch_indian_trends(
         rec = recent_niches if recent_niches is not None else get_recent_job_niches(limit=2)
         apply_niche_diversity_rotation(scored, rec)
     scored.sort(key=lambda x: (1 if x["is_india"] else 0, x["score"], -x["age_hours"]), reverse=True)
-    top = scored[:limit]
+    # [PATCH] viewer_first_rerank_and_diversity_cap
+    if not req_niche_key and len(scored) > 1:
+        shortlist = _select_diverse_top(scored, limit=min(12, len(scored)), max_per_bucket=3)
+        _ai_rerank_viewer_first(shortlist)
+        shortlist.sort(key=lambda x: (1 if x["is_india"] else 0, x["score"], -x["age_hours"]), reverse=True)
+        sl_titles = {x["title"] for x in shortlist}
+        scored = shortlist + [x for x in scored if x["title"] not in sl_titles]
+        top = _select_diverse_top(scored, limit=limit, max_per_bucket=2)
+    else:
+        if len(scored) > 1:
+            shortlist = scored[:min(10, len(scored))]
+            _ai_rerank_viewer_first(shortlist)
+            shortlist.sort(key=lambda x: (1 if x["is_india"] else 0, x["score"], -x["age_hours"]), reverse=True)
+            scored = shortlist + scored[len(shortlist):]
+        top = scored[:limit]
     if print_candidates and top:
         print("\n[TRENDS RADAR] Top 5 Fresh Indian Trending Candidates:", flush=True)
         for i, c in enumerate(top[:5]):
             in_tag = "IN" if c["is_india"] else "GL"
-            print(f"  [{i}] ({in_tag} | score={c['score']:4.1f} | {c['age_hours']:4.1f}h | {c['niche']}) {c['title']}  <{c['source']}>", flush=True)
+            vs = c.get("viewer_score")
+            v_tag = f" | v={vs}" if vs is not None else ""
+            ang = f" -- [{c['hook_angle']}]" if c.get("hook_angle") else ""
+            print(f"  [{i}] ({in_tag} | score={c['score']:4.1f}{v_tag} | {c['age_hours']:4.1f}h | {c['niche']}) {c['title']}{ang}  <{c['source']}>", flush=True)
     return top
