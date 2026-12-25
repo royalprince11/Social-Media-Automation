@@ -5,6 +5,7 @@ export type StudioTemplateName =
   | "HeroPoster"
   | "MapOrGlobeCorridor"
   | "NewspaperQuote"
+  | "NewspaperBroadsheet"
   | "CollageGrid"
   | "BarChart3D"
   | "CounterSkyline"

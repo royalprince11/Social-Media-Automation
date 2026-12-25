@@ -352,6 +352,7 @@ STUDIO_KIT_TEMPLATES: Tuple[str, ...] = (
     "HeroPoster",
     "MapOrGlobeCorridor",
     "NewspaperQuote",
+    "NewspaperBroadsheet",
     "CollageGrid",
     "BarChart3D",
     "CounterSkyline",
@@ -377,7 +378,7 @@ STUDIO_KIT_DATA_TEMPLATES = {
     "VerticalCrossSection",
     "MapPinPolaroid",
 }
-STUDIO_KIT_CREAM_TEMPLATES = {"NewspaperQuote", "PinnedTimeline"}
+STUDIO_KIT_CREAM_TEMPLATES = {"NewspaperQuote", "NewspaperBroadsheet", "PinnedTimeline"}
 STUDIO_KIT_SFX_MAP = {
     "whoosh": "whoosh.wav",
     "pop": "ui_pop.wav",
@@ -443,37 +444,37 @@ def _collect_photo_candidates(
 _ALL_16 = STUDIO_KIT_TEMPLATES
 NICHE_TEMPLATE_ALLOWLIST: Dict[str, Tuple[str, ...]] = {
     "ai_tech": (
-        "HeroPoster", "VideoClipBeat", "SocialPostCard", "NewspaperQuote", "CollageGrid",
+        "HeroPoster", "VideoClipBeat", "SocialPostCard", "NewspaperQuote", "NewspaperBroadsheet", "CollageGrid",
         "BarChart3D", "CounterSkyline", "WaffleGrid3D", "SplitCompare", "NumberedCauseCards",
         "VerticalCrossSection", "PinnedTimeline", "AccountabilityStack", "OutroCard",
     ),
     "geopolitics": (
-        "HeroPoster", "VideoClipBeat", "MapOrGlobeCorridor", "MapPinPolaroid", "NewspaperQuote",
+        "HeroPoster", "VideoClipBeat", "MapOrGlobeCorridor", "MapPinPolaroid", "NewspaperQuote", "NewspaperBroadsheet",
         "SocialPostCard", "CollageGrid", "NumberedCauseCards", "PinnedTimeline", "AccountabilityStack",
         "SplitCompare", "CounterSkyline", "OutroCard",
     ),
     "cricket_sports": (
-        "HeroPoster", "VideoClipBeat", "SocialPostCard", "NewspaperQuote", "CollageGrid",
+        "HeroPoster", "VideoClipBeat", "SocialPostCard", "NewspaperQuote", "NewspaperBroadsheet", "CollageGrid",
         "CounterSkyline", "SplitCompare", "NumberedCauseCards", "PinnedTimeline", "BarChart3D",
         "WaffleGrid3D", "OutroCard",
     ),
     "bollywood_ent": (
-        "HeroPoster", "VideoClipBeat", "SocialPostCard", "NewspaperQuote", "CollageGrid",
+        "HeroPoster", "VideoClipBeat", "SocialPostCard", "NewspaperQuote", "NewspaperBroadsheet", "CollageGrid",
         "CounterSkyline", "SplitCompare", "PinnedTimeline", "NumberedCauseCards", "OutroCard",
     ),
     "finance_business": _ALL_16,
     "breaking_disaster": (
         "HeroPoster", "VideoClipBeat", "MapPinPolaroid", "VerticalCrossSection", "NumberedCauseCards",
-        "NewspaperQuote", "SocialPostCard", "PinnedTimeline", "AccountabilityStack", "CounterSkyline",
+        "NewspaperQuote", "NewspaperBroadsheet", "SocialPostCard", "PinnedTimeline", "AccountabilityStack", "CounterSkyline",
         "CollageGrid", "OutroCard",
     ),
     "india_stories": (
-        "HeroPoster", "VideoClipBeat", "MapPinPolaroid", "SocialPostCard", "NewspaperQuote",
+        "HeroPoster", "VideoClipBeat", "MapPinPolaroid", "SocialPostCard", "NewspaperQuote", "NewspaperBroadsheet",
         "CollageGrid", "NumberedCauseCards", "PinnedTimeline", "AccountabilityStack", "CounterSkyline",
         "OutroCard",
     ),
     "history_culture": (
-        "HeroPoster", "VideoClipBeat", "MapPinPolaroid", "NewspaperQuote", "CollageGrid",
+        "HeroPoster", "VideoClipBeat", "MapPinPolaroid", "NewspaperQuote", "NewspaperBroadsheet", "CollageGrid",
         "PinnedTimeline", "VerticalCrossSection", "NumberedCauseCards", "CounterSkyline", "OutroCard",
     ),
 }
@@ -1484,6 +1485,7 @@ CLASSIC 10:
 - `HeroPoster`: bold poster title + accent_word + optional stat pill (`stat_value` + short `stat_label`, e.g. `10,000` + `GPUs` — requires unused `photo_idx`!)
 - `MapOrGlobeCorridor`: real 2D/3D route map ONLY when BOTH `from_coords` & `to_coords` (`[lon, lat]`) AND `from_label` & `to_label` come from real story locations
 - `NewspaperQuote`: WARM CREAM paper clipping (`quote`, `highlight_phrase`, `masthead`, `date_label`, `quote_author`, `quote_role`, optional `photo_idx` — REAL NAMED person or verified official org like PIB/ISRO/MeitY/RBI ONLY! NEVER "Expert Panel", "Technology Analyst", "Market Desk", "Analysts", or clichés!)
+- `NewspaperBroadsheet`: FULL multi-column Newspaper Exclusive front-page layout with headlines, packed news columns, and a photo or live muted video clip box (`headline`, `subline`, `eyebrow`, `quote`, `date_label`, `source_credit`, optional `photo_idx` — USE for major breaking news or information beats!)
 - `CollageGrid`: corkboard + pinned photo + `collage_items`: `[{{name, sub, highlight}}]` (MUST have >= 3 real items; MAX 1 CollageGrid per video!)
 - `BarChart3D`: animated bars (`bars`: `[{{label, valueLabel, value, isPeak}}]`) — ONLY with real extracted numbers (NEVER sequential 1..5, T1..T5, 0 vs X two-bar charts, or "LEGACY" labels!)
 - `CounterSkyline`: dusk photo + rolling counters (`stat_from`, `stat_to`, `stat_suffix`, `stat_label`, optional `secondary_stat_from/to/label` — requires unused `photo_idx`!)
@@ -1504,6 +1506,7 @@ HARD RULES:
 1. Return EXACTLY {len(merged_beats)} beats in order (one per input beat).
 2. NO two consecutive beats may use the same `template`.
 3. Include **at least 2** of the 6 NEW blocks (`VideoClipBeat`, `SocialPostCard`, `VerticalCrossSection`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`) when allowed and fitting.
+4. Include **at least 1** `NewspaperBroadsheet` (and a `NewspaperQuote` on 8+ beat videos) for our @newspaper.exclusive signature identity — never consecutive.
 4. MAX 1 `CollageGrid` (>= 3 items) and MAX 1 `PinnedTimeline` (>= 3 real non-filler milestones) per video!
 5. Assign `photo_idx` (integer from AVAILABLE PHOTOS below) AT MOST ONCE per video — never reuse the same photo index on two beats. Save photo slots for `HeroPoster`, `OutroCard`, and `CounterSkyline`; use `NumberedCauseCards`, `AccountabilityStack`, `SocialPostCard`, or `VerticalCrossSection` for beats without photos!
 6. Only pick `BarChart3D`, `WaffleGrid3D`, `MapOrGlobeCorridor`, or `MapPinPolaroid` when REAL numbers/coordinates exist. Pass ONLY unique, real, non-empty `chips`. Zero developer/QA text.
@@ -1664,18 +1667,18 @@ def _validate_and_repair_studio_kit_props(
             q_auth = str(cand.get("quote_author") or "").strip()
             q_txt = str(cand.get("quote") or cand.get("subline") or "").strip()
             src_c = str(cand.get("source_credit") or mb.get("source_credit") or "").strip()
-            if _is_cliche_quote_text(q_txt):
-                print(f"[GH-FALLBACK] Rejected cliché NewspaperQuote beat {i+1} -> NumberedCauseCards.", flush=True)
-                tpl = "NumberedCauseCards" if "NumberedCauseCards" in allowed_set else "AccountabilityStack"
-            elif _is_generic_quote_author(q_auth):
-                print(f"[GH-FALLBACK] Rejected generic quote_author '{q_auth}' on beat {i+1} -> SocialPostCard/NumberedCauseCards.", flush=True)
-                if src_c and not _is_generic_quote_author(src_c) and "SocialPostCard" in allowed_set:
-                    cand["post_author"] = src_c
-                    cand["post_platform"] = "official_press"
-                    cand["post_text"] = q_txt or str(mb.get("caption_text") or mb.get("subline") or "")
-                    tpl = "SocialPostCard"
+            if not q_txt or _is_cliche_quote_text(q_txt):  # [PATCH] keep_newspaper_quote
+                fallback_q = str(mb.get("subline") or mb.get("headline") or cand.get("headline") or "").strip()
+                if fallback_q:
+                    cand["quote"] = fallback_q
+                    q_txt = fallback_q
                 else:
                     tpl = "NumberedCauseCards" if "NumberedCauseCards" in allowed_set else "AccountabilityStack"
+            if tpl == "NewspaperQuote":
+                if not cand.get("quote") and q_txt:
+                    cand["quote"] = q_txt
+                if not q_auth or _is_generic_quote_author(q_auth):
+                    cand["quote_author"] = src_c or "NEWSPAPER EXCLUSIVE DESK"
         elif tpl == "CollageGrid":
             c_items = [x for x in (cand.get("collage_items") or []) if isinstance(x, dict) and str(x.get("name") or "").strip()]
             if len(c_items) < 3 or collage_count >= 1:
@@ -1738,6 +1741,39 @@ def _validate_and_repair_studio_kit_props(
             if pick_new:
                 chosen_tpls[cand_idx] = pick_new
                 new_used_cnt += 1
+
+    # [PATCH] guarantee_newspaper_beats (1+ NewspaperBroadsheet on 4+ beats; 2+ newspaper beats on 8+ beats)
+    _news_tpls = ("NewspaperBroadsheet", "NewspaperQuote")
+    _protected = {"VideoClipBeat", "BarChart3D", "MapOrGlobeCorridor", "NewspaperBroadsheet", "NewspaperQuote"}
+    if n >= 4 and "NewspaperBroadsheet" in allowed_set and "NewspaperBroadsheet" not in chosen_tpls:
+        for _ni in (1, 3, 2, 4, 5, 6):
+            if _ni <= 0 or _ni >= n - 1:
+                continue
+            if chosen_tpls[_ni] in _protected:
+                continue
+            if chosen_tpls[_ni - 1] in _news_tpls or chosen_tpls[_ni + 1] in _news_tpls:
+                continue
+            chosen_tpls[_ni] = "NewspaperBroadsheet"
+            specs[_ni].setdefault("headline", str(merged_beats[_ni].get("headline") or title))
+            specs[_ni].setdefault("subline", str(merged_beats[_ni].get("subline") or ""))
+            break
+    if n >= 8 and sum(1 for _t in chosen_tpls if _t in _news_tpls) < 2:
+        _second = "NewspaperQuote" if ("NewspaperQuote" in allowed_set and "NewspaperQuote" not in chosen_tpls) else "NewspaperBroadsheet"
+        if _second in allowed_set:
+            for _ni in (5, 4, 6, 3, 2):
+                if _ni <= 0 or _ni >= n - 1:
+                    continue
+                if chosen_tpls[_ni] in _protected:
+                    continue
+                if chosen_tpls[_ni - 1] in _news_tpls or chosen_tpls[_ni + 1] in _news_tpls:
+                    continue
+                chosen_tpls[_ni] = _second
+                specs[_ni].setdefault("headline", str(merged_beats[_ni].get("headline") or title))
+                specs[_ni].setdefault("subline", str(merged_beats[_ni].get("subline") or ""))
+                if _second == "NewspaperQuote":
+                    specs[_ni].setdefault("quote", str(merged_beats[_ni].get("subline") or merged_beats[_ni].get("headline") or title))
+                    specs[_ni].setdefault("quote_author", "NEWSPAPER EXCLUSIVE DESK")
+                break
 
     # Ensure >= 1 cream paper beat for visual contrast (prefer NewspaperQuote only if valid, else cream-themed beat)
     force_cream_idx: Optional[int] = None
@@ -1823,6 +1859,13 @@ def _validate_and_repair_studio_kit_props(
                 else:
                     prev_t = built_beats[-1]["template"] if built_beats else ""
                     tpl = next((g for g in graphic_fallbacks if g != prev_t), graphic_fallbacks[0])
+
+        # [PATCH] newspaper_video_clip — attach live muted clip to newspaper beats when available
+        if tpl in ("NewspaperBroadsheet", "NewspaperQuote") and not video_sp and clip_cursor < len(clip_list):
+            _cl_n = clip_list[clip_cursor]
+            clip_cursor += 1
+            video_sp = str(_cl_n.get("static_path") or "")
+            clip_credit = str(_cl_n.get("source") or "ARCHIVE")
 
         # HARD NO-BLANK-BEAT RULE: never emit HeroPoster, CounterSkyline, or OutroCard without a verified photo/clip!
         if tpl in must_have_photo_tpls and not photo_sp and not video_sp:
@@ -2273,22 +2316,46 @@ def _extract_qa_frames(mp4_path: Path, beat_timings: List[Dict[str, Any]], out_d
 def _vision_qa_contact_sheet(sheet_paths: List[Path], env: Dict[str, str]) -> Tuple[bool, str, str]:
     if not sheet_paths:
         return False, "VISION_QA_SKIPPED:no_frames", ""
-    key = (env.get("GEMINI_API_KEY") or "").strip() or ((env.get("GEMINI_API_KEYS") or "").split(",")[0].strip())
-    if not key:
+    raw_keys = [k.strip() for k in (env.get("GEMINI_API_KEYS") or "").split(",") if k.strip()]  # [PATCH] vqa_retry
+    primary_k = (env.get("GEMINI_API_KEY") or "").strip()
+    if primary_k and primary_k not in raw_keys:
+        raw_keys.insert(0, primary_k)
+    keys = raw_keys[:3]
+    if not keys:
         return False, "VISION_QA_SKIPPED:no_gemini_key", ""
     parts: List[Dict[str, Any]] = [
         {"text": 'Inspect these 9:16 contact sheets (Bxx_s5 and Bxx_mid). Report ONLY real defects (blank/black frame, overlap, clipped text, unreadable contrast). Return JSON: {"ok":true/false,"defects":[],"fix_instruction":""}.'}
     ]
     for sp in sheet_paths[:2]:
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(sp.read_bytes()).decode("ascii")}})
+    import time as _time
+    r = None
+    last_err = "unknown"
     try:
-        r = httpx.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={key}",
-            json={"contents": [{"parts": parts}], "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json", "maxOutputTokens": 600}},
-            timeout=30.0,
-        )
-        if r.status_code != 200:
-            return False, f"VISION_QA_SKIPPED:HTTP_{r.status_code}", ""
+        for _model in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+            for _attempt in range(2):
+                for _k in keys:
+                    try:
+                        _resp = httpx.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{_model}:generateContent?key={_k}",
+                            json={"contents": [{"parts": parts}], "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json", "maxOutputTokens": 600}},
+                            timeout=30.0,
+                        )
+                        if _resp.status_code == 200:
+                            r = _resp
+                            break
+                        last_err = f"HTTP_{_resp.status_code}"
+                        if _resp.status_code == 400:
+                            break
+                    except Exception as _req_exc:
+                        last_err = type(_req_exc).__name__
+                if r is not None:
+                    break
+                _time.sleep(2.0)
+            if r is not None:
+                break
+        if r is None:
+            return False, f"VISION_QA_SKIPPED:{last_err}", ""
         txt = "".join(p.get("text", "") for p in ((r.json().get("candidates") or [{}])[0].get("content", {}).get("parts") or []))
         parsed = json.loads(txt)
         if parsed.get("ok"):

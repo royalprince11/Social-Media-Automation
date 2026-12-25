@@ -11,6 +11,7 @@ import { HeroPoster } from "./HeroPoster";
 import { LiveEditionBrand } from "./LiveEditionBrand";
 import { MapOrGlobeCorridor } from "./MapOrGlobeCorridor";
 import { MapPinPolaroid } from "./MapPinPolaroid";
+import { NewspaperBroadsheet } from "./NewspaperBroadsheet";
 import { NewspaperQuote } from "./NewspaperQuote";
 import { NumberedCauseCards } from "./NumberedCauseCards";
 import { OutroCard } from "./OutroCard";
@@ -41,10 +42,10 @@ export const BeatCameraWhip: React.FC<{
 }> = ({ dur, beatIdx, children }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const whip = spring({ frame, fps, config: { damping: 20, stiffness: 260, mass: 0.65 } });
-  const slideX = beatIdx === 0 ? 0 : (beatIdx % 2 === 1 ? 1 : -1) * (1 - whip) * 38;
-  const sc = beatIdx === 0 ? 1.0 : 1.035 - whip * 0.035;
-  const fadeOut = interpolate(frame, [Math.max(10, dur - 4), dur], [1, 0.88], CLAMP);
+  const whip = spring({ frame, fps, config: { damping: 14, stiffness: 360, mass: 0.55 } });
+  const slideX = beatIdx === 0 ? 0 : (beatIdx % 2 === 1 ? 1 : -1) * (1 - whip) * 58;
+  const sc = beatIdx === 0 ? 1.0 : 1.06 - whip * 0.06;
+  const fadeOut = interpolate(frame, [Math.max(8, dur - 3), dur], [1, 0.9], CLAMP);
 
   return (
     <AbsoluteFill
@@ -70,6 +71,8 @@ export const renderStudioBeat = (
       return <MapOrGlobeCorridor beat={beat} palette={palette} renderMode={renderMode} />;
     case "NewspaperQuote":
       return <NewspaperQuote beat={beat} palette={palette} />;
+    case "NewspaperBroadsheet":
+      return <NewspaperBroadsheet beat={beat} palette={palette} />;
     case "CollageGrid":
       return <CollageGrid beat={beat} palette={palette} />;
     case "BarChart3D":

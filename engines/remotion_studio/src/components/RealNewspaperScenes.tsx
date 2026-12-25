@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Img, OffthreadVideo, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 
 const SERIF = "'Georgia', 'Times New Roman', serif";
 const CONDENSED = "'Impact', 'Arial Narrow', 'Franklin Gothic Heavy', 'Segoe UI Black', sans-serif";
@@ -73,9 +73,11 @@ export interface VintageFrontPageProps {
   bodyText?: string;
   quoteText?: string;
   mediaUrl?: string;
+  videoUrl?: string;
   sourceCredit?: string;
   durationFrames?: number;
   noir?: boolean;
+  embedded?: boolean;
 }
 
 export const VintageFrontPageScene: React.FC<VintageFrontPageProps> = ({
@@ -89,25 +91,28 @@ export const VintageFrontPageScene: React.FC<VintageFrontPageProps> = ({
   bodyText = "",
   quoteText = "",
   mediaUrl = "",
+  videoUrl = "",
   sourceCredit = "",
   durationFrames = 150,
   noir = false,
+  embedded = false,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const dur = Math.max(45, Number(durationFrames) || 150);
 
-  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 150 } });
-  const driftScale = interpolate(frame, [0, dur], [0.985, 1.012], {
+  const enter = spring({ frame, fps, config: { damping: 14, stiffness: 240, mass: 0.65 } });
+  const driftScale = interpolate(frame, [0, dur], [0.985, 1.018], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const hlSweep = interpolate(frame, [10, 32], [0, 100], {
+  const hlSweep = interpolate(frame, [4, 18], [0, 100], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
 
   const src = resolveMedia(mediaUrl);
+  const vidSrc = resolveMedia(videoUrl);
   const ink = noir ? "#ECE7DB" : "#26211D";
   const mutedInk = noir ? "#CBD5E1" : "#332C26";
   const paper = noir ? "#15161B" : "#EDE4D3";
@@ -127,10 +132,12 @@ export const VintageFrontPageScene: React.FC<VintageFrontPageProps> = ({
   return (
     <AbsoluteFill
       style={{
-        background: noir
-          ? "radial-gradient(circle at 50% 42%, #1E1F26 0%, #090A0E 100%)"
-          : "radial-gradient(circle at 50% 42%, #D4CAB5 0%, #B8AC94 100%)",
-        padding: "225px 72px 455px 72px",
+        background: embedded
+          ? "transparent"
+          : noir
+            ? "radial-gradient(circle at 50% 42%, #1E1F26 0%, #090A0E 100%)"
+            : "radial-gradient(circle at 50% 42%, #D4CAB5 0%, #B8AC94 100%)",
+        padding: embedded ? "185px 46px 415px 46px" : "225px 72px 455px 72px",
         display: "flex",
         justifyContent: "center",
         alignItems: "stretch",
@@ -313,7 +320,24 @@ export const VintageFrontPageScene: React.FC<VintageFrontPageProps> = ({
                 position: "relative",
               }}
             >
-              {src ? (
+              {vidSrc ? (
+                <>
+                  <OffthreadVideo
+                    src={vidSrc}
+                    muted
+                    style={{
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      display: "block",
+                      filter: noir
+                        ? "contrast(1.18) saturate(0.75) brightness(0.94)"
+                        : "contrast(1.12) sepia(8%)",
+                    }}
+                  />
+                  <HalftoneRasterOverlay isNoir={noir} />
+                </>
+              ) : src ? (
                 <>
                   <Img
                     src={src}
