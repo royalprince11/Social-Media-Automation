@@ -13,13 +13,101 @@ import {
   sendTelegram as _cmdSendTg,
 } from "./commander.js";
 import { dispatchEditorialWorkflow as _dispatchEditorial } from "./boardroom.js";
-import { runSharedBrain, handleEpisodeCallbackAction, isAdOrSponsoredCopy, scoreIndiaRelevance, resolveRunnerOverride } from "../_lib/brain.js";
+import { runSharedBrain, handleEpisodeCallbackAction, executeBrainTool, isAdOrSponsoredCopy, scoreIndiaRelevance, resolveRunnerOverride } from "../_lib/brain.js";
 
 const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "style": "style", "cfg": "run_config_json", "cat": "custom_category"};
 const INBOX_STATE_PATH = "_state/tg_inbox.json";
 const CHAT_MEMORY_PATH = "_state/tg_chat_memory.json";
 const BATCH_QUEUE_PATH = "_state/tg_batch_queue.json";
 const VAULT_CFG_PATH = "_state/tg_vault_config.json";
+
+// [PATCH] Structured multi-select Request Edit menu (stateless bitmask, 0 LLM hallucination)
+const EDIT_ISSUE_OPTIONS = [
+  { bit: 1, label: "Wrong/Foreign Img", inst: "Replace wrong, off-topic, or foreign/US stock photos with strict India-context, entity-accurate verified images." },
+  { bit: 2, label: "Missing/Blank Img", inst: "Fix missing or blank image slots; ensure zero empty frames across all beats." },
+  { bit: 4, label: "Fake/Wrong Data", inst: "Fix inaccurate, unverified, or placeholder chart numbers/stats; use only verified source data." },
+  { bit: 8, label: "Weak 2D Anim", inst: "Upgrade weak/static 2D animations and swap generic StudioKit templates for punchier newspaper/motion-graphics beats." },
+  { bit: 16, label: "Need 3D (Local)", inst: "Upgrade visuals using local 3D / Three.js / high-quality Antigravity rendering." },
+  { bit: 32, label: "Script/Mixed Text", inst: "Fix script flow, cut-off sentences, and mixed English/Hindi text errors; keep clean Devanagari/English separation." },
+  { bit: 64, label: "Voice/Captions", inst: "Regenerate voiceover pacing/pronunciation and fix caption timing or sync." },
+];
+
+function buildEditMenuPayload(queueId, mask = 0) {
+  const m = Number(mask) || 0;
+  const selected = EDIT_ISSUE_OPTIONS.filter((o) => (m & o.bit) !== 0);
+  const runner = (m & 16) ? "local (Antigravity 3D)" : "github (Cloud 2D)";
+  const btn = (opt) => ({
+    text: `${(m & opt.bit) ? "✅" : "⬜"} ${opt.label}`,
+    callback_data: `eq_etog:${queueId}:${m ^ opt.bit}`,
+  });
+  const rows = [
+    [btn(EDIT_ISSUE_OPTIONS[0]), btn(EDIT_ISSUE_OPTIONS[1])],
+    [btn(EDIT_ISSUE_OPTIONS[2]), btn(EDIT_ISSUE_OPTIONS[3])],
+    [btn(EDIT_ISSUE_OPTIONS[4]), btn(EDIT_ISSUE_OPTIONS[5])],
+    [btn(EDIT_ISSUE_OPTIONS[6]), { text: "📝 Custom Note", callback_data: `eq_enote:${queueId}:${m}` }],
+    [
+      { text: `✅ Submit Edit (${selected.length})`, callback_data: `eq_esub:${queueId}:${m}` },
+      { text: "❌ Cancel", callback_data: `eq_ecan:${queueId}` },
+    ],
+  ];
+  const text = [
+    `🛠️ Queue #${queueId} — Kya fix karna hai?`,
+    `Selected (${selected.length}): ${selected.length ? selected.map((s) => s.label).join(", ") : "None"}`,
+    `Runner: ${runner}`,
+    ``,
+    `Options tick karo aur Submit dabao (ya extra details ke liye Custom Note dabao):`,
+  ].join("\n");
+  return { text, reply_markup: { inline_keyboard: rows } };
+}
+
+async function submitStructuredEdit({ env, tg, chatId, queueId, mask = 0, customNote = "" }) {
+  const qid = Number(queueId) || 0;
+  const m = Number(mask) || 0;
+  const note = String(customNote || "").trim();
+  const selected = EDIT_ISSUE_OPTIONS.filter((o) => (m & o.bit) !== 0);
+  if (!selected.length && !note) {
+    return { ok: false, error: "No edit options or custom note provided." };
+  }
+  const origRes = await sbRest(env, `episode_queue?id=eq.${qid}&select=id,job_id,topic,niche&limit=1`);
+  const orig = (origRes.ok && Array.isArray(origRes.data) && origRes.data[0]) ? origRes.data[0] : null;
+  const parts = selected.map((s) => `- ${s.label}: ${s.inst}`);
+  if (note) parts.push(`- Custom Note: ${note}`);
+  const instructions = parts.join("\n");
+  const pref = (m & 16) ? "local" : "github";
+  const res = await executeBrainTool(
+    "create_or_edit_video",
+    {
+      job_type: "edit_episode",
+      topic: String(orig?.topic || `Revision for Queue #${qid}`).trim(),
+      niche: String(orig?.niche || "breaking_news").trim(),
+      target_job_id: String(orig?.job_id || orig?.id || qid),
+      edit_instructions: instructions,
+      runner_preference: pref,
+    },
+    { env, source: "telegram", rawUserText: "" }
+  );
+  if (!res.ok) {
+    await tgApi(tg.token, "sendMessage", {
+      chat_id: chatId,
+      text: `❌ Edit queue fail hua (#${qid}): ${res.error || res.summary || "unknown error"}`,
+    });
+    return res;
+  }
+  const newId = res.job?.id || "?";
+  const actualPref = res.job?.runner_preference || pref;
+  const dispatchNote = actualPref === "github"
+    ? (res.gh_dispatched ? "GitHub Cloud triggered immediately." : `Pending GH pickup (${res.gh_dispatch_error || "next cron"}).`)
+    : "Waiting for local laptop worker (Antigravity 3D).";
+  const summaryLines = [
+    `✅ Edit Queued: #${newId} (for #${qid})`,
+    `⚙️ Runner: ${actualPref}`,
+    `📌 Flags: ${selected.length ? selected.map((s) => s.label).join(", ") : "Custom Note only"}`,
+    note ? `📝 Note: ${note.slice(0, 200)}` : null,
+    `🚀 Status: ${dispatchNote}`,
+  ].filter(Boolean);
+  await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: summaryLines.join("\n") });
+  return { ok: true, newId, runner: actualPref, res };
+}
 
 function getTg(env) {
   return {
@@ -926,7 +1014,65 @@ async function processTelegramUpdate(update, env, origin = "") {
       const draftId = Number(idStr || 0);
 
       // Phase 3B shared episode_queue inline buttons
-      if (["eq_approve", "eq_schedule", "eq_edit", "eq_reject"].includes(cmd)) {
+      if (cmd === "eq_edit") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Edit menu #${draftId}` });
+        const menu = buildEditMenuPayload(draftId, 0);
+        await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: menu.text, reply_markup: menu.reply_markup });
+        return;
+      }
+      if (cmd === "eq_etog") {
+        const mask = Number(extraArg || 0);
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id });
+        const menu = buildEditMenuPayload(draftId, mask);
+        await tgApi(tg.token, "editMessageText", {
+          chat_id: chatId,
+          message_id: cq.message?.message_id,
+          text: menu.text,
+          reply_markup: menu.reply_markup,
+        });
+        return;
+      }
+      if (cmd === "eq_ecan") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Cancelled" });
+        await tgApi(tg.token, "editMessageText", {
+          chat_id: chatId,
+          message_id: cq.message?.message_id,
+          text: `❌ Edit request cancelled for #${draftId}.`,
+        });
+        return;
+      }
+      if (cmd === "eq_enote") {
+        const mask = Number(extraArg || 0);
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Send custom note" });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: `[EDIT_QUEUE #${draftId} | MASK=${mask}]\nApna custom edit note is message par reply karke bhejo (selected flags automatically include honge):`,
+          reply_markup: { force_reply: true, selective: true },
+        });
+        return;
+      }
+      if (cmd === "eq_esub") {
+        const mask = Number(extraArg || 0);
+        if (!mask) {
+          await tgApi(tg.token, "answerCallbackQuery", {
+            callback_query_id: cq.id,
+            text: "Kam se kam 1 option select karo ya Custom Note dabao!",
+            show_alert: true,
+          });
+          return;
+        }
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Queueing edit..." });
+        const sub = await submitStructuredEdit({ env, tg, chatId, queueId: draftId, mask });
+        if (sub.ok) {
+          await tgApi(tg.token, "editMessageText", {
+            chat_id: chatId,
+            message_id: cq.message?.message_id,
+            text: `✅ Edit submitted as #${sub.newId} (Runner: ${sub.runner}).`,
+          });
+        }
+        return;
+      }
+      if (["eq_approve", "eq_schedule", "eq_reject"].includes(cmd)) {
         const eqAct = cmd.replace(/^eq_/, "");
         const cbRes = await handleEpisodeCallbackAction({ env, queueId: draftId, action: eqAct });
         await tgApi(tg.token, "answerCallbackQuery", {
@@ -1160,6 +1306,19 @@ async function processTelegramUpdate(update, env, origin = "") {
     tgApi(tg.token, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
 
     const low = userText.toLowerCase();
+    // [PATCH] Direct handler for Custom Note replies on structured edit menu (bypasses LLM)
+    const _editReplyMatch = replyText.match(/\[EDIT_QUEUE\s+#(\d+)\s*\|\s*MASK=(\d+)\]/i);
+    if (_editReplyMatch && userText) {
+      await submitStructuredEdit({
+        env,
+        tg,
+        chatId,
+        queueId: Number(_editReplyMatch[1]),
+        mask: Number(_editReplyMatch[2]),
+        customNote: userText,
+      });
+      return;
+    }
     // Phase 3B Unified Shared AI Brain for all plain-text Telegram messages
     if (!hasPhoto && !hasImgDoc && !hasVideo && !hasVoice && userText && !low.startsWith("/start") && !low.startsWith("/help") && !replyText.includes("DAILY VIRAL BRAIN REPORT")) {
       const replyTo = msg.reply_to_message
