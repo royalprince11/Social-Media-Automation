@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -265,7 +266,21 @@ def publish_dossier_to_vault(dossier_text: str, env: Optional[Dict[str, str]] = 
     """Send Story Chapter Dossier to TELEGRAM_VAULT_CHANNEL_ID (fail-soft, splits cleanly > 3,900 chars)."""
     e = env if env is not None else load_env()
     tok = str(e.get("TELEGRAM_BOT_TOKEN") or "").strip()
-    vcid = str(e.get("TELEGRAM_VAULT_CHANNEL_ID") or "").strip()
+    vcid = str(e.get("TELEGRAM_VAULT_CHANNEL_ID") or os.environ.get("TELEGRAM_VAULT_CHANNEL_ID") or "").strip()
+    if not vcid:  # [PATCH] vault_id_supabase_fallback
+        _u = str(e.get("SUPABASE_URL") or os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+        _k = str(e.get("SUPABASE_SERVICE_ROLE_KEY") or e.get("SUPABASE_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+        if _u and _k:
+            try:
+                _rv = httpx.get(
+                    f"{_u}/rest/v1/vault_packs?select=vault_chat_id&vault_chat_id=not.is.null&vault_chat_id=neq.&order=id.desc&limit=1",
+                    headers={"apikey": _k, "Authorization": f"Bearer {_k}"},
+                    timeout=10.0,
+                )
+                if _rv.status_code == 200 and _rv.json():
+                    vcid = str(_rv.json()[0].get("vault_chat_id") or "").strip()
+            except Exception:
+                pass
     if not (tok and vcid):
         return False, "vault_channel_not_configured"
     chunks = _split_telegram_chunks(dossier_text, max_len=3900)
