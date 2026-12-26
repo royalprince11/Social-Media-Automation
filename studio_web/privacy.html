@@ -1,13 +1,18 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="obsidian">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Privacy Policy — Newspaper Exclusive Studio</title>
   <meta name="description" content="Privacy Policy for Newspaper Exclusive Studio, covering Google OAuth and YouTube API Services usage, data storage, sharing, and revocation." />
+  <script>
+    (function(){try{var t=localStorage.getItem("ne_theme");document.documentElement.dataset.theme=(t==="claret-frost"||t==="obsidian")?t:"obsidian";}catch(e){}})();
+  </script>
   <link rel="stylesheet" href="/assets/app.css" />
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true"><div class="ambient-orb orb-1"></div><div class="ambient-orb orb-2"></div><div class="ambient-orb orb-3"></div></div>
+  <div class="ambient-grain" aria-hidden="true"></div>
   <div class="legal-wrap">
     <header class="legal-nav glass">
       <a href="/" class="brand-row" style="text-decoration:none;color:inherit">
@@ -21,6 +26,9 @@
         <a href="/">Home</a>
         <a href="/privacy.html" class="active">Privacy Policy</a>
         <a href="/terms.html">Terms of Service</a>
+        <button type="button" class="icon-btn" aria-label="Toggle theme" onclick="var n=document.documentElement.dataset.theme==='claret-frost'?'obsidian':'claret-frost';document.documentElement.dataset.theme=n;try{localStorage.setItem('ne_theme',n);}catch(e){}">
+          <svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
+        </button>
       </nav>
     </header>
 

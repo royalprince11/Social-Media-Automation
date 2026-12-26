@@ -8,11 +8,15 @@
     pollPaused: false,
     pollTimer: null,
     data: null,
+    watchlist: [],
+    comments: [],
+    globalQuery: "",
+    prevNums: {},
   };
 
   const TITLES = {
     mission: ["Mission Control", "Live Supabase queue & pipeline feed"],
-    chat: ["AI Brain Chat", "Shared memory with Telegram webhook"],
+    chat: ["AI Commander", "Shared memory with Telegram webhook"],
     channels: ["Channels & Connect", "YouTube & Instagram OAuth + quota"],
     vault: ["Vault, Policy & Scheduler", "Compliance gates, SEO & approvals"],
     watchlist: ["Creator Watchlist", "Hourly YouTube RSS & official IG Business Discovery"],
@@ -21,18 +25,154 @@
     settings: ["Settings", "Design notes, niches & recent logs"],
   };
 
+  const SUN_SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+  const MOON_SVG = '<svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>';
+  const REDUCED_MOTION = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   const $ = (id) => document.getElementById(id);
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   function toast(msg) {
     const el = $("toast");
+    if (!el) return;
     el.textContent = msg;
     el.classList.remove("hidden");
     clearTimeout(toast._t);
     toast._t = setTimeout(() => el.classList.add("hidden"), 3600);
   }
 
+  // ---------------------------------------------------------------------------
+  // Dual Theme (`obsidian` default / `claret-frost`) + Boot Reveal Splash
+  // ---------------------------------------------------------------------------
+  function applyTheme(theme) {
+    const next = theme === "claret-frost" ? "claret-frost" : "obsidian";
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem("ne_theme", next);
+    } catch {}
+    document.querySelectorAll("[data-theme-toggle]").forEach((btn) => {
+      if (btn.closest(".more-sheet")) return;
+      btn.innerHTML = next === "obsidian" ? SUN_SVG : MOON_SVG;
+      if (btn.classList.contains("rail-icon-btn")) {
+        btn.insertAdjacentHTML("beforeend", `<span class="rail-tip">${next === "obsidian" ? "Light Frost" : "Obsidian Dark"}</span>`);
+      }
+      btn.setAttribute("aria-label", next === "obsidian" ? "Switch to Claret Frost light theme" : "Switch to Obsidian dark theme");
+    });
+  }
+
+  function runBootRevealOnce() {
+    const splash = $("bootSplash");
+    if (!splash) return;
+    let seen = false;
+    try {
+      seen = sessionStorage.getItem("ne_boot_seen") === "1";
+    } catch {}
+    if (seen || REDUCED_MOTION()) {
+      splash.remove();
+      return;
+    }
+    try {
+      sessionStorage.setItem("ne_boot_seen", "1");
+    } catch {}
+    splash.classList.remove("hidden");
+    setTimeout(() => {
+      splash.classList.add("reveal");
+      setTimeout(() => splash.remove(), 560);
+    }, 340);
+  }
+
+  function updateIstGreeting() {
+    try {
+      const now = new Date();
+      const hourStr = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: false }).format(now);
+      const hr = parseInt(hourStr, 10);
+      const greet = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
+      const dateStr = new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+      }).format(now);
+      if ($("greetingText")) $("greetingText").textContent = `${greet}, Prince`;
+      if ($("railTodayBadge")) $("railTodayBadge").textContent = dateStr;
+    } catch {}
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lightweight Motion Helpers (Count-up & SVG Circular Rings)
+  // ---------------------------------------------------------------------------
+  function animateCount(el, target, { suffix = "", decimals = 0, formatComma = false } = {}) {
+    if (!el) return;
+    const end = Number(target) || 0;
+    const key = el.id || "";
+    const start = key && state.prevNums[key] != null ? state.prevNums[key] : 0;
+    if (key) state.prevNums[key] = end;
+    const fmt = (v) => {
+      const r = decimals > 0 ? v.toFixed(decimals) : String(Math.round(v));
+      if (!formatComma || decimals > 0) return r + suffix;
+      return Number(r).toLocaleString() + suffix;
+    };
+    if (REDUCED_MOTION() || Math.abs(end - start) < 0.01) {
+      el.textContent = fmt(end);
+      return;
+    }
+    const dur = 600;
+    const t0 = performance.now();
+    const tick = (now) => {
+      const p = Math.min(1, (now - t0) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = fmt(start + (end - start) * eased);
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  function setRingProgress(circleEl, pct, circumference) {
+    if (!circleEl) return;
+    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    circleEl.style.strokeDasharray = String(circumference);
+    circleEl.style.strokeDashoffset = String(circumference * (1 - clamped / 100));
+  }
+
+  function setBadgeCount(elId, count, tipId, baseLabel, suffix = "") {
+    const el = $(elId);
+    const n = Number(count) || 0;
+    if (el) {
+      el.textContent = String(n);
+      el.classList.toggle("is-zero", n <= 0);
+    }
+    if (tipId && $(tipId)) {
+      $(tipId).textContent = n > 0 ? `${baseLabel} · ${n}${suffix}` : baseLabel;
+    }
+  }
+
+  // Single delegated pointer-tracking specular spotlight (desktop hover only)
+  if (window.matchMedia && window.matchMedia("(hover: hover)").matches && !REDUCED_MOTION()) {
+    let rafId = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let lastCard = null;
+    document.addEventListener("pointermove", (e) => {
+      const card = e.target.closest(".spotlight");
+      if (!card) return;
+      lastCard = card;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (!lastCard) return;
+        const rect = lastCard.getBoundingClientRect();
+        lastCard.style.setProperty("--mx", `${(lastX - rect.left).toFixed(1)}px`);
+        lastCard.style.setProperty("--my", `${(lastY - rect.top).toFixed(1)}px`);
+      });
+    }, { passive: true });
+  }
+
+  // ---------------------------------------------------------------------------
+  // API & Session Helpers (100% unchanged backend contract)
+  // ---------------------------------------------------------------------------
   async function api(path, opts = {}) {
     const res = await fetch(path, {
       credentials: "same-origin",
@@ -57,14 +197,25 @@
   function showApp() {
     $("authGate").classList.add("hidden");
     $("appShell").classList.remove("hidden");
+    updateIstGreeting();
     startPolling();
+  }
+
+  function closeMoreSheet() {
+    const sheet = $("moreSheet");
+    const moreBtn = $("mobileMoreBtn");
+    if (sheet) sheet.classList.add("hidden");
+    if (moreBtn) moreBtn.setAttribute("aria-expanded", "false");
   }
 
   function setTab(tab) {
     if (!TITLES[tab]) tab = "mission";
     state.tab = tab;
+    closeMoreSheet();
     document.querySelectorAll(".tab-view").forEach((el) => el.classList.toggle("active", el.id === `tab-${tab}`));
-    document.querySelectorAll("#sideNav button, #mobileNav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+    document.querySelectorAll("#sideNav button, #mobileNav button[data-tab]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === tab);
+    });
     $("pageTitle").textContent = TITLES[tab][0];
     $("pageSub").textContent = TITLES[tab][1];
     if (tab === "watchlist") loadWatchlist();
@@ -85,22 +236,119 @@
   function renderAll(d) {
     state.data = d;
     $("schemaBanner").classList.toggle("hidden", !d.missing_schema);
-    $("sidebarTime").textContent = d.time_ist || "Live";
+    $("sidebarTime").textContent = d.time_ist || "Live Control";
+    updateIstGreeting();
 
     const q = d.queue || [];
     const chs = d.channels || [];
     const awaitingCount = q.filter((x) => x.status === "awaiting_approval").length;
     const pendingCount = q.filter((x) => x.status === "pending").length;
-    $("navQueueBadge").textContent = String(pendingCount);
-    $("navChBadge").textContent = String(chs.length);
-    $("navVaultBadge").textContent = String(awaitingCount);
+    setBadgeCount("navQueueBadge", pendingCount, "tipMission", "Overview", " pending");
+    setBadgeCount("navChBadge", chs.length, "tipCh", "Channels");
+    setBadgeCount("navVaultBadge", awaitingCount, "tipVault", "Vault & Policy", " awaiting");
 
+    renderWorkerStatus(d);
     renderMission(d);
     renderChatHistory(d.chat_history || []);
     renderChannels(d);
     renderVault(q);
     renderSettings(d);
     populateDropdowns(d);
+  }
+
+  function renderWorkerStatus(d) {
+    const pill = $("workerStatusPill");
+    const txt = $("workerStatusText");
+    if (!pill || !txt) return;
+    pill.classList.remove("online", "cloud");
+    const active = d.active_job;
+    const evs = d.events || [];
+    if (active && active.status === "claimed_local") {
+      pill.classList.add("online");
+      txt.textContent = "Worker Online";
+      pill.title = `Active local job #${active.id}`;
+      return;
+    }
+    if (active && active.status === "claimed_gh") {
+      pill.classList.add("cloud");
+      txt.textContent = "Cloud Active";
+      pill.title = `Active GitHub fallback job #${active.id}`;
+      return;
+    }
+    const recentLocalEv = evs.find((e) => {
+      const msg = String(e.message || "").toLowerCase();
+      const ts = e.created_at ? Date.parse(e.created_at) : 0;
+      return ts > 0 && Date.now() - ts < 30 * 60000 && msg.includes("local");
+    });
+    if (recentLocalEv) {
+      pill.classList.add("online");
+      txt.textContent = "Worker Ready";
+      pill.title = "Local worker reported activity within the last 30 min";
+      return;
+    }
+    txt.textContent = "Worker Offline";
+    pill.title = "No active claimed_local heartbeat right now";
+  }
+
+  function renderWeekStrip(queue) {
+    const strip = $("miniWeekStrip");
+    if (!strip) return;
+    const istOffset = 330 * 60000;
+    const nowIst = new Date(Date.now() + istOffset);
+    const dayKey = (dt) => {
+      const p = new Date(dt.getTime() + istOffset);
+      return `${p.getUTCFullYear()}-${String(p.getUTCMonth() + 1).padStart(2, "0")}-${String(p.getUTCDate()).padStart(2, "0")}`;
+    };
+    const todayKey = dayKey(new Date());
+    const activeDays = new Set();
+    for (const j of queue || []) {
+      const ref = j.scheduled_for || j.completed_at || j.created_at;
+      if (!ref) continue;
+      const dt = new Date(ref);
+      if (Number.isFinite(dt.getTime())) activeDays.add(dayKey(dt));
+    }
+    const letters = ["S", "M", "T", "W", "T", "F", "S"];
+    const html = [];
+    for (let off = -3; off <= 3; off++) {
+      const dtUtc = new Date(Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate() + off) - istOffset);
+      const p = new Date(dtUtc.getTime() + istOffset);
+      const dk = dayKey(dtUtc);
+      const isToday = dk === todayKey;
+      const hasJob = activeDays.has(dk);
+      html.push(
+        `<div class="week-day${isToday ? " today" : ""}${hasJob ? " has-job" : ""}" title="${esc(dk)}${hasJob ? " · has activity" : ""}">` +
+          `<span>${letters[p.getUTCDay()]}</span>` +
+          `<strong>${p.getUTCDate()}</strong>` +
+          `<span class="week-dot"></span>` +
+        `</div>`
+      );
+    }
+    strip.innerHTML = html.join("");
+  }
+
+  function renderPillChart(counts) {
+    const box = $("pipelinePillChart");
+    if (!box) return;
+    const bars = [
+      { label: "Pend", val: counts.pending, cls: "fill-amber" },
+      { label: "Live", val: counts.claimed, cls: "fill-violet" },
+      { label: "Await", val: counts.awaiting, cls: "fill-blue" },
+      { label: "Sched", val: counts.scheduled, cls: "fill-claret" },
+      { label: "Pub", val: counts.published, cls: "fill-green" },
+    ];
+    const maxV = Math.max(1, ...bars.map((b) => b.val));
+    box.innerHTML = bars
+      .map((b) => {
+        const pct = b.val > 0 ? Math.max(14, Math.round((b.val / maxV) * 100)) : 8;
+        return (
+          `<div class="pill-bar-col" title="${esc(b.label)}: ${b.val}">` +
+            `<span class="pill-bar-val">${b.val}</span>` +
+            `<div class="pill-bar-track"><div class="pill-bar-fill ${b.cls}" style="height:${pct}%"></div></div>` +
+            `<span class="pill-bar-lbl">${esc(b.label)}</span>` +
+          `</div>`
+        );
+      })
+      .join("");
   }
 
   function populateDropdowns(d) {
@@ -134,59 +382,28 @@
     }
   }
 
-  function renderMission(d) {
-    const s = d.settings || {};
-    const paused = Boolean(s.automation_paused);
-    const btn = $("automationToggle");
-    btn.textContent = paused ? "PAUSED" : "ON";
-    btn.classList.toggle("paused", paused);
-    $("automationDesc").textContent = paused ? "All new claims & cron runs stopped" : "Local v15 + GH fallback active";
-
-    document.querySelectorAll("#approvalModeSeg button").forEach((b) => b.classList.toggle("active", b.dataset.mode === s.approval_mode));
-
-    const active = d.active_job;
-    const badge = $("activeRunnerBadge");
-    if (active) {
-      const isLocal = active.status === "claimed_local";
-      badge.className = `pill ${isLocal ? "pill-green" : "pill-violet"}`;
-      badge.textContent = isLocal ? "LOCAL v15" : "GH FALLBACK";
-      const jobEvs = (d.events || []).filter((e) => Number(e.queue_id) === Number(active.id));
-      const pct = jobEvs[0] ? Number(jobEvs[0].progress_pct || 0) : 5;
-      const stage = jobEvs[0] ? `${jobEvs[0].stage}: ${jobEvs[0].message}` : "Starting worker…";
-      $("activeJobBox").className = "stack";
-      $("activeJobBox").innerHTML = `
-        <div class="row-gap" style="justify-content:space-between">
-          <strong>#${esc(active.id)} ${esc(active.topic)}</strong>
-          <span class="muted sm">Elapsed ${esc(elapsedStr(active.claimed_at))}</span>
-        </div>
-        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-        <div class="muted sm">${esc(pct)}% — ${esc(stage)}</div>
-      `;
-    } else {
-      badge.className = "pill pill-muted";
-      badge.textContent = "Idle";
-      $("activeJobBox").className = "empty-state";
-      $("activeJobBox").textContent = "No active job running right now.";
-    }
-
-    const evs = (d.events || []).slice(0, 10);
-    $("eventsFeed").innerHTML = evs.length
-      ? evs
-          .map(
-            (e) =>
-              `<div class="event-row"><span><strong>#${esc(e.queue_id || "-")}</strong> <span class="pill pill-blue">${esc(e.stage)}</span> ${esc(e.message)}</span><span class="muted">${esc(e.progress_pct)}%</span></div>`
-          )
-          .join("")
-      : `<div class="muted sm" style="margin-top:8px">No pipeline events recorded yet.</div>`;
-
-    const q = d.queue || [];
-    $("queueSummary").textContent = `${q.length} recent job(s)`;
-    $("fifoQueueList").innerHTML = q.length
-      ? q
-          .slice(0, 14)
+  function renderFifoQueueList(queue) {
+    const q = queue || [];
+    const qry = state.globalQuery.trim().toLowerCase();
+    const filtered = qry
+      ? q.filter((j) => `${j.id} ${j.topic} ${j.niche} ${j.status} ${j.runner_used || j.runner_preference}`.toLowerCase().includes(qry))
+      : q;
+    $("queueSummary").textContent = qry ? `${filtered.length} / ${q.length} matching` : `${q.length} recent job(s)`;
+    $("fifoQueueList").innerHTML = filtered.length
+      ? filtered
+          .slice(0, 18)
           .map((j) => {
-            const pCls = j.status === "failed" || j.status === "rejected" ? "pill-red" : j.status === "published" || j.status === "approved" ? "pill-green" : j.status.startsWith("claimed") ? "pill-violet" : "pill-amber";
-            const runTag = j.runner_used ? (j.runner_used === "antigravity_local" ? "LOCAL v15" : "GH FALLBACK") : j.runner_preference;
+            const pCls =
+              j.status === "failed" || j.status === "rejected"
+                ? "pill-red"
+                : j.status === "published" || j.status === "approved" || j.status === "completed"
+                  ? "pill-green"
+                  : j.status.startsWith("claimed")
+                    ? "pill-violet"
+                    : j.status === "awaiting_approval"
+                      ? "pill-blue"
+                      : "pill-amber";
+            const runTag = j.runner_used ? (j.runner_used === "antigravity_local" ? "LOCAL v15" : "GH 2D") : j.runner_preference;
             return `
               <div class="item-row">
                 <div style="min-width:200px;flex:1">
@@ -195,13 +412,122 @@
                 </div>
                 <div class="row-gap">
                   <span class="pill ${pCls}">${esc(j.status)}</span>
-                  ${j.status === "pending" ? `<button class="btn btn-danger btn-sm" data-qact="cancel" data-qid="${esc(j.id)}">Cancel</button>` : ""}
-                  ${j.status === "failed" || j.status === "rejected" ? `<button class="btn btn-ghost btn-sm" data-qact="retry" data-qid="${esc(j.id)}">Retry</button>` : ""}
+                  ${j.status === "pending" ? `<button type="button" class="btn btn-danger btn-sm" data-qact="cancel" data-qid="${esc(j.id)}">Cancel</button>` : ""}
+                  ${j.status === "failed" || j.status === "rejected" ? `<button type="button" class="btn btn-ghost btn-sm" data-qact="retry" data-qid="${esc(j.id)}">Retry</button>` : ""}
                 </div>
               </div>`;
           })
           .join("")
-      : `<div class="empty-state">Queue is empty. Create a video or queue top trend above.</div>`;
+      : `<div class="empty-state">${qry ? `No queue items match "${esc(state.globalQuery)}".` : "Queue is empty. Create a video or queue top trend above."}</div>`;
+  }
+
+  function renderMission(d) {
+    const s = d.settings || {};
+    const q = d.queue || [];
+    const paused = Boolean(s.automation_paused);
+
+    const btn = $("automationToggle");
+    btn.textContent = paused ? "PAUSED" : "ON";
+    btn.classList.toggle("paused", paused);
+    $("automationDesc").textContent = paused ? "All new claims & cron runs stopped." : "Local v15 + GH fallback active.";
+
+    document.querySelectorAll("#approvalModeSeg button").forEach((b) => b.classList.toggle("active", b.dataset.mode === s.approval_mode));
+
+    const counts = {
+      pending: q.filter((x) => x.status === "pending").length,
+      claimed: q.filter((x) => x.status === "claimed_local" || x.status === "claimed_gh").length,
+      awaiting: q.filter((x) => x.status === "awaiting_approval").length,
+      scheduled: q.filter((x) => x.status === "scheduled" || x.status === "approved").length,
+      published: q.filter((x) => x.status === "published" || x.status === "completed").length,
+      failed: q.filter((x) => x.status === "failed" || x.status === "rejected").length,
+    };
+
+    const used = Number(s.yt_daily_quota_used || 0);
+    const quotaPct = Math.min(100, Math.round((used / 10000) * 100));
+    const quotaLeftPct = Math.max(0, 100 - quotaPct);
+
+    // Hero card live summary & quota ring
+    const modeLbl = s.approval_mode === "auto_publish" ? "AUTO PUBLISH" : "APPROVE FIRST";
+    if ($("heroModeBadge")) $("heroModeBadge").textContent = `● ${paused ? "PAUSED" : "LIVE DESK"} · ${modeLbl}`;
+    if ($("heroTitle")) {
+      $("heroTitle").textContent = paused
+        ? "Automation paused safely"
+        : `Pipeline is live — ${counts.pending} pending, ${counts.published} published`;
+    }
+    setRingProgress($("heroQuotaRing"), quotaPct, 314.16);
+    animateCount($("heroQuotaPct"), quotaPct, { suffix: "%" });
+    if ($("heroQuotaSub")) $("heroQuotaSub").textContent = `${used.toLocaleString()} / 10k API`;
+
+    // KPI Card
+    const total = q.length;
+    const donePct = total ? Math.round((counts.published / total) * 100) : 0;
+    animateCount($("kpiTotalJobs"), total);
+    animateCount($("kpiPubCnt"), counts.published);
+    animateCount($("kpiPendCnt"), counts.pending);
+    animateCount($("kpiFailCnt"), counts.failed);
+    if ($("kpiRatePill")) $("kpiRatePill").textContent = `${donePct}% published`;
+    if ($("kpiCompletionBar")) $("kpiCompletionBar").style.width = `${donePct}%`;
+
+    // Mini rings in right rail
+    const denom = Math.max(1, total);
+    setRingProgress($("miniRingPub"), (counts.published / denom) * 100, 150.8);
+    setRingProgress($("miniRingPend"), (counts.pending / denom) * 100, 150.8);
+    setRingProgress($("miniRingQuota"), quotaLeftPct, 150.8);
+    animateCount($("miniValPub"), counts.published);
+    animateCount($("miniValPend"), counts.pending);
+    animateCount($("miniValQuota"), quotaLeftPct, { suffix: "%" });
+
+    renderWeekStrip(q);
+    renderPillChart(counts);
+
+    // Active spotlight card
+    const active = d.active_job;
+    const badge = $("activeRunnerBadge");
+    if (active) {
+      const isLocal = active.status === "claimed_local";
+      badge.className = `pill ${isLocal ? "pill-green" : "pill-violet"}`;
+      badge.textContent = isLocal ? "LOCAL v15" : "GH 2D";
+      const jobEvs = (d.events || []).filter((e) => Number(e.queue_id) === Number(active.id));
+      const pct = jobEvs[0] ? Number(jobEvs[0].progress_pct || 0) : 5;
+      const stage = jobEvs[0] ? `${jobEvs[0].stage}: ${jobEvs[0].message}` : "Starting worker…";
+      $("activeJobBox").className = "stack";
+      $("activeJobBox").innerHTML = `
+        <div class="row-gap" style="justify-content:space-between">
+          <strong style="color:#fff">#${esc(active.id)} ${esc(active.topic)}</strong>
+          <span class="muted sm tabular">Elapsed ${esc(elapsedStr(active.claimed_at))}</span>
+        </div>
+        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        <div class="muted sm">${esc(pct)}% — ${esc(stage)}</div>
+      `;
+    } else {
+      const nextPending = q.find((x) => x.status === "pending");
+      badge.className = "pill pill-muted";
+      badge.textContent = nextPending ? "Queued" : "Idle";
+      if (nextPending) {
+        $("activeJobBox").className = "stack";
+        $("activeJobBox").innerHTML = `
+          <div class="muted sm" style="text-transform:uppercase;letter-spacing:0.05em;font-weight:700">Next up</div>
+          <strong style="color:#fff;font-size:14px">#${esc(nextPending.id)} ${esc(nextPending.topic)}</strong>
+          <div class="row-gap"><span class="pill pill-amber">${esc(nextPending.niche)}</span><span class="pill pill-claret">${esc(nextPending.runner_preference)}</span></div>
+        `;
+      } else {
+        $("activeJobBox").className = "empty-state";
+        $("activeJobBox").textContent = "No active job running right now.";
+      }
+    }
+
+    // Events timeline
+    const evs = (d.events || []).slice(0, 8);
+    $("eventsFeed").innerHTML = evs.length
+      ? evs
+          .map(
+            (e) =>
+              `<div class="event-row"><span><strong>#${esc(e.queue_id || "-")}</strong> <span class="pill pill-blue">${esc(e.stage)}</span> ${esc(e.message)}</span><span class="muted tabular">${esc(e.progress_pct)}%</span></div>`
+          )
+          .join("")
+      : `<div class="muted sm">No pipeline events recorded yet.</div>`;
+
+    renderFifoQueueList(q);
   }
 
   function renderChatHistory(rows) {
@@ -211,9 +537,7 @@
       return;
     }
     box.innerHTML = rows
-      .map(
-        (m) => `<div class="bubble ${esc(m.role)}">${esc(m.content)}<small>${esc(m.source)} · ${esc(m.role)}</small></div>`
-      )
+      .map((m) => `<div class="bubble ${esc(m.role)}">${esc(m.content)}<small>${esc(m.source)} · ${esc(m.role)}</small></div>`)
       .join("");
     box.scrollTop = box.scrollHeight;
   }
@@ -249,11 +573,11 @@
                 </div>
               </div>
               <div class="row-gap" style="justify-content:space-between;margin-top:8px">
-                <label class="row-gap sm"><input type="checkbox" style="width:auto" data-chflag="auto_publish" data-chid="${esc(c.id)}" ${c.auto_publish ? "checked" : ""} /> Auto Publish</label>
-                <label class="row-gap sm"><input type="checkbox" style="width:auto" data-chflag="auto_reply_comments" data-chid="${esc(c.id)}" ${c.auto_reply_comments ? "checked" : ""} /> Auto Reply</label>
+                <label class="switch-label"><input type="checkbox" data-chflag="auto_publish" data-chid="${esc(c.id)}" ${c.auto_publish ? "checked" : ""} /> Auto Publish</label>
+                <label class="switch-label"><input type="checkbox" data-chflag="auto_reply_comments" data-chid="${esc(c.id)}" ${c.auto_reply_comments ? "checked" : ""} /> Auto Reply</label>
                 <div class="row-gap">
-                  <button class="btn btn-ghost btn-sm" data-oauth="${esc(plat)}">Reconnect</button>
-                  <button class="btn btn-danger btn-sm" data-disconnect="${esc(c.id)}">Disconnect</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-oauth="${esc(plat)}">Reconnect</button>
+                  <button type="button" class="btn btn-danger btn-sm" data-disconnect="${esc(c.id)}">Disconnect</button>
                 </div>
               </div>
             </div>`;
@@ -266,7 +590,7 @@
 
   function renderVault(queue) {
     const t = state.vaultTab;
-    const rows = queue.filter((j) => {
+    const rows = (queue || []).filter((j) => {
       if (t === "awaiting_approval") return j.status === "awaiting_approval";
       if (t === "scheduled") return j.status === "scheduled" || j.status === "approved";
       if (t === "published") return j.status === "published" || j.status === "completed";
@@ -287,7 +611,7 @@
           ? `<img class="cover-box" src="${esc(j.cover_frame_url)}" alt="Cover" loading="lazy" />`
           : `<div class="cover-box">No cover frame uploaded yet</div>`;
         return `
-          <div class="vault-card glass">
+          <div class="vault-card glass spotlight">
             ${coverHtml}
             <div class="vault-body">
               <div class="row-gap" style="justify-content:space-between">
@@ -295,7 +619,7 @@
                 <span class="pill ${cCls}">Policy: ${esc(cs)}${comp.score != null ? ` (${esc(comp.score)})` : ""}</span>
               </div>
               <div class="item-title">#${esc(j.id)} ${esc(j.topic)}</div>
-              <div class="muted sm">${j.duration_sec ? `${esc(j.duration_sec)}s` : "-"} · ${j.mp4_size_mb ? `${esc(j.mp4_size_mb)} MB` : "-"} · ${esc(j.status)}</div>
+              <div class="muted sm tabular">${j.duration_sec ? `${esc(j.duration_sec)}s` : "-"} · ${j.mp4_size_mb ? `${esc(j.mp4_size_mb)} MB` : "-"} · ${esc(j.status)}</div>
 
               <details>
                 <summary>Compliance Flags (${flags.length})</summary>
@@ -310,7 +634,7 @@
                   <input id="seoTitle-${esc(j.id)}" value="${esc(seo.yt_title || j.topic)}" placeholder="YouTube Title" />
                   <textarea id="seoDesc-${esc(j.id)}" placeholder="Description & sources">${esc(seo.description || "")}</textarea>
                   <input id="seoTags-${esc(j.id)}" value="${esc((seo.yt_hashtags || []).join(" "))}" placeholder="#Shorts #India" />
-                  <button class="btn btn-ghost btn-sm" data-saveseo="${esc(j.id)}">Save SEO</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-saveseo="${esc(j.id)}">Save SEO</button>
                 </div>
               </details>
 
@@ -320,16 +644,16 @@
               </details>
 
               <div class="row-gap">
-                <button class="btn btn-ok btn-sm" data-vact="approve" data-qid="${esc(j.id)}">Approve &amp; Publish</button>
-                <button class="btn btn-danger btn-sm" data-vact="reject" data-qid="${esc(j.id)}">Reject</button>
+                <button type="button" class="btn btn-ok btn-sm" data-vact="approve" data-qid="${esc(j.id)}">Approve &amp; Publish</button>
+                <button type="button" class="btn btn-danger btn-sm" data-vact="reject" data-qid="${esc(j.id)}">Reject</button>
               </div>
               <div class="row-gap">
-                <input id="schedAt-${esc(j.id)}" type="datetime-local" style="flex:1;padding:7px" />
-                <button class="btn btn-ghost btn-sm" data-vact="schedule" data-qid="${esc(j.id)}">Schedule</button>
+                <input id="schedAt-${esc(j.id)}" type="datetime-local" style="flex:1;padding:7px 10px" />
+                <button type="button" class="btn btn-ghost btn-sm" data-vact="schedule" data-qid="${esc(j.id)}">Schedule</button>
               </div>
               <div class="row-gap">
-                <input id="editNote-${esc(j.id)}" type="text" placeholder="Edit instructions (e.g., enlarge Beat 3 title)" style="flex:1;padding:7px" />
-                <button class="btn btn-ghost btn-sm" data-vact="edit" data-qid="${esc(j.id)}" data-target="${esc(j.job_id || "")}" data-topic="${esc(j.topic)}" data-niche="${esc(j.niche)}">Request Edit</button>
+                <input id="editNote-${esc(j.id)}" type="text" placeholder="Edit instructions (e.g., enlarge Beat 3 title)" style="flex:1;padding:7px 10px" />
+                <button type="button" class="btn btn-ghost btn-sm" data-vact="edit" data-qid="${esc(j.id)}" data-target="${esc(j.job_id || "")}" data-topic="${esc(j.topic)}" data-niche="${esc(j.niche)}">Request Edit</button>
               </div>
             </div>
           </div>`;
@@ -345,7 +669,7 @@
             (n, i) => `
               <div class="item-row">
                 <div class="sm">${esc(typeof n === "string" ? n : n.note)}</div>
-                <button class="btn btn-danger btn-sm" data-delnote="${i}">Remove</button>
+                <button type="button" class="btn btn-danger btn-sm" data-delnote="${i}">Remove</button>
               </div>`
           )
           .join("")
@@ -369,55 +693,63 @@
     return new Date(ts).toLocaleString();
   }
 
+  function renderWatchlistCards() {
+    const list = state.watchlist || [];
+    const qry = state.globalQuery.trim().toLowerCase();
+    const filtered = qry
+      ? list.filter((c) => `${c.handle} ${c.name || ""} ${c.platform} ${c.niche || ""} ${c.last_video_title || ""}`.toLowerCase().includes(qry))
+      : list;
+    const cntL = $("wlCountLabel");
+    if (cntL) cntL.textContent = qry ? `${filtered.length} / ${list.length} matching` : `${list.length} creator(s)`;
+    const box = $("watchlistList");
+    if (!box) return;
+    if (!filtered.length) {
+      box.innerHTML = `<div class="empty-state" style="grid-column:1/-1">${qry ? `No creators match "${esc(state.globalQuery)}".` : "No creators tracked yet. Add a YouTube handle (e.g. @FactTechz) or Instagram username above."}</div>`;
+      return;
+    }
+    box.innerHTML = filtered
+      .map((c) => {
+        const isYt = c.platform === "youtube";
+        const isActive = c.status === "active";
+        return `
+          <div class="wl-card spotlight">
+            <div class="stack" style="gap:8px">
+              <div class="row-gap" style="justify-content:space-between">
+                <span class="pill ${isYt ? "pill-red" : "pill-violet"}">${isYt ? "YouTube" : "Instagram"}</span>
+                <span class="pill ${isActive ? "pill-green" : "pill-amber"}">${isActive ? "Active" : "Waiting for IG"}</span>
+              </div>
+              <div>
+                <div style="font-size:15.5px;font-weight:700;letter-spacing:-0.01em">${esc(c.handle)}</div>
+                ${c.name && c.name !== c.handle ? `<div class="muted sm">${esc(c.name)}</div>` : ""}
+              </div>
+              ${c.niche ? `<div><span class="pill pill-blue">${esc(c.niche.replace(/_/g, " "))}</span></div>` : ""}
+              <div class="muted sm">Last checked: ${esc(fmtShortTime(c.last_checked_at))}</div>
+              <div class="sm" style="color:var(--text-2);line-height:1.45">Last spotted: ${esc(c.last_video_title || "None yet")}</div>
+            </div>
+            <div class="wl-card-foot">
+              <label class="switch-label">
+                <input type="checkbox" data-wlauto="${esc(c.id)}" ${c.auto_queue !== false ? "checked" : ""} />
+                <span>Auto-Queue</span>
+              </label>
+              <button type="button" class="btn btn-danger btn-sm" data-wldel="${esc(c.id)}">Remove</button>
+            </div>
+          </div>`;
+      })
+      .join("");
+  }
+
   async function loadWatchlist() {
     const { data } = await api("/api/watchlist");
     const list = Array.isArray(data?.creators) ? data.creators : [];
+    state.watchlist = list;
     const igConn = Boolean(data?.ig_connected);
     const badge = $("wlIgStateBadge");
     if (badge) {
       badge.className = `pill ${igConn ? "pill-green" : "pill-amber"}`;
       badge.textContent = igConn ? "IG Business Connected" : "IG Waiting for OAuth";
     }
-    const navB = $("navWatchBadge");
-    if (navB) navB.textContent = String(list.length);
-    const cntL = $("wlCountLabel");
-    if (cntL) cntL.textContent = `${list.length} creator(s)`;
-    const box = $("watchlistList");
-    if (!box) return;
-    if (!list.length) {
-      box.innerHTML = `<div class="empty-state">No creators tracked yet. Add a YouTube handle (e.g. @FactTechz) or Instagram username above.</div>`;
-      return;
-    }
-    box.innerHTML = list
-      .map((c) => {
-        const isYt = c.platform === "youtube";
-        const isActive = c.status === "active";
-        return `
-          <div class="item-row wl-row">
-            <div style="min-width:220px;flex:1">
-              <div class="row-gap" style="margin-bottom:4px">
-                <span class="pill ${isYt ? "pill-red" : "pill-violet"}">${isYt ? "YouTube" : "Instagram"}</span>
-                <strong>${esc(c.handle)}</strong>
-                <span class="pill ${isActive ? "pill-green" : "pill-amber"}">${isActive ? "Active" : "Waiting for IG"}</span>
-                ${c.niche ? `<span class="pill pill-blue">${esc(c.niche.replace(/_/g, " "))}</span>` : ""}
-              </div>
-              <div class="muted sm">
-                ${c.name && c.name !== c.handle ? `${esc(c.name)} · ` : ""}Last checked: ${esc(fmtShortTime(c.last_checked_at))}
-              </div>
-              <div class="muted sm" style="margin-top:2px">
-                Last spotted: ${esc(c.last_video_title || "None yet")}
-              </div>
-            </div>
-            <div class="row-gap">
-              <label class="row-gap sm" style="cursor:pointer">
-                <input type="checkbox" style="width:auto" data-wlauto="${esc(c.id)}" ${c.auto_queue !== false ? "checked" : ""} />
-                <span>Auto-Queue</span>
-              </label>
-              <button class="btn btn-danger btn-sm" data-wldel="${esc(c.id)}">Remove</button>
-            </div>
-          </div>`;
-      })
-      .join("");
+    setBadgeCount("navWatchBadge", list.length, "tipWatch", "Watchlist");
+    renderWatchlistCards();
   }
 
   async function loadControl() {
@@ -432,10 +764,10 @@
   async function loadAnalytics() {
     const { data } = await api(`/api/analytics?platform=${encodeURIComponent(state.analyticsPlat)}`);
     const t = data?.totals || {};
-    $("kpiViews").textContent = Number(t.views || 0).toLocaleString();
-    $("kpiLikes").textContent = Number(t.likes || 0).toLocaleString();
-    $("kpiComments").textContent = Number(t.comments || 0).toLocaleString();
-    $("kpiEng").textContent = `${Number(t.avg_engagement_rate || 0)}%`;
+    animateCount($("kpiViews"), Number(t.views || 0), { formatComma: true });
+    animateCount($("kpiLikes"), Number(t.likes || 0), { formatComma: true });
+    animateCount($("kpiComments"), Number(t.comments || 0), { formatComma: true });
+    animateCount($("kpiEng"), Number(t.avg_engagement_rate || 0), { decimals: 1, suffix: "%" });
     const vids = data?.videos || [];
     $("rankingBoard").innerHTML = vids.length
       ? vids
@@ -446,7 +778,7 @@
                   <div class="rank-badge">#${esc(v.rank_position || "-")}</div>
                   <div>
                     <div class="item-title">${esc(v.title || v.platform_video_id)}</div>
-                    <div class="muted sm">${esc(v.platform.toUpperCase())} · ${Number(v.views || 0).toLocaleString()} views · ${Number(v.likes || 0).toLocaleString()} likes · ${Number(v.comments_count || 0)} comments · ${esc(v.engagement_rate || 0)}% eng</div>
+                    <div class="muted sm tabular">${esc(v.platform.toUpperCase())} · ${Number(v.views || 0).toLocaleString()} views · ${Number(v.likes || 0).toLocaleString()} likes · ${Number(v.comments_count || 0)} comments · ${esc(v.engagement_rate || 0)}% eng</div>
                   </div>
                 </div>
                 ${v.url ? `<a class="btn btn-ghost btn-sm" href="${esc(v.url)}" target="_blank" rel="noopener">Open ↗</a>` : ""}
@@ -454,6 +786,41 @@
           )
           .join("")
       : `<div class="empty-state">No published videos synced yet. Connect YouTube/Instagram and press Sync Now.</div>`;
+  }
+
+  function renderCommentsCards() {
+    const cmts = state.comments || [];
+    const qry = state.globalQuery.trim().toLowerCase();
+    const filtered = qry
+      ? cmts.filter((c) => `${c.author_name || ""} ${c.comment_text || ""} ${c.sentiment || ""} ${c.platform_video_id || ""}`.toLowerCase().includes(qry))
+      : cmts;
+    $("commentsList").innerHTML = filtered.length
+      ? filtered
+          .map((c) => {
+            const sCls = c.sentiment === "positive" ? "pill-green" : c.sentiment === "negative" ? "pill-red" : c.sentiment === "question" ? "pill-blue" : c.sentiment === "spam" ? "pill-violet" : "pill-muted";
+            return `
+              <div class="card glass spotlight">
+                <div class="row-gap" style="justify-content:space-between;margin-bottom:6px">
+                  <div><strong>${esc(c.author_name || "Viewer")}</strong> <span class="muted sm">· video ${esc(c.platform_video_id)}</span></div>
+                  <div class="row-gap">
+                    <span class="pill ${sCls}">${esc(c.sentiment)}</span>
+                    <span class="pill ${c.reply_status === "replied" ? "pill-green" : "pill-amber"}">${esc(c.reply_status)}</span>
+                  </div>
+                </div>
+                <div style="margin-bottom:10px;font-size:13.5px;line-height:1.5">${esc(c.comment_text)}</div>
+                ${
+                  c.reply_status !== "replied" && c.reply_status !== "ignored"
+                    ? `<textarea id="cmtReply-${esc(c.id)}">${esc(c.ai_draft_reply || "")}</textarea>
+                       <div class="row-gap" style="margin-top:8px">
+                         <button type="button" class="btn btn-primary btn-sm" data-cmtact="send_reply" data-cmtid="${esc(c.id)}">Send Reply</button>
+                         <button type="button" class="btn btn-ghost btn-sm" data-cmtact="ignore" data-cmtid="${esc(c.id)}">Ignore</button>
+                       </div>`
+                    : `<div class="muted sm">${c.ai_draft_reply ? `Reply: "${esc(c.ai_draft_reply)}"` : "Ignored"}</div>`
+                }
+              </div>`;
+          })
+          .join("")
+      : `<div class="empty-state">${qry ? `No comments match "${esc(state.globalQuery)}".` : "No comments synced yet matching these filters."}</div>`;
   }
 
   async function loadComments() {
@@ -467,7 +834,7 @@
     const b = data?.breakdown || {};
     const tot = Number(b.total || 0);
     $("cmtTotalLabel").textContent = `${tot} comments (${b.replied || 0} replied, ${b.unreplied || 0} unreplied)`;
-    $("navCmtBadge").textContent = String(b.unreplied || 0);
+    setBadgeCount("navCmtBadge", Number(b.unreplied || 0), "tipCmt", "Comments", " unread");
 
     const pct = (k) => (tot ? Math.round(((b[k] || 0) / tot) * 100) : 0);
     $("sentimentBar").innerHTML = tot
@@ -477,34 +844,15 @@
       .map((k) => `<span>${esc(k)}: <strong>${b[k] || 0}</strong> (${pct(k)}%)</span>`)
       .join("");
 
-    const cmts = data?.comments || [];
-    $("commentsList").innerHTML = cmts.length
-      ? cmts
-          .map((c) => {
-            const sCls = c.sentiment === "positive" ? "pill-green" : c.sentiment === "negative" ? "pill-red" : c.sentiment === "question" ? "pill-blue" : c.sentiment === "spam" ? "pill-violet" : "pill-muted";
-            return `
-              <div class="card glass">
-                <div class="row-gap" style="justify-content:space-between;margin-bottom:6px">
-                  <div><strong>${esc(c.author_name || "Viewer")}</strong> <span class="muted sm">· video ${esc(c.platform_video_id)}</span></div>
-                  <div class="row-gap">
-                    <span class="pill ${sCls}">${esc(c.sentiment)}</span>
-                    <span class="pill ${c.reply_status === "replied" ? "pill-green" : "pill-amber"}">${esc(c.reply_status)}</span>
-                  </div>
-                </div>
-                <div style="margin-bottom:10px;font-size:13.5px">${esc(c.comment_text)}</div>
-                ${
-                  c.reply_status !== "replied" && c.reply_status !== "ignored"
-                    ? `<textarea id="cmtReply-${esc(c.id)}">${esc(c.ai_draft_reply || "")}</textarea>
-                       <div class="row-gap" style="margin-top:8px">
-                         <button class="btn btn-primary btn-sm" data-cmtact="send_reply" data-cmtid="${esc(c.id)}">Send Reply</button>
-                         <button class="btn btn-ghost btn-sm" data-cmtact="ignore" data-cmtid="${esc(c.id)}">Ignore</button>
-                       </div>`
-                    : `<div class="muted sm">${c.ai_draft_reply ? `Reply: "${esc(c.ai_draft_reply)}"` : "Ignored"}</div>`
-                }
-              </div>`;
-          })
-          .join("")
-      : `<div class="empty-state">No comments synced yet matching these filters.</div>`;
+    state.comments = data?.comments || [];
+    renderCommentsCards();
+  }
+
+  function applyGlobalFilter(val) {
+    state.globalQuery = String(val || "");
+    if (state.data) renderFifoQueueList(state.data.queue || []);
+    if (state.watchlist.length || $("watchlistList")) renderWatchlistCards();
+    if (state.comments.length) renderCommentsCards();
   }
 
   function startPolling() {
@@ -522,8 +870,35 @@
   // Event Wiring
   // ---------------------------------------------------------------------------
   document.addEventListener("click", async (e) => {
-    const tabBtn = e.target.closest("#sideNav button[data-tab], #mobileNav button[data-tab]");
+    const themeBtn = e.target.closest("[data-theme-toggle]");
+    if (themeBtn) {
+      const cur = document.documentElement.dataset.theme === "claret-frost" ? "claret-frost" : "obsidian";
+      applyTheme(cur === "obsidian" ? "claret-frost" : "obsidian");
+      return;
+    }
+
+    const gotoBtn = e.target.closest("[data-goto-tab]");
+    if (gotoBtn) return setTab(gotoBtn.dataset.gotoTab);
+
+    const tabBtn = e.target.closest("#sideNav button[data-tab], #mobileNav button[data-tab], #moreSheet button[data-tab]");
     if (tabBtn) return setTab(tabBtn.dataset.tab);
+
+    if (e.target.closest("#mobileMoreBtn")) {
+      const sheet = $("moreSheet");
+      const open = sheet.classList.contains("hidden");
+      sheet.classList.toggle("hidden", !open);
+      $("mobileMoreBtn").setAttribute("aria-expanded", String(open));
+      return;
+    }
+    if (!e.target.closest("#moreSheet") && !$("moreSheet")?.classList.contains("hidden")) {
+      closeMoreSheet();
+    }
+
+    if (e.target.closest("#mobileLogoutBtn")) {
+      await fetch("/api/auth", { method: "DELETE", credentials: "same-origin" });
+      showAuthGate();
+      return;
+    }
 
     const vBtn = e.target.closest("#vaultFilterSeg button");
     if (vBtn) {
@@ -664,6 +1039,34 @@
     }
   });
 
+  // Global quick filter + Ctrl+K / "/" keyboard shortcut
+  const gf = $("globalFilter");
+  if (gf) {
+    gf.addEventListener("input", () => applyGlobalFilter(gf.value));
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        gf.focus();
+      } else if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement?.tagName || ""))) {
+        e.preventDefault();
+        gf.focus();
+      }
+    });
+  }
+
+  const jumpToCreate = () => {
+    setTab("mission");
+    setTimeout(() => {
+      const inp = $("cvTopic");
+      if (inp) {
+        inp.scrollIntoView({ behavior: "smooth", block: "center" });
+        inp.focus();
+      }
+    }, 60);
+  };
+  if ($("quickNewVideoBtn")) $("quickNewVideoBtn").addEventListener("click", jumpToCreate);
+  if ($("heroCreateBtn")) $("heroCreateBtn").addEventListener("click", jumpToCreate);
+
   $("loginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     $("loginError").classList.add("hidden");
@@ -678,6 +1081,7 @@
       $("loginPassword").value = "";
       showApp();
       await loadControl();
+      loadWatchlist().catch(() => {});
     } else {
       $("loginError").textContent = d.error || "Invalid password.";
       $("loginError").classList.remove("hidden");
@@ -691,10 +1095,14 @@
 
   $("pausePollBtn").addEventListener("click", () => {
     state.pollPaused = !state.pollPaused;
-    $("pausePollBtn").textContent = state.pollPaused ? "▶ Resume Live Poll" : "⏸ Pause Live Poll";
+    $("pausePollBtn").textContent = state.pollPaused ? "▶ Resume Poll" : "⏸ Pause Poll";
   });
 
   $("refreshBtn").addEventListener("click", () => {
+    const rb = $("refreshBtn");
+    rb.classList.remove("spinning");
+    void rb.offsetWidth;
+    rb.classList.add("spinning");
     loadControl();
     if (state.tab === "watchlist") loadWatchlist();
     if (state.tab === "analytics") loadAnalytics();
@@ -791,8 +1199,12 @@
     } else toast(data.error || "Save failed.");
   });
 
-  // Boot: handle #channels?connected=youtube|instagram redirect banner & check session
+  // Boot: apply saved theme, run one-time radial reveal, check session
   (async function boot() {
+    applyTheme(document.documentElement.dataset.theme || "obsidian");
+    updateIstGreeting();
+    runBootRevealOnce();
+
     if (location.hash.startsWith("#channels")) {
       const m = location.hash.match(/connected=(youtube|instagram)/i);
       if (m) {
