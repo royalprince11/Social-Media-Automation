@@ -1,17 +1,24 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="editorial-obsidian">
+<html lang="en" data-theme="obsidian-glass">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Terms of Service — Newspaper Exclusive Studio</title>
   <meta name="description" content="Terms of Service for Newspaper Exclusive Studio, a creator editorial and YouTube scheduling studio." />
   <script>
-    (function(){try{var r=localStorage.getItem("ne_theme");document.documentElement.dataset.theme=(r==="claret-frost"||r==="broadsheet-paper")?"broadsheet-paper":"editorial-obsidian";}catch(e){}})();
+    (function(){try{var r=localStorage.getItem("ne_theme");document.documentElement.dataset.theme=(r==="frost-glass"||r==="claret-frost"||r==="broadsheet-paper")?"frost-glass":"obsidian-glass";}catch(e){document.documentElement.dataset.theme="obsidian-glass";}})();
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/assets/app.css" />
 </head>
 <body>
-  <div class="topbar-glow" aria-hidden="true"></div>
+  <div class="ambient-mesh" aria-hidden="true">
+    <span class="orb orb-ruby"></span>
+    <span class="orb orb-amber"></span>
+    <span class="orb orb-indigo"></span>
+  </div>
   <div class="legal-wrap">
     <header class="legal-nav glass">
       <a href="/" class="brand-row" style="text-decoration:none;color:inherit">
@@ -25,7 +32,7 @@
         <a href="/">Home</a>
         <a href="/privacy.html">Privacy Policy</a>
         <a href="/terms.html" class="active">Terms of Service</a>
-        <button type="button" class="icon-btn" aria-label="Toggle theme" onclick="var n=document.documentElement.dataset.theme==='broadsheet-paper'?'editorial-obsidian':'broadsheet-paper';document.documentElement.dataset.theme=n;try{localStorage.setItem('ne_theme',n);}catch(e){}">
+        <button type="button" class="icon-btn" aria-label="Toggle theme" onclick="var n=document.documentElement.dataset.theme==='frost-glass'?'obsidian-glass':'frost-glass';document.documentElement.dataset.theme=n;try{localStorage.setItem('ne_theme',n);}catch(e){}">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"/></svg>
         </button>
       </nav>

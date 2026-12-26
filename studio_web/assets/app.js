@@ -1,6 +1,12 @@
 (() => {
   "use strict";
 
+  const CAL_SLOTS_IST = ["08:30", "11:00", "13:30", "16:00", "19:00", "21:30"];
+  const RING_CIRCUMFERENCE = 2 * Math.PI * 49;
+  const IST_OFFSET_MS = 330 * 60000;
+  const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
   const state = {
     tab: "mission",
     overviewStatusFilter: "all",
@@ -9,6 +15,8 @@
     queueSort: "newest",
     queueSearch: "",
     selectedDayKey: "",
+    calWeekOffset: 0,
+    calSelectedDayKey: "",
     openJobId: null,
     vaultTab: "awaiting_approval",
     analyticsPlat: "all",
@@ -18,10 +26,12 @@
     watchlist: [],
     comments: [],
     globalQuery: "",
+    prevNums: {},
   };
 
   const TITLES = {
     mission: "Overview",
+    calendar: "Weekly Calendar",
     queue: "Episode Queue",
     chat: "AI Commander",
     watchlist: "Creator Watchlist",
@@ -45,12 +55,15 @@
   const SUN_SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
   const MOON_SVG = '<svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>';
 
+  const YT_URL_RE = /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=|shorts\/)|youtu\.be\/)[A-Za-z0-9_-]{6,}[^\s]*$/i;
+  const IG_URL_RE = /^https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:reel|p)\/[A-Za-z0-9_-]+[^\s]*$/i;
+
   const $ = (id) => document.getElementById(id);
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
   // ---------------------------------------------------------------------------
-  // Notifications, Clipboard & Async Loading Feedback
+  // Notifications, Clipboard, Async Busy & Smooth Count-Ups
   // ---------------------------------------------------------------------------
   function toast(msg, kind = "info") {
     const el = $("toast");
@@ -59,7 +72,7 @@
     el.textContent = String(msg || "Done");
     el.className = `toast ${tone}`;
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => el.classList.add("hidden"), 3400);
+    toast._t = setTimeout(() => el.classList.add("hidden"), 3600);
   }
 
   async function copyText(str, okMsg = "Copied!") {
@@ -103,11 +116,44 @@
     }
   }
 
+  const prefersReducedMotion = () => {
+    try {
+      return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    } catch {
+      return false;
+    }
+  };
+
+  function animateNumber(elId, target, suffix = "") {
+    const el = $(elId);
+    if (!el) return;
+    const to = Number(target || 0);
+    const prev = state.prevNums[elId];
+    state.prevNums[elId] = to;
+    if (prev === to || prefersReducedMotion() || typeof requestAnimationFrame !== "function") {
+      el.textContent = `${to.toLocaleString()}${suffix}`;
+      return;
+    }
+    const from = Number.isFinite(prev) ? prev : 0;
+    const dur = 260;
+    const t0 = performance.now();
+    const tick = (now) => {
+      const p = Math.min(1, (now - t0) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      const cur = Math.round(from + (to - from) * eased);
+      el.textContent = `${cur.toLocaleString()}${suffix}`;
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
   // ---------------------------------------------------------------------------
-  // Theme & Collapsible Sidebar Persistence
+  // Theme & Sidebar Persistence
   // ---------------------------------------------------------------------------
   function normalizeTheme(raw) {
-    return raw === "claret-frost" || raw === "broadsheet-paper" ? "broadsheet-paper" : "editorial-obsidian";
+    return raw === "frost-glass" || raw === "claret-frost" || raw === "broadsheet-paper"
+      ? "frost-glass"
+      : "obsidian-glass";
   }
 
   function applyTheme(theme) {
@@ -118,8 +164,8 @@
     } catch {}
     document.querySelectorAll('[data-action="toggle-theme"]').forEach((btn) => {
       if (btn.closest(".more-sheet")) return;
-      btn.innerHTML = next === "editorial-obsidian" ? SUN_SVG : MOON_SVG;
-      const tip = next === "editorial-obsidian" ? "Switch to Broadsheet Paper (light)" : "Switch to Editorial Obsidian (dark)";
+      btn.innerHTML = next === "obsidian-glass" ? SUN_SVG : MOON_SVG;
+      const tip = next === "obsidian-glass" ? "Switch to Frost Glass (light)" : "Switch to Obsidian Glass (dark)";
       btn.setAttribute("aria-label", tip);
       btn.setAttribute("title", tip);
     });
@@ -140,13 +186,26 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Date / Status Helpers (IST)
+  // IST Date & Status Helpers
   // ---------------------------------------------------------------------------
-  const IST_OFFSET_MS = 330 * 60000;
+  function istParts(dt = new Date()) {
+    const p = new Date(dt.getTime() + IST_OFFSET_MS);
+    const y = p.getUTCFullYear();
+    const m = p.getUTCMonth();
+    const d = p.getUTCDate();
+    const hh = p.getUTCHours();
+    const mm = p.getUTCMinutes();
+    return {
+      y, m, d, hh, mm,
+      dow: p.getUTCDay(),
+      key: `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+      hhmm: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`,
+      mins: hh * 60 + mm,
+    };
+  }
 
   function istDayKey(dt = new Date()) {
-    const p = new Date(dt.getTime() + IST_OFFSET_MS);
-    return `${p.getUTCFullYear()}-${String(p.getUTCMonth() + 1).padStart(2, "0")}-${String(p.getUTCDate()).padStart(2, "0")}`;
+    return istParts(dt).key;
   }
 
   function fmtIst(iso, opts = {}) {
@@ -183,6 +242,22 @@
     return `${Math.floor(m / 60)}h ${m % 60}m ago`;
   }
 
+  function closestCalSlot(hhmm) {
+    const [hh, mm] = String(hhmm || "12:00").split(":").map(Number);
+    const total = (hh || 0) * 60 + (mm || 0);
+    let best = CAL_SLOTS_IST[0];
+    let bestDiff = 9999;
+    for (const s of CAL_SLOTS_IST) {
+      const [sh, sm] = s.split(":").map(Number);
+      const diff = Math.abs(sh * 60 + sm - total);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = s;
+      }
+    }
+    return best;
+  }
+
   function matchesStatusGroup(status, group) {
     if (!group || group === "all") return true;
     const s = String(status || "");
@@ -205,11 +280,11 @@
   }
 
   function runnerLabel(j) {
-    if (j.runner_used === "antigravity_local") return "Local v15";
-    if (j.runner_used === "gh_fallback" || j.runner_used === "github_actions") return "GitHub 2D";
+    if (j.runner_used === "antigravity_local") return "Local 3D";
+    if (j.runner_used === "github_mini_agent" || j.runner_used === "gh_fallback" || j.runner_used === "github_actions") return "Cloud 2D";
     if (j.runner_used) return String(j.runner_used);
-    if (j.runner_preference === "local") return "Local v15";
-    if (j.runner_preference === "github") return "GitHub 2D";
+    if (j.runner_preference === "local") return "Local 3D";
+    if (j.runner_preference === "github") return "Cloud 2D";
     return "Auto";
   }
 
@@ -221,6 +296,10 @@
     if (filterVal === "github") return used.includes("gh") || used.includes("github") || (!used && pref === "github");
     if (filterVal === "auto") return !used && pref === "auto";
     return true;
+  }
+
+  function renderPolicyLabel(policy) {
+    return policy === "hybrid_auto" ? "Hybrid Auto" : "Local 3D Only";
   }
 
   function safeExternalUrl(raw) {
@@ -297,7 +376,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Overlays (Episode Drawer, + New Video Modal, Worker Popover, More Sheet)
+  // Overlays (Drawer, Modal, Worker Popover, Mobile More Sheet)
   // ---------------------------------------------------------------------------
   function closeOverlays() {
     ["jobDrawer", "newVideoModal", "workerPopover", "mobileMoreSheet", "overlayBackdrop"].forEach((id) => {
@@ -321,25 +400,27 @@
     }
   }
 
-  function openNewVideoModal(mode = "create") {
+  function openNewVideoModal(mode = "create", hint = "") {
     closeOverlays();
     const modal = $("newVideoModal");
     if (!modal) return;
     if (state.data) populateDropdowns(state.data);
     setModalMode(mode);
+    $("mlError")?.classList.add("hidden");
     modal.classList.remove("hidden");
     modal.setAttribute("aria-hidden", "false");
     showBackdrop();
-    if (mode === "create") {
-      setTimeout(() => $("mvTopic")?.focus(), 40);
-    }
+    if (hint) toast(`Target slot: ${hint} IST — add your topic below.`, "info");
+    setTimeout(() => (mode === "link" ? $("mlUrl") : $("mvTopic"))?.focus(), 40);
   }
 
   function setModalMode(mode) {
     const isLink = mode === "link";
-    document.querySelectorAll("#modalModeSeg button").forEach((b) => b.classList.toggle("active", b.dataset.modalTab === (isLink ? "link" : "create")));
+    document.querySelectorAll("#modalModeSeg button").forEach((b) =>
+      b.classList.toggle("active", b.dataset.modalTab === (isLink ? "link" : "create"))
+    );
     $("modalCreateForm")?.classList.toggle("hidden", isLink);
-    $("modalLinkPane")?.classList.toggle("hidden", !isLink);
+    $("modalLinkForm")?.classList.toggle("hidden", !isLink);
   }
 
   function toggleWorkerPopover() {
@@ -424,11 +505,11 @@
     const ytDesc = String(seo.yt_description || seo.description || "").trim();
     const igTags = Array.isArray(seo.ig_hashtags) ? seo.ig_hashtags : Array.isArray(seo.yt_hashtags) ? seo.yt_hashtags : [];
     const igCaption = String(seo.ig_caption || seo.caption || "").trim() || (ytTitle && igTags.length ? `${ytTitle}\n\n${igTags.join(" ")}` : "");
-    const firstComment = String(seo.first_comment || seo.pinned_comment || "").trim();
+    const firstComment = String(seo.first_comment || seo.pinned_comment_question || seo.pinned_comment || "").trim();
 
     const parts = [];
     if (j.cover_frame_url) {
-      parts.push(`<img class="cover-box" style="border-radius:10px" src="${esc(j.cover_frame_url)}" alt="Cover preview" loading="lazy" />`);
+      parts.push(`<img class="cover-box" style="border-radius:14px" src="${esc(j.cover_frame_url)}" alt="Cover preview" loading="lazy" />`);
     }
 
     parts.push(`
@@ -440,6 +521,24 @@
         <div class="meta-cell"><small>Duration / Size</small><strong>${esc(j.duration_sec ? `${j.duration_sec}s` : "—")} / ${esc(j.mp4_size_mb ? `${j.mp4_size_mb} MB` : "—")}</strong></div>
         <div class="meta-cell"><small>Retries / Source</small><strong>${esc(j.retry_count ?? 0)} · ${esc(j.source || "—")}</strong></div>
       </div>`);
+
+    // Real clickable Switch Runner control wired to POST /api/control (action: 'switch_runner')
+    if (["pending", "failed", "rejected"].includes(String(j.status || ""))) {
+      const pref = String(j.runner_preference || "local").toLowerCase();
+      parts.push(`
+        <div class="copy-box">
+          <div class="copy-box-head">
+            <span class="muted xs mono">SWITCH RUNNER</span>
+            <span class="muted xs mono">pref: ${esc(pref)}</span>
+          </div>
+          <div class="seg" style="width:100%" role="group" aria-label="Switch job runner">
+            <button type="button" style="flex:1" class="${pref === "local" ? "active" : ""}" data-switch-runner="local" data-qid="${esc(j.id)}">Local 3D</button>
+            <button type="button" style="flex:1" class="${pref === "auto" ? "active" : ""}" data-switch-runner="auto" data-qid="${esc(j.id)}">Auto</button>
+            <button type="button" style="flex:1" class="${pref === "github" ? "active" : ""}" data-switch-runner="github" data-qid="${esc(j.id)}">Cloud 2D</button>
+          </div>
+          <div class="muted xs">Updates <code>episode_queue.runner_preference</code> directly. Choosing Cloud 2D on a pending job dispatches GitHub Actions.</div>
+        </div>`);
+    }
 
     if (j.error_log) {
       parts.push(`<div class="err-box"><strong>Error / Note:</strong> ${esc(j.error_log)}</div>`);
@@ -455,34 +554,18 @@
       buildCopyBox("FIRST COMMENT PROMPT", firstComment),
     ].filter(Boolean);
     if (seoBoxes.length) {
-      parts.push(`<div class="stack" style="gap:8px"><h3 style="margin:0;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">Publishing Copy</h3>${seoBoxes.join("")}</div>`);
-    }
-
-    if (j.status === "pending") {
-      const ghCmd = `job #${j.id} ko github pe switch karo`;
-      const locCmd = `job #${j.id} ko local pe switch karo`;
-      parts.push(`
-        <div class="copy-box">
-          <div class="copy-box-head">
-            <span class="muted xs mono">SWITCH RUNNER (VIA TELEGRAM / AI COMMANDER)</span>
-          </div>
-          <div class="muted xs">Direct runner switching runs through Telegram / AI Commander tools:</div>
-          <div class="row-gap" style="margin-top:4px">
-            <button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-copy="${esc(ghCmd)}">Copy GH Command</button>
-            <button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-copy="${esc(locCmd)}">Copy Local Command</button>
-          </div>
-        </div>`);
+      parts.push(`<div class="stack" style="gap:8px"><h3 class="xs mono muted" style="margin:0;letter-spacing:0.08em">PUBLISHING COPY</h3>${seoBoxes.join("")}</div>`);
     }
 
     parts.push(`
       <div class="stack" style="gap:6px">
-        <h3 style="margin:0;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">Job Events (${jobEvs.length})</h3>
+        <h3 class="xs mono muted" style="margin:0;letter-spacing:0.08em">JOB EVENTS (${jobEvs.length})</h3>
         ${
           jobEvs.length
             ? jobEvs
                 .map(
                   (e) => `
-                  <div class="item-row" style="padding:8px 10px;align-items:flex-start">
+                  <div class="item-row" style="padding:9px 11px;align-items:flex-start">
                     <div style="min-width:0;flex:1">
                       <div class="row-gap" style="gap:6px"><span class="pill pill-sky">${esc(e.stage)}</span><span class="muted xs mono">${esc(fmtIst(e.created_at))}</span></div>
                       <div class="sm" style="margin-top:4px;color:var(--text-2);word-break:break-word">${esc(e.message)}</div>
@@ -508,7 +591,7 @@
     } else if (j.status === "pending" || j.status === "claimed_local" || j.status === "claimed_gh") {
       btns.push(`<button type="button" class="btn btn-danger btn-sm" data-qact="cancel" data-qid="${esc(j.id)}">Cancel Job</button>`);
     } else if (j.status === "failed" || j.status === "rejected") {
-      btns.push(`<button type="button" class="btn btn-primary btn-sm" data-qact="retry" data-qid="${esc(j.id)}">Retry Job</button>`);
+      btns.push(`<button type="button" class="btn btn-primary btn-sm" data-qact="retry" data-qid="${esc(j.id)}">Retry (Local 3D)</button>`);
     }
     if (["awaiting_approval", "scheduled", "approved", "published", "completed", "failed", "rejected"].includes(j.status)) {
       const vt =
@@ -521,7 +604,7 @@
               : "failed";
       btns.push(`<button type="button" class="btn btn-ghost btn-sm" data-jump-vault="${esc(vt)}">Open in Vault</button>`);
     }
-    footEl.innerHTML = btns.length ? btns.join("") : `<span class="muted sm">No actions available for status "${esc(j.status)}".</span>`;
+    footEl.innerHTML = btns.length ? btns.join("") : `<span class="muted sm">No actions available for "${esc(j.status)}".</span>`;
   }
 
   // ---------------------------------------------------------------------------
@@ -538,13 +621,14 @@
     const pt = $("pageTitle");
     if (pt) pt.textContent = TITLES[tab];
     if (tab === "queue" && state.data) renderQueueTab(state.data.queue || []);
+    if (tab === "calendar" && state.data) renderCalendarTab(state.data);
     if (tab === "watchlist") loadWatchlist().catch(() => {});
     if (tab === "analytics") loadAnalytics().catch(() => {});
     if (tab === "comments") loadComments().catch(() => {});
   }
 
   // ---------------------------------------------------------------------------
-  // Renderers (100% Live Data from `/api/control`)
+  // Renderers
   // ---------------------------------------------------------------------------
   function renderAll(d) {
     state.data = d;
@@ -557,11 +641,13 @@
 
     setBadgeCount("navQueueBadge", counts.pending, "tipQueue", "Queue", " pending");
     setBadgeCount("navVaultBadge", counts.awaiting_approval, "tipVault", "Vault", " awaiting");
+    setBadgeCount("navCalBadge", counts.scheduled, "tipCal", "Weekly Calendar", " scheduled");
     setBadgeCount("navChBadge", chs.length, "tipCh", "Channels");
 
     renderWorkerStatus(d);
     if (!$("workerPopover")?.classList.contains("hidden")) renderWorkerPopover(d);
     renderMission(d, counts);
+    renderCalendarTab(d);
     renderQueueTab(q);
     renderChatHistory(d.chat_history || []);
     renderChannels(d);
@@ -600,6 +686,35 @@
     txt.textContent = lw.reason === "antigravity_not_ready" ? "AG Not Ready" : "Worker Offline";
   }
 
+  function syncPolicyControls(policy) {
+    const norm = policy === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
+    const lbl = renderPolicyLabel(norm);
+
+    const heroBadge = $("heroPolicyBadge");
+    if (heroBadge) {
+      heroBadge.textContent = lbl;
+      heroBadge.classList.toggle("is-hybrid", norm === "hybrid_auto");
+    }
+
+    const sPill = $("settingsPolicyPill");
+    if (sPill) {
+      sPill.textContent = lbl;
+      sPill.className = `pill mono ${norm === "hybrid_auto" ? "pill-amber" : "pill-green"}`;
+    }
+
+    const sDesc = $("settingsPolicyDesc");
+    if (sDesc) {
+      sDesc.innerHTML =
+        norm === "hybrid_auto"
+          ? "Hybrid Auto active: <code>auto</code> jobs fail over to GitHub Cloud 2D when the laptop worker is offline (respecting 04:00–07:15 IST hold). <code>local</code> jobs stay strictly locked to laptop."
+          : "Strict lock: <code>auto</code> and <code>local</code> jobs wait for your Antigravity 3D laptop worker and never auto-trigger Cloud 2D.";
+    }
+
+    document.querySelectorAll("[data-render-policy]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.renderPolicy === norm);
+    });
+  }
+
   function renderWorkerPopover(d) {
     const box = $("workerPopoverContent");
     if (!box) return;
@@ -618,8 +733,9 @@
         <div class="meta-cell"><small>Host</small><strong>${esc(lw.host || "—")}</strong></div>
         <div class="meta-cell"><small>Active Job</small><strong>${active ? `#${esc(active.id)}` : "None"}</strong></div>
       </div>
-      ${lw.last_seen_at_utc ? `<div class="muted xs mono">UTC: ${esc(lw.last_seen_at_utc)}</div>` : `<div class="muted xs">No heartbeat written to <code>system_settings.local_worker_heartbeat</code> yet.</div>`}
+      ${lw.last_seen_at_utc ? `<div class="muted xs mono">UTC: ${esc(lw.last_seen_at_utc)}</div>` : `<div class="muted xs">No heartbeat written yet.</div>`}
     `;
+    syncPolicyControls(d.settings?.render_policy || "local_only_default");
   }
 
   function renderStatusPills(containerId, counts, activeKey) {
@@ -677,20 +793,18 @@
       jobsByDay.get(dk).push(j);
     }
 
-    const nowIst = new Date(Date.now() + IST_OFFSET_MS);
-    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const nowIst = istParts();
     const html = [];
     for (let off = -3; off <= 3; off++) {
-      const dtUtc = new Date(Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate() + off) - IST_OFFSET_MS);
-      const p = new Date(dtUtc.getTime() + IST_OFFSET_MS);
-      const dk = istDayKey(dtUtc);
-      const isToday = dk === todayKey;
-      const isSel = dk === state.selectedDayKey;
-      const hasJob = jobsByDay.has(dk);
+      const dtUtc = new Date(Date.UTC(nowIst.y, nowIst.m, nowIst.d + off) - IST_OFFSET_MS);
+      const p = istParts(dtUtc);
+      const isToday = p.key === todayKey;
+      const isSel = p.key === state.selectedDayKey;
+      const hasJob = jobsByDay.has(p.key);
       html.push(
-        `<button type="button" role="tab" aria-selected="${isSel}" class="day-btn${isToday ? " is-today" : ""}${isSel ? " selected" : ""}${hasJob ? " has-job" : ""}" data-day="${esc(dk)}">` +
-          `<span>${dayNames[p.getUTCDay()]}</span>` +
-          `<strong>${p.getUTCDate()}</strong>` +
+        `<button type="button" role="tab" aria-selected="${isSel}" class="day-btn${isToday ? " is-today" : ""}${isSel ? " selected" : ""}${hasJob ? " has-job" : ""}" data-day="${esc(p.key)}">` +
+          `<span>${DAY_SHORT[p.dow]}</span>` +
+          `<strong>${p.d}</strong>` +
           `<span class="day-dot"></span>` +
         `</button>`
       );
@@ -701,7 +815,7 @@
     const list = jobsByDay.get(state.selectedDayKey) || [];
     agenda.innerHTML = list.length
       ? list
-          .slice(0, 6)
+          .slice(0, 5)
           .map(
             (j) => `
             <button type="button" class="agenda-item" data-open-job="${esc(j.id)}">
@@ -710,7 +824,7 @@
             </button>`
           )
           .join("")
-      : `<div class="empty-state" style="padding:14px"><span>No episodes on ${esc(state.selectedDayKey)}.</span><button type="button" class="btn btn-ghost btn-xs" data-action="open-new-video">+ Schedule one</button></div>`;
+      : `<div class="empty-state" style="padding:14px"><span>No episodes on ${esc(state.selectedDayKey)}.</span><button type="button" class="btn btn-ghost btn-xs" data-action="open-new-video" data-slot-label="${esc(state.selectedDayKey)}">+ Schedule</button></div>`;
   }
 
   function renderStageBars(counts) {
@@ -731,7 +845,7 @@
         return `
           <button type="button" class="stage-bar-btn" data-action="jump-queue" data-filter-status="${esc(r.key)}">
             <span class="stage-bar-lbl">${esc(r.label)}</span>
-            <span class="stage-bar-track"><span class="stage-bar-fill" style="display:block;width:${pct}%;background:${r.color}"></span></span>
+            <span class="stage-bar-track"><span class="stage-bar-fill" style="width:${pct}%;background:${r.color}"></span></span>
             <span class="stage-bar-val">${r.val}</span>
           </button>`;
       })
@@ -742,6 +856,9 @@
     const s = d.settings || {};
     const q = d.queue || [];
     const paused = Boolean(s.automation_paused);
+    const policy = s.render_policy === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
+
+    syncPolicyControls(policy);
 
     const autoBtn = $("automationToggle");
     if (autoBtn) {
@@ -749,13 +866,40 @@
       autoBtn.classList.toggle("paused", paused);
     }
     if ($("sideAutoLabel")) $("sideAutoLabel").textContent = paused ? "Automation: PAUSED" : "Automation: ON";
-    if ($("automationDesc")) $("automationDesc").textContent = paused ? "All new claims & scheduled runs paused." : "Local v15 priority → GitHub 2D fallback active.";
+    if ($("automationDesc")) {
+      $("automationDesc").textContent = paused
+        ? "All new claims & scheduled runs paused."
+        : policy === "hybrid_auto"
+          ? "Hybrid Auto: Local 3D first → Cloud 2D fallback if offline."
+          : "Strict Local 3D lock active — Cloud 2D only on manual force.";
+    }
+    document.querySelectorAll("#approvalModeSeg button").forEach((b) =>
+      b.classList.toggle("active", b.dataset.mode === s.approval_mode)
+    );
 
-    document.querySelectorAll("#approvalModeSeg button").forEach((b) => b.classList.toggle("active", b.dataset.mode === s.approval_mode));
+    if ($("heroSummaryLine")) {
+      $("heroSummaryLine").textContent = `${counts.pending} pending · ${counts.published} published · ${counts.awaiting_approval} awaiting approval`;
+    }
 
-    // KPI tiles
+    // Animated SVG Quota Ring
+    const used = Number(s.yt_daily_quota_used || 0);
+    const quotaPct = Math.min(100, Math.round((used / 10000) * 100));
+    const offset = RING_CIRCUMFERENCE * (1 - quotaPct / 100);
+    const arc = $("heroQuotaRingArc");
+    if (arc) {
+      arc.setAttribute("stroke-dashoffset", String(offset.toFixed(2)));
+      arc.className.baseVal = `quota-ring-fill${used >= 8200 ? " warn" : used > 0 ? " ok" : ""}`;
+    }
+    animateNumber("heroQuotaRingVal", quotaPct, "%");
+    const capMode = s.daily_post_cap === "auto" ? "AUTO" : `CAP ${s.daily_post_cap || 1}`;
+    const remUploads = Math.max(0, Math.floor(Math.max(0, 8200 - used) / 1600));
+    if ($("heroRingSlots")) $("heroRingSlots").textContent = s.daily_post_cap === "auto" ? `AUTO · ${remUploads} left` : capMode;
+    if ($("heroQuotaRingSub")) $("heroQuotaRingSub").textContent = `${used.toLocaleString()} / 10K`;
+    if ($("kpiCapModeBadge")) $("kpiCapModeBadge").textContent = capMode;
+
+    // 4 KPI Glass Pills (with smooth count-ups)
     const active = d.active_job;
-    if ($("kpiActiveVal")) $("kpiActiveVal").textContent = String(counts.active);
+    animateNumber("kpiActiveVal", counts.active);
     if ($("kpiActiveBadge")) {
       $("kpiActiveBadge").className = `pill ${active ? "pill-sky" : "pill-muted"}`;
       $("kpiActiveBadge").textContent = active ? (active.status === "claimed_local" ? "Local" : "Cloud") : "Idle";
@@ -764,33 +908,34 @@
       $("kpiActiveFoot").textContent = active ? `#${active.id} running · ${elapsedStr(active.claimed_at)}` : "Click to inspect active jobs";
     }
 
-    if ($("kpiPendingVal")) $("kpiPendingVal").textContent = String(counts.pending);
-    if ($("kpiPendingFoot")) $("kpiPendingFoot").textContent = counts.pending > 0 ? "Waiting for next claim" : "Queue clear right now";
+    animateNumber("kpiPendingVal", counts.pending);
+    if ($("kpiPendingFoot")) {
+      $("kpiPendingFoot").textContent =
+        counts.pending > 0
+          ? policy === "local_only_default"
+            ? "Waiting for Local 3D"
+            : "Queued for next runner"
+          : "Queue clear right now";
+    }
 
-    if ($("kpiAwaitVal")) $("kpiAwaitVal").textContent = String(counts.awaiting_approval);
+    animateNumber("kpiAwaitVal", counts.awaiting_approval);
     $("kpiAwaitingTile")?.classList.toggle("is-alert", counts.awaiting_approval > 0);
     if ($("kpiAwaitBadge")) {
       $("kpiAwaitBadge").className = `pill ${counts.awaiting_approval > 0 ? "pill-amber" : "pill-green"}`;
       $("kpiAwaitBadge").textContent = counts.awaiting_approval > 0 ? "Needs Tap" : "Clear";
     }
-    if ($("kpiPubSubFoot")) $("kpiPubSubFoot").textContent = `${counts.published} published total`;
-
-    const used = Number(s.yt_daily_quota_used || 0);
-    const quotaPct = Math.min(100, Math.round((used / 10000) * 100));
-    const capMode = s.daily_post_cap === "auto" ? "AUTO" : `CAP ${s.daily_post_cap || 1}`;
-    if ($("kpiCapModeBadge")) $("kpiCapModeBadge").textContent = capMode;
-    if ($("kpiQuotaVal")) $("kpiQuotaVal").textContent = used.toLocaleString();
-    if ($("kpiQuotaBar")) {
-      $("kpiQuotaBar").style.width = `${quotaPct}%`;
-      $("kpiQuotaBar").className = `progress-fill${used >= 8200 ? " warn" : used > 0 ? " ok" : ""}`;
+    if ($("kpiAwaitFoot")) {
+      $("kpiAwaitFoot").textContent = counts.awaiting_approval > 0 ? "Tap to review & schedule" : "Nothing awaiting review";
     }
+
+    animateNumber("kpiPublishedVal", counts.published);
+    if ($("kpiPubSubFoot")) $("kpiPubSubFoot").textContent = `${counts.scheduled} scheduled next`;
 
     renderStatusPills("overviewStatusPills", counts, state.overviewStatusFilter);
     renderOverviewQueue(q);
     renderWeekStripAndAgenda(q);
     renderStageBars(counts);
 
-    // Events feed (clickable -> Episode Inspector)
     const evs = (d.events || []).slice(0, 12);
     const feed = $("eventsFeed");
     if (feed) {
@@ -809,6 +954,164 @@
             )
             .join("")
         : `<div class="muted sm">No pipeline events recorded yet.</div>`;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Weekly Plan Calendar Tab (7-Column Desktop / Swipeable Day Mobile)
+  // ---------------------------------------------------------------------------
+  function renderCalendarTab(d) {
+    const grid = $("weeklyCalendarGrid");
+    const mobileDays = $("calMobileDays");
+    const rangeLbl = $("calWeekRange");
+    const modePill = $("calModePill");
+    const backlogBox = $("calBacklogList");
+    const backlogCnt = $("calBacklogCount");
+    if (!grid) return;
+
+    const s = d.settings || {};
+    const queue = d.queue || [];
+    const todayP = istParts();
+    const todayKey = todayP.key;
+    // Monday-based week start (Mon=0 ... Sun=6)
+    const diffFromMon = (todayP.dow + 6) % 7;
+    const weekStartDayNum = todayP.d - diffFromMon + state.calWeekOffset * 7;
+
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+      const dtUtc = new Date(Date.UTC(todayP.y, todayP.m, weekStartDayNum + i) - IST_OFFSET_MS);
+      days.push(istParts(dtUtc));
+    }
+
+    if (rangeLbl) {
+      const f = days[0];
+      const l = days[6];
+      rangeLbl.textContent = `${f.d} ${MONTH_SHORT[f.m]}${f.y !== l.y ? ` ${f.y}` : ""} – ${l.d} ${MONTH_SHORT[l.m]} ${l.y}`;
+    }
+    if (modePill) {
+      modePill.textContent =
+        s.daily_post_cap === "auto"
+          ? "Mode: AUTO (6 IST slots)"
+          : `Mode: CAP ${s.daily_post_cap || 1}/day (6 IST windows)`;
+    }
+
+    // Ensure mobile selected day stays within displayed week
+    if (!days.some((dy) => dy.key === state.calSelectedDayKey)) {
+      const todayInWeek = days.find((dy) => dy.key === todayKey);
+      state.calSelectedDayKey = todayInWeek ? todayKey : days[0].key;
+    }
+
+    // Map jobs to (dayKey -> slot -> jobs[]) OR unscheduled backlog
+    const daySlotMap = new Map();
+    const backlog = [];
+    for (const j of queue) {
+      const st = String(j.status || "");
+      if (st === "rejected" || st === "failed") continue;
+      let refIso = "";
+      if (j.scheduled_for) refIso = j.scheduled_for;
+      else if (st === "published" || st === "completed") refIso = j.completed_at || j.created_at || "";
+
+      if (!refIso) {
+        if (st === "pending" || st === "awaiting_approval" || st === "claimed_local" || st === "claimed_gh") {
+          backlog.push(j);
+        }
+        continue;
+      }
+      const dt = new Date(refIso);
+      if (!Number.isFinite(dt.getTime())) continue;
+      const p = istParts(dt);
+      const slot = closestCalSlot(p.hhmm);
+      const mapKey = `${p.key}|${slot}`;
+      if (!daySlotMap.has(mapKey)) daySlotMap.set(mapKey, []);
+      daySlotMap.get(mapKey).push({ job: j, exactTime: p.hhmm });
+    }
+
+    // Mobile swipeable day pills
+    if (mobileDays) {
+      mobileDays.innerHTML = days
+        .map((dy) => {
+          const isToday = dy.key === todayKey;
+          const isSel = dy.key === state.calSelectedDayKey;
+          const hasAny = CAL_SLOTS_IST.some((sl) => daySlotMap.has(`${dy.key}|${sl}`));
+          return `
+            <button type="button" role="tab" aria-selected="${isSel}" class="day-btn${isToday ? " is-today" : ""}${isSel ? " selected" : ""}${hasAny ? " has-job" : ""}" style="min-width:58px;flex:1" data-cal-day="${esc(dy.key)}">
+              <span>${DAY_SHORT[dy.dow]}</span>
+              <strong>${dy.d}</strong>
+              <span class="day-dot"></span>
+            </button>`;
+        })
+        .join("");
+    }
+
+    // 7-Column Planner Grid
+    grid.innerHTML = days
+      .map((dy) => {
+        const isToday = dy.key === todayKey;
+        const isSel = dy.key === state.calSelectedDayKey;
+        const isPastDay = dy.key < todayKey;
+        const slotsHtml = CAL_SLOTS_IST.map((sl) => {
+          const hits = daySlotMap.get(`${dy.key}|${sl}`) || [];
+          if (hits.length) {
+            return hits
+              .map(({ job: j, exactTime }) => {
+                const st = String(j.status || "");
+                const cls =
+                  st === "published" || st === "completed"
+                    ? "cal-slot-published"
+                    : st === "scheduled" || st === "approved"
+                      ? "cal-slot-scheduled"
+                      : "cal-slot-pending";
+                return `
+                  <button type="button" class="cal-slot cal-slot-job ${cls}" data-open-job="${esc(j.id)}">
+                    <span class="cal-slot-time">${esc(exactTime)} IST · #${esc(j.id)}</span>
+                    <span class="cal-slot-title">${esc(j.topic || "Untitled")}</span>
+                  </button>`;
+              })
+              .join("");
+          }
+          const [sh, sm] = sl.split(":").map(Number);
+          const isPastSlot = isPastDay || (isToday && sh * 60 + sm < todayP.mins - 15);
+          if (isPastSlot) {
+            return `
+              <div class="cal-slot cal-slot-past">
+                <span class="cal-slot-time">${sl} IST</span>
+              </div>`;
+          }
+          return `
+            <button type="button" class="cal-slot cal-slot-open" data-action="open-new-video" data-slot-label="${esc(`${dy.d} ${MONTH_SHORT[dy.m]} · ${sl}`)}">
+              <span class="cal-slot-time">${sl} IST</span>
+              <span class="cal-slot-title">+ Open slot</span>
+            </button>`;
+        }).join("");
+
+        return `
+          <div class="cal-day-col${isToday ? " is-today" : ""}${isSel ? " is-cal-selected" : ""}">
+            <div class="cal-day-head">
+              <div>
+                <div class="cal-day-name">${DAY_SHORT[dy.dow]}</div>
+                <div class="cal-day-num">${dy.d} <span class="xs muted" style="font-weight:500">${MONTH_SHORT[dy.m]}</span></div>
+              </div>
+              ${isToday ? `<span class="cal-day-today-tag">TODAY</span>` : ""}
+            </div>
+            <div class="cal-slots">${slotsHtml}</div>
+          </div>`;
+      })
+      .join("");
+
+    if (backlogCnt) backlogCnt.textContent = `${backlog.length} waiting`;
+    if (backlogBox) {
+      backlogBox.innerHTML = backlog.length
+        ? backlog
+            .map(
+              (j) => `
+              <button type="button" class="cal-backlog-chip" data-open-job="${esc(j.id)}">
+                <span class="q-id">#${esc(j.id)}</span>
+                <span class="truncate" style="max-width:240px">${esc(j.topic || "Untitled")}</span>
+                <span class="pill ${statusPillClass(j.status)}">${esc(runnerLabel(j))}</span>
+              </button>`
+            )
+            .join("")
+        : `<div class="muted sm">No unscheduled backlog episodes waiting right now.</div>`;
     }
   }
 
@@ -945,7 +1248,7 @@
                 <span class="pill pill-sky">${esc(String(j.niche || "").replace(/_/g, " "))}</span>
                 <span class="pill ${cCls}">Policy: ${esc(cs)}${comp.score != null ? ` (${esc(comp.score)})` : ""}</span>
               </div>
-              <div class="item-title" style="cursor:pointer" data-open-job="${esc(j.id)}">#${esc(j.id)} ${esc(j.topic)}</div>
+              <button type="button" class="item-title-btn" data-open-job="${esc(j.id)}">#${esc(j.id)} ${esc(j.topic)}</button>
               <div class="muted sm mono">${j.duration_sec ? `${esc(j.duration_sec)}s` : "—"} · ${j.mp4_size_mb ? `${esc(j.mp4_size_mb)} MB` : "—"} · ${esc(j.status)}</div>
 
               <details>
@@ -990,6 +1293,8 @@
   }
 
   function renderSettings(d) {
+    syncPolicyControls(d.settings?.render_policy || "local_only_default");
+
     const notes = (d.settings && d.settings.custom_design_notes) || [];
     if ($("designNotesList")) {
       $("designNotesList").innerHTML = notes.length
@@ -1016,7 +1321,7 @@
             .slice(0, 10)
             .map(
               (j) =>
-                `<div class="item-row" style="cursor:pointer" data-open-job="${esc(j.id)}"><div class="sm"><strong>#${esc(j.id)} ${esc(j.topic)}</strong><br><span class="muted">${esc(j.error_log || `Compliance: ${j.compliance_status}`)}</span></div><span class="pill ${j.compliance_status === "BLOCK" ? "pill-rose" : "pill-amber"}">${esc(j.compliance_status || "ERR")}</span></div>`
+                `<button type="button" class="item-row-click" data-open-job="${esc(j.id)}"><span class="sm" style="min-width:0;flex:1"><strong>#${esc(j.id)} ${esc(j.topic)}</strong><br><span class="muted">${esc(j.error_log || `Compliance: ${j.compliance_status}`)}</span></span><span class="pill ${j.compliance_status === "BLOCK" ? "pill-rose" : "pill-amber"}">${esc(j.compliance_status || "ERR")}</span></button>`
             )
             .join("")
         : `<div class="empty-state">No compliance warnings or errors logged.</div>`;
@@ -1130,9 +1435,9 @@
   async function loadAnalytics() {
     const { data } = await api(`/api/analytics?platform=${encodeURIComponent(state.analyticsPlat)}`);
     const t = data?.totals || {};
-    if ($("kpiViews")) $("kpiViews").textContent = Number(t.views || 0).toLocaleString();
-    if ($("kpiLikes")) $("kpiLikes").textContent = Number(t.likes || 0).toLocaleString();
-    if ($("kpiComments")) $("kpiComments").textContent = Number(t.comments || 0).toLocaleString();
+    animateNumber("kpiViews", Number(t.views || 0));
+    animateNumber("kpiLikes", Number(t.likes || 0));
+    animateNumber("kpiComments", Number(t.comments || 0));
     if ($("kpiEng")) $("kpiEng").textContent = `${Number(t.avg_engagement_rate || 0).toFixed(1)}%`;
     const vids = data?.videos || [];
     const board = $("rankingBoard");
@@ -1176,7 +1481,7 @@
                     ? "pill-sky"
                     : "pill-muted";
             return `
-              <div class="panel">
+              <div class="panel glass-card">
                 <div class="row-gap" style="justify-content:space-between;margin-bottom:6px">
                   <div><strong>${esc(c.author_name || "Viewer")}</strong> <span class="muted xs mono">· video ${esc(c.platform_video_id)}</span></div>
                   <div class="row-gap">
@@ -1239,12 +1544,12 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Polling
+  // Polling & Shared Actions
   // ---------------------------------------------------------------------------
   function startPolling() {
     stopPolling();
     state.pollTimer = setInterval(() => {
-      if (!state.pollPaused && (state.tab === "mission" || state.tab === "queue")) {
+      if (!state.pollPaused && ["mission", "queue", "calendar"].includes(state.tab)) {
         loadControl().catch(() => {});
       }
     }, 9000);
@@ -1255,9 +1560,6 @@
     state.pollTimer = null;
   }
 
-  // ---------------------------------------------------------------------------
-  // Actions (Shared handlers)
-  // ---------------------------------------------------------------------------
   async function handleToggleAutomation(btn) {
     const cur = Boolean(state.data?.settings?.automation_paused);
     await withBusy(btn, null, async () => {
@@ -1305,7 +1607,7 @@
           topic: cleanTopic,
           niche: niche || "breaking_news",
           channel_id: channelId || null,
-          runner_preference: runner || "auto",
+          runner_preference: runner || "local",
         },
       });
       if (data.ok) {
@@ -1319,12 +1621,38 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Delegated Event Wiring
+  // Delegated Pointer Spotlight Sheen (Desktop hover only, 0 overhead)
+  // ---------------------------------------------------------------------------
+  if (window.matchMedia && window.matchMedia("(hover: hover)").matches && !prefersReducedMotion()) {
+    let rafId = 0;
+    let lastCard = null;
+    let lastX = 0;
+    let lastY = 0;
+    document.addEventListener("pointermove", (e) => {
+      const card = e.target.closest?.(".glass-card, .hero-surface, .kpi-tile");
+      if (!card) return;
+      lastCard = card;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (!rafId) {
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          if (!lastCard) return;
+          const r = lastCard.getBoundingClientRect();
+          lastCard.style.setProperty("--mx", `${(lastX - r.left).toFixed(0)}px`);
+          lastCard.style.setProperty("--my", `${(lastY - r.top).toFixed(0)}px`);
+        });
+      }
+    }, { passive: true });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Delegated Event Wiring (Zero Dead Clicks Across 9s Polling)
   // ---------------------------------------------------------------------------
   document.addEventListener("click", async (e) => {
     const target = e.target;
 
-    // 1. Stop propagation action buttons inside queue rows first
+    // 1. Cancel / Retry inside queue rows & drawer footer
     const qBtn = target.closest("[data-qact]");
     if (qBtn) {
       e.stopPropagation();
@@ -1333,19 +1661,93 @@
       if (act === "cancel_job" && !confirm(`Cancel job #${qid}?`)) return;
       await withBusy(qBtn, "…", async () => {
         const { data } = await api("/api/control", { method: "POST", body: { action: act, queue_id: qid } });
-        toast(data.ok ? (act === "cancel_job" ? `Job #${qid} cancelled.` : `Job #${qid} re-queued.`) : (data.error || "Action failed."), data.ok ? "ok" : "err");
+        if (data.ok) {
+          const msg =
+            act === "cancel_job"
+              ? `Job #${qid} cancelled.`
+              : data.converted_to_create
+                ? `Job #${qid} re-queued as fresh create (Local 3D).`
+                : `Job #${qid} re-queued (${data.runner_preference || "local"}).`;
+          toast(msg, "ok");
+        } else {
+          toast(data.error || "Action failed.", "err");
+        }
         await loadControl();
       });
       return;
     }
 
-    // 2. Named data-action controls
+    // 2. Real Switch Runner segmented control inside #jobDrawer
+    const swBtn = target.closest("[data-switch-runner]");
+    if (swBtn) {
+      const qid = Number(swBtn.dataset.qid);
+      const pref = String(swBtn.dataset.switchRunner || "local").toLowerCase();
+      const job = (state.data?.queue || []).find((x) => Number(x.id) === qid);
+      if (pref === "github" && job?.status === "pending") {
+        if (!confirm(`Switch job #${qid} to Cloud 2D (GitHub Actions) and dispatch immediately?`)) return;
+      }
+      await withBusy(swBtn, "…", async () => {
+        const { data } = await api("/api/control", {
+          method: "POST",
+          body: { action: "switch_runner", queue_id: qid, runner_preference: pref },
+        });
+        if (data.ok) {
+          const extra = pref === "github"
+            ? (data.gh_dispatched ? " · GitHub Actions dispatched!" : (data.gh_dispatch_error ? ` · Dispatch warning: ${data.gh_dispatch_error}` : ""))
+            : "";
+          toast(`Job #${qid} → ${pref === "github" ? "Cloud 2D" : pref === "local" ? "Local 3D" : "Auto"}${extra}`, "ok");
+          await loadControl();
+        } else {
+          toast(data.error || "Runner switch failed.", "err");
+        }
+      });
+      return;
+    }
+
+    // 3. Render Policy switcher (Settings + Worker Popover)
+    const rpBtn = target.closest("[data-render-policy]");
+    if (rpBtn) {
+      const nextPolicy = rpBtn.dataset.renderPolicy === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
+      if (nextPolicy === "hybrid_auto" && state.data?.settings?.render_policy !== "hybrid_auto") {
+        if (!confirm("Enable Hybrid Auto Fallback? Pending 'auto' jobs may trigger Cloud 2D if laptop worker is offline outside 04:00–07:15 IST.")) return;
+      }
+      await withBusy(rpBtn, null, async () => {
+        const { data } = await api("/api/control", {
+          method: "POST",
+          body: { action: "toggle_setting", key: "render_policy", value: nextPolicy },
+        });
+        toast(data.summary || data.error || "Render policy updated.", data.ok ? "ok" : "err");
+        await loadControl();
+      });
+      return;
+    }
+
+    // 4. Calendar week navigation & mobile day selection
+    const calNav = target.closest("[data-cal]");
+    if (calNav) {
+      const op = calNav.dataset.cal;
+      if (op === "prev") state.calWeekOffset -= 1;
+      else if (op === "next") state.calWeekOffset += 1;
+      else state.calWeekOffset = 0;
+      document.querySelectorAll("[data-cal]").forEach((b) => b.classList.toggle("active", b.dataset.cal === "today" && state.calWeekOffset === 0));
+      if (state.data) renderCalendarTab(state.data);
+      return;
+    }
+
+    const calDayBtn = target.closest("[data-cal-day]");
+    if (calDayBtn) {
+      state.calSelectedDayKey = calDayBtn.dataset.calDay || istDayKey();
+      if (state.data) renderCalendarTab(state.data);
+      return;
+    }
+
+    // 5. Named data-action controls
     const actEl = target.closest("[data-action]");
     if (actEl) {
       const act = actEl.dataset.action;
       if (act === "toggle-theme") {
         const cur = normalizeTheme(document.documentElement.dataset.theme);
-        applyTheme(cur === "editorial-obsidian" ? "broadsheet-paper" : "editorial-obsidian");
+        applyTheme(cur === "obsidian-glass" ? "frost-glass" : "obsidian-glass");
         return;
       }
       if (act === "toggle-sidebar") {
@@ -1358,7 +1760,7 @@
       if (act === "toggle-more-sheet") return toggleMoreSheet();
       if (act === "close-overlays") return closeOverlays();
       if (act === "refresh") return handleRefresh();
-      if (act === "open-new-video") return openNewVideoModal("create");
+      if (act === "open-new-video") return openNewVideoModal("create", actEl.dataset.slotLabel || "");
       if (act === "logout") return handleLogout();
       if (act === "copy-text") return copyText(actEl.dataset.copy || "");
       if (act === "toggle-poll") {
@@ -1386,21 +1788,23 @@
       }
     }
 
-    // 3. Vault jump from drawer
+    // 6. Vault jump from drawer
     const jumpVault = target.closest("[data-jump-vault]");
     if (jumpVault) {
       state.vaultTab = jumpVault.dataset.jumpVault || "awaiting_approval";
-      document.querySelectorAll("#vaultFilterSeg button").forEach((b) => b.classList.toggle("active", b.dataset.vtab === state.vaultTab));
+      document.querySelectorAll("#vaultFilterSeg button").forEach((b) =>
+        b.classList.toggle("active", b.dataset.vtab === state.vaultTab)
+      );
       setTab("vault");
       if (state.data) renderVault(state.data.queue || []);
       return;
     }
 
-    // 4. Tab buttons anywhere (sidebar, mobile dock, more sheet, KPI tiles, links)
+    // 7. Tab buttons anywhere
     const tabBtn = target.closest("[data-tab]");
     if (tabBtn) return setTab(tabBtn.dataset.tab);
 
-    // 5. Status filter pill strips
+    // 8. Status filter pill strips
     const filterPill = target.closest("[data-filter-status]");
     if (filterPill) {
       const f = filterPill.dataset.filterStatus || "all";
@@ -1420,7 +1824,7 @@
       }
     }
 
-    // 6. 7-day IST schedule strip
+    // 9. Overview 7-day IST schedule strip
     const dayBtn = target.closest("[data-day]");
     if (dayBtn) {
       state.selectedDayKey = dayBtn.dataset.day || istDayKey();
@@ -1428,11 +1832,11 @@
       return;
     }
 
-    // 7. Episode Inspector open
+    // 10. Episode Inspector open
     const openJob = target.closest("[data-open-job]");
     if (openJob) return openJobDrawer(openJob.dataset.openJob);
 
-    // 8. Segmented controls
+    // 11. Segmented controls
     const mBtn = target.closest("#modalModeSeg button[data-modal-tab]");
     if (mBtn) return setModalMode(mBtn.dataset.modalTab);
 
@@ -1470,7 +1874,7 @@
       return;
     }
 
-    // 9. Chat prompt chips
+    // 12. Chat prompt chips
     const chip = target.closest("#chatChips button[data-msg]");
     if (chip) {
       if ($("chatInput")) $("chatInput").value = chip.dataset.msg || "";
@@ -1478,7 +1882,7 @@
       return;
     }
 
-    // 10. OAuth & Channel actions
+    // 13. OAuth & Channel actions
     const oauthBtn = target.closest("[data-oauth]");
     if (oauthBtn) {
       const plat = oauthBtn.dataset.oauth;
@@ -1504,7 +1908,7 @@
       return;
     }
 
-    // 11. Vault SEO & approval actions (works inside Vault cards AND #jobDrawer)
+    // 14. Vault SEO & approval actions
     const seoBtn = target.closest("[data-saveseo]");
     if (seoBtn) {
       const qid = seoBtn.dataset.saveseo;
@@ -1561,7 +1965,7 @@
       return;
     }
 
-    // 12. Comments actions
+    // 15. Comments actions
     const cmtBtn = target.closest("[data-cmtact]");
     if (cmtBtn) {
       const cid = Number(cmtBtn.dataset.cmtid);
@@ -1576,7 +1980,7 @@
       return;
     }
 
-    // 13. Design notes & Watchlist delete
+    // 16. Design notes & Watchlist delete
     const delNote = target.closest("[data-delnote]");
     if (delNote) {
       await withBusy(delNote, "…", async () => {
@@ -1601,7 +2005,7 @@
     }
   });
 
-  // Keyboard support for clickable .q-row cards + global shortcuts
+  // Keyboard accessibility & shortcuts
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeOverlays();
@@ -1634,7 +2038,6 @@
       toast(data.ok ? "Channel setting saved." : (data.error || "Update failed."), data.ok ? "ok" : "err");
       return;
     }
-
     const wlAuto = e.target.closest("[data-wlauto]");
     if (wlAuto) {
       const { data } = await api("/api/watchlist", {
@@ -1678,11 +2081,9 @@
         showApp();
         await loadControl();
         loadWatchlist().catch(() => {});
-      } else {
-        if ($("loginError")) {
-          $("loginError").textContent = d.error || "Invalid password.";
-          $("loginError").classList.remove("hidden");
-        }
+      } else if ($("loginError")) {
+        $("loginError").textContent = d.error || "Invalid password.";
+        $("loginError").classList.remove("hidden");
       }
     });
   });
@@ -1717,6 +2118,37 @@
     });
   });
 
+  // Real YT / IG Link Inspector form wired to POST /api/control (action: 'inspect_link')
+  $("modalLinkForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const urlInp = $("mlUrl");
+    const errBox = $("mlError");
+    const cleanUrl = String(urlInp?.value || "").trim().replace(/[),.;!?]+$/, "");
+    errBox?.classList.add("hidden");
+    if (!cleanUrl || (!YT_URL_RE.test(cleanUrl) && !IG_URL_RE.test(cleanUrl))) {
+      if (errBox) {
+        errBox.textContent = "Enter a valid YouTube (watch/shorts/youtu.be) or Instagram (reel/p) URL.";
+        errBox.classList.remove("hidden");
+      }
+      return;
+    }
+    const btn = e.target.querySelector('button[type="submit"]');
+    await withBusy(btn, "Dispatching scan…", async () => {
+      const { data } = await api("/api/control", {
+        method: "POST",
+        body: { action: "inspect_link", url: cleanUrl },
+      });
+      if (data.ok) {
+        if (urlInp) urlInp.value = "";
+        closeOverlays();
+        toast("Link scan dispatched! Check Telegram/Queue in ~30-60s.", "ok");
+      } else if (errBox) {
+        errBox.textContent = data.error || "Could not dispatch link scan.";
+        errBox.classList.remove("hidden");
+      }
+    });
+  });
+
   $("watchlistAddForm")?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const handle = ($("wlHandle")?.value || "").trim();
@@ -1742,7 +2174,6 @@
     });
   });
 
-  // AI Commander: Enter sends, Shift+Enter inserts newline
   $("chatInput")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -1803,10 +2234,10 @@
   });
 
   // ---------------------------------------------------------------------------
-  // Boot
+  // Boot (Zero Blocking Splash — immediately visible & clickable)
   // ---------------------------------------------------------------------------
   (async function boot() {
-    applyTheme(document.documentElement.dataset.theme || "editorial-obsidian");
+    applyTheme(document.documentElement.dataset.theme || "obsidian-glass");
     try {
       applySidebarCollapsed(localStorage.getItem("ne_sidebar_collapsed") === "1");
     } catch {}
@@ -1818,6 +2249,8 @@
         $("oauthToast").classList.remove("hidden");
       }
       setTab("channels");
+    } else if (location.hash === "#calendar") {
+      setTab("calendar");
     }
 
     const res = await fetch("/api/auth", { credentials: "same-origin" }).catch(() => null);
