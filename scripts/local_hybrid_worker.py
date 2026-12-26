@@ -363,10 +363,53 @@ def ship_temp_video_and_buttons(
 
     tok = str(env.get("TELEGRAM_BOT_TOKEN") or "").strip()
     cid = str(env.get("TELEGRAM_CHAT_ID") or "").strip()
+    seo_fallback: Dict[str, Any] = {}
+    job_dir_hit: Optional[Path] = None
+    if job_id:
+        for _base in ("boardroom_output", "boardroom_out"):
+            _cand_dir = ROOT_DIR / _base / str(job_id).strip()
+            if _cand_dir.is_dir():
+                job_dir_hit = _cand_dir
+                for _sf in ("seo_package.json", "seo_pkg.json"):
+                    _sp = _cand_dir / _sf
+                    if _sp.is_file():
+                        try:
+                            _d = json.loads(_sp.read_text(encoding="utf-8"))
+                            if isinstance(_d, dict) and (_d.get("yt_title") or _d.get("description")):
+                                seo_fallback = _d
+                                break
+                        except Exception:
+                            pass
+                break
+
+    if job_dir_hit is not None:
+        try:
+            from scripts.story_dossier import build_dossier_from_job_dir, publish_dossier_to_vault
+            _dos_fp = job_dir_hit / "chapter_dossier.md"
+            if _dos_fp.is_file():
+                _dos_txt = _dos_fp.read_text(encoding="utf-8")
+            else:
+                _dos_fp, _dos_txt = build_dossier_from_job_dir(job_dir_hit, queue_id=queue_id, runner="antigravity_local", env=env)
+            ok_v, info_v = publish_dossier_to_vault(_dos_txt, env=env)
+            out["dossier_path"] = str(_dos_fp)
+            out["dossier_vault_ok"] = bool(ok_v)
+            out["dossier_vault_info"] = info_v
+            print(f"[LOCAL-WORKER] chapter_dossier vault ok={ok_v} info={info_v}", flush=True)
+        except Exception as dos_exc:
+            out["dossier_vault_info"] = f"skipped:{type(dos_exc).__name__}"
+            print(f"[LOCAL-WORKER WARN] chapter_dossier skipped: {out['dossier_vault_info']}", flush=True)
+
     if queue_id and tok and cid:
         try:
             from scripts.social_sync import build_approval_card_payload
-            _card = build_approval_card_payload(queue_id, title=str(title or ""), env=env)
+            _card = build_approval_card_payload(
+                queue_id,
+                title=str(title or ""),
+                seo=seo_fallback or None,
+                runner="antigravity_local",
+                job_id=job_id,
+                env=env,
+            )
             r = httpx.post(
                 f"https://api.telegram.org/bot{tok}/sendMessage",
                 json={"chat_id": cid, "disable_web_page_preview": True, **_card},
@@ -409,10 +452,11 @@ MANDATORY INSTRUCTIONS:
    - If `BLOCK`, do 1 auto-rewrite; if still `BLOCK`, stop and call `job_queue.py fail {qid} --error "compliance_BLOCK:..."` + send honest Telegram alert.
 4. Re-compile (`npx --no-install tsc --noEmit` -> exit 0), re-render `1080x1920 @ 30fps`, re-mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB`), extract `start+5f` & `mid-beat` JPGs for modified beats, and inspect via `read_file`.
 5. Run `studio_v14/seo_packager.py` (`extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, `cleanup_old_assets(keep_latest=3)`).
-6. Update `sources_used.txt`, emit telemetry events (`studio_v14/telemetry.py`), sync Supabase (`boardroom_engine/cloud_sync.py`), upload MP4 to Telegram prefixed EXACTLY with `[LOCAL v15]`, then upload temp MP4 to Supabase `rendered-videos` (non-fatal) & send inline approval buttons:
-   python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
-7. Finalize Supabase queue row:
+6. Update `sources_used.txt`, emit telemetry events (`studio_v14/telemetry.py`), sync Supabase (`boardroom_engine/cloud_sync.py`), generate `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`), and upload MP4 to Telegram prefixed EXACTLY with `[LOCAL v15]`.
+7. Finalize Supabase queue row FIRST (so `seo_json` is persisted before sending the approval card):
    python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
+8. Upload temp MP4 to Supabase `rendered-videos` (non-fatal), publish `chapter_dossier.md` to Vault channel, & send unified approval card (`Approve & Auto-Post` / `Post Now` / `Edit Caption` / `Request Edit` / `Reject`):
+   python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
 """
 
     return f"""AUTONOMOUS HYBRID WORKER EPISODE ASSIGNMENT (queue_id={qid}, job_type=create)
@@ -457,11 +501,11 @@ MANDATORY INSTRUCTIONS:
 10. Dual-frame visual QA: extract `start+5f` AND `mid-beat` JPGs, inspect ALL via `read_file`, run 1 auto-fix pass if needed.
 11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.
 12. Write `sources_used.txt`, save `compliance.json`, prepend entry to `studio_v14/recent_styles.json` (max 5), sync Supabase (`boardroom_engine/cloud_sync.py`).
-13. Upload final MP4 to Telegram via `send_telegram_video` with caption prefixed EXACTLY with `[LOCAL v15]`.
-14. Upload MP4 to Supabase `rendered-videos` bucket (non-fatal if missing; auto-deleted after publish) AND send the `[Approve & Publish] / [Schedule] / [Request Edit] / [Reject]` inline buttons to Telegram:
-    python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
-15. Finalize Supabase queue row:
+13. Generate `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`) and upload final MP4 to Telegram via `send_telegram_video` with caption prefixed EXACTLY with `[LOCAL v15]`.
+14. Finalize Supabase queue row FIRST (so `seo_json` is saved before the approval card is built):
     python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
+15. Upload MP4 to Supabase `rendered-videos` bucket (non-fatal if missing; auto-deleted after publish), publish `chapter_dossier.md` to Vault channel, AND send the unified approval card (`Approve & Auto-Post` / `Post Now` / `Edit Caption` / `Request Edit` / `Reject`):
+    python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
 """
 
 

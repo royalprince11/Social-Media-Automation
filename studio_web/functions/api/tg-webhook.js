@@ -13,7 +13,7 @@ import {
   sendTelegram as _cmdSendTg,
 } from "./commander.js";
 import { dispatchEditorialWorkflow as _dispatchEditorial } from "./boardroom.js";
-import { runSharedBrain, handleEpisodeCallbackAction, executeBrainTool, isAdOrSponsoredCopy, scoreIndiaRelevance, resolveRunnerOverride } from "../_lib/brain.js";
+import { runSharedBrain, handleEpisodeCallbackAction, executeBrainTool, isAdOrSponsoredCopy, scoreIndiaRelevance, resolveRunnerOverride, LOCAL_WORKER_OFFLINE_HELP } from "../_lib/brain.js";
 
 const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "style": "style", "cfg": "run_config_json", "cat": "custom_category"};
 const INBOX_STATE_PATH = "_state/tg_inbox.json";
@@ -214,19 +214,19 @@ function _mdIstNow() {
   };
 }
 
-async function _mdLoadState(env) {
-  const r = await sbRest(env, "system_settings?key=eq.morning_digest_state&select=value_json&limit=1");
+async function _mdLoadState(env, key = "morning_digest_state") {
+  const r = await sbRest(env, `system_settings?key=eq.${encodeURIComponent(key)}&select=value_json&limit=1`);
   if (r.ok && Array.isArray(r.data) && r.data[0] && typeof r.data[0].value_json === "object") {
     return { ...r.data[0].value_json };
   }
   return null;
 }
 
-async function _mdSaveState(env, state) {
+async function _mdSaveState(env, state, key = "morning_digest_state") {
   await sbRest(env, "system_settings?on_conflict=key", {
     method: "POST",
     prefer: "resolution=merge-duplicates",
-    body: { key: "morning_digest_state", value_json: state },
+    body: { key, value_json: state },
   });
 }
 
@@ -947,7 +947,7 @@ async function processTelegramUpdate(update, env, origin = "") {
         }
         _lines.push(
           "",
-          `[LAPTOP WORKER] ${_w.online ? `ONLINE (${_w.age_sec}s ago, Antigravity ready)` : `OFFLINE (${_w.reason}${_w.age_sec !== null ? `, ${_w.age_sec}s ago` : ""})`}`,
+          `[LAPTOP WORKER] ${_w.online ? `ONLINE (${_w.age_sec}s ago, Antigravity ready)` : `OFFLINE (${_w.reason}${_w.age_sec !== null ? `, ${_w.age_sec}s ago` : ""})\n${LOCAL_WORKER_OFFLINE_HELP}`}`,
           "[HYBRID EPISODE QUEUE]"
         );
         if (_q.ok) {
@@ -1319,7 +1319,27 @@ async function processTelegramUpdate(update, env, origin = "") {
         await enqueueDigestTopic({ env, tg, chatId, title: top.title, niche: top.niche, source: "telegram_digest_auto" });
         return;
       }
-      if (["eq_approve", "eq_schedule", "eq_reject"].includes(cmd)) {
+      // [PATCH] Daytime News Pulse inline buttons (uses separate news_pulse_state)
+      if (cmd === "mp_pick") {
+        const idx = Number(draftId || 0);
+        const pState = await _mdLoadState(env, "news_pulse_state");
+        const cands = Array.isArray(pState?.candidates) ? pState.candidates : [];
+        const picked = cands[idx];
+        if (!picked || !picked.title) {
+          await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Pulse topic expired ya nahi mila.", show_alert: true });
+          return;
+        }
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Queueing Pulse #${idx + 1}...` });
+        const enqOut = await enqueueDigestTopic({ env, tg, chatId, title: picked.title, niche: picked.niche, source: "telegram_pulse" });
+        if (enqOut?.ok && pState) {
+          const pTops = Array.isArray(pState.picked_topics) ? [...pState.picked_topics] : [];
+          if (!pTops.includes(picked.title)) pTops.push(picked.title);
+          pState.picked_topics = pTops;
+          await _mdSaveState(env, pState, "news_pulse_state");
+        }
+        return;
+      }
+      if (["eq_approve", "eq_schedule", "eq_post_now", "eq_reject"].includes(cmd)) {
         const eqAct = cmd.replace(/^eq_/, "");
         const cbRes = await handleEpisodeCallbackAction({ env, queueId: draftId, action: eqAct });
         await tgApi(tg.token, "answerCallbackQuery", {

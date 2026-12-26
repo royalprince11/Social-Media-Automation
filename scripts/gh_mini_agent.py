@@ -2463,7 +2463,14 @@ def _try_surgical_studio_kit_edit(
         if queue_id and env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID"):
             try:
                 import httpx as _hx
-                _card = build_approval_card_payload(queue_id, title=str(seo_pkg.get("yt_title") or ""), seo=seo_pkg, env=env)
+                _card = build_approval_card_payload(
+                    queue_id,
+                    title=str(seo_pkg.get("yt_title") or ""),
+                    seo=seo_pkg,
+                    runner="github_mini_agent",
+                    job_id=new_job_id,
+                    env=env,
+                )
                 _hx.post(
                     f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN'].strip()}/sendMessage",
                     json={"chat_id": env["TELEGRAM_CHAT_ID"].strip(), "disable_web_page_preview": True, **_card},
@@ -3247,6 +3254,29 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         seo_pkg = seo_packager.build_seo_package(
             topic, niche, merged_beats, sources_txt=public_sources_txt, compliance_result=comp_res, job_dir=job_dir, use_llm=True, env=env,
         )
+        try:
+            from scripts.story_dossier import build_chapter_dossier, publish_dossier_to_vault, save_chapter_dossier
+            _dos_md = build_chapter_dossier(
+                queue_id=queue_id,
+                job_id=job_id,
+                topic=topic,
+                niche=niche,
+                age_hours=bundle.get("age_hours") if isinstance(bundle, dict) else None,
+                runner="github_mini_agent",
+                duration_sec=total_sec,
+                beats=(sk_props.get("beats") if isinstance(sk_props, dict) else merged_beats),
+                photos=photos,
+                clips=clips,
+                bundle=bundle if isinstance(bundle, dict) else {},
+                harvest=harvest if isinstance(harvest, dict) else {},
+                seo=seo_pkg,
+                env=env,
+            )
+            save_chapter_dossier(job_dir, _dos_md)
+            _ok_dv, _info_dv = publish_dossier_to_vault(_dos_md, env=env)
+            print(f"[GH-FALLBACK] chapter_dossier vault ok={_ok_dv} info={_info_dv}", flush=True)
+        except Exception as _dos_exc:
+            print(f"[GH-FALLBACK WARN] chapter_dossier skipped: {type(_dos_exc).__name__}", flush=True)
         seo_packager.cleanup_old_assets(keep_latest=3, protected_job_ids={job_id})
 
         hook_prop = templates_used[0] if templates_used else ("safe_photo_desk" if used_fallback else "llm_bespoke_desk")
@@ -3305,7 +3335,14 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         if queue_id and env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID"):
             try:
                 from scripts.social_sync import build_approval_card_payload
-                _card = build_approval_card_payload(queue_id, title=str(seo_pkg.get("yt_title") or ""), seo=seo_pkg, env=env)
+                _card = build_approval_card_payload(
+                    queue_id,
+                    title=str(seo_pkg.get("yt_title") or ""),
+                    seo=seo_pkg,
+                    runner="github_mini_agent",
+                    job_id=job_id,
+                    env=env,
+                )
                 httpx.post(
                     f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN'].strip()}/sendMessage",
                     json={"chat_id": env["TELEGRAM_CHAT_ID"].strip(), "disable_web_page_preview": True, **_card},

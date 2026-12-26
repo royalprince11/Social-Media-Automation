@@ -1,12 +1,14 @@
-"""Morning Trend Digest (04:00 IST) & Auto-Pick (07:00 IST) — Patch 5B.
+"""Morning Trend Digest (04:00 IST), Auto-Pick (07:00 IST) & News Pulse (10:30/14:30/18:30 IST).
 
-- `--mode send`      : Fetch top 8 viewer-first Indian trends, save to Supabase
-                       `system_settings.morning_digest_state`, and send Telegram
-                       digest with [1]-[8], [+ Add Topic], and [Auto-Pick] buttons.
-- `--mode auto-pick` : If user has not filled today's `daily_post_cap` by 07:00 IST,
-                       automatically enqueue the top-ranked topic(s) as `pending`
-                       (`runner_preference=auto`) so 07:00 AM local wake (Antigravity)
-                       can claim them first, with 07:15 AM GH fallback if offline.
+- `--mode send`      : Fetch top 8 viewer-first Indian trends (with age_hours), save to
+                       `system_settings.morning_digest_state`, and send Telegram digest
+                       with [1]-[8], [+ Add Topic], and [Auto-Pick] buttons.
+- `--mode auto-pick` : If user has not filled today's cap by 07:00 IST, auto-enqueue
+                       high-confidence topics (`viewer_score >= 7.5`, max 2 in morning
+                       batch when `daily_post_cap == 'auto'`).
+- `--mode pulse`     : Daytime breaking news pulse (`age_hours <= 8`, `viewer_score >= 7.5`,
+                       deduped against today's queue/digest/pulses). Silent if 0 fresh
+                       stories or YouTube quota ceiling is reached.
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from boardroom_engine.trends_radar import fetch_indian_trends  # noqa: E402
 from scripts.social_sync import (  # noqa: E402
     _compute_smart_slot_ist,
     _get_daily_post_cap,
+    _get_posting_policy,
     _parse_iso_utc,
     _sb_rest,
 )
@@ -35,6 +38,10 @@ from studio_v14 import job_queue  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
 STATE_KEY = "morning_digest_state"
+PULSE_STATE_KEY = "news_pulse_state"
+PULSE_MAX_AGE_HOURS = 8.0
+HIGH_CONF_VIEWER_SCORE = 7.5
+AUTO_MORNING_MAX_PICK = 2
 
 
 def _today_ist() -> str:
@@ -65,24 +72,89 @@ def _tg_send(env: Dict[str, str], text: str, reply_markup: Dict[str, Any] | None
         return False
 
 
-def _load_state(env: Dict[str, str]) -> Dict[str, Any]:
-    ok, _, rows, _ = _sb_rest("GET", f"system_settings?key=eq.{STATE_KEY}&select=value_json&limit=1", env=env)
+def _load_state(env: Dict[str, str], key: str = STATE_KEY) -> Dict[str, Any]:
+    ok, _, rows, _ = _sb_rest("GET", f"system_settings?key=eq.{key}&select=value_json&limit=1", env=env)
     if ok and isinstance(rows, list) and rows and isinstance(rows[0].get("value_json"), dict):
         return dict(rows[0]["value_json"])
     return {}
 
 
-def _save_state(env: Dict[str, str], state: Dict[str, Any]) -> bool:
+def _save_state(env: Dict[str, str], state: Dict[str, Any], key: str = STATE_KEY) -> bool:
     ok, code, _, err = _sb_rest(
         "POST",
         "system_settings?on_conflict=key",
         prefer="resolution=merge-duplicates",
-        body={"key": STATE_KEY, "value_json": state},
+        body={"key": key, "value_json": state},
         env=env,
     )
     if not ok:
-        print(f"[DIGEST WARN] Could not save state (HTTP {code}): {err}", flush=True)
+        print(f"[DIGEST WARN] Could not save {key} (HTTP {code}): {err}", flush=True)
     return bool(ok)
+
+
+def _norm_title_key(title: str) -> str:
+    import re as _re
+    return _re.sub(r"[^a-z0-9]+", " ", str(title or "").lower()).strip()[:96]
+
+
+def _collect_today_seen_titles(env: Dict[str, str], today_dk: str) -> set:
+    seen: set = set()
+    ok, _, rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?status=in.(pending,claimed_local,claimed_gh,awaiting_approval,approved,scheduled,published,completed)"
+        "&select=topic,status,created_at&order=id.desc&limit=60",
+        env=env,
+    )
+    if ok and isinstance(rows, list):
+        for r in rows:
+            st = str(r.get("status") or "")
+            dt = _parse_iso_utc(r.get("created_at"))
+            if st in ("pending", "claimed_local", "claimed_gh") or (dt and dt.astimezone(IST).strftime("%Y-%m-%d") == today_dk):
+                nk = _norm_title_key(r.get("topic") or "")
+                if nk:
+                    seen.add(nk)
+    ok_p, _, pv_rows, _ = _sb_rest(
+        "GET",
+        "published_videos?select=title,published_at&order=published_at.desc&limit=30",
+        env=env,
+    )
+    if ok_p and isinstance(pv_rows, list):
+        for v in pv_rows:
+            dt = _parse_iso_utc(v.get("published_at"))
+            if dt and dt.astimezone(IST).strftime("%Y-%m-%d") == today_dk:
+                nk = _norm_title_key(v.get("title") or "")
+                if nk:
+                    seen.add(nk)
+    md_st = _load_state(env, STATE_KEY)
+    if md_st.get("date_ist") == today_dk:
+        for t in (md_st.get("picked_topics") or []):
+            nk = _norm_title_key(t)
+            if nk:
+                seen.add(nk)
+        for c in (md_st.get("candidates") or []):
+            if isinstance(c, dict):
+                nk = _norm_title_key(c.get("title") or "")
+                if nk:
+                    seen.add(nk)
+    p_st = _load_state(env, PULSE_STATE_KEY)
+    if p_st.get("date_ist") == today_dk:
+        for t in (p_st.get("sent_titles") or []) + (p_st.get("picked_topics") or []):
+            nk = _norm_title_key(t)
+            if nk:
+                seen.add(nk)
+    return seen
+
+
+def _format_age(age_h: Any) -> str:
+    try:
+        if age_h is None:
+            return "fresh"
+        val = float(age_h)
+        if val < 1.0:
+            return f"{max(1, int(round(val * 60)))}m ago"
+        return f"{val:.1f}h ago"
+    except Exception:
+        return "fresh"
 
 
 def _count_today_or_active_jobs(env: Dict[str, str], today_dk: str) -> int:
@@ -113,10 +185,15 @@ def run_send(env: Dict[str, str], dry_run: bool = False) -> int:
         print("[DIGEST] automation_paused=true — skipping.", flush=True)
         return 0
     today_dk = _today_ist()
-    cap = _get_daily_post_cap(env, default_cap=1)
+    policy = _get_posting_policy(env, default_cap=1)
+    cap = int(policy["daily_cap"])
+    is_auto = policy["mode"] == "auto"
     already = _count_today_or_active_jobs(env, today_dk)
-    if already >= cap and not dry_run:
+    if (not is_auto and already >= cap) and not dry_run:
         print(f"[DIGEST] Today already has {already}/{cap} active/created jobs — skipping.", flush=True)
+        return 0
+    if is_auto and int(policy["remaining_uploads"]) <= 0 and not dry_run:
+        print(f"[DIGEST] Auto mode quota ceiling reached ({policy['yt_quota_used']}/{policy['yt_quota_soft_cap']}) — skipping.", flush=True)
         return 0
 
     raw_cands = fetch_indian_trends(limit=8, print_candidates=True)
@@ -141,15 +218,17 @@ def run_send(env: Dict[str, str], dry_run: bool = False) -> int:
     except Exception:
         slot_lbl = f"{today_dk} 19:30 IST"
 
+    cap_lbl = f"AUTO (ceiling {cap}/day, rem {policy['remaining_uploads']})" if is_auto else f"{cap}/day"
     lines = [
         f"☀️ MORNING TREND REPORT ({today_dk} · 04:00 IST)",
-        f"Daily Cap: {cap}/day | Already queued: {already} | Next Peak Slot: ~{slot_lbl}",
+        f"Daily Cap: {cap_lbl} | Already queued: {already} | Next Peak Slot: ~{slot_lbl}",
         "",
         "Top 8 viewer-first topics (pick below):",
     ]
     for it in items:
         v_tag = f" | v={it['viewer_score']}" if it.get("viewer_score") is not None else ""
-        lines.append(f"{it['idx']}. [{it['niche']}{v_tag}] {it['title']}")
+        age_tag = f" | {_format_age(it.get('age_hours'))}"
+        lines.append(f"{it['idx']}. [{it['niche']}{v_tag}{age_tag}] {it['title']}")
         if it.get("hook_angle"):
             lines.append(f"   → {it['hook_angle']}")
     lines.extend([
@@ -193,7 +272,9 @@ def run_auto_pick(env: Dict[str, str], dry_run: bool = False) -> int:
         print("[AUTO-PICK] automation_paused=true — skipping.", flush=True)
         return 0
     today_dk = _today_ist()
-    cap = _get_daily_post_cap(env, default_cap=1)
+    policy = _get_posting_policy(env, default_cap=1)
+    is_auto = policy["mode"] == "auto"
+    cap = int(policy["daily_cap"])
     state = _load_state(env)
     same_day = state.get("date_ist") == today_dk
     if same_day and state.get("status") in ("done", "auto_picked"):
@@ -201,9 +282,13 @@ def run_auto_pick(env: Dict[str, str], dry_run: bool = False) -> int:
         return 0
 
     already = _count_today_or_active_jobs(env, today_dk)
-    needed = max(0, cap - already)
+    if is_auto:
+        rem_q = int(policy["remaining_uploads"])
+        needed = max(0, min(AUTO_MORNING_MAX_PICK - already, rem_q)) if rem_q > 0 else 0
+    else:
+        needed = max(0, cap - already)
     if needed == 0:
-        print(f"[AUTO-PICK] Daily cap already met ({already}/{cap}) — skipping.", flush=True)
+        print(f"[AUTO-PICK] Daily cap/morning limit already met ({already}/{cap}, mode={policy['mode']}) — skipping.", flush=True)
         if same_day and not dry_run:
             state["status"] = "done"
             _save_state(env, state)
@@ -211,10 +296,19 @@ def run_auto_pick(env: Dict[str, str], dry_run: bool = False) -> int:
 
     pool = list(state.get("candidates") or []) if same_day else []
     if not pool:
-        pool = fetch_indian_trends(limit=6, print_candidates=True)
+        pool = fetch_indian_trends(limit=8, print_candidates=True)
     if not pool:
         print("[AUTO-PICK] No candidates available.", flush=True)
         return 0
+
+    if is_auto:
+        has_vs = any(c.get("viewer_score") is not None for c in pool)
+        if has_vs:
+            high_conf = [c for c in pool if c.get("viewer_score") is not None and float(c.get("viewer_score") or 0.0) >= HIGH_CONF_VIEWER_SCORE]
+            pool = high_conf
+            if not pool:
+                print(f"[AUTO-PICK] Auto mode: 0 candidates with viewer_score >= {HIGH_CONF_VIEWER_SCORE} — waiting for daytime pulse.", flush=True)
+                return 0
 
     picked_low = {str(t).strip().lower() for t in (state.get("picked_topics") or [])}
     queued_lines: List[str] = []
@@ -270,14 +364,103 @@ def run_auto_pick(env: Dict[str, str], dry_run: bool = False) -> int:
     return 0
 
 
+def run_pulse(env: Dict[str, str], dry_run: bool = False) -> int:
+    """Daytime News Pulse (10:30, 14:30, 18:30 IST): alert ONLY on fresh high-score India stories."""
+    if job_queue.is_automation_paused():
+        print("[PULSE] automation_paused=true — skipping.", flush=True)
+        return 0
+    today_dk = _today_ist()
+    policy = _get_posting_policy(env, default_cap=1)
+    if int(policy["remaining_uploads"]) <= 0 and not dry_run:
+        print(f"[PULSE] Quota/cap ceiling reached (mode={policy['mode']}, cap={policy['daily_cap']}, rem={policy['remaining_uploads']}) — staying silent.", flush=True)
+        return 0
+
+    seen_today = _collect_today_seen_titles(env, today_dk)
+    raw_cands = fetch_indian_trends(limit=12, print_candidates=True)
+    fresh: List[Dict[str, Any]] = []
+    for c in (raw_cands or []):
+        title = str(c.get("title") or "").strip()[:180]
+        if not title:
+            continue
+        nk = _norm_title_key(title)
+        if not nk or nk in seen_today:
+            continue
+        age_raw = c.get("age_hours")
+        vs_raw = c.get("viewer_score")
+        if age_raw is None or float(age_raw) > PULSE_MAX_AGE_HOURS:
+            continue
+        if vs_raw is None or float(vs_raw) < HIGH_CONF_VIEWER_SCORE:
+            continue
+        fresh.append({
+            "title": title,
+            "niche": str(c.get("niche") or "breaking_news").strip(),
+            "score": round(float(c.get("score") or 0.0), 1),
+            "viewer_score": round(float(vs_raw), 1),
+            "age_hours": round(float(age_raw), 1),
+            "hook_angle": str(c.get("hook_angle") or "").strip()[:100],
+        })
+        seen_today.add(nk)
+
+    fresh.sort(key=lambda x: (x["viewer_score"], -x["age_hours"], x["score"]), reverse=True)
+    top = fresh[:4]
+    if not top:
+        print(f"[PULSE] 0 fresh high-score stories (age<={PULSE_MAX_AGE_HOURS}h, v>={HIGH_CONF_VIEWER_SCORE}) — staying silent.", flush=True)
+        return 0
+
+    now_ist = datetime.now(IST).strftime("%H:%M IST")
+    lines = [
+        f"⚡ NEWS PULSE ({today_dk} · {now_ist}) — {len(top)} Fresh High-Impact Stor{'y' if len(top) == 1 else 'ies'}",
+        f"Mode: {'AUTO' if policy['mode'] == 'auto' else str(policy['daily_cap']) + '/day'} | Rem Quota Slots: {policy['remaining_uploads']}",
+        "",
+    ]
+    for i, it in enumerate(top, 1):
+        lines.append(f"{i}. [{it['niche']} | v={it['viewer_score']} | {_format_age(it['age_hours'])}] {it['title']}")
+        if it.get("hook_angle"):
+            lines.append(f"   → {it['hook_angle']}")
+    msg = "\n".join(lines)
+
+    row1 = [{"text": str(i + 1), "callback_data": f"mp_pick:{i}"} for i in range(len(top))]
+    kb = [row1, [{"text": "➕ Add Topic", "callback_data": "md_add:0"}]]
+
+    if dry_run:
+        print("\n--- DRY-RUN PULSE MESSAGE ---")
+        print(msg)
+        print("BUTTONS:", [[b["text"] for b in r] for r in kb])
+        return 0
+
+    prev_p = _load_state(env, PULSE_STATE_KEY)
+    same_day = prev_p.get("date_ist") == today_dk
+    sent_titles = list(prev_p.get("sent_titles") or []) if same_day else []
+    picked_ids = list(prev_p.get("picked_ids") or []) if same_day else []
+    picked_topics = list(prev_p.get("picked_topics") or []) if same_day else []
+    for it in top:
+        if it["title"] not in sent_titles:
+            sent_titles.append(it["title"])
+    pulse_state = {
+        "date_ist": today_dk,
+        "daily_cap": int(policy["daily_cap"]),
+        "candidates": top,
+        "sent_titles": sent_titles[-40:],
+        "picked_ids": picked_ids,
+        "picked_topics": picked_topics,
+        "sent_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    _save_state(env, pulse_state, key=PULSE_STATE_KEY)
+    ok = _tg_send(env, msg, reply_markup={"inline_keyboard": kb})
+    print(f"[PULSE] Sent={ok} | fresh={len(top)} | rem_uploads={policy['remaining_uploads']}", flush=True)
+    return 0
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Morning Trend Digest & Auto-Pick")
-    ap.add_argument("--mode", required=True, choices=["send", "auto-pick"])
+    ap = argparse.ArgumentParser(description="Morning Trend Digest, Auto-Pick & Daytime News Pulse")
+    ap.add_argument("--mode", required=True, choices=["send", "auto-pick", "pulse"])
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     env = load_env()
     if args.mode == "send":
         return run_send(env, dry_run=args.dry_run)
+    if args.mode == "pulse":
+        return run_pulse(env, dry_run=args.dry_run)
     return run_auto_pick(env, dry_run=args.dry_run)
 
 

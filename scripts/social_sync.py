@@ -386,29 +386,101 @@ def _is_generic_short_comment(text: str) -> bool:
     return len(words) == 1 and len(words[0]) <= 3
 
 
-def _get_daily_post_cap(env: Dict[str, str], default_cap: int = 1) -> int:
-    ok, _, rows, _ = _sb_rest("GET", "system_settings?key=eq.daily_post_cap&select=value_json&limit=1", env=env)
-    if ok and isinstance(rows, list) and rows:
-        try:
-            n = int(rows[0].get("value_json"))
-            if 1 <= n <= 10:
-                return n
-        except Exception:
-            pass
+MIN_POST_SPACING_MIN = 120
+AUTO_MODE_MAX_CAP = 8
+AUTO_MODE_WINDOWS_IST = [(8, 30), (11, 0), (13, 30), (16, 0), (19, 0), (21, 30)]
+
+
+def _get_yt_soft_cap(env: Dict[str, str]) -> int:
     try:
-        n = int(env.get("DAILY_POST_CAP") or default_cap)
-        if 1 <= n <= 10:
-            return n
+        env_sc = int(str(env.get("YT_DAILY_QUOTA_SOFT_CAP") or "").strip())
+        if env_sc >= YT_COST_UPLOAD:
+            return env_sc
     except Exception:
         pass
-    return default_cap
+    return YT_DAILY_QUOTA_SOFT_CAP
 
 
-def _compute_smart_slot_ist(env: Dict[str, str], *, skip_today: bool = False, exclude_qid: int = 0, use_jitter: bool = True) -> Tuple[str, str]:
+def _get_posting_policy(env: Dict[str, str], default_cap: int = 1) -> Dict[str, Any]:
+    """Return dynamic posting policy supporting `daily_post_cap = 'auto'` and legacy integer caps."""
+    raw_val: Any = None
+    ok, _, rows, _ = _sb_rest("GET", "system_settings?key=eq.daily_post_cap&select=value_json&limit=1", env=env)
+    if ok and isinstance(rows, list) and rows:
+        raw_val = rows[0].get("value_json")
+    if raw_val is None or str(raw_val).strip() == "":
+        env_val = str(env.get("DAILY_POST_CAP") or "").strip()
+        raw_val = env_val if env_val else default_cap
+
+    is_auto = isinstance(raw_val, str) and raw_val.strip().lower() == "auto"
+    soft_cap = _get_yt_soft_cap(env)
+    used_quota = 0
+    try:
+        used_quota = _get_yt_quota(env)
+    except Exception:
+        used_quota = 0
+    remaining_quota = max(0, soft_cap - used_quota)
+    quota_remaining_uploads = min(AUTO_MODE_MAX_CAP, remaining_quota // YT_COST_UPLOAD)
+
+    published_today = 0
+    try:
+        published_today = _count_published_today_ist(env)
+    except Exception:
+        published_today = 0
+
+    if is_auto:
+        daily_cap = min(AUTO_MODE_MAX_CAP, published_today + quota_remaining_uploads)
+        return {
+            "mode": "auto",
+            "raw_value": "auto",
+            "daily_cap": int(daily_cap),
+            "published_today": int(published_today),
+            "remaining_uploads": int(quota_remaining_uploads),
+            "yt_quota_used": int(used_quota),
+            "yt_quota_soft_cap": int(soft_cap),
+            "min_spacing_min": MIN_POST_SPACING_MIN,
+        }
+
+    fixed_cap = default_cap
+    try:
+        n = int(raw_val)
+        if 1 <= n <= 10:
+            fixed_cap = n
+    except Exception:
+        pass
+    rem_fixed = max(0, min(fixed_cap - published_today, quota_remaining_uploads))
+    return {
+        "mode": "fixed",
+        "raw_value": int(fixed_cap),
+        "daily_cap": int(fixed_cap),
+        "published_today": int(published_today),
+        "remaining_uploads": int(rem_fixed),
+        "yt_quota_used": int(used_quota),
+        "yt_quota_soft_cap": int(soft_cap),
+        "min_spacing_min": MIN_POST_SPACING_MIN,
+    }
+
+
+def _get_daily_post_cap(env: Dict[str, str], default_cap: int = 1) -> int:
+    """Backward-compatible helper returning the effective integer ceiling (dynamic when 'auto')."""
+    return int(_get_posting_policy(env, default_cap=default_cap)["daily_cap"])
+
+
+def _compute_smart_slot_ist(
+    env: Dict[str, str],
+    *,
+    skip_today: bool = False,
+    exclude_qid: int = 0,
+    use_jitter: bool = True,
+    urgent: bool = False,
+) -> Tuple[str, str]:
     now_utc = _utc_now()
-    cap = _get_daily_post_cap(env, default_cap=1)
+    policy = _get_posting_policy(env, default_cap=1)
+    cap = int(policy["daily_cap"])
+    is_auto = policy["mode"] == "auto"
+    spacing_sec = int(policy["min_spacing_min"]) * 60
     day_counts: Dict[str, set] = {}
     occupied_utc: List[datetime] = []
+    past_post_times: List[datetime] = []
 
     def _add_day(dt_utc: Optional[datetime], key: str) -> None:
         if not dt_utc:
@@ -425,12 +497,14 @@ def _compute_smart_slot_ist(env: Dict[str, str], *, skip_today: bool = False, ex
         for r in eq_rows:
             if exclude_qid and int(r.get("id") or 0) == exclude_qid:
                 continue
-            ref = r.get("scheduled_for") if r.get("status") == "scheduled" else (r.get("completed_at") or r.get("scheduled_for") or r.get("created_at"))
+            st = str(r.get("status") or "")
+            ref = r.get("scheduled_for") if st == "scheduled" else (r.get("completed_at") or r.get("scheduled_for") or r.get("created_at"))
             dt = _parse_iso_utc(ref)
             if dt:
                 _add_day(dt, f"q:{r['id']}")
-                if r.get("status") == "scheduled":
-                    occupied_utc.append(dt)
+                occupied_utc.append(dt)
+                if st in ("published", "approved"):
+                    past_post_times.append(dt)
 
     ok_p, _, pv_rows, _ = _sb_rest(
         "GET",
@@ -444,21 +518,39 @@ def _compute_smart_slot_ist(env: Dict[str, str], *, skip_today: bool = False, ex
             dt = _parse_iso_utc(v.get("published_at"))
             if not dt:
                 continue
+            if exclude_qid and int(v.get("queue_id") or 0) == exclude_qid:
+                continue
             if v.get("queue_id"):
                 _add_day(dt, f"q:{v['queue_id']}")
+            occupied_utc.append(dt)
+            past_post_times.append(dt)
             h = dt.astimezone(_IST_TZ).hour
             h_stats.setdefault(h, []).append(float(v.get("engagement_rate") or 0.0))
         if len(pv_rows) >= 5 and h_stats:
             best_hour = max(h_stats.keys(), key=lambda h: sum(h_stats[h]) / max(1, len(h_stats[h])))
 
+    today_dk = now_utc.astimezone(_IST_TZ).strftime("%Y-%m-%d")
+    if urgent and not skip_today and cap > 0 and len(day_counts.get(today_dk, set())) < cap:
+        imm_utc = now_utc + timedelta(minutes=2)
+        last_post_ok = (not past_post_times) or all((imm_utc - dt).total_seconds() >= spacing_sec for dt in past_post_times if dt <= imm_utc)
+        no_conflict = all(abs((odt - imm_utc).total_seconds()) >= spacing_sec for odt in occupied_utc)
+        if last_post_ok and no_conflict:
+            return _utc_iso(imm_utc), imm_utc.astimezone(_IST_TZ).strftime("%Y-%m-%d %H:%M IST")
+
+    effective_day_cap = max(1, cap)
     start_off = 1 if skip_today else 0
     for day_off in range(start_off, 10):
         base_ist = (now_utc + timedelta(days=day_off)).astimezone(_IST_TZ)
         dk = base_ist.strftime("%Y-%m-%d")
-        if len(day_counts.get(dk, set())) >= cap:
+        if day_off == 0 and cap <= 0:
+            continue
+        if len(day_counts.get(dk, set())) >= effective_day_cap:
             continue
         is_wknd = base_ist.weekday() >= 5
-        windows = [(19, 30), (10, 30), (21, 15), (14, 0)] if is_wknd else [(19, 30), (21, 0), (8, 30), (13, 0)]
+        if is_auto:
+            windows = list(AUTO_MODE_WINDOWS_IST)
+        else:
+            windows = [(19, 30), (10, 30), (21, 15), (14, 0)] if is_wknd else [(19, 30), (21, 0), (8, 30), (13, 0)]
         if best_hour is not None:
             windows.sort(key=lambda w: abs(w[0] - best_hour))
         for hh, mm in windows:
@@ -466,9 +558,9 @@ def _compute_smart_slot_ist(env: Dict[str, str], *, skip_today: bool = False, ex
             jitter_sec = random.randint(0, 49) if use_jitter else 0
             cand_ist = base_ist.replace(hour=hh, minute=mm, second=0, microsecond=0) + timedelta(minutes=jitter_min, seconds=jitter_sec)
             cand_utc = cand_ist.astimezone(timezone.utc)
-            if cand_utc < now_utc + timedelta(minutes=25):
+            if cand_utc < now_utc + timedelta(minutes=20):
                 continue
-            if any(abs((odt - cand_utc).total_seconds()) < 5400 for odt in occupied_utc):
+            if any(abs((odt - cand_utc).total_seconds()) < spacing_sec for odt in occupied_utc):
                 continue
             return _utc_iso(cand_utc), cand_ist.strftime("%Y-%m-%d %H:%M IST")
 
@@ -502,77 +594,240 @@ def _count_published_today_ist(env: Dict[str, str]) -> int:
     return len(seen)
 
 
-# [PATCH] Patch 4: Unified Telegram approval card with full SEO preview, slot preview & privacy status
+def _last_published_utc(env: Dict[str, str]) -> Optional[datetime]:
+    cands: List[datetime] = []
+    ok_p, _, pv_rows, _ = _sb_rest("GET", "published_videos?select=published_at&order=published_at.desc&limit=5", env=env)
+    if ok_p and isinstance(pv_rows, list):
+        for v in pv_rows:
+            dt = _parse_iso_utc(v.get("published_at"))
+            if dt:
+                cands.append(dt)
+    ok_e, _, eq_rows, _ = _sb_rest("GET", "episode_queue?status=eq.published&select=completed_at&order=completed_at.desc&limit=5", env=env)
+    if ok_e and isinstance(eq_rows, list):
+        for r in eq_rows:
+            dt = _parse_iso_utc(r.get("completed_at"))
+            if dt:
+                cands.append(dt)
+    return max(cands) if cands else None
+
+
+def _load_local_seo_fallback(job_id: str) -> Dict[str, Any]:
+    jid = str(job_id or "").strip()
+    if not jid:
+        return {}
+    for base_name in ("boardroom_output", "boardroom_out"):
+        jdir = ROOT_DIR / base_name / jid
+        if not jdir.is_dir():
+            continue
+        for fname in ("seo_package.json", "seo_pkg.json"):
+            fp = jdir / fname
+            if fp.is_file():
+                try:
+                    data = json.loads(fp.read_text(encoding="utf-8"))
+                    if isinstance(data, dict) and (data.get("yt_title") or data.get("description")):
+                        return data
+                except Exception:
+                    continue
+    return {}
+
+
+def format_instagram_caption(seo: Dict[str, Any], topic: str = "") -> str:
+    """Build clean copy-ready Instagram Reels caption (strips raw long URLs, keeps source names)."""
+    s = seo if isinstance(seo, dict) else {}
+    hook = re.sub(r"\s+", " ", str(s.get("yt_title") or topic or "").strip())
+    raw_desc = str(s.get("description") or "").strip()
+
+    body_lines: List[str] = []
+    source_names: List[str] = []
+    seen_src: set = set()
+    section = "body"
+    for ln in raw_desc.splitlines():
+        st = ln.strip()
+        low = st.lower()
+        if low.startswith("disclosures:"):
+            section = "disc"
+            continue
+        if low.startswith("verified sources:") or low.startswith("sources:"):
+            section = "src"
+            continue
+        if section == "body":
+            if not st:
+                continue
+            # Drop pure hashtag tail lines
+            tokens = st.split()
+            if tokens and all(t.startswith("#") for t in tokens):
+                continue
+            cleaned = re.sub(r"https?://\S+", "", st)
+            cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" -|•")
+            if cleaned:
+                body_lines.append(cleaned)
+        elif section == "src":
+            if not st or st == "...":
+                continue
+            if re.match(r"^(JOB_ID|RUNNER|TOPIC|NICHE_WORLD|COMPLIANCE|RENDER_MODE|TEMPLATES_USED|USED_MEDIA_COUNT|VISION_QA|DURATION_SEC|RENDER):", st):
+                continue
+            # Extract publisher name from patterns like "- Reuters: https://..." or "- photo_01.jpg (Wikimedia Commons): https://..."
+            item = re.sub(r"^[-•*]\s*", "", st)
+            paren_m = re.search(r"\(([^()]{2,48})\)", item)
+            name = ""
+            if paren_m and not re.search(r"https?://", paren_m.group(1)):
+                name = paren_m.group(1).strip()
+            else:
+                no_url = re.sub(r"https?://\S+", "", item).strip(" :-–—|")
+                name = no_url.split(":")[0].strip(" -–—|")
+            if name and len(name) >= 2 and not re.search(r"\.(jpg|jpeg|png|webp|mp4)$", name, re.I):
+                lk = name.lower()
+                if lk not in seen_src:
+                    seen_src.add(lk)
+                    source_names.append(name[:40])
+                    if len(source_names) >= 5:
+                        continue
+
+    body = "\n".join(body_lines).strip()
+    body = re.sub(r"https?://\S+", "", body).strip()
+    if len(body) > 900:
+        body = body[:897].rstrip() + "..."
+
+    tags_raw = s.get("ig_hashtags") if isinstance(s.get("ig_hashtags"), list) and s.get("ig_hashtags") else (s.get("yt_hashtags") if isinstance(s.get("yt_hashtags"), list) else [])
+    tags = [str(t).strip() for t in tags_raw if str(t).strip().startswith("#")][:12]
+    if not tags:
+        tags = ["#Reels", "#ReelsIndia", "#India", "#HindiReels"]
+
+    parts: List[str] = []
+    if hook:
+        parts.append(hook)
+    if body and body.lower() != hook.lower():
+        parts.append(body)
+    if source_names:
+        parts.append("Sources: " + ", ".join(source_names))
+    if bool(s.get("requires_synthetic_disclosure", True)):
+        parts.append("ℹ️ AI-assisted voice & motion graphics | Facts verified.")
+    parts.append(" ".join(tags))
+    out = "\n\n".join(p for p in parts if p).strip()
+    return out[:2100]
+
+
+# [PATCH] V2 Core: Unified Telegram approval card with separate YT/IG copy, First Comment & auto-schedule preview
 def build_approval_card_payload(
     queue_id: int,
     *,
     title: str = "",
     seo: Optional[Dict[str, Any]] = None,
+    runner: str = "",
+    job_id: str = "",
     env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     e = env if env is not None else load_env()
     seo_obj: Dict[str, Any] = dict(seo) if isinstance(seo, dict) else {}
     topic_fb = str(title or "").strip()
+    runner_lbl = str(runner or "").strip()
+    jid = str(job_id or "").strip()
+    niche = ""
 
-    if not seo_obj and queue_id:
+    if queue_id:
         try:
             ok_q, _, rows, _ = _sb_rest(
                 "GET",
-                f"episode_queue?id=eq.{int(queue_id)}&select=seo_json,topic&limit=1",
+                f"episode_queue?id=eq.{int(queue_id)}&select=seo_json,topic,runner_used,job_id,niche&limit=1",
                 env=e,
             )
             if ok_q and isinstance(rows, list) and rows:
-                if isinstance(rows[0].get("seo_json"), dict):
-                    seo_obj = dict(rows[0]["seo_json"])
+                row0 = rows[0]
+                if not seo_obj.get("description") and isinstance(row0.get("seo_json"), dict):
+                    merged = dict(row0["seo_json"])
+                    merged.update({k: v for k, v in seo_obj.items() if v})
+                    seo_obj = merged
                 if not topic_fb:
-                    topic_fb = str(rows[0].get("topic") or "").strip()
+                    topic_fb = str(row0.get("topic") or "").strip()
+                if not runner_lbl:
+                    runner_lbl = str(row0.get("runner_used") or "").strip()
+                if not jid:
+                    jid = str(row0.get("job_id") or "").strip()
+                niche = str(row0.get("niche") or "").strip().lower()
         except Exception:
             pass
 
+    if (not seo_obj.get("description") or not seo_obj.get("yt_title")) and jid:
+        local_seo = _load_local_seo_fallback(jid)
+        if local_seo:
+            merged = dict(local_seo)
+            merged.update({k: v for k, v in seo_obj.items() if v})
+            seo_obj = merged
+
     yt_title = str(seo_obj.get("yt_title") or topic_fb or f"Queue #{queue_id}").strip()
     desc = str(seo_obj.get("description") or "").strip()
-    desc_short = (desc[:1100] + "...") if len(desc) > 1100 else (desc or "(no description)")
     yt_tags = seo_obj.get("yt_hashtags") if isinstance(seo_obj.get("yt_hashtags"), list) else []
-    ig_tags = seo_obj.get("ig_hashtags") if isinstance(seo_obj.get("ig_hashtags"), list) else []
-    tags_line = " ".join(str(t).strip() for t in (yt_tags or ig_tags)[:10] if str(t).strip()) or "(none)"
+    tags_line = " ".join(str(t).strip() for t in yt_tags[:10] if str(t).strip()) or "#Shorts"
+    ig_caption = format_instagram_caption(seo_obj, topic=yt_title)
+    first_comment = str(seo_obj.get("pinned_comment_question") or "").strip()
 
-    cap = _get_daily_post_cap(e, default_cap=1)
+    runner_badge = runner_lbl or "unknown"
+    if runner_lbl == "antigravity_local":
+        runner_badge = "LOCAL v15"
+    elif runner_lbl == "github_mini_agent":
+        runner_badge = "GH FALLBACK"
+
+    policy = _get_posting_policy(e, default_cap=1)
+    is_urgent = niche in ("breaking_news", "breaking_disaster")
+    mode_tag = "Mode: AUTO" if policy["mode"] == "auto" else f"Mode: {policy['daily_cap']}/day"
     try:
-        _, slot_lbl = _compute_smart_slot_ist(e, exclude_qid=int(queue_id), use_jitter=False)
-        slot_line = f"~{slot_lbl} (±jitter on click, cap {cap}/day)"
+        _, slot_lbl = _compute_smart_slot_ist(e, exclude_qid=int(queue_id), use_jitter=False, urgent=is_urgent)
+        slot_line = f"~{slot_lbl} ({mode_tag}, ceiling {policy['daily_cap']}/day, spacing 120m)"
     except Exception:
-        slot_line = f"Next peak IST slot (cap {cap}/day)"
+        slot_line = f"Next optimal IST slot ({mode_tag})"
 
     yt_priv_line = "🔒 YouTube: Private (YT Studio mein Public flip karna padega)"
+    ig_status_line = "📱 Instagram: Manual Reel needed (copy caption below)"
     try:
-        ok_c, _, chs, _ = _sb_rest("GET", "channels?platform=eq.youtube&select=is_verified_app&limit=1", env=e)
-        if ok_c and isinstance(chs, list) and chs and bool(chs[0].get("is_verified_app")):
-            yt_priv_line = "🌐 YouTube: Public (verified app)"
+        ok_c, _, chs, _ = _sb_rest("GET", "channels?select=platform,is_verified_app", env=e)
+        if ok_c and isinstance(chs, list):
+            for ch in chs:
+                plat = str(ch.get("platform") or "").lower()
+                if plat == "youtube" and bool(ch.get("is_verified_app")):
+                    yt_priv_line = "🌐 YouTube: Public (verified app)"
+                elif plat == "instagram":
+                    ig_status_line = "✅ Instagram: Connected (auto-Reel on publish)"
     except Exception:
         pass
 
-    text = "\n".join([
-        f"📋 Queue #{queue_id} — Ready for Review",
-        "",
-        f"📌 Title: {yt_title}",
-        "",
-        f"📝 Caption / Description:\n{desc_short}",
-        "",
-        f"🏷️ Hashtags: {tags_line}",
-        "",
-        "🕒 Posting Timing:",
-        "• Approve & Publish → Turant post (~1-2 min)",
-        f"• Schedule → {slot_line}",
-        yt_priv_line,
-    ])[:3900]
+    ig_block = ig_caption[:950] + ("..." if len(ig_caption) > 950 else "")
+    fc_line = f"💬 First Comment:\n{first_comment[:240]}" if first_comment else "💬 First Comment: (none)"
+
+    def _assemble(desc_limit: int) -> str:
+        d_txt = (desc[:desc_limit].rstrip() + "...") if len(desc) > desc_limit else (desc or "(description pending)")
+        parts = [
+            f"📋 Queue #{queue_id} — Ready for Review [{runner_badge}]",
+            "",
+            f"▶️ YouTube Title: {yt_title}",
+            f"📝 YT Description:\n{d_txt}",
+            f"🏷️ YT Hashtags: {tags_line}",
+            "",
+            f"📸 Instagram Caption (Copy-Ready):\n{ig_block}",
+            "",
+            fc_line,
+            "",
+            "🕒 Auto-Schedule Preview:",
+            f"• ✅ Approve & Auto-Post → {slot_line}",
+            "• ⚡ Post Now → Turant upload override",
+            yt_priv_line,
+            ig_status_line,
+        ]
+        return "\n".join(parts)
+
+    text = _assemble(900)
+    if len(text) > 3900:
+        over = len(text) - 3880
+        text = _assemble(max(180, 900 - over))
+    if len(text) > 3900:
+        text = text[:3897] + "..."
 
     return {
         "text": text,
         "reply_markup": {
             "inline_keyboard": [
                 [
-                    {"text": "Approve & Publish", "callback_data": f"eq_approve:{queue_id}"},
-                    {"text": "Schedule", "callback_data": f"eq_schedule:{queue_id}"},
+                    {"text": "✅ Approve & Auto-Post", "callback_data": f"eq_approve:{queue_id}"},
+                    {"text": "⚡ Post Now", "callback_data": f"eq_post_now:{queue_id}"},
                 ],
                 [
                     {"text": "✏️ Edit Caption", "callback_data": f"eq_cap:{queue_id}"},
@@ -664,7 +919,7 @@ def _upload_instagram_reel(channel: Dict[str, Any], video_url: str, seo: Dict[st
     ig_id = str(channel.get("external_id") or "").strip()
     if not (tok and ig_id and video_url):
         return False, {}, "ig_missing_token_id_or_url"
-    caption = f"{seo.get('yt_title', '')}\n\n{seo.get('description', '')}\n{' '.join(seo.get('ig_hashtags') or [])}"[:2100]
+    caption = format_instagram_caption(seo)
     try:
         cr = httpx.post(
             f"https://graph.facebook.com/{GRAPH_VER}/{ig_id}/media",
@@ -779,6 +1034,80 @@ def _auto_promote_timed_out_approvals(env: Dict[str, str]) -> List[int]:
     return promoted
 
 
+def _post_youtube_first_comment(channel: Dict[str, Any], video_id: str, comment_text: str, env: Dict[str, str]) -> Tuple[bool, str]:
+    """Post top-level first comment on YouTube via official Data API v3 (`youtube.force-ssl`). Fail-soft."""
+    txt = str(comment_text or "").strip()[:800]
+    vid = str(video_id or "").strip()
+    if not (txt and vid):
+        return False, "empty"
+    if _get_yt_quota(env) + YT_COST_COMMENT_REPLY > _get_yt_soft_cap(env):
+        return False, "yt_quota_guard"
+    tok = _refresh_youtube_token(channel, env)
+    if not tok:
+        return False, "yt_token_missing"
+    try:
+        chk = httpx.get(
+            "https://www.googleapis.com/youtube/v3/commentThreads",
+            params={"part": "snippet", "videoId": vid, "maxResults": 10},
+            headers={"Authorization": f"Bearer {tok}"},
+            timeout=15.0,
+        )
+        if chk.status_code == 200:
+            _add_yt_quota(YT_COST_LIST, env)
+            norm_target = re.sub(r"\s+", " ", txt.lower())
+            for it in (chk.json().get("items") or []):
+                sn = ((it.get("snippet") or {}).get("topLevelComment") or {}).get("snippet") or {}
+                existing_txt = re.sub(r"\s+", " ", str(sn.get("textOriginal") or "").lower()).strip()
+                if _is_own_channel_comment(channel, str(sn.get("authorDisplayName") or ""), str((sn.get("authorChannelId") or {}).get("value") or "")):
+                    if existing_txt == norm_target or "?" in existing_txt:
+                        return True, "already_posted"
+        r = httpx.post(
+            "https://www.googleapis.com/youtube/v3/commentThreads?part=snippet",
+            headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+            json={"snippet": {"videoId": vid, "topLevelComment": {"snippet": {"textOriginal": txt}}}},
+            timeout=15.0,
+        )
+        if r.status_code in (200, 201):
+            _add_yt_quota(YT_COST_COMMENT_REPLY, env)
+            return True, "posted"
+        return False, f"HTTP_{r.status_code}"
+    except Exception as exc:
+        return False, type(exc).__name__
+
+
+def _post_instagram_first_comment(channel: Dict[str, Any], media_id: str, comment_text: str, env: Dict[str, str]) -> Tuple[bool, str]:
+    """Post top-level first comment on Instagram Reel via official Graph API. Fail-soft."""
+    txt = str(comment_text or "").strip()[:800]
+    mid = str(media_id or "").strip()
+    if not (txt and mid):
+        return False, "empty"
+    tok = _refresh_instagram_token_if_due(channel, env)
+    if not tok:
+        return False, "ig_token_missing"
+    try:
+        chk = httpx.get(
+            f"https://graph.facebook.com/{GRAPH_VER}/{mid}/comments",
+            params={"fields": "id,text,username", "limit": 10, "access_token": tok},
+            timeout=15.0,
+        )
+        if chk.status_code == 200:
+            norm_target = re.sub(r"\s+", " ", txt.lower())
+            for it in (chk.json().get("data") or []):
+                existing_txt = re.sub(r"\s+", " ", str(it.get("text") or "").lower()).strip()
+                if _is_own_channel_comment(channel, str(it.get("username") or "")) and (existing_txt == norm_target or "?" in existing_txt):
+                    return True, "already_posted"
+        r = httpx.post(
+            f"https://graph.facebook.com/{GRAPH_VER}/{mid}/comments",
+            data={"message": txt, "access_token": tok},
+            timeout=15.0,
+        )
+        if r.status_code == 200:
+            return True, "posted"
+        return False, f"HTTP_{r.status_code}"
+    except Exception as exc:
+        return False, type(exc).__name__
+
+
 def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
     promoted_ids = _auto_promote_timed_out_approvals(env)
     if promoted_ids:
@@ -800,8 +1129,11 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
     if not channels:
         return {"ok": True, "published": 0, "note": "no_connected_channels"}
 
-    daily_cap = _get_daily_post_cap(env, default_cap=1)  # [PATCH] enforce_daily_post_cap
-    published_today = _count_published_today_ist(env)
+    policy = _get_posting_policy(env, default_cap=1)
+    daily_cap = int(policy["daily_cap"])
+    published_today = int(policy["published_today"])
+    last_pub_utc = _last_published_utc(env)
+    spacing_sec = int(policy["min_spacing_min"]) * 60
     pub_count = 0
     for j in jobs:
         qid = int(j["id"])
@@ -811,7 +1143,14 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
         if str(j.get("status") or "") == "scheduled" and published_today >= daily_cap:
             next_iso, next_lbl = _compute_smart_slot_ist(env, skip_today=True, exclude_qid=qid)
             _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"scheduled_for": next_iso}, env=env)
-            print(f"[SOCIAL SYNC] Daily cap ({published_today}/{daily_cap}) reached — rescheduled #{qid} to {next_lbl}.", flush=True)
+            print(f"[SOCIAL SYNC] Daily cap ({published_today}/{daily_cap}, mode={policy['mode']}) reached — rescheduled #{qid} to {next_lbl}.", flush=True)
+            continue
+        if str(j.get("status") or "") == "scheduled" and last_pub_utc and (_utc_now() - last_pub_utc).total_seconds() < spacing_sec:
+            nxt_utc = last_pub_utc + timedelta(seconds=spacing_sec)
+            nxt_iso = _utc_iso(nxt_utc)
+            nxt_lbl = nxt_utc.astimezone(_IST_TZ).strftime("%Y-%m-%d %H:%M IST")
+            _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"scheduled_for": nxt_iso}, env=env)
+            print(f"[SOCIAL SYNC] Anti-spam {policy['min_spacing_min']}m spacing — deferred #{qid} to {nxt_lbl}.", flush=True)
             continue
         video_url = _temp_video_public_url(job_id, env)
         seo = j.get("seo_json") if isinstance(j.get("seo_json"), dict) else {"yt_title": j.get("topic", "Short")}
@@ -823,8 +1162,10 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
                 mp4_bytes = vr.content
 
         any_ok = False
+        first_comment_posted = False
         errs: List[str] = []
         pub_links: List[str] = []  # [PATCH] pub_alert_links
+        first_q = str(seo.get("pinned_comment_question") or "").strip()
         for ch in channels:
             if j.get("channel_id") and int(ch["id"]) != int(j["channel_id"]):
                 continue
@@ -858,18 +1199,32 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
                     },
                     env=env,
                 )
+                if first_q:
+                    try:
+                        if plat == "youtube":
+                            fc_ok, fc_st = _post_youtube_first_comment(ch, str(meta["video_id"]), first_q, env)
+                        else:
+                            fc_ok, fc_st = _post_instagram_first_comment(ch, str(meta["video_id"]), first_q, env)
+                        if fc_ok:
+                            first_comment_posted = True
+                        else:
+                            print(f"[SOCIAL SYNC WARN] First comment skipped ({plat}): {fc_st}", flush=True)
+                    except Exception as fc_exc:
+                        print(f"[SOCIAL SYNC WARN] First comment exc ({plat}): {type(fc_exc).__name__}", flush=True)
             else:
                 errs.append(f"{plat}:{e_u}")
 
         if any_ok:
             pub_count += 1
             published_today += 1
+            last_pub_utc = _utc_now()
             _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"status": "published", "error_log": "; ".join(errs) or None}, env=env)
             delete_temp_video(job_id, env=env)
             emit_event(qid, "done", 100, f"Published queue #{qid} & cleaned temp MP4", job_id=job_id, env=env)
             _links_txt = ("\n" + "\n".join(pub_links)) if pub_links else ""
             _priv_warn = "\n⚠️ YouTube Private hai — YT Studio mein flip karo (unverified OAuth app)." if any("YOUTUBE [PRIVATE]" in _x for _x in pub_links) else ""
-            send_telegram_alert(f"✅ Published queue #{qid}: {str(j.get('topic') or '')[:120]}{_links_txt}{_priv_warn}" + (f"\nNotes: {'; '.join(errs)}" if errs else ""), env=env)
+            _fc_note = "\n💬 First comment posted (YT Studio/IG mein pin aur like kar dena — APIs support nahi karti)" if first_comment_posted else ""
+            send_telegram_alert(f"✅ Published queue #{qid}: {str(j.get('topic') or '')[:120]}{_links_txt}{_priv_warn}{_fc_note}" + (f"\nNotes: {'; '.join(errs)}" if errs else ""), env=env)
         elif errs:
             _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"error_log": "; ".join(errs)[:600]}, env=env)
     return {"ok": True, "published": pub_count}
@@ -1128,6 +1483,17 @@ def run_dry_run(env: Dict[str, str]) -> int:
     s_spam, _ = classify_comment_heuristic("Join https://spam.example free money!")
     assert s_pos == "positive" and s_spam == "spam"
     print(f"  sentiment_chk  : OK (pos={s_pos}, spam={s_spam})")
+
+    ig_cap = format_instagram_caption(
+        {
+            "yt_title": "UPI Crosses Record Volume",
+            "description": "NPCI data shows strong digital payments growth.\nDisclosures:\n• AI voice\nVerified Sources:\n- Reuters: https://www.reuters.com/world/india/example-long-url\n- photo_01.jpg (Wikimedia Commons): https://commons.wikimedia.org/wiki/File:X.jpg\n#Shorts #UPI",
+            "ig_hashtags": ["#Reels", "#UPI", "#India"],
+            "requires_synthetic_disclosure": True,
+        }
+    )
+    assert "https://" not in ig_cap and "Reuters" in ig_cap and "#Reels" in ig_cap
+    print(f"  ig_caption_chk : OK (len={len(ig_cap)}, urls_stripped=True)")
     return 0
 
 

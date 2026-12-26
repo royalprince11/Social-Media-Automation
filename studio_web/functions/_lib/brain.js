@@ -15,6 +15,12 @@ const HYBRID_WORKFLOW = "hybrid_shorts_autopilot.yml";
 const SOCIAL_WORKFLOW = "social_sync_and_publish.yml";
 const NEXT_GH_FALLBACK_DESC = "30-min GitHub Cloud safety-net check";
 const WORKER_ONLINE_MAX_AGE_SEC = 240; // 4 min heartbeat threshold
+const MIN_POST_SPACING_MIN = 120;
+const YT_DAILY_QUOTA_SOFT_CAP = 8200;
+const YT_COST_UPLOAD = 1600;
+const AUTO_MODE_MAX_CAP = 8;
+export const LOCAL_WORKER_OFFLINE_HELP =
+  "Local worker offline hai (last heartbeat purana hai). Agar laptop ON hai toh Desktop par 'Start-Studio-Worker.bat' double-click karo ya PowerShell mein 'Start-ScheduledTask -TaskName \"Run-Local-Worker-Studio\"' chalao. Sleep mein hai toh 07:00 AM wake par chalega.";
 
 const AD_SPONSORED_RE =
   /\b(sponsored|advertisement|advertorial|paid partnership|partner content|promoted post|brand post|press release|pr wire|affiliate|promo code|discount code|coupon code|use code|giveaway|limited[- ]time offer|helps us grow|helps you grow|our ideas into|buy now|shop now|order now|sign up free|book a demo|start free trial|free trial|get started today|learn more at|click the link|link in bio|download now|upgrade now|save up to|flat \d+% off|lowest price|best price|unleash your|power your|reimagine your|elevate your|transform your business|next level|built for pros|made for creators|designed to help you|introducing the all[- ]new|dell pro precision|we help|our mission|our vision|our product|our brand)\b/i;
@@ -368,20 +374,35 @@ function _istParts(msUtc) {
 function _istToUtcMs(y, m, d, hh, mm) {
   return Date.UTC(y, m - 1, d, hh, mm, 0) - _IST_OFFSET_MS;
 }
-async function computeSmartSlotIst(env, rest) {
+async function computeSmartSlotIst(env, rest, { urgent = false, excludeQid = 0 } = {}) {
   const nowMs = Date.now();
-  const minLeadMs = 25 * 60 * 1000;
+  const minLeadMs = 20 * 60 * 1000;
+  const spacingMs = MIN_POST_SPACING_MIN * 60 * 1000;
   let dailyCap = 1;
+  let isAuto = false;
   try {
-    const sr = await rest(env, "system_settings?key=eq.daily_post_cap&select=value_json&limit=1");
-    if (sr.ok && Array.isArray(sr.data) && sr.data[0] != null) {
-      const n = Number(sr.data[0].value_json);
+    const [capR, qDateR, qUsedR] = await Promise.all([
+      rest(env, "system_settings?key=eq.daily_post_cap&select=value_json&limit=1"),
+      rest(env, "system_settings?key=eq.yt_daily_quota_date&select=value_json&limit=1"),
+      rest(env, "system_settings?key=eq.yt_daily_quota_used&select=value_json&limit=1"),
+    ]);
+    const rawCap = capR.ok && Array.isArray(capR.data) && capR.data[0] != null ? capR.data[0].value_json : null;
+    if (typeof rawCap === "string" && rawCap.trim().toLowerCase() === "auto") {
+      isAuto = true;
+      const todayUtc = new Date(nowMs).toISOString().slice(0, 10);
+      const qDate = qDateR.ok && qDateR.data?.[0]?.value_json ? String(qDateR.data[0].value_json) : "";
+      const qUsed = qDate === todayUtc && qUsedR.ok && qUsedR.data?.[0]?.value_json != null ? Number(qUsedR.data[0].value_json) || 0 : 0;
+      const remUploads = Math.min(AUTO_MODE_MAX_CAP, Math.floor(Math.max(0, YT_DAILY_QUOTA_SOFT_CAP - qUsed) / YT_COST_UPLOAD));
+      dailyCap = remUploads;
+    } else if (rawCap != null) {
+      const n = Number(rawCap);
       if (Number.isFinite(n) && n >= 1 && n <= 10) dailyCap = Math.floor(n);
     }
   } catch {}
 
   const dayCounts = new Map();
   const occupiedMs = [];
+  const pastPostMs = [];
   const addDay = (msUtc, keyId) => {
     if (!Number.isFinite(msUtc)) return;
     const dk = _istParts(msUtc).dateKey;
@@ -397,20 +418,25 @@ async function computeSmartSlotIst(env, rest) {
     ]);
     if (eqR.ok && Array.isArray(eqR.data)) {
       for (const r of eqR.data) {
+        if (excludeQid && Number(r.id) === Number(excludeQid)) continue;
         const ref = r.status === "scheduled" ? r.scheduled_for : (r.completed_at || r.scheduled_for || r.created_at);
         const ms = ref ? Date.parse(ref) : NaN;
         if (Number.isFinite(ms)) {
           addDay(ms, `q:${r.id}`);
-          if (r.status === "scheduled") occupiedMs.push(ms);
+          occupiedMs.push(ms);
+          if (r.status === "published" || r.status === "approved") pastPostMs.push(ms);
         }
       }
     }
     if (pvR.ok && Array.isArray(pvR.data)) {
       const hourStats = new Map();
       for (const v of pvR.data) {
+        if (excludeQid && Number(v.queue_id) === Number(excludeQid)) continue;
         const ms = v.published_at ? Date.parse(v.published_at) : NaN;
         if (!Number.isFinite(ms)) continue;
         if (v.queue_id) addDay(ms, `q:${v.queue_id}`);
+        occupiedMs.push(ms);
+        pastPostMs.push(ms);
         const h = _istParts(ms).hh;
         const cur = hourStats.get(h) || { sum: 0, cnt: 0 };
         cur.sum += Number(v.engagement_rate || 0);
@@ -427,13 +453,32 @@ async function computeSmartSlotIst(env, rest) {
     }
   } catch {}
 
+  const todayDk = _istParts(nowMs).dateKey;
+  const publishedToday = pastPostMs.filter((ms) => _istParts(ms).dateKey === todayDk).length;
+  const effectiveTodayCap = isAuto ? Math.min(AUTO_MODE_MAX_CAP, publishedToday + dailyCap) : dailyCap;
+
+  if (urgent && effectiveTodayCap > 0 && (dayCounts.get(todayDk)?.size || 0) < effectiveTodayCap) {
+    const immMs = nowMs + 2 * 60000;
+    const spacingOk = occupiedMs.every((oms) => Math.abs(oms - immMs) >= spacingMs);
+    if (spacingOk) {
+      const p = _istParts(immMs);
+      return {
+        iso: new Date(immMs).toISOString(),
+        istLabel: p.label,
+        immediate: true,
+        reason: `urgent breaking news, spacing>=${MIN_POST_SPACING_MIN}m (${isAuto ? "AUTO" : `cap ${dailyCap}/day`})`,
+      };
+    }
+  }
+
   for (let dayOff = 0; dayOff < 10; dayOff++) {
     const base = _istParts(nowMs + dayOff * 86400000);
-    if ((dayCounts.get(base.dateKey)?.size || 0) >= dailyCap) continue;
+    const dayCapLimit = dayOff === 0 ? effectiveTodayCap : Math.max(1, isAuto ? Math.min(AUTO_MODE_MAX_CAP, Math.floor(YT_DAILY_QUOTA_SOFT_CAP / YT_COST_UPLOAD)) : dailyCap);
+    if (dayCapLimit <= 0 || (dayCounts.get(base.dateKey)?.size || 0) >= dayCapLimit) continue;
     const isWknd = base.dow === 0 || base.dow === 6;
-    const windows = isWknd
-      ? [[19, 30], [10, 30], [21, 15], [14, 0]]
-      : [[19, 30], [21, 0], [8, 30], [13, 0]];
+    const windows = isAuto
+      ? [[8, 30], [11, 0], [13, 30], [16, 0], [19, 0], [21, 30]]
+      : (isWknd ? [[19, 30], [10, 30], [21, 15], [14, 0]] : [[19, 30], [21, 0], [8, 30], [13, 0]]);
     if (bestHour !== null) {
       windows.sort((a, b) => Math.abs(a[0] - bestHour) - Math.abs(b[0] - bestHour));
     }
@@ -442,15 +487,20 @@ async function computeSmartSlotIst(env, rest) {
       const jitterSec = Math.floor(Math.random() * 50);
       const candMs = _istToUtcMs(base.y, base.m, base.d, hh, mm) + jitterMin * 60000 + jitterSec * 1000;
       if (candMs < nowMs + minLeadMs) continue;
-      if (occupiedMs.some((oms) => Math.abs(oms - candMs) < 90 * 60000)) continue;
+      if (occupiedMs.some((oms) => Math.abs(oms - candMs) < spacingMs)) continue;
       const p = _istParts(candMs);
       const jStr = jitterMin >= 0 ? `+${jitterMin}m` : `${jitterMin}m`;
-      const tag = bestHour !== null ? `analytics-weighted peak` : (isWknd ? "weekend peak" : "weekday peak");
-      return { iso: new Date(candMs).toISOString(), istLabel: p.label, reason: `${tag}, ${jStr} jitter, cap ${dailyCap}/day` };
+      const tag = isAuto ? "AUTO peak" : (bestHour !== null ? "analytics-weighted peak" : (isWknd ? "weekend peak" : "weekday peak"));
+      return {
+        iso: new Date(candMs).toISOString(),
+        istLabel: p.label,
+        immediate: false,
+        reason: `${tag}, ${jStr} jitter, spacing ${MIN_POST_SPACING_MIN}m, cap ${dayCapLimit}/day`,
+      };
     }
   }
   const fbMs = nowMs + 2 * 3600000;
-  return { iso: new Date(fbMs).toISOString(), istLabel: _istParts(fbMs).label, reason: "fallback +2h" };
+  return { iso: new Date(fbMs).toISOString(), istLabel: _istParts(fbMs).label, immediate: false, reason: "fallback +2h" };
 }
 
 async function dispatchSocialSync(env, mode = "all") {
@@ -485,11 +535,13 @@ export const TOOL_DECLARATIONS = [
   },
   {
     name: "update_job_runner",
-    description: "PATCH an existing pending episode_queue row to change runner_preference ('auto' | 'local' | 'github'). If switched to 'github' and GITHUB_PAT is set, immediately dispatches hybrid_shorts_autopilot.yml. Use this whenever user wants to move/switch/run an already-queued job on GitHub or laptop instead of re-enqueuing.",
+    description: "PATCH one or multiple existing pending episode_queue rows in one turn to change runner_preference ('auto' | 'local' | 'github'). Supports single job_id, bulk queue_ids array, or apply_to_all_pending=true. If switched to 'github' and GITHUB_PAT is set, immediately dispatches hybrid_shorts_autopilot.yml. Use this whenever user wants to move/switch/run already-queued jobs on GitHub or laptop instead of re-enqueuing.",
     parameters: {
       type: "OBJECT",
       properties: {
         job_id: { type: "INTEGER", description: "Existing episode_queue.id (0 = latest pending job)" },
+        queue_ids: { type: "ARRAY", items: { type: "INTEGER" }, description: "Optional array of pending episode_queue.id values for bulk switch" },
+        apply_to_all_pending: { type: "BOOLEAN", description: "Set true to switch ALL pending jobs in one turn" },
         runner_preference: { type: "STRING", enum: ["auto", "local", "github"] },
       },
       required: ["runner_preference"],
@@ -534,13 +586,13 @@ export const TOOL_DECLARATIONS = [
   },
   {
     name: "approve_schedule_or_reject",
-    description: "Approve, schedule, reject, or request an edit on an episode_queue row.",
+    description: "Approve & auto-schedule ('approve' or 'schedule' — both auto-pick immediate if urgent or next optimal IST slot with 2h spacing), force immediate publish ('post_now'), reject, or request an edit on an episode_queue row.",
     parameters: {
       type: "OBJECT",
       properties: {
         queue_id: { type: "INTEGER", description: "episode_queue.id (0 = latest awaiting_approval)" },
-        action: { type: "STRING", enum: ["approve", "schedule", "reject", "request_edit"] },
-        scheduled_for: { type: "STRING", description: "ISO-8601 timestamp if action=schedule" },
+        action: { type: "STRING", enum: ["approve", "schedule", "post_now", "reject", "request_edit"] },
+        scheduled_for: { type: "STRING", description: "Optional ISO-8601 timestamp override if action=schedule" },
       },
       required: ["action"],
     },
@@ -699,13 +751,13 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         ? workerStatus?.online
           ? "Local laptop worker is online and will pick it up shortly."
           : dispatched?.ok
-            ? `Laptop offline (${workerStatus?.reason || "stale"}) — GitHub Cloud triggered immediately (queue_id=${row?.id}).`
-            : `Laptop offline (${workerStatus?.reason || "stale"}) — immediate GH dispatch skipped (${dispatched?.error || "GITHUB_PAT missing"}; ${NEXT_GH_FALLBACK_DESC}).`
+            ? `${LOCAL_WORKER_OFFLINE_HELP}\nIsliye GitHub Cloud immediately trigger kar diya (queue_id=${row?.id}).`
+            : `${LOCAL_WORKER_OFFLINE_HELP}\nImmediate GH dispatch skipped (${dispatched?.error || "GITHUB_PAT missing"}; ${NEXT_GH_FALLBACK_DESC}).`
         : pref === "github"
           ? dispatched?.ok
             ? `GitHub Cloud triggered immediately (queue_id=${row?.id}).`
             : `GH dispatch failed: ${dispatched?.error || "unknown"}; ${NEXT_GH_FALLBACK_DESC}.`
-          : "Waiting for local laptop worker (pref=local).";
+          : `Waiting for local laptop worker (pref=local).\n${LOCAL_WORKER_OFFLINE_HELP}`;
     return {
       ok: true,
       job: row,
@@ -720,47 +772,79 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
   if (name === "update_job_runner") {
     const pref = resolveRunnerOverride(ctx.rawUserText || "", args.runner_preference);
     if (!["auto", "local", "github"].includes(pref)) return { ok: false, error: "Invalid runner_preference (must be 'auto', 'local', or 'github')." };
-    let qid = Number(args.job_id || 0);
-    if (!qid) {
-      const latest = await rest(env, "episode_queue?status=eq.pending&select=id,topic,niche,status,runner_preference&order=created_at.desc&limit=1");
-      if (latest.ok && Array.isArray(latest.data) && latest.data[0]) qid = Number(latest.data[0].id);
-    }
-    if (!qid) return { ok: false, error: "No pending job found in episode_queue to update." };
 
-    const prevCheck = await rest(env, `episode_queue?id=eq.${qid}&status=eq.pending&select=id,topic,niche,status,runner_preference&limit=1`);
-    const prevRow = prevCheck.ok && Array.isArray(prevCheck.data) ? prevCheck.data[0] : null;
-    if (!prevRow) {
-      return { ok: false, error: `Job #${qid} could not be updated (it may no longer be pending).` };
-    }
-    const alreadySamePref = prevRow.runner_preference === pref;
+    const wantAll =
+      args.apply_to_all_pending === true ||
+      String(args.job_id || "").trim().toLowerCase() === "all" ||
+      String(args.queue_ids || "").trim().toLowerCase() === "all";
+    const bulkIds = Array.isArray(args.queue_ids)
+      ? [...new Set(args.queue_ids.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0))]
+      : [];
 
-    const upd = await rest(env, `episode_queue?id=eq.${qid}&status=eq.pending`, {
-      method: "PATCH",
-      prefer: "return=representation",
-      body: { runner_preference: pref },
-    });
+    let targetRows = [];
+    if (wantAll) {
+      const allRes = await rest(env, "episode_queue?status=eq.pending&select=id,topic,niche,status,runner_preference&order=id.asc&limit=50");
+      targetRows = allRes.ok && Array.isArray(allRes.data) ? allRes.data : [];
+      if (!targetRows.length) return { ok: false, error: "No pending jobs found in episode_queue to update." };
+    } else if (bulkIds.length > 0) {
+      const listRes = await rest(env, `episode_queue?id=in.(${bulkIds.join(",")})&status=eq.pending&select=id,topic,niche,status,runner_preference&order=id.asc`);
+      targetRows = listRes.ok && Array.isArray(listRes.data) ? listRes.data : [];
+      if (!targetRows.length) return { ok: false, error: `None of jobs [${bulkIds.map((x) => `#${x}`).join(", ")}] are currently pending.` };
+    } else {
+      let qid = Number(args.job_id || 0);
+      if (!qid) {
+        const latest = await rest(env, "episode_queue?status=eq.pending&select=id,topic,niche,status,runner_preference&order=created_at.desc&limit=1");
+        if (latest.ok && Array.isArray(latest.data) && latest.data[0]) qid = Number(latest.data[0].id);
+      }
+      if (!qid) return { ok: false, error: "No pending job found in episode_queue to update." };
+      const prevCheck = await rest(env, `episode_queue?id=eq.${qid}&status=eq.pending&select=id,topic,niche,status,runner_preference&limit=1`);
+      const prevRow = prevCheck.ok && Array.isArray(prevCheck.data) ? prevCheck.data[0] : null;
+      if (!prevRow) {
+        return { ok: false, error: `Job #${qid} could not be updated (it may no longer be pending).` };
+      }
+      targetRows = [prevRow];
+    }
+
+    const idsToPatch = targetRows.map((r) => Number(r.id));
+    const alreadySamePref = targetRows.length === 1 && targetRows[0].runner_preference === pref;
+    const upd = await rest(
+      env,
+      targetRows.length === 1
+        ? `episode_queue?id=eq.${idsToPatch[0]}&status=eq.pending`
+        : `episode_queue?id=in.(${idsToPatch.join(",")})&status=eq.pending`,
+      {
+        method: "PATCH",
+        prefer: "return=representation",
+        body: { runner_preference: pref },
+      }
+    );
     if (!upd.ok) return { ok: false, error: `DB update failed: ${upd.error}` };
-    const row = (Array.isArray(upd.data) ? upd.data[0] : null) || prevRow;
+    const updatedRows = Array.isArray(upd.data) && upd.data.length ? upd.data : targetRows;
+    const firstRow = updatedRows[0] || targetRows[0];
 
     let dispatched = null;
     if (pref === "github") {
-      // Always trigger a fresh workflow_dispatch even if runner_preference was already 'github'
-      dispatched = await dispatchHybridWorkflow(env, { topic: row.topic, niche: row.niche, forceRun: true, queueId: row.id });
+      // Trigger first row immediately (GitHub concurrency serializes runs cleanly without dropping queued jobs)
+      dispatched = await dispatchHybridWorkflow(env, { topic: firstRow.topic, niche: firstRow.niche, forceRun: true, queueId: firstRow.id });
     }
+    const idLabel = idsToPatch.length === 1 ? `#${idsToPatch[0]}` : `${idsToPatch.length} pending job(s) (${idsToPatch.map((x) => `#${x}`).join(", ")})`;
     const statusLead = alreadySamePref
-      ? `Job #${row.id} already had runner_preference='${pref}'.`
-      : `Updated job #${row.id} runner_preference -> '${pref}'.`;
+      ? `Job ${idLabel} already had runner_preference='${pref}'.`
+      : `Updated ${idLabel} runner_preference -> '${pref}'.`;
+    const restNote = idsToPatch.length > 1 ? " Baaki switched jobs sequentially next takeover run mein uthenge." : "";
     const dispatchNote =
       pref === "github"
         ? dispatched?.ok
-          ? `GitHub Actions workflow_dispatch triggered right now (queue_id=${row.id}).`
+          ? `GitHub Actions workflow_dispatch triggered right now (queue_id=${firstRow.id}).${restNote}`
           : `Could not trigger immediate dispatch (${dispatched?.error || "GITHUB_PAT missing"}). Next scheduled GitHub fallback run: ${NEXT_GH_FALLBACK_DESC}.`
         : pref === "local"
-          ? "Note: Telegram/cloud cannot wake a sleeping laptop — this will run once your laptop is awake."
+          ? LOCAL_WORKER_OFFLINE_HELP
           : "Laptop-first heartbeat routing: local worker picks it up immediately if online; otherwise GitHub Cloud 30-min takeover.";
     return {
       ok: true,
-      job: row,
+      job: firstRow,
+      updated_ids: idsToPatch,
+      bulk_count: idsToPatch.length,
       already_same_pref: alreadySamePref,
       runner_preference: pref,
       gh_dispatched: Boolean(dispatched?.ok),
@@ -891,7 +975,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     const act = String(args.action || "").trim().toLowerCase();
     let qid = Number(args.queue_id || 0);
     if (!qid) {
-      const latest = await rest(env, "episode_queue?status=eq.awaiting_approval&select=id,topic&order=created_at.desc&limit=1");
+      const latest = await rest(env, "episode_queue?status=eq.awaiting_approval&select=id,topic,niche&order=created_at.desc&limit=1");
       if (latest.ok && Array.isArray(latest.data) && latest.data[0]) qid = Number(latest.data[0].id);
     }
     if (!qid) return { ok: false, error: "No matching queue_id (or awaiting_approval video) found." };
@@ -904,26 +988,48 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         summary: `Reply with what you want changed on queue #${qid} (e.g., "Beat 3 headline bigger and darker scrim") and I'll queue an edit_episode job right away.`,
       };
     }
+
+    let patchBody = { status: "rejected" };
     let schedNote = "";
-    let schedIso = args.scheduled_for || null;
-    if (act === "schedule" && !schedIso) {
-      const smart = await computeSmartSlotIst(env, rest);
-      schedIso = smart.iso;
-      schedNote = ` — ${smart.istLabel} (${smart.reason})`;
+    let shouldDispatchNow = false;
+
+    if (act === "post_now") {
+      patchBody = { status: "approved" };
+      shouldDispatchNow = true;
+    } else if (act === "approve" || act === "schedule") {
+      // Unified smart auto-schedule for BOTH eq_approve and legacy eq_schedule
+      let isUrgent = false;
+      try {
+        const metaR = await rest(env, `episode_queue?id=eq.${qid}&select=niche,topic&limit=1`);
+        const niche = String(metaR.ok && metaR.data?.[0]?.niche ? metaR.data[0].niche : "").toLowerCase();
+        isUrgent = niche === "breaking_news" || niche === "breaking_disaster";
+      } catch {}
+
+      if (act === "schedule" && args.scheduled_for) {
+        const ms = Date.parse(String(args.scheduled_for));
+        const istLbl = Number.isFinite(ms) ? _istParts(ms).label : String(args.scheduled_for);
+        patchBody = { status: "scheduled", scheduled_for: args.scheduled_for };
+        schedNote = `${istLbl} (custom override)`;
+      } else {
+        const smart = await computeSmartSlotIst(env, rest, { urgent: isUrgent, excludeQid: qid });
+        if (smart.immediate) {
+          patchBody = { status: "approved", scheduled_for: smart.iso };
+          shouldDispatchNow = true;
+          schedNote = `${smart.istLabel} — urgent breaking news, immediate post (${smart.reason})`;
+        } else {
+          patchBody = { status: "scheduled", scheduled_for: smart.iso };
+          schedNote = `${smart.istLabel} (${smart.reason})`;
+        }
+      }
     }
-    const patchBody =
-      act === "approve"
-        ? { status: "approved" }
-        : act === "schedule"
-          ? { status: "scheduled", scheduled_for: schedIso }
-          : { status: "rejected" };
+
     const upd = await rest(env, `episode_queue?id=eq.${qid}`, {
       method: "PATCH",
       prefer: "return=representation",
       body: patchBody,
     });
     if (!upd.ok) return { ok: false, error: upd.error };
-    if (act === "approve") await dispatchSocialSync(env, "publish").catch(() => {});
+    if (shouldDispatchNow) await dispatchSocialSync(env, "publish").catch(() => {});
     if (act === "reject") {  // [PATCH] cleanup_storage_on_reject
       const rejRow = Array.isArray(upd.data) ? upd.data[0] : upd.data;
       const rejJobId = String(rejRow?.job_id || "").trim();
@@ -943,9 +1049,11 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       queue_id: qid,
       new_status: patchBody.status,
       scheduled_for: patchBody.scheduled_for || null,
-      summary: act === "approve"
-        ? `Queue #${qid} approved — publishing immediately (usually within ~1-2 min).`
-        : `Queue #${qid} updated to ${patchBody.status}${schedNote || (patchBody.scheduled_for ? ` (${patchBody.scheduled_for})` : "")}.`,
+      summary: act === "post_now"
+        ? `⚡ Queue #${qid} Post Now — approved & uploading immediately (~1-2 min).`
+        : (act === "approve" || act === "schedule")
+          ? `✅ Queue #${qid} Approved & Auto-Scheduled → ${schedNote}`
+          : `Queue #${qid} updated to ${patchBody.status}.`,
     };
   }
 
@@ -1053,8 +1161,12 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
 export async function handleEpisodeCallbackAction({ env, queueId, action }) {
   const act = String(action || "").trim().toLowerCase();
   const cbCtx = { env, source: "telegram", explicitDestructiveConfirmed: true };
-  if (act === "approve") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "approve" }, cbCtx);
-  if (act === "schedule") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "schedule" }, cbCtx);
+  if (act === "approve" || act === "schedule") {
+    return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "approve" }, cbCtx);
+  }
+  if (act === "post_now") {
+    return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "post_now" }, cbCtx);
+  }
   if (act === "reject") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "reject" }, cbCtx);
   if (act === "edit") return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "request_edit" }, cbCtx);
   return { ok: false, error: `Unknown callback action: ${act}` };
@@ -1186,11 +1298,12 @@ function summarizeToolResultForUser(toolName, res) {
     const act = res.active_job ? `#${res.active_job.id} [${res.active_job.status}] ${res.active_job.topic}` : "None";
     const ev = (res.latest_events || [])[0];
     const cnt = Object.entries(res.counts || {}).map(([k, v]) => `${k}:${v}`).join(", ") || "empty";
+    const wHint = res.local_worker && !res.local_worker.online ? `\nWorker Help: ${LOCAL_WORKER_OFFLINE_HELP}` : "";
     return [
       `Status (${res.time_ist}) | Paused: ${res.automation_paused} | Mode: ${res.approval_mode}`,
       `Active Job: ${act}`,
       ev ? `Latest Event: #${ev.queue_id || "-"} ${ev.stage} (${ev.progress_pct}%) — ${ev.message}` : "Latest Event: (none)",
-      `Queue: ${cnt}`,
+      `Queue: ${cnt}${wHint}`,
     ].join("\n");
   }
   if (toolName === "get_channel_analytics") {
@@ -1238,18 +1351,27 @@ export function detectShortConfirmAction(userMsg, historyRows) {
 }
 
 async function fetchLivePipelineSnapshot(env, rest) {
-  const [eqRes, evRes, pausedRes, modeRes, worker] = await Promise.all([
-    rest(env, "episode_queue?select=id,status,niche,runner_preference,runner_used,topic,error_log,created_at&order=created_at.desc&limit=5"),
+  const [activeRes, recentRes, evRes, pausedRes, modeRes, worker] = await Promise.all([
+    rest(env, "episode_queue?status=in.(pending,claimed_local,claimed_gh)&select=id,status,niche,runner_preference,runner_used,topic,error_log,created_at&order=id.asc&limit=50"),
+    rest(env, "episode_queue?select=id,status,niche,runner_preference,runner_used,topic,error_log,created_at&order=created_at.desc&limit=8"),
     rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=8"),
     rest(env, "system_settings?key=eq.automation_paused&select=value_json&limit=1"),
     rest(env, "system_settings?key=eq.approval_mode&select=value_json&limit=1"),
     getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest),
   ]);
-  const jobs = eqRes.ok && Array.isArray(eqRes.data) ? eqRes.data : [];
+  const activeRows = activeRes.ok && Array.isArray(activeRes.data) ? activeRes.data : [];
+  const recentRows = recentRes.ok && Array.isArray(recentRes.data) ? recentRes.data : [];
+  const seen = new Set();
+  const jobs = [];
+  for (const r of [...activeRows, ...recentRows]) {
+    if (r?.id == null || seen.has(r.id)) continue;
+    seen.add(r.id);
+    jobs.push(r);
+  }
   const events = evRes.ok && Array.isArray(evRes.data) ? evRes.data : [];
   const paused = pausedRes.ok && pausedRes.data?.[0] ? Boolean(pausedRes.data[0].value_json) : false;
   const approvalMode = modeRes.ok && modeRes.data?.[0] ? String(modeRes.data[0].value_json) : "approve_first";
-  return { jobs, events, paused, approvalMode, worker };
+  return { jobs, activeRows, recentRows, events, paused, approvalMode, worker };
 }
 
 // ---------------------------------------------------------------------------
@@ -1326,10 +1448,14 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     return { ok: true, reply, tool_used: confirmAction.tool, tool_result: toolResult, provider: "short_confirm" };
   }
 
-  const jobsLine = snap.jobs.length
-    ? snap.jobs
-        .map((j) => `#${j.id} [${j.status}|pref=${j.runner_preference}|used=${j.runner_used || "-"}|${j.niche}] ${String(j.topic || "").slice(0, 64)}${j.error_log ? ` (err=${String(j.error_log).slice(0, 48)})` : ""}`)
-        .join("\n  ")
+  const activeIds = new Set((snap.activeRows || []).map((r) => r.id));
+  const nonActiveRecent = (snap.recentRows || []).filter((r) => !activeIds.has(r.id)).slice(0, 6);
+  const fmtJob = (j) => `#${j.id} [${j.status}|pref=${j.runner_preference}|used=${j.runner_used || "-"}|${j.niche}] ${String(j.topic || "").slice(0, 64)}${j.error_log ? ` (err=${String(j.error_log).slice(0, 48)})` : ""}`;
+  const activeLine = (snap.activeRows || []).length
+    ? snap.activeRows.map(fmtJob).join("\n  ")
+    : "(none)";
+  const jobsLine = nonActiveRecent.length
+    ? nonActiveRecent.map(fmtJob).join("\n  ")
     : "(empty)";
   const eventsLine = snap.events.length
     ? snap.events
@@ -1338,7 +1464,7 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     : "(none)";
   const wLine = snap.worker.online
     ? `ONLINE (${snap.worker.age_sec}s ago, antigravity_ready=true, host=${snap.worker.host || "local"})`
-    : `OFFLINE (${snap.worker.reason}${snap.worker.age_sec !== null ? `, ${snap.worker.age_sec}s ago` : ""})`;
+    : `OFFLINE (${snap.worker.reason}${snap.worker.age_sec !== null ? `, ${snap.worker.age_sec}s ago` : ""}) — ${LOCAL_WORKER_OFFLINE_HELP}`;
 
   const systemPrompt = [
     `You are Shorts Empire's smart, context-aware AI Studio Co-Founder chatting with Prince (male creator) on ${src === "telegram" ? "Telegram" : "Web Studio"}.`,
@@ -1351,14 +1477,15 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     `LIVE PIPELINE SNAPSHOT (always check this to explain what happened even when external workers send notifications outside the webhook!):`,
     `- Automation Paused: ${snap.paused} | Approval Mode: ${snap.approvalMode}`,
     `- Local Laptop Worker: ${wLine}`,
-    `- Latest 5 episode_queue rows:\n  ${jobsLine}`,
+    `- ALL Pending / Claimed Active Jobs (${(snap.activeRows || []).length}):\n  ${activeLine}`,
+    `- Recent Completed / Rejected / Other Jobs:\n  ${jobsLine}`,
     `- Latest 8 pipeline_events:\n  ${eventsLine}`,
     `STRICT SAFETY & ANTI-BLUFF RULES:`,
     `- NEVER call cancel_job, reject, or pause unless the user's CURRENT message explicitly asks to cancel/stop/reject/delete/pause/hatao.`,
     `- NEVER claim a job was queued, updated, switched, cancelled, approved, scheduled, or dispatched unless a tool call IN THIS SAME TURN actually returned ok:true.`,
     `- If the user says "github", "cloud", "laptop mat", or "pc off" -> pass runner_preference='github' (triggers GH immediately even if laptop worker is online!).`,
     `- If the user says "local", "laptop", or "antigravity se" -> pass runner_preference='local'.`,
-    `- To switch an existing pending job to GitHub/local/auto, call update_job_runner(job_id, runner_preference) — DO NOT call create_or_edit_video again!`,
+    `- To switch existing pending jobs to GitHub/local/auto, call update_job_runner (supports single job_id, bulk queue_ids array, or apply_to_all_pending=true) — DO NOT call create_or_edit_video again!`,
     `- NEVER queue ads, PR slogans, or sponsored copy. Respect India-First gate (>= 7/10) and 8-niche rotation (ai_tech, geopolitics, cricket_sports, bollywood_ent, finance_business, breaking_disaster, india_stories, history_culture).`,
     `- NEVER expose tokens/secrets or fake connected/published statuses.`,
   ].join("\n");
