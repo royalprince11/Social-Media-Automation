@@ -311,7 +311,7 @@ export const VintageFrontPageScene: React.FC<VintageFrontPageProps> = ({
                 height: 360,
                 border: `3px solid ${noir ? ruleAccent : ink}`,
                 overflow: "hidden",
-                backgroundColor: "#111216",
+                backgroundColor: (vidSrc || src) ? "#111216" : (noir ? "#1E2028" : "#E3D8C3"),
                 position: "relative",
               }}
             >
@@ -348,7 +348,65 @@ export const VintageFrontPageScene: React.FC<VintageFrontPageProps> = ({
                   />
                   <HalftoneRasterOverlay isNoir={noir} />
                 </>
-              ) : null}
+              ) : (
+                /* SPECIAL DISPATCH FALLBACK — never render a dead black media box */
+                <div
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    padding: "22px 20px",
+                    boxSizing: "border-box",
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "space-between",
+                    border: `4px double ${noir ? ruleAccent : ink}`,
+                    margin: 0,
+                    color: ink,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontFamily: MONO,
+                      fontSize: 13,
+                      fontWeight: 800,
+                      letterSpacing: "0.12em",
+                      color: redAccent,
+                      borderBottom: `2px solid ${noir ? ruleAccent : ink}`,
+                      paddingBottom: 8,
+                    }}
+                  >
+                    {bannerText || "EXCLUSIVE DISPATCH"}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: CONDENSED,
+                      fontSize: 34,
+                      lineHeight: 1.08,
+                      textTransform: "uppercase",
+                      letterSpacing: "0.02em",
+                      color: ink,
+                    }}
+                  >
+                    {finalQuote || headline}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: MONO,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      letterSpacing: "0.08em",
+                      color: mutedInk,
+                      borderTop: `1px solid ${noir ? ruleAccent : ink}`,
+                      paddingTop: 8,
+                      display: "flex",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <span>{effectiveMasthead}</span>
+                    <span>NEWS DESK</span>
+                  </div>
+                </div>
+              )}
             </div>
             {sourceCredit && (
               <div style={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 700, color: noir ? "#FCD34D" : "#574D43", marginTop: 6, textAlign: "right", letterSpacing: "0.05em" }}>

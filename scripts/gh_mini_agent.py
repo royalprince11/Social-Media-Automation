@@ -1341,6 +1341,7 @@ def _generate_hindi_script_json(
     winner_bundle: Dict[str, Any],
     env: Dict[str, str],
     harvest: Optional[Dict[str, Any]] = None,
+    edit_instructions: str = "",  # [PATCH] script_edit_instructions
 ) -> Dict[str, Any]:
     winner_chap = ((winner_bundle.get("supervisor") or {}).get("final_chapter") or {})
     extra_facts: List[str] = []
@@ -1370,9 +1371,15 @@ def _generate_hindi_script_json(
         {"winner_chapter": winner_chap, "scraped_facts_and_metrics": dedup_facts},
         ensure_ascii=False,
     )[:6800]
+    _edit_block = (
+        f"\nMANDATORY EDIT INSTRUCTIONS (override older research numbers/wording where specified):\n{edit_instructions.strip()[:900]}\n"
+        if str(edit_instructions or "").strip()
+        else ""
+    )
     prompt = f"""You are a top Indian YouTube Shorts storyteller writing a 44-52 second Hindi/Hinglish script.
 Topic: {topic}
 Niche World: {niche_world}
+STRICT ENTITY RULE: Always preserve exact movie, person, company, and product names from Topic and Edit Instructions — never substitute a different name.{_edit_block}
 Verified Research Winner Chapter + Scraped Articles:
 {facts_snippet}
 
@@ -2340,7 +2347,7 @@ def _vision_qa_contact_sheet(sheet_paths: List[Path], env: Dict[str, str]) -> Tu
     if not keys:
         return False, "VISION_QA_SKIPPED:no_gemini_key", ""
     parts: List[Dict[str, Any]] = [
-        {"text": 'Inspect these 9:16 contact sheets (Bxx_s5 and Bxx_mid). Report ONLY real defects (blank/black frame, overlap, clipped text, unreadable contrast). Return JSON: {"ok":true/false,"defects":[],"fix_instruction":""}.'}
+        {"text": 'Inspect these 9:16 contact sheets (Bxx_s5 and Bxx_mid). Report ONLY real defects: full blank/black frame, empty/blank black or solid-colored photo/media box inside a newspaper or card layout, overlapping or clipped text, unreadable contrast, or broken/missing image. Return JSON: {"ok":true/false,"defects":[],"fix_instruction":""}.'}
     ]
     for sp in sheet_paths[:2]:
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(sp.read_bytes()).decode("ascii")}})
@@ -2551,7 +2558,10 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         sfx_paths = _stage_sfx_assets(ep_pub_dir)
         bgm_src = _stage_bgm_asset(ep_pub_dir, niche_world)
         print(f"[GH-FALLBACK] Media staged: unique_photos={len(photos)} clips={len(clips)} sfx={len(sfx_paths)} bgm={bool(bgm_src)}", flush=True)
-        script_data = _generate_hindi_script_json(topic, niche_world, bundle, env, harvest=harvest)
+        script_data = _generate_hindi_script_json(
+            topic, niche_world, bundle, env, harvest=harvest,
+            edit_instructions=edit_instructions if job_type == "edit_episode" else "",
+        )
         beats = script_data["beats"]
 
         # 2. Policy & Compliance Gate (+ 1 automatic rewrite if BLOCK)
