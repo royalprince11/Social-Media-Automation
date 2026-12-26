@@ -227,8 +227,46 @@ async function _mdSaveState(env, state, key = "morning_digest_state") {
   await sbRest(env, "system_settings?on_conflict=key", {
     method: "POST",
     prefer: "resolution=merge-duplicates",
-    body: { key, value_json: state },
+    body: { key, value_json: state, updated_at: new Date().toISOString() },
   });
+}
+
+async function _updateOfflineAlertUserResponse(env, queueId, userResponse) {
+  const qKey = String(Number(queueId) || 0);
+  if (qKey === "0") return;
+  try {
+    const raw = await _mdLoadState(env, "offline_alert_sent");
+    let state = { last_global_alert_utc: null, jobs: {} };
+    if (raw && typeof raw === "object") {
+      if (raw.jobs && typeof raw.jobs === "object") {
+        state = {
+          last_global_alert_utc: raw.last_global_alert_utc || null,
+          jobs: { ...raw.jobs },
+        };
+      } else {
+        for (const [k, v] of Object.entries(raw)) {
+          if (/^\d+$/.test(k) && typeof v === "string") {
+            state.jobs[k] = {
+              target_slot_utc: null,
+              last_alert_utc: v,
+              alert_count: 1,
+              user_response: null,
+              user_response_at_utc: null,
+            };
+          }
+        }
+      }
+    }
+    const prev = state.jobs[qKey] && typeof state.jobs[qKey] === "object" ? state.jobs[qKey] : {};
+    state.jobs[qKey] = {
+      target_slot_utc: prev.target_slot_utc || null,
+      last_alert_utc: prev.last_alert_utc || null,
+      alert_count: Number(prev.alert_count || 0),
+      user_response: userResponse ? String(userResponse) : null,
+      user_response_at_utc: userResponse ? new Date().toISOString() : null,
+    };
+    await _mdSaveState(env, state, "offline_alert_sent");
+  } catch {}
 }
 
 async function enqueueDigestTopic({ env, tg, chatId, title, niche = "", source = "telegram_digest" }) {
@@ -1497,6 +1535,7 @@ async function processTelegramUpdate(update, env, origin = "") {
           await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Update fail hua (#${draftId}): ${upd.error || "unknown"}` });
           return;
         }
+        await _updateOfflineAlertUserResponse(env, draftId, "force_gh");
         const disp = await dispatchHybridFallback(env, { topic: row.topic || "", niche: row.niche || "breaking_news", forceRun: true, queueId: draftId });
         await tgApi(tg.token, "sendMessage", {
           chat_id: chatId,
@@ -1529,9 +1568,10 @@ async function processTelegramUpdate(update, env, origin = "") {
           await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Update fail hua (#${draftId}): ${upd.error || "unknown"}` });
           return;
         }
+        await _updateOfflineAlertUserResponse(env, draftId, "wait_local");
         await tgApi(tg.token, "sendMessage", {
           chat_id: chatId,
-          text: `⏳ Queue #${draftId} ${wasFailed ? "reset to pending & " : ""}locked to Local Antigravity 3D (runner_preference='local').\nDesktop par Start-Studio-Worker.bat chalate hi ye render start ho jayega.`,
+          text: `⏳ Locked #${draftId} to Local 3D${wasFailed ? " (reset failed → pending)" : ""} (laptop wake/Start-Studio-Worker.bat ka wait karega). Is job par 1h deadline auto-fallback aur 30-min alerts paused hain.`,
         });
         return;
       }

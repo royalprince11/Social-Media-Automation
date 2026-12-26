@@ -40,7 +40,23 @@ VALID_SOURCES = {"telegram", "github_cron", "web_ui", "local_cli"}
 VALID_PREFS = {"auto", "local", "github"}
 VALID_RENDER_POLICIES = {"local_only_default", "hybrid_auto"}
 OFFLINE_ALERT_KEY = "offline_alert_sent"
-OFFLINE_ALERT_COOLDOWN_SEC = 6 * 3600
+OFFLINE_ALERT_COOLDOWN_SEC = 25 * 60  # 25 min so */30 GH cron jitter never skips a tick
+OFFLINE_ALERT_PRUNE_HOURS = 72
+AUTO_SLOTS_IST: Tuple[Tuple[int, int], ...] = (
+    (8, 30),
+    (11, 0),
+    (13, 30),
+    (16, 0),
+    (19, 0),
+    (21, 30),
+)
+AUTO_SLOT_SPACING_MIN = 120
+DEADLINE_FALLBACK_WINDOW_MIN = 60.0
+DEADLINE_OVERDUE_MAX_MIN = -180.0
+PRE_WAKE_HOLD_START_MIN = 4 * 60       # 04:00 IST
+PRE_WAKE_HOLD_END_MIN = 7 * 60 + 15    # 07:15 IST
+OVERNIGHT_SLOT_MIN_IST = 7 * 60 + 30   # 07:30 IST (lets 07:00 AM wake beat 08:30 AM deadline)
+QUIET_HOURS_END_HOUR_IST = 7           # 00:00-06:59 IST -> disable_notification=True
 VALID_STATUSES = {
     "pending",
     "claimed_local",
@@ -175,7 +191,7 @@ def get_job_row(queue_id: int, *, env: Optional[Dict[str, str]] = None) -> Optio
     ok, _, rows, _ = _rest_request(
         "GET",
         TABLE,
-        f"id=eq.{int(queue_id)}&select=id,topic,niche,status,runner_preference,job_type,target_job_id,retry_count&limit=1",
+        f"id=eq.{int(queue_id)}&select=id,topic,niche,status,runner_preference,job_type,target_job_id,retry_count,scheduled_for,created_at&limit=1",
         env=env,
     )
     if ok and isinstance(rows, list) and rows:
@@ -189,91 +205,427 @@ def get_pending_local_or_auto_jobs(limit: int = 15, *, env: Optional[Dict[str, s
         "GET",
         TABLE,
         f"status=eq.pending&runner_preference=in.(auto,local)&retry_count=lte.{MAX_RETRY_COUNT}"
-        f"&select=id,topic,runner_preference,job_type,created_at&order=created_at.asc&limit={lim}",
+        f"&select=id,topic,runner_preference,job_type,scheduled_for,created_at&order=created_at.asc&limit={lim}",
         env=env,
     )
     return rows if (ok and isinstance(rows, list)) else []
 
 
-def send_offline_worker_alerts(pending_jobs: List[Dict[str, Any]], *, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
-    """Send at most ONE Telegram alert per pending local/auto job per 6h when laptop worker is offline."""
-    e = env if env is not None else load_env()
-    tok = str(e.get("TELEGRAM_BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
-    cid = str(e.get("TELEGRAM_CHAT_ID") or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
-    if not (tok and cid):
-        return {"ok": False, "sent": 0, "skipped": len(pending_jobs), "reason": "telegram_not_configured"}
+def _parse_utc_dt(raw: Any) -> Optional[datetime]:
+    if isinstance(raw, datetime):
+        return raw.astimezone(timezone.utc) if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
 
-    raw_state = get_setting(OFFLINE_ALERT_KEY, {}, env=e)
-    alerts: Dict[str, str] = dict(raw_state) if isinstance(raw_state, dict) else {}
-    now = _utc_now()
 
-    # Prune stale alert markers older than 7 days so settings row stays compact.
-    pruned: Dict[str, str] = {}
-    for k, ts_s in alerts.items():
-        try:
-            dt = datetime.fromisoformat(str(ts_s).replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            if (now - dt.astimezone(timezone.utc)).total_seconds() < 7 * 86400:
-                pruned[str(k)] = str(ts_s)
-        except Exception:
-            continue
-    alerts = pruned
-
-    sent_ids: List[int] = []
-    skipped_ids: List[int] = []
+def normalize_offline_alert_state(
+    raw_state: Any,
+    *,
+    now_utc: Optional[datetime] = None,
+    active_pending_ids: Optional[set[str]] = None,
+) -> Tuple[Dict[str, Any], bool]:
+    """Normalize legacy flat {id: ts} or structured offline_alert_sent dict and prune >72h / non-pending entries."""
+    now = _parse_utc_dt(now_utc) or _utc_now()
     dirty = False
+    last_global: Optional[str] = None
+    raw_jobs: Dict[str, Any] = {}
+
+    if isinstance(raw_state, dict):
+        if "jobs" in raw_state and isinstance(raw_state.get("jobs"), dict):
+            lg = raw_state.get("last_global_alert_utc")
+            if lg and _parse_utc_dt(lg) is not None:
+                last_global = _utc_iso(_parse_utc_dt(lg))
+            raw_jobs = dict(raw_state["jobs"])
+        else:
+            # Migrate legacy flat { "9": "2026-12-26T..." } format
+            dirty = True
+            for k, v in raw_state.items():
+                if not str(k).isdigit():
+                    continue
+                dt_v = _parse_utc_dt(v)
+                if dt_v is not None:
+                    raw_jobs[str(k)] = {
+                        "target_slot_utc": None,
+                        "last_alert_utc": _utc_iso(dt_v),
+                        "alert_count": 1,
+                        "user_response": None,
+                        "user_response_at_utc": None,
+                    }
+                    if not last_global or dt_v > (_parse_utc_dt(last_global) or datetime.min.replace(tzinfo=timezone.utc)):
+                        last_global = _utc_iso(dt_v)
+    elif raw_state is not None:
+        dirty = True
+
+    pruned_jobs: Dict[str, Dict[str, Any]] = {}
+    max_age_sec = OFFLINE_ALERT_PRUNE_HOURS * 3600
+    for k, entry in raw_jobs.items():
+        key = str(k).strip()
+        if not key.isdigit():
+            dirty = True
+            continue
+        if active_pending_ids is not None and key not in active_pending_ids:
+            dirty = True
+            continue
+        if not isinstance(entry, dict):
+            dirty = True
+            continue
+        ts_candidates = [
+            _parse_utc_dt(entry.get("last_alert_utc")),
+            _parse_utc_dt(entry.get("user_response_at_utc")),
+            _parse_utc_dt(entry.get("target_slot_utc")),
+        ]
+        valid_ts = [d for d in ts_candidates if d is not None]
+        if valid_ts and (now - max(valid_ts)).total_seconds() > max_age_sec:
+            dirty = True
+            continue
+        pruned_jobs[key] = {
+            "target_slot_utc": _utc_iso(_parse_utc_dt(entry.get("target_slot_utc"))) if _parse_utc_dt(entry.get("target_slot_utc")) else None,
+            "last_alert_utc": _utc_iso(_parse_utc_dt(entry.get("last_alert_utc"))) if _parse_utc_dt(entry.get("last_alert_utc")) else None,
+            "alert_count": max(0, int(entry.get("alert_count") or 0)),
+            "user_response": str(entry.get("user_response")).strip().lower() if entry.get("user_response") else None,
+            "user_response_at_utc": _utc_iso(_parse_utc_dt(entry.get("user_response_at_utc"))) if _parse_utc_dt(entry.get("user_response_at_utc")) else None,
+        }
+
+    if last_global and (now - (_parse_utc_dt(last_global) or now)).total_seconds() > max_age_sec:
+        last_global = None
+        dirty = True
+
+    return {"last_global_alert_utc": last_global, "jobs": pruned_jobs}, dirty
+
+
+def get_occupied_publish_slots_utc(
+    *,
+    exclude_queue_ids: Optional[set[int]] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> List[datetime]:
+    """Read scheduled/approved/published episode timestamps from Supabase for 120-min spacing."""
+    ok, _, rows, _ = _rest_request(
+        "GET",
+        TABLE,
+        "status=in.(scheduled,approved,published)&select=id,status,scheduled_for,completed_at,created_at&order=id.desc&limit=60",
+        env=env,
+    )
+    if not ok or not isinstance(rows, list):
+        return []
+    out: List[datetime] = []
+    for r in rows:
+        if exclude_queue_ids and int(r.get("id") or 0) in exclude_queue_ids:
+            continue
+        st = str(r.get("status") or "").lower()
+        ref = r.get("scheduled_for") if st == "scheduled" else (r.get("completed_at") or r.get("scheduled_for") or r.get("created_at"))
+        dt = _parse_utc_dt(ref)
+        if dt is not None:
+            out.append(dt)
+    return out
+
+
+def compute_target_slot_utc(
+    job: Dict[str, Any],
+    occupied_slots_utc: List[datetime],
+    now_utc: Optional[datetime] = None,
+    *,
+    alert_state: Optional[Dict[str, Any]] = None,
+) -> datetime:
+    """Resolve target publish slot UTC: scheduled_for > cached target_slot_utc (<=6h stale) > next spaced AUTO IST slot."""
+    now = _parse_utc_dt(now_utc) or _utc_now()
+    # 1. Explicit scheduled_for takes priority
+    sched_dt = _parse_utc_dt(job.get("scheduled_for"))
+    if sched_dt is not None:
+        return sched_dt
+
+    # 2. Cached target_slot_utc in offline_alert_sent (prevents slot shifting every 30 min)
+    qid_s = str(int(job.get("id") or 0)) if str(job.get("id") or "").isdigit() else ""
+    cached_raw = None
+    if isinstance(alert_state, dict) and qid_s:
+        entry = (alert_state.get("jobs") or {}).get(qid_s)
+        if isinstance(entry, dict):
+            cached_raw = entry.get("target_slot_utc")
+    cached_dt = _parse_utc_dt(cached_raw)
+    if cached_dt is not None and (now - cached_dt).total_seconds() <= 6 * 3600:
+        return cached_dt
+
+    # 3. Earliest future AUTO IST slot >= now + 30 min (and >= 07:30 IST if currently in 00:00-07:15 IST overnight window)
+    ist = _get_tz("Asia/Kolkata")
+    now_ist = now.astimezone(ist)
+    now_ist_min = now_ist.hour * 60 + now_ist.minute
+    earliest_utc = now + timedelta(minutes=30)
+    if now_ist_min < PRE_WAKE_HOLD_END_MIN:
+        wake_buffer_ist = now_ist.replace(
+            hour=OVERNIGHT_SLOT_MIN_IST // 60,
+            minute=OVERNIGHT_SLOT_MIN_IST % 60,
+            second=0,
+            microsecond=0,
+        )
+        wake_buffer_utc = wake_buffer_ist.astimezone(timezone.utc)
+        if wake_buffer_utc > earliest_utc:
+            earliest_utc = wake_buffer_utc
+
+    occ_utc = [_parse_utc_dt(x) for x in (occupied_slots_utc or [])]
+    occ_clean = [d for d in occ_utc if d is not None]
+    spacing_sec = AUTO_SLOT_SPACING_MIN * 60
+
+    for day_off in range(10):
+        day_ist = (now_ist + timedelta(days=day_off)).replace(second=0, microsecond=0)
+        for hh, mm in AUTO_SLOTS_IST:
+            cand_ist = day_ist.replace(hour=hh, minute=mm)
+            cand_utc = cand_ist.astimezone(timezone.utc)
+            if cand_utc < earliest_utc:
+                continue
+            if any(abs((cand_utc - o).total_seconds()) < spacing_sec for o in occ_clean):
+                continue
+            return cand_utc
+    return now + timedelta(hours=2)
+
+
+def _format_ist_slot_and_remaining(target_utc: datetime, now_utc: datetime) -> Tuple[str, str, float]:
+    ist = _get_tz("Asia/Kolkata")
+    t_ist = target_utc.astimezone(ist)
+    n_ist = now_utc.astimezone(ist)
+    time_part = t_ist.strftime("%I:%M %p").lstrip("0") or "12:00 AM"
+    slot_label = f"{time_part} IST" if t_ist.date() == n_ist.date() else f"{t_ist.strftime('%d %b')}, {time_part} IST"
+    minutes_left = (target_utc - now_utc).total_seconds() / 60.0
+    if minutes_left < 0:
+        over = int(round(abs(minutes_left)))
+        h, m = divmod(over, 60)
+        rem_label = f"overdue {h}h {m}m" if h else f"overdue {m}m"
+    else:
+        left = int(round(minutes_left))
+        h, m = divmod(left, 60)
+        rem_label = f"~{h}h {m}m left" if h else f"~{m}m left"
+    return slot_label, rem_label, minutes_left
+
+
+def _is_quiet_hours_ist(now_utc: datetime) -> bool:
+    ist_now = now_utc.astimezone(_get_tz("Asia/Kolkata"))
+    return 0 <= ist_now.hour < QUIET_HOURS_END_HOUR_IST
+
+
+def _populate_and_sort_pending_targets(
+    pending_jobs: List[Dict[str, Any]],
+    occupied_slots_utc: List[datetime],
+    now_utc: datetime,
+    alert_state: Dict[str, Any],
+) -> Tuple[List[Dict[str, Any]], bool]:
+    """Attach/cache target_slot_utc for each pending job (120-min spaced) and sort by earliest deadline."""
+    dirty = False
+    jobs_map = alert_state.setdefault("jobs", {})
+    occ_cursor = [d for d in (_parse_utc_dt(x) for x in occupied_slots_utc) if d is not None]
+    enriched: List[Dict[str, Any]] = []
+
     for job in pending_jobs:
-        if len(sent_ids) >= 3:
-            break
         qid = int(job.get("id") or 0)
         if not qid:
             continue
         key = str(qid)
-        prev_s = alerts.get(key)
-        if prev_s:
-            try:
-                prev_dt = datetime.fromisoformat(str(prev_s).replace("Z", "+00:00"))
-                if prev_dt.tzinfo is None:
-                    prev_dt = prev_dt.replace(tzinfo=timezone.utc)
-                if (now - prev_dt.astimezone(timezone.utc)).total_seconds() < OFFLINE_ALERT_COOLDOWN_SEC:
-                    skipped_ids.append(qid)
-                    continue
-            except Exception:
-                pass
+        entry = jobs_map.get(key)
+        if not isinstance(entry, dict):
+            entry = {
+                "target_slot_utc": None,
+                "last_alert_utc": None,
+                "alert_count": 0,
+                "user_response": None,
+                "user_response_at_utc": None,
+            }
+            jobs_map[key] = entry
+            dirty = True
 
-        topic_clean = re.sub(r"\s+", " ", str(job.get("topic") or "Untitled")).strip()[:140]
+        target_utc = compute_target_slot_utc(job, occ_cursor, now_utc, alert_state=alert_state)
+        target_iso = _utc_iso(target_utc)
+        if entry.get("target_slot_utc") != target_iso:
+            entry["target_slot_utc"] = target_iso
+            dirty = True
+        occ_cursor.append(target_utc)
+
+        slot_label, rem_label, minutes_left = _format_ist_slot_and_remaining(target_utc, now_utc)
+        enriched.append({
+            **job,
+            "id": qid,
+            "target_slot_utc": target_utc,
+            "target_slot_iso": target_iso,
+            "slot_label": slot_label,
+            "rem_label": rem_label,
+            "minutes_left": minutes_left,
+            "user_response": entry.get("user_response"),
+        })
+
+    enriched.sort(key=lambda x: (x["target_slot_utc"], str(x.get("created_at") or ""), int(x["id"])))
+    return enriched, dirty
+
+
+def _send_deadline_fallback_notice(
+    job: Dict[str, Any],
+    *,
+    now_utc: datetime,
+    env: Optional[Dict[str, str]] = None,
+) -> bool:
+    e = env if env is not None else load_env()
+    tok = str(e.get("TELEGRAM_BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    cid = str(e.get("TELEGRAM_CHAT_ID") or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+    if not (tok and cid):
+        return False
+    qid = int(job["id"])
+    topic_clean = re.sub(r"\s+", " ", str(job.get("topic") or "Untitled")).strip()[:120]
+    mins_left = int(round(float(job.get("minutes_left") or 0.0)))
+    slot_lbl = str(job.get("slot_label") or "")
+    if mins_left >= 0:
         msg = (
-            f"⏸️ Laptop worker offline hai — #{qid} ({topic_clean}) waiting for Antigravity 3D.\n"
-            "Laptop ON hai toh Desktop par Start-Studio-Worker.bat chalao."
+            f"⏰ 1-Hour Deadline Auto-Fallback: #{qid} ({topic_clean}) ke target slot ({slot_lbl}) mein sirf {mins_left}m bache hain "
+            "aur laptop offline hai (Telegram pe koi reply nahi aaya). Upgraded GitHub Cloud 2D + Auto Vision QA start kar raha hoon..."
         )
-        payload = {
-            "chat_id": cid,
-            "text": msg,
-            "disable_web_page_preview": True,
-            "reply_markup": {
-                "inline_keyboard": [
-                    [
-                        {"text": "⚡ Force Cloud 2D", "callback_data": f"eq_force_gh:{qid}"},
-                        {"text": "⏳ Wait for Laptop", "callback_data": f"eq_wait_local:{qid}"},
-                    ]
-                ]
-            },
+    else:
+        msg = (
+            f"⏰ 1-Hour Deadline Auto-Fallback: #{qid} ({topic_clean}) ka target slot ({slot_lbl}) {abs(mins_left)}m overdue ho chuka hai "
+            "aur laptop offline hai (Telegram pe koi reply nahi aaya). Upgraded GitHub Cloud 2D + Auto Vision QA start kar raha hoon..."
+        )
+    payload = {
+        "chat_id": cid,
+        "text": msg,
+        "disable_web_page_preview": True,
+        "disable_notification": _is_quiet_hours_ist(now_utc),
+    }
+    try:
+        r = httpx.post(f"https://api.telegram.org/bot{tok}/sendMessage", json=payload, timeout=15.0)
+        return r.status_code == 200 and bool((r.json() or {}).get("ok"))
+    except Exception:
+        return False
+
+
+def send_offline_worker_alerts(
+    pending_jobs: List[Dict[str, Any]],
+    *,
+    now_utc: Optional[datetime] = None,
+    alert_state: Optional[Dict[str, Any]] = None,
+    occupied_slots_utc: Optional[List[datetime]] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Send 1 consolidated Telegram alert every ~25m for unacknowledged pending jobs when laptop worker is offline."""
+    e = env if env is not None else load_env()
+    now = _parse_utc_dt(now_utc) or _utc_now()
+    active_ids = {str(int(j["id"])) for j in pending_jobs if str(j.get("id") or "").isdigit()}
+
+    if alert_state is None:
+        raw_state = get_setting(OFFLINE_ALERT_KEY, {}, env=e)
+        state, dirty = normalize_offline_alert_state(raw_state, now_utc=now, active_pending_ids=active_ids)
+    else:
+        state, dirty = normalize_offline_alert_state(alert_state, now_utc=now, active_pending_ids=active_ids)
+
+    occ = occupied_slots_utc if occupied_slots_utc is not None else get_occupied_publish_slots_utc(
+        exclude_queue_ids={int(x) for x in active_ids}, env=e,
+    )
+    enriched, slot_dirty = _populate_and_sort_pending_targets(pending_jobs, occ, now, state)
+    dirty = dirty or slot_dirty
+
+    skipped_wait_local = [int(j["id"]) for j in enriched if j.get("user_response") == "wait_local"]
+    unacked = [j for j in enriched if j.get("user_response") != "wait_local"]
+    disable_notif = _is_quiet_hours_ist(now)
+
+    if not unacked:
+        if dirty:
+            set_setting(OFFLINE_ALERT_KEY, state, env=e)
+        return {
+            "ok": True,
+            "sent": 0,
+            "sent_ids": [],
+            "skipped_wait_local_ids": skipped_wait_local,
+            "disable_notification": disable_notif,
+            "reason": "no_unacknowledged_jobs",
+            "alert_state": state,
         }
-        try:
-            r = httpx.post(f"https://api.telegram.org/bot{tok}/sendMessage", json=payload, timeout=15.0)
-            if r.status_code == 200 and bool((r.json() or {}).get("ok")):
-                alerts[key] = _utc_iso(now)
-                sent_ids.append(qid)
-                dirty = True
-            else:
-                skipped_ids.append(qid)
-        except Exception:
-            skipped_ids.append(qid)
+
+    # Global 25-minute cooldown for the consolidated digest message
+    last_global_dt = _parse_utc_dt(state.get("last_global_alert_utc"))
+    if last_global_dt is not None and (now - last_global_dt).total_seconds() < OFFLINE_ALERT_COOLDOWN_SEC:
+        if dirty:
+            set_setting(OFFLINE_ALERT_KEY, state, env=e)
+        return {
+            "ok": True,
+            "sent": 0,
+            "sent_ids": [],
+            "skipped_wait_local_ids": skipped_wait_local,
+            "disable_notification": disable_notif,
+            "reason": "cooldown_25m",
+            "alert_state": state,
+        }
+
+    tok = str(e.get("TELEGRAM_BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    cid = str(e.get("TELEGRAM_CHAT_ID") or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+    if not (tok and cid):
+        if dirty:
+            set_setting(OFFLINE_ALERT_KEY, state, env=e)
+        return {
+            "ok": False,
+            "sent": 0,
+            "skipped": len(unacked),
+            "skipped_wait_local_ids": skipped_wait_local,
+            "disable_notification": disable_notif,
+            "reason": "telegram_not_configured",
+            "alert_state": state,
+        }
+
+    top = unacked[:5]
+    lines = ["⏸️ Laptop worker offline hai — pending jobs waiting for Antigravity 3D:"]
+    for item in top:
+        topic_clean = re.sub(r"\s+", " ", str(item.get("topic") or "Untitled")).strip()[:80]
+        lines.append(f"• #{item['id']} ({item['slot_label']} · {item['rem_label']}): {topic_clean}")
+    if len(unacked) > 5:
+        lines.append(f"...aur {len(unacked) - 5} aur pending job(s) queue mein hain.")
+    lines.append("")
+    lines.append("Laptop ON hai toh Desktop par Start-Studio-Worker.bat chalao.")
+    lines.append("Laptop on nahi hua aur reply nahi aaya toh slot se 1h pehle GitHub Cloud 2D + Auto QA khud chal jayega.")
+
+    urgent = unacked[0]
+    urgent_id = int(urgent["id"])
+    payload = {
+        "chat_id": cid,
+        "text": "\n".join(lines),
+        "disable_web_page_preview": True,
+        "disable_notification": disable_notif,
+        "reply_markup": {
+            "inline_keyboard": [
+                [
+                    {"text": f"⚡ Force Cloud 2D (#{urgent_id})", "callback_data": f"eq_force_gh:{urgent_id}"},
+                    {"text": f"⏳ Wait for Laptop (#{urgent_id})", "callback_data": f"eq_wait_local:{urgent_id}"},
+                ]
+            ]
+        },
+    }
+    sent_ok = False
+    try:
+        r = httpx.post(f"https://api.telegram.org/bot{tok}/sendMessage", json=payload, timeout=15.0)
+        sent_ok = r.status_code == 200 and bool((r.json() or {}).get("ok"))
+    except Exception:
+        sent_ok = False
+
+    if sent_ok:
+        now_iso = _utc_iso(now)
+        state["last_global_alert_utc"] = now_iso
+        jobs_map = state.setdefault("jobs", {})
+        for item in top:
+            k = str(item["id"])
+            ent = jobs_map.setdefault(k, {"target_slot_utc": item["target_slot_iso"], "alert_count": 0, "user_response": None, "user_response_at_utc": None})
+            ent["last_alert_utc"] = now_iso
+            ent["alert_count"] = int(ent.get("alert_count") or 0) + 1
+        dirty = True
 
     if dirty:
-        set_setting(OFFLINE_ALERT_KEY, alerts, env=e)
-    return {"ok": True, "sent": len(sent_ids), "sent_ids": sent_ids, "skipped_ids": skipped_ids}
+        set_setting(OFFLINE_ALERT_KEY, state, env=e)
+    return {
+        "ok": True,
+        "sent": 1 if sent_ok else 0,
+        "sent_ids": [int(x["id"]) for x in top] if sent_ok else [],
+        "urgent_queue_id": urgent_id,
+        "skipped_wait_local_ids": skipped_wait_local,
+        "disable_notification": disable_notif,
+        "alert_state": state,
+    }
 
 
 def evaluate_gh_guard(
@@ -281,10 +633,12 @@ def evaluate_gh_guard(
     force_run: bool = False,
     explicit_qid: str = "",
     explicit_topic: str = "",
+    now_utc: Optional[datetime] = None,
     env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Centralized GitHub Actions takeover guard honoring render_policy & strict local lock."""
+    """Centralized GitHub Actions takeover guard honoring render_policy, 30m alerts & 1h deadline fallback."""
     e = env if env is not None else load_env()
+    now = _parse_utc_dt(now_utc) or _utc_now()
     rel_local = release_stale_claims(stale_minutes=20, runner_status_filter="claimed_local", env=e)
     rel_gh = release_stale_claims(stale_minutes=40, runner_status_filter="claimed_gh", env=e)
     paused = is_automation_paused(env=e)
@@ -298,6 +652,8 @@ def evaluate_gh_guard(
         "stale_local": rel_local,
         "stale_gh": rel_gh,
         "github_only": False,
+        "deadline_fallback": False,
+        "target_queue_id": "",
         "alert_summary": None,
     }
     if paused and not force_run:
@@ -307,7 +663,7 @@ def evaluate_gh_guard(
         row = get_job_row(int(qid_s), env=e)
         if row and str(row.get("runner_preference") or "").strip().lower() == "local":
             return {**base, "should_run": False, "reason": "explicit_job_locked_local"}
-        return {**base, "should_run": True, "reason": f"explicit_queue_id={qid_s}"}
+        return {**base, "should_run": True, "target_queue_id": qid_s, "reason": f"explicit_queue_id={qid_s}"}
 
     if force_run or topic_s:
         return {**base, "should_run": True, "reason": "explicit_force_or_topic"}
@@ -321,21 +677,65 @@ def evaluate_gh_guard(
     if wstat.get("online"):
         return {**base, "should_run": False, "reason": "local_worker_online"}
 
+    ist_now = now.astimezone(_get_tz("Asia/Kolkata"))
+    ist_min = ist_now.hour * 60 + ist_now.minute
+    in_pre_wake_hold = PRE_WAKE_HOLD_START_MIN <= ist_min < PRE_WAKE_HOLD_END_MIN
+
     if render_policy == "local_only_default":
         waiting = get_pending_local_or_auto_jobs(env=e)
         base["waiting_local_auto_count"] = len(waiting)
-        if waiting:
-            base["alert_summary"] = send_offline_worker_alerts(waiting, env=e)
-        return {**base, "should_run": False, "reason": "local_only_default_never_auto_cloud"}
+        if not waiting:
+            return {**base, "should_run": False, "reason": "local_only_default_no_pending"}
+
+        active_ids = {str(int(j["id"])) for j in waiting if str(j.get("id") or "").isdigit()}
+        raw_state = get_setting(OFFLINE_ALERT_KEY, {}, env=e)
+        state, state_dirty = normalize_offline_alert_state(raw_state, now_utc=now, active_pending_ids=active_ids)
+        occupied = get_occupied_publish_slots_utc(
+            exclude_queue_ids={int(x) for x in active_ids}, env=e,
+        )
+        enriched, slot_dirty = _populate_and_sort_pending_targets(waiting, occupied, now, state)
+        if state_dirty or slot_dirty:
+            set_setting(OFFLINE_ALERT_KEY, state, env=e)
+
+        unacked = [j for j in enriched if j.get("user_response") != "wait_local"]
+        if in_pre_wake_hold:
+            if unacked:
+                base["alert_summary"] = send_offline_worker_alerts(
+                    waiting, now_utc=now, alert_state=state, occupied_slots_utc=occupied, env=e,
+                )
+            return {**base, "should_run": False, "reason": f"pre_wake_hold({ist_now.strftime('%H:%M')}_IST)"}
+
+        urgent_due = next(
+            (j for j in unacked if DEADLINE_OVERDUE_MAX_MIN <= float(j["minutes_left"]) <= DEADLINE_FALLBACK_WINDOW_MIN),
+            None,
+        )
+        if urgent_due is not None:
+            notice_sent = _send_deadline_fallback_notice(urgent_due, now_utc=now, env=e)
+            qid_due = int(urgent_due["id"])
+            return {
+                **base,
+                "should_run": True,
+                "deadline_fallback": True,
+                "target_queue_id": str(qid_due),
+                "target_slot_utc": urgent_due["target_slot_iso"],
+                "minutes_left": round(float(urgent_due["minutes_left"]), 1),
+                "fallback_notice_sent": notice_sent,
+                "reason": f"deadline_fallback_1h(qid={qid_due},left={round(float(urgent_due['minutes_left']), 1)}m)",
+            }
+
+        if unacked:
+            base["alert_summary"] = send_offline_worker_alerts(
+                waiting, now_utc=now, alert_state=state, occupied_slots_utc=occupied, env=e,
+            )
+            return {**base, "should_run": False, "reason": "local_only_default_waiting_for_laptop"}
+        return {**base, "should_run": False, "reason": "all_pending_marked_wait_local"}
 
     elig = has_eligible_pending_job("gh", github_only=False, env=e)
     base["eligible_pending"] = elig
     if not elig.get("has_pending"):
         return {**base, "should_run": False, "reason": "no_eligible_pending"}
 
-    ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-    ist_min = ist_now.hour * 60 + ist_now.minute
-    if 240 <= ist_min < 435:
+    if in_pre_wake_hold:
         return {**base, "should_run": False, "reason": f"pre_wake_hold({ist_now.strftime('%H:%M')}_IST)"}
 
     return {**base, "should_run": True, "reason": "hybrid_auto_takeover"}
@@ -517,6 +917,7 @@ def claim_next_job(
     target_queue_id: Optional[int] = None,
     respect_pause: bool = True,
     github_only: bool = False,
+    allow_local_override: bool = False,
     env: Optional[Dict[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Atomically claim one pending job matching runner_preference & dead-letter cap."""
@@ -533,7 +934,10 @@ def claim_next_job(
     elif rt in ("gh", "github", "github_mini_agent", "claimed_gh"):
         target_status = "claimed_gh"
         runner_used = "github_mini_agent"
-        allowed_prefs = "eq.github" if github_only else "in.(auto,github)"
+        if allow_local_override and target_queue_id is not None:
+            allowed_prefs = "in.(auto,local,github)"
+        else:
+            allowed_prefs = "eq.github" if github_only else "in.(auto,github)"
         order = "runner_preference.desc,created_at.asc"  # 'github' before 'auto'
     else:
         raise ValueError(f"Unsupported runner_type: {runner_type}")

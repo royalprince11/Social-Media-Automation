@@ -773,7 +773,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         ? workerStatus?.online
           ? "Local laptop worker is online and will pick it up shortly."
           : renderPolicy === "local_only_default"
-            ? `⏸️ Laptop worker offline hai — #${row?.id} waiting for Antigravity 3D (render_policy=local_only_default; Cloud 2D auto-dispatch disabled).\n${LOCAL_WORKER_OFFLINE_HELP}`
+            ? `⏸️ Laptop worker offline hai — #${row?.id} waiting for Antigravity 3D (render_policy=local_only_default: 30-min offline alerts + automatic GitHub Cloud 2D fallback 1h before target slot if no reply).\n${LOCAL_WORKER_OFFLINE_HELP}`
             : dispatched?.ok
               ? `${LOCAL_WORKER_OFFLINE_HELP}\nIsliye GitHub Cloud immediately trigger kar diya (queue_id=${row?.id}, hybrid_auto).`
               : `${LOCAL_WORKER_OFFLINE_HELP}\nImmediate GH dispatch skipped (${dispatched?.error || "GITHUB_PAT missing"}; ${NEXT_GH_FALLBACK_DESC}).`
@@ -866,7 +866,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         : pref === "local"
           ? LOCAL_WORKER_OFFLINE_HELP
           : renderPolicyNow === "local_only_default"
-            ? `Laptop-first lock active (render_policy=local_only_default): waiting for Antigravity 3D (never auto-dispatches Cloud 2D).`
+            ? `Laptop-first lock active (render_policy=local_only_default): 30-min offline alerts + automatic GitHub Cloud 2D fallback 1h before target slot if no reply.`
             : "Laptop-first heartbeat routing (hybrid_auto): local worker picks it up immediately if online; otherwise GitHub Cloud 30-min takeover.";
     return {
       ok: true,
@@ -1118,7 +1118,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         key,
         value: rp,
         summary: rp === "local_only_default"
-          ? "render_policy set to local_only_default (strict Local Antigravity 3D lock; Cloud 2D runs only on explicit Force)."
+          ? "render_policy set to local_only_default (30-min offline alerts + automatic GitHub Cloud 2D fallback 1h before target slot if no reply)."
           : "render_policy set to hybrid_auto (auto jobs may fail over to GitHub Cloud when laptop is offline outside 04:00-07:15 IST).",
       };
     }
@@ -1391,8 +1391,11 @@ function summarizeToolResultForUser(toolName, res) {
     const ev = (res.latest_events || [])[0];
     const cnt = Object.entries(res.counts || {}).map(([k, v]) => `${k}:${v}`).join(", ") || "empty";
     const wHint = res.local_worker && !res.local_worker.online ? `\nWorker Help: ${LOCAL_WORKER_OFFLINE_HELP}` : "";
+    const policyNote = (res.render_policy || "local_only_default") === "local_only_default"
+      ? " (30-min offline alerts + automatic GitHub Cloud 2D fallback 1h before target slot if no reply)"
+      : "";
     return [
-      `Status (${res.time_ist}) | Paused: ${res.automation_paused} | Mode: ${res.approval_mode} | Policy: ${res.render_policy || "local_only_default"}`,
+      `Status (${res.time_ist}) | Paused: ${res.automation_paused} | Mode: ${res.approval_mode} | Policy: ${res.render_policy || "local_only_default"}${policyNote}`,
       `Active Job: ${act}`,
       ev ? `Latest Event: #${ev.queue_id || "-"} ${ev.stage} (${ev.progress_pct}%) — ${ev.message}` : "Latest Event: (none)",
       `Queue: ${cnt}${wHint}`,

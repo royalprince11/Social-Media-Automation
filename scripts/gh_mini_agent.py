@@ -3193,12 +3193,109 @@ def _vision_qa_contact_sheet(sheet_paths: List[Path], env: Dict[str, str]) -> Tu
             return False, f"VISION_QA_SKIPPED:{last_err}", ""
         txt = "".join(p.get("text", "") for p in ((r.json().get("candidates") or [{}])[0].get("content", {}).get("parts") or []))
         parsed = json.loads(txt)
-        if parsed.get("ok"):
+        if not isinstance(parsed, dict):
+            return False, "VISION_QA_SKIPPED:non_dict_json", ""
+        if parsed.get("ok") is True:
             return True, "VISION_QA_PASS", ""
-        defects = "; ".join(str(x) for x in (parsed.get("defects") or [])[:4])
-        return True, f"VISION_QA_DEFECTS:{defects}", str(parsed.get("fix_instruction") or defects).strip()
+        if parsed.get("ok") is False:
+            defects = "; ".join(str(x) for x in (parsed.get("defects") or [])[:4]) or "unspecified_defect"
+            return True, f"VISION_QA_DEFECTS:{defects}", str(parsed.get("fix_instruction") or defects).strip()
+        return False, "VISION_QA_SKIPPED:missing_ok_bool", ""
     except Exception as exc:
         return False, f"VISION_QA_SKIPPED:{type(exc).__name__}", ""
+
+
+def _verify_rendered_mp4_integrity(mp4_path: Path) -> Tuple[bool, str]:
+    """Fail-closed ffprobe integrity check before Vision QA / upload."""
+    if not mp4_path.is_file():
+        return False, "mp4_missing"
+    size_bytes = mp4_path.stat().st_size
+    if size_bytes < 500 * 1024:
+        return False, f"mp4_too_small_{size_bytes // 1024}KB"
+    try:
+        r = subprocess.run(
+            [
+                _ffprobe_cmd(), "-v", "error",
+                "-show_entries", "stream=codec_type,width,height:format=duration",
+                "-of", "json", str(mp4_path),
+            ],
+            capture_output=True, text=True, timeout=30,
+        )
+        if r.returncode != 0 or not r.stdout.strip():
+            return False, f"ffprobe_failed_rc_{r.returncode}"
+        info = json.loads(r.stdout)
+        streams = info.get("streams") or []
+        v_streams = [s for s in streams if str(s.get("codec_type") or "").lower() == "video"]
+        a_streams = [s for s in streams if str(s.get("codec_type") or "").lower() == "audio"]
+        if not v_streams:
+            return False, "missing_video_stream"
+        if not a_streams:
+            return False, "missing_audio_stream"
+        w = int(v_streams[0].get("width") or 0)
+        h = int(v_streams[0].get("height") or 0)
+        if (w, h) != (1080, 1920):
+            return False, f"invalid_dimensions_{w}x{h}"
+        dur = float((info.get("format") or {}).get("duration") or 0.0)
+        if dur < 10.0:
+            return False, f"duration_too_short_{dur:.2f}s"
+        return True, f"1080x1920 · {dur:.1f}s · Audio OK"
+    except Exception as exc:
+        return False, f"ffprobe_exception_{type(exc).__name__}"
+
+
+def _should_block_on_vision_qa(
+    vision_ran: bool,
+    vision_status: str,
+    *,
+    deadline_fallback: bool = False,
+) -> Tuple[bool, str]:
+    """Fail-closed Vision QA decision helper (blocks defects and unverified/skipped API errors)."""
+    st = str(vision_status or "").strip()
+    if vision_ran and st.startswith("VISION_QA_DEFECTS"):
+        return True, f"vision_qa_failed:{st[:360]}"
+    if not vision_ran or st.startswith("VISION_QA_SKIPPED"):
+        return True, f"vision_qa_unverified:{st[:320] or 'skipped'}"
+    if deadline_fallback and not st.startswith("VISION_QA_PASS"):
+        return True, f"vision_qa_unverified:{st[:320]}"
+    return False, ""
+
+
+def _send_blocked_video_alert(
+    queue_id: Optional[int],
+    topic: str,
+    headline: str,
+    detail: str,
+    env: Dict[str, str],
+) -> None:
+    tok = str(env.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    cid = str(env.get("TELEGRAM_CHAT_ID") or "").strip()
+    alert_txt = (
+        f"🚨 [GH FALLBACK] {headline} — #{queue_id or 'dispatch'}\n"
+        f"Topic: {topic}\n"
+        f"{detail[:500]}\n"
+        "Broken/unverified video blocked — Approve & Auto-Post card nahi bheja gaya."
+    )
+    if tok and cid and queue_id:
+        try:
+            httpx.post(
+                f"https://api.telegram.org/bot{tok}/sendMessage",
+                json={
+                    "chat_id": cid,
+                    "text": alert_txt,
+                    "disable_web_page_preview": True,
+                    "reply_markup": {
+                        "inline_keyboard": [[
+                            {"text": "🖥️ Send to Local 3D", "callback_data": f"eq_wait_local:{queue_id}"},
+                            {"text": "❌ Reject", "callback_data": f"eq_reject:{queue_id}"},
+                        ]]
+                    },
+                },
+                timeout=15.0,
+            )
+            return
+        except Exception:
+            pass
+    send_telegram_alert(alert_txt, env=env)
 
 
 def run_dry_run(env: Dict[str, str]) -> int:
@@ -3350,8 +3447,28 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
     job: Optional[Dict[str, Any]] = None
     queue_id: Optional[int] = None
     explicit_dispatch = bool(getattr(args, "explicit_dispatch", False))
+    deadline_fallback = bool(getattr(args, "deadline_fallback", False))
     render_policy = job_queue.get_render_policy(env=env)
-    github_only = bool(getattr(args, "github_only", False)) or (not explicit_dispatch and render_policy == "local_only_default")
+    github_only = bool(getattr(args, "github_only", False)) or (
+        not explicit_dispatch and not deadline_fallback and render_policy == "local_only_default"
+    )
+
+    def _check_deadline_claim_allowed(qid_val: int) -> Tuple[bool, str]:
+        row_c = job_queue.get_job_row(qid_val, env=env)
+        if not row_c:
+            return False, "job_not_found"
+        if str(row_c.get("status") or "").strip().lower() != "pending":
+            return False, f"status_not_pending:{row_c.get('status')}"
+        if deadline_fallback:
+            raw_alerts = job_queue.get_setting(job_queue.OFFLINE_ALERT_KEY, {}, env=env)
+            norm_alerts, _ = job_queue.normalize_offline_alert_state(raw_alerts)
+            ent = (norm_alerts.get("jobs") or {}).get(str(qid_val)) or {}
+            if str(ent.get("user_response") or "").strip().lower() == "wait_local":
+                return False, "user_selected_wait_local"
+            return True, "deadline_fallback_allowed"
+        if str(row_c.get("runner_preference") or "").strip().lower() == "local":
+            return False, "runner_preference_local_locked"
+        return True, "ok"
 
     if args.topic:
         topic = args.topic.strip()
@@ -3360,11 +3477,14 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         target_job_id = ""
         edit_instructions = ""
         if args.queue_id:
-            q_row = job_queue.get_job_row(args.queue_id, env=env)
-            if q_row and str(q_row.get("runner_preference") or "").strip().lower() == "local":
-                print(f"[GH-FALLBACK] Refusing queue_id={args.queue_id}: runner_preference='local' lock active.", flush=True)
+            allowed, why = _check_deadline_claim_allowed(int(args.queue_id))
+            if not allowed:
+                print(f"[GH-FALLBACK] Refusing queue_id={args.queue_id}: {why}.", flush=True)
                 return 0
-            job = job_queue.claim_next_job("gh", wid, target_queue_id=args.queue_id, github_only=False, env=env)
+            job = job_queue.claim_next_job(
+                "gh", wid, target_queue_id=args.queue_id, github_only=False,
+                allow_local_override=deadline_fallback, env=env,
+            )
             if not job:
                 print(f"[GH-FALLBACK] queue_id={args.queue_id} not claimable (already claimed/done/local or paused) — exiting cleanly.", flush=True)
                 return 0
@@ -3376,14 +3496,20 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         job_queue.release_stale_claims(stale_minutes=40, env=env)
         target_qid = args.queue_id if args.queue_id > 0 else None
         if target_qid:
-            q_row = job_queue.get_job_row(target_qid, env=env)
-            if q_row and str(q_row.get("runner_preference") or "").strip().lower() == "local":
-                print(f"[GH-FALLBACK] Refusing queue_id={target_qid}: runner_preference='local' lock active.", flush=True)
+            allowed, why = _check_deadline_claim_allowed(int(target_qid))
+            if not allowed:
+                print(f"[GH-FALLBACK] Refusing queue_id={target_qid}: {why}.", flush=True)
                 return 0
-        claim_gh_only = github_only and not (explicit_dispatch and target_qid)
-        job = job_queue.claim_next_job("gh", wid, target_queue_id=target_qid, github_only=claim_gh_only, env=env)
+        elif deadline_fallback:
+            print("[GH-FALLBACK] Refusing --deadline-fallback without explicit --queue-id.", flush=True)
+            return 0
+        claim_gh_only = github_only and not ((explicit_dispatch or deadline_fallback) and target_qid)
+        job = job_queue.claim_next_job(
+            "gh", wid, target_queue_id=target_qid, github_only=claim_gh_only,
+            allow_local_override=(deadline_fallback and bool(target_qid)), env=env,
+        )
         if not job:
-            print(f"[GH-FALLBACK] No claimable pending jobs (policy={render_policy}, github_only={claim_gh_only}) — exiting cleanly.", flush=True)
+            print(f"[GH-FALLBACK] No claimable pending jobs (policy={render_policy}, github_only={claim_gh_only}, deadline_fallback={deadline_fallback}) — exiting cleanly.", flush=True)
             return 0
         queue_id = int(job["id"])
         topic = str(job.get("topic") or "").strip()
@@ -3397,7 +3523,7 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         import re as _re
         _rp = str((job or {}).get("runner_preference") or "auto").lower()
         _needs_3d = bool(_re.search(r"\b(three\.?js|webgl|3d|blender|r3f|geometry)\b", edit_instructions, _re.I))
-        if _rp != "github" or _needs_3d:
+        if (_rp != "github" and not deadline_fallback) or _needs_3d:
             print(f"[GH-FALLBACK] Releasing edit_episode #{queue_id} to local runner (pref={_rp}, needs_3d={_needs_3d}).", flush=True)
             _sb_u = (env.get("SUPABASE_URL") or os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
             _sb_k = (env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
@@ -3669,7 +3795,22 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
             if not ok_ren:
                 raise RuntimeError(ren_info)
 
-        # 6. Contact-Sheet Vision QA + 1 Surgical Repair Pass + HARD GATE (never ship broken video as Approve-ready!)
+        # 5b. Fail-closed MP4 integrity check BEFORE Vision QA / upload
+        mp4_ok, mp4_info = _verify_rendered_mp4_integrity(out_mp4)
+        print(f"[MP4 INTEGRITY] ok={mp4_ok} info={mp4_info}", flush=True)
+        if not mp4_ok:
+            err_msg = f"mp4_integrity_failed:{mp4_info}"
+            if queue_id:
+                job_queue.mark_failed(
+                    queue_id, err_msg, release_to_pending=False,
+                    compliance_status="WARN", compliance_json=comp_res, env=env,
+                )
+            _send_blocked_video_alert(
+                queue_id, topic, "MP4 Integrity Check FAILED", f"Reason: {mp4_info}", env,
+            )
+            return 1
+
+        # 6. Contact-Sheet Vision QA + 1 Surgical Repair Pass + Fail-Closed HARD GATE
         emit_event(queue_id, "qa", 82, "Running contact-sheet Vision QA (start+5f & mid-beat)", job_id=job_id, env=env)
         qa_dir = job_dir / "qa_frames"
         sheets = build_contact_sheets(_extract_qa_frames(out_mp4, merged_beats, qa_dir), job_dir)
@@ -3693,6 +3834,18 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                     if ok_r2 and cand_mp4.is_file():
                         cand_mp4.replace(out_mp4)
                         ren_info = r2_info
+                        mp4_ok, mp4_info = _verify_rendered_mp4_integrity(out_mp4)
+                        if not mp4_ok:
+                            err_msg = f"mp4_integrity_failed_after_repair:{mp4_info}"
+                            if queue_id:
+                                job_queue.mark_failed(
+                                    queue_id, err_msg, release_to_pending=False,
+                                    compliance_status="WARN", compliance_json=comp_res, env=env,
+                                )
+                            _send_blocked_video_alert(
+                                queue_id, topic, "Post-Repair MP4 Integrity FAILED", f"Reason: {mp4_info}", env,
+                            )
+                            return 1
                         templates_used = [b["template"] for b in sk_props["beats"]]
                         shutil.rmtree(qa_dir, ignore_errors=True)
                         sheets = build_contact_sheets(_extract_qa_frames(out_mp4, merged_beats, qa_dir), job_dir)
@@ -3709,9 +3862,6 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
             if sk_props is not None
             else (len(photos) + len(clips))
         )
-        if used_media_count < 4 and str(vision_status).startswith("VISION_QA_PASS"):
-            vision_status = f"VISION_QA_WARN (low_media:{used_media_count})"
-            print(f"[GH-FALLBACK WARN] Downgraded QA label -> {vision_status}", flush=True)
         if render_mode == "legacy_fallback_tsx" and vision_ran and vision_status.startswith("VISION_QA_DEFECTS") and fix_inst and not used_fallback:
             prev_tsx = tsx_path.read_text(encoding="utf-8")
             try:
@@ -3726,6 +3876,18 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                     if ok_r2 and cand_mp4.is_file():
                         cand_mp4.replace(out_mp4)
                         ren_info = r2_info
+                        mp4_ok, mp4_info = _verify_rendered_mp4_integrity(out_mp4)
+                        if not mp4_ok:
+                            err_msg = f"mp4_integrity_failed_after_repair:{mp4_info}"
+                            if queue_id:
+                                job_queue.mark_failed(
+                                    queue_id, err_msg, release_to_pending=False,
+                                    compliance_status="WARN", compliance_json=comp_res, env=env,
+                                )
+                            _send_blocked_video_alert(
+                                queue_id, topic, "Post-Repair MP4 Integrity FAILED", f"Reason: {mp4_info}", env,
+                            )
+                            return 1
                         sheets = build_contact_sheets(_extract_qa_frames(out_mp4, merged_beats, qa_dir), job_dir)
                         vision_ran, vision_status, fix_inst = _vision_qa_contact_sheet(sheets, env)
                     else:
@@ -3737,12 +3899,22 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 tsx_path.write_text(prev_tsx, encoding="utf-8")
                 print(f"[GH-FALLBACK WARN] Vision fix pass skipped: {exc}", flush=True)
 
-        # HARD VISION QA GATE: If Vision QA STILL fails after 1 repair pass, DO NOT ship normal Approve card!
-        if vision_ran and str(vision_status).startswith("VISION_QA_DEFECTS"):
-            err_msg = f"vision_qa_failed:{str(vision_status)[:360]}"
-            print(f"[GH-FALLBACK HARD GATE] BLOCKING delivery due to persistent Vision QA defects: {err_msg}", flush=True)
+        # Fail-closed retry: if Vision QA returned an API/parse error rather than a real verdict, retry once after 5s.
+        if not vision_ran or str(vision_status).startswith("VISION_QA_SKIPPED"):
+            import time as _t_vqa
+            print(f"[GH-FALLBACK QA-RETRY] Vision QA unverified ({vision_status}); retrying once after 5s...", flush=True)
+            _t_vqa.sleep(5.0)
+            vision_ran, vision_status, fix_inst = _vision_qa_contact_sheet(sheets, env)
+            print(f"[GH-FALLBACK QA-RETRY] Retry result: ran={vision_ran} status={vision_status}", flush=True)
+
+        # HARD FAIL-CLOSED VISION QA GATE (blocks defects AND unverified/API-error verdicts!)
+        block_qa, block_err = _should_block_on_vision_qa(
+            vision_ran, vision_status, deadline_fallback=deadline_fallback,
+        )
+        if block_qa:
+            print(f"[GH-FALLBACK HARD GATE] BLOCKING delivery: {block_err}", flush=True)
             (job_dir / "sources_used.txt").write_text(
-                f"JOB_ID: {job_id}\nRUNNER: github_mini_agent\nTOPIC: {topic}\nVISION_QA: {vision_status}\nBLOCKED: true\n",
+                f"JOB_ID: {job_id}\nRUNNER: github_mini_agent\nTOPIC: {topic}\nVISION_QA: {vision_status}\nMP4_CHECK: {mp4_info}\nDEADLINE_FALLBACK: {deadline_fallback}\nBLOCKED: true\n",
                 encoding="utf-8",
             )
             bundle["gh_fallback"] = {
@@ -3750,45 +3922,30 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 "templates_used": templates_used,
                 "unique_photos": len(photos),
                 "used_media_count": used_media_count,
+                "mp4_integrity": mp4_info,
                 "vision_qa": vision_status,
+                "deadline_fallback": deadline_fallback,
                 "blocked_by_vision_qa": True,
             }
             (job_dir / "audit_bundle.json").write_text(json.dumps(bundle, indent=2, ensure_ascii=False), encoding="utf-8")
             if queue_id:
                 job_queue.mark_failed(
-                    queue_id, err_msg, release_to_pending=False,
+                    queue_id, block_err, release_to_pending=False,
                     compliance_status="WARN", compliance_json=comp_res, env=env,
                 )
-            tok = str(env.get("TELEGRAM_BOT_TOKEN") or "").strip()
-            cid = str(env.get("TELEGRAM_CHAT_ID") or "").strip()
-            alert_txt = (
-                f"🚨 [GH FALLBACK] Vision QA FAILED after repair pass — #{queue_id or 'dispatch'}\n"
-                f"Topic: {topic}\n"
-                f"Defects: {vision_status[:500]}\n"
-                "Broken video blocked — Approve & Auto-Post card nahi bheja gaya."
+            headline = (
+                "Vision QA UNVERIFIED (Fail-Closed)"
+                if block_err.startswith("vision_qa_unverified")
+                else "Vision QA FAILED after repair pass"
             )
-            if tok and cid and queue_id:
-                try:
-                    httpx.post(
-                        f"https://api.telegram.org/bot{tok}/sendMessage",
-                        json={
-                            "chat_id": cid,
-                            "text": alert_txt,
-                            "disable_web_page_preview": True,
-                            "reply_markup": {
-                                "inline_keyboard": [[
-                                    {"text": "🖥️ Send to Local 3D", "callback_data": f"eq_wait_local:{queue_id}"},
-                                    {"text": "❌ Reject", "callback_data": f"eq_reject:{queue_id}"},
-                                ]]
-                            },
-                        },
-                        timeout=15.0,
-                    )
-                except Exception:
-                    send_telegram_alert(alert_txt, env=env)
-            else:
-                send_telegram_alert(alert_txt, env=env)
+            _send_blocked_video_alert(
+                queue_id, topic, headline, f"Status: {vision_status}", env,
+            )
             return 1
+
+        if used_media_count < 4 and str(vision_status).startswith("VISION_QA_PASS"):
+            vision_status = f"VISION_QA_WARN (low_media:{used_media_count})"
+            print(f"[GH-FALLBACK WARN] Downgraded QA label -> {vision_status}", flush=True)
 
         # 7. Sources log, SEO Packaging, Cover Frame, Cleanup
         emit_event(queue_id, "packaging", 90, "Extracting sharpest cover frame & generating SEO metadata", job_id=job_id, env=env)
@@ -3902,7 +4059,9 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
 
         emit_event(queue_id, "uploading", 95, "Uploading final MP4 to Telegram [GH FALLBACK]", job_id=job_id, env=env)
         mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
-        caption = f"[GH FALLBACK] {seo_pkg['yt_title']}\nPolicy: {comp_res['status']} ({comp_res['score']}) | {total_sec:.1f}s | {mb:.1f} MB | QA: {vision_status}"
+        qa_badge = "Vision QA PASS" if str(vision_status).startswith("VISION_QA_PASS") else str(vision_status)
+        self_check_line = f"✅ Self-Check: 1080x1920 · Audio OK · {qa_badge}"
+        caption = f"[GH FALLBACK] {seo_pkg['yt_title']}\nPolicy: {comp_res['status']} ({comp_res['score']}) | {total_sec:.1f}s | {mb:.1f} MB\n{self_check_line}"
         ok_tg, tg_info = send_telegram_video(out_mp4, caption=caption, env=env, width=1080, height=1920, duration=int(round(total_sec)))
         if not ok_tg:
             raise RuntimeError(f"telegram_upload_failed:{tg_info}")
@@ -3919,6 +4078,8 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                     job_id=job_id,
                     env=env,
                 )
+                if isinstance(_card, dict) and isinstance(_card.get("text"), str) and "Self-Check:" not in _card["text"]:
+                    _card = {**_card, "text": f"{_card['text'].rstrip()}\n{self_check_line}"}
                 httpx.post(
                     f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN'].strip()}/sendMessage",
                     json={"chat_id": env["TELEGRAM_CHAT_ID"].strip(), "disable_web_page_preview": True, **_card},
@@ -3963,6 +4124,7 @@ def main() -> int:
     ap.add_argument("--niche", default="breaking_news")
     ap.add_argument("--explicit-dispatch", action="store_true")
     ap.add_argument("--github-only", action="store_true")
+    ap.add_argument("--deadline-fallback", action="store_true")
     args = ap.parse_args()
     env = load_env()
     return run_dry_run(env) if args.dry_run else execute_fallback_job(args, env)

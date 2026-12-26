@@ -129,6 +129,8 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
               fh.write(f\"should_run={str(bool(res.get('should_run'))).lower()}\n\")
               fh.write(f\"github_only={str(bool(res.get('github_only'))).lower()}\n\")
+              fh.write(f\"deadline_fallback={str(bool(res.get('deadline_fallback'))).lower()}\n\")
+              fh.write(f\"target_queue_id={str(res.get('target_queue_id') or '').strip()}\n\")
           "
 
       - name: Set up Node 22 (cached npm)
@@ -161,6 +163,8 @@ jobs:
           DISPATCH_QUEUE_ID: ${{ github.event.inputs.queue_id }}
           FORCE_RUN_INPUT: ${{ github.event.inputs.force_run }}
           GUARD_GITHUB_ONLY: ${{ steps.guard.outputs.github_only }}
+          GUARD_DEADLINE_FALLBACK: ${{ steps.guard.outputs.deadline_fallback }}
+          GUARD_TARGET_QUEUE_ID: ${{ steps.guard.outputs.target_queue_id }}
         run: |
           EXTRA_ARGS=""
           if [ "$FORCE_RUN_INPUT" = "true" ] || [ -n "$DISPATCH_QUEUE_ID" ] || [ -n "$DISPATCH_TOPIC" ]; then
@@ -169,10 +173,14 @@ jobs:
           if [ "$GUARD_GITHUB_ONLY" = "true" ]; then
             EXTRA_ARGS="$EXTRA_ARGS --github-only"
           fi
-          if [ -n "$DISPATCH_QUEUE_ID" ] && [ -n "$DISPATCH_TOPIC" ]; then
-            python scripts/gh_mini_agent.py --queue-id "$DISPATCH_QUEUE_ID" --topic "$DISPATCH_TOPIC" --niche "${DISPATCH_NICHE:-breaking_news}" $EXTRA_ARGS
-          elif [ -n "$DISPATCH_QUEUE_ID" ]; then
-            python scripts/gh_mini_agent.py --queue-id "$DISPATCH_QUEUE_ID" $EXTRA_ARGS
+          TARGET_QID="${DISPATCH_QUEUE_ID:-$GUARD_TARGET_QUEUE_ID}"
+          if [ "$GUARD_DEADLINE_FALLBACK" = "true" ]; then
+            EXTRA_ARGS="$EXTRA_ARGS --deadline-fallback"
+          fi
+          if [ -n "$TARGET_QID" ] && [ -n "$DISPATCH_TOPIC" ]; then
+            python scripts/gh_mini_agent.py --queue-id "$TARGET_QID" --topic "$DISPATCH_TOPIC" --niche "${DISPATCH_NICHE:-breaking_news}" $EXTRA_ARGS
+          elif [ -n "$TARGET_QID" ]; then
+            python scripts/gh_mini_agent.py --queue-id "$TARGET_QID" $EXTRA_ARGS
           elif [ -n "$DISPATCH_TOPIC" ]; then
             python scripts/gh_mini_agent.py --topic "$DISPATCH_TOPIC" --niche "${DISPATCH_NICHE:-breaking_news}" $EXTRA_ARGS
           else
