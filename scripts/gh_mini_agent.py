@@ -2056,6 +2056,445 @@ def _generate_studio_kit_storyboard(
     return data
 
 
+# [PATCH] Patch 6B: StudioKit Render Bundle & Single-Beat Surgical Edit
+_SURGICAL_REBUILD_RE = re.compile(
+    r"(?:\d+\s*(?:cr|crore|lakh)\b|\b(?:voice/captions|script/mixed text|fake/wrong data|"
+    r"voiceover|tts|narration|narrate|audio|caption|captions|subtitle|subtitles|script|"
+    r"wrong name|rename|updated nhi|outdated|regenerate voice|change\s+.*fact|wrong\s+.*number)\b)",
+    re.I,
+)
+_SURGICAL_ALLOWED_FIELDS = {
+    "template", "headline", "subline", "eyebrow", "badge", "stamp", "accent_word",
+    "quote", "quote_author", "source_credit", "theme", "date_label", "stat_value",
+    "stat_label", "old_title", "old_desc", "new_title", "new_desc", "post_text",
+    "post_highlight", "post_author", "post_handle", "highlight_phrase",
+}
+_SURGICAL_MEDIA_RE = re.compile(
+    r"\b(?:missing/blank img|wrong/foreign img|image|img|photo|picture|pic|clip|video|missing|blank|black box|empty)\b",
+    re.I,
+)
+
+
+def _collect_props_media_paths(obj: Any, out: set) -> None:
+    if isinstance(obj, dict):
+        for v in obj.values():
+            _collect_props_media_paths(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _collect_props_media_paths(v, out)
+    elif isinstance(obj, str):
+        s = obj.strip().lstrip("/")
+        if s.startswith(("episodes/", "sfx/", "bgm/")) and not s.startswith("http"):
+            out.add(s)
+
+
+def _pack_and_upload_render_bundle(
+    job_dir: Path,
+    job_id: str,
+    *,
+    sk_props: Dict[str, Any],
+    sk_props_path: Path,
+    wav_path: Path,
+    seo_pkg: Dict[str, Any],
+    comp_res: Dict[str, Any],
+    meta: Dict[str, Any],
+    env: Dict[str, str],
+) -> Tuple[bool, str]:
+    import zipfile
+    from scripts.social_sync import upload_render_bundle
+
+    if not (job_id and sk_props_path.is_file() and wav_path.is_file()):
+        return False, "missing_props_or_audio"
+    pub_root = (REMOTION_DIR / "public").resolve()
+    refs: set = set()
+    _collect_props_media_paths(sk_props, refs)
+
+    zip_path = job_dir / f"{job_id}_bundle.zip"
+    try:
+        audio_arc = f"audio{wav_path.suffix or '.wav'}"
+        meta_out = dict(meta)
+        meta_out["audio_file"] = audio_arc
+        with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            zf.writestr("meta.json", json.dumps(meta_out, ensure_ascii=False, indent=2))
+            zf.write(sk_props_path, "studio_kit_props.json")
+            zf.write(wav_path, audio_arc)
+            zf.writestr("seo_pkg.json", json.dumps(seo_pkg or {}, ensure_ascii=False, indent=2))
+            zf.writestr("compliance.json", json.dumps(comp_res or {}, ensure_ascii=False, indent=2))
+            src_txt_p = job_dir / "sources_used.txt"
+            if src_txt_p.is_file():
+                zf.write(src_txt_p, "sources_used.txt")
+            harv_p = job_dir / "shared_harvest.json"
+            if harv_p.is_file() and harv_p.stat().st_size <= 2 * 1024 * 1024:
+                zf.write(harv_p, "shared_harvest.json")
+            for rel in sorted(refs):
+                fp = (pub_root / rel).resolve()
+                try:
+                    fp.relative_to(pub_root)
+                except ValueError:
+                    continue
+                if fp.is_file() and fp.stat().st_size <= 25 * 1024 * 1024:
+                    zf.write(fp, f"public/{rel}")
+        return upload_render_bundle(zip_path, job_id, env=env, max_mb=45.0)
+    except Exception as exc:
+        return False, f"pack_err:{type(exc).__name__}"
+    finally:
+        try:
+            zip_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _resolve_target_job_id(target_job_id: str, env: Dict[str, str]) -> str:
+    tid = str(target_job_id or "").strip()
+    if not tid:
+        return ""
+    if tid.isdigit():
+        sb_u = (env.get("SUPABASE_URL") or os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+        sb_k = (env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+        if sb_u and sb_k:
+            try:
+                import httpx as _hx
+                r = _hx.get(
+                    f"{sb_u}/rest/v1/episode_queue?id=eq.{tid}&select=job_id&limit=1",
+                    headers={"apikey": sb_k, "Authorization": f"Bearer {sb_k}"},
+                    timeout=10.0,
+                )
+                if r.status_code == 200 and r.json() and r.json()[0].get("job_id"):
+                    return str(r.json()[0]["job_id"]).strip()
+            except Exception:
+                pass
+    return tid
+
+
+def _pick_surgical_beat_indices(edit_instructions: str, beats: List[Dict[str, Any]]) -> List[int]:
+    n = len(beats)
+    if not n:
+        return []
+    low = str(edit_instructions or "").lower()
+    picked: set = set()
+    for m in re.finditer(r"\b(?:beat|template|slide|scene|card)\s*[-#:]?\s*0*(\d{1,2})\b", low):
+        idx = int(m.group(1))
+        if 1 <= idx <= n:
+            picked.add(idx)
+    if re.search(r"\b(?:newspaper|broadsheet|front page)\b", low):
+        for i, b in enumerate(beats, 1):
+            if str(b.get("template") or "") in ("NewspaperBroadsheet", "NewspaperQuote"):
+                picked.add(i)
+    if re.search(r"\b(?:outro|ending|last beat|last slide|last template)\b", low):
+        picked.add(n)
+    if re.search(r"\b(?:intro|hook|opening|first beat|first slide|first template)\b", low):
+        picked.add(1)
+    if not picked and re.search(r"\b(?:missing/blank img|missing|blank|black box)\b", low):
+        for i, b in enumerate(beats, 1):
+            if str(b.get("template") or "") in ("HeroPoster", "NewspaperBroadsheet", "NewspaperQuote", "CounterSkyline", "OutroCard"):
+                if not b.get("photo") and not b.get("video_src"):
+                    picked.add(i)
+    return sorted(picked)
+
+
+def _llm_surgical_beat_patch(
+    topic: str,
+    edit_instructions: str,
+    target_indices: List[int],
+    beats: List[Dict[str, Any]],
+    env: Dict[str, str],
+) -> Dict[int, Dict[str, Any]]:
+    raw_keys = [k.strip() for k in (env.get("GEMINI_API_KEYS") or "").split(",") if k.strip()]
+    pk = (env.get("GEMINI_API_KEY") or "").strip()
+    if pk and pk not in raw_keys:
+        raw_keys.insert(0, pk)
+    keys = raw_keys[:3]
+    if not keys:
+        return {}
+
+    summary = []
+    for bi in target_indices:
+        b = beats[bi - 1]
+        summary.append({
+            "beat_index": bi,
+            "template": b.get("template"),
+            "headline": b.get("headline"),
+            "subline": b.get("subline"),
+            "eyebrow": b.get("eyebrow"),
+            "quote": b.get("quote"),
+            "has_photo": bool(b.get("photo")),
+            "has_video": bool(b.get("video_src")),
+        })
+    prompt = (
+        "You are performing a surgical single-beat edit on a Remotion StudioKitEpisode JSON.\n"
+        f"Topic: {topic}\n"
+        f"Edit Instructions:\n{edit_instructions[:900]}\n\n"
+        f"Target Beat(s) ONLY (1-based index): {json.dumps(summary, ensure_ascii=False)}\n"
+        f"Allowed templates: {', '.join(STUDIO_KIT_TEMPLATES)}\n"
+        f"Allowed editable fields: {', '.join(sorted(_SURGICAL_ALLOWED_FIELDS))}\n"
+        "NEVER modify start_frame, duration_frames, or audio. Keep unchanged beats untouched.\n"
+        "Return strict JSON: "
+        '{"patches":[{"beat_index":2,"fields":{"headline":"..."},"need_fresh_photo":true,"photo_query":"concise English search query"}]}'
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+    }
+    import httpx as _hx
+    for model in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+        for k in keys:
+            try:
+                r = _hx.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={k}",
+                    json=payload,
+                    timeout=18.0,
+                )
+                if r.status_code != 200:
+                    if r.status_code == 400:
+                        break
+                    continue
+                txt = "".join(
+                    p.get("text", "")
+                    for p in ((r.json().get("candidates") or [{}])[0].get("content", {}).get("parts") or [])
+                )
+                parsed = json.loads(txt)
+                out: Dict[int, Dict[str, Any]] = {}
+                for row in (parsed.get("patches") or []):
+                    if not isinstance(row, dict):
+                        continue
+                    bi = int(row.get("beat_index") or 0)
+                    if bi in target_indices:
+                        out[bi] = row
+                if out:
+                    return out
+            except Exception:
+                continue
+    return {}
+
+
+def _try_surgical_studio_kit_edit(
+    *,
+    queue_id: int,
+    target_job_id: str,
+    edit_instructions: str,
+    topic: str,
+    niche: str,
+    niche_world: str,
+    slug: str,
+    final_status: str,
+    env: Dict[str, str],
+) -> Optional[int]:
+    """Attempt single-beat surgical edit from saved bundle zip. Returns 0 on success, or None to fall back to full rebuild."""
+    import zipfile
+    from datetime import datetime as _dt, timezone as _tz
+    from scripts.social_sync import (
+        build_approval_card_payload,
+        download_render_bundle,
+        upload_temp_video_for_publish,
+    )
+
+    if not edit_instructions.strip() or _SURGICAL_REBUILD_RE.search(edit_instructions):
+        print("[GH-SURGICAL] Edit touches script/voice/facts — using full rebuild.", flush=True)
+        return None
+    src_job_id = _resolve_target_job_id(target_job_id, env)
+    if not src_job_id:
+        return None
+
+    new_job_id = f"ed_surg_{_dt.now(_tz.utc).strftime('%Y%m%d_%H%M%S')}_{re.sub(r'[^a-z0-9_-]', '', slug.lower())[:22]}"
+    job_dir = BOARDROOM_OUT / new_job_id
+    surg_dir = job_dir / "_surgical_src"
+    dl_zip = job_dir / "src_bundle.zip"
+    pub_root = (REMOTION_DIR / "public").resolve()
+
+    try:
+        if not download_render_bundle(src_job_id, dl_zip, env=env):
+            print(f"[GH-SURGICAL] No saved bundle for {src_job_id} — falling back to full rebuild.", flush=True)
+            return None
+
+        emit_event(queue_id, "coding_tsx", 25, f"Loaded saved render bundle ({src_job_id}) for surgical edit", job_id=new_job_id, env=env)
+        surg_dir.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dl_zip, "r") as zf:
+            for member in zf.infolist():
+                nm = member.filename.replace("\\", "/")
+                if nm.startswith("/") or ".." in nm.split("/") or member.is_dir():
+                    continue
+                if nm.startswith("public/"):
+                    dest = (pub_root / nm[len("public/"):]).resolve()
+                    dest.relative_to(pub_root)
+                else:
+                    dest = (surg_dir / nm).resolve()
+                    dest.relative_to(surg_dir.resolve())
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(zf.read(member))
+
+        props_in = surg_dir / "studio_kit_props.json"
+        meta_in = surg_dir / "meta.json"
+        if not (props_in.is_file() and meta_in.is_file()):
+            return None
+        meta = json.loads(meta_in.read_text(encoding="utf-8"))
+        sk_props = json.loads(props_in.read_text(encoding="utf-8"))
+        src_wav = surg_dir / str(meta.get("audio_file") or "audio.wav")
+        beats = sk_props.get("beats") if isinstance(sk_props.get("beats"), list) else []
+        if not (beats and src_wav.is_file()):
+            return None
+
+        target_indices = _pick_surgical_beat_indices(edit_instructions, beats)
+        if not target_indices:
+            print("[GH-SURGICAL] No specific target beat detected — falling back to full rebuild.", flush=True)
+            return None
+        print(f"[GH-SURGICAL] Targeting beat(s) {target_indices} on {src_job_id}", flush=True)
+
+        patches = _llm_surgical_beat_patch(topic, edit_instructions, target_indices, beats, env)
+        wants_media = bool(_SURGICAL_MEDIA_RE.search(edit_instructions))
+        saved_harvest = {}
+        hp = surg_dir / "shared_harvest.json"
+        if hp.is_file():
+            try:
+                saved_harvest = json.loads(hp.read_text(encoding="utf-8"))
+            except Exception:
+                saved_harvest = {}
+
+        used_photos = {str(b.get("photo") or "") for b in beats if b.get("photo")}
+        surg_pub_dir = EPISODES_PUB_DIR / f"{re.sub(r'[^a-z0-9_-]', '', slug.lower())[:20]}_s{queue_id or 0}"
+        changed_any = False
+        media_needed_cnt = 0
+        media_fixed_cnt = 0
+
+        for bi in target_indices:
+            beat = beats[bi - 1]
+            p_row = patches.get(bi) or {}
+            fields = p_row.get("fields") if isinstance(p_row.get("fields"), dict) else {}
+            for fk, fv in fields.items():
+                if fk not in _SURGICAL_ALLOWED_FIELDS or fv is None:
+                    continue
+                if fk == "template" and str(fv) not in STUDIO_KIT_TEMPLATES:
+                    continue
+                beat[fk] = fv
+                changed_any = True
+
+            need_photo = bool(p_row.get("need_fresh_photo")) or (wants_media and not fields) or (
+                wants_media and not beat.get("photo") and not beat.get("video_src")
+            )
+            if need_photo:
+                media_needed_cnt += 1
+                pq = str(p_row.get("photo_query") or beat.get("headline") or topic).strip()
+                fresh = _download_verified_photos(
+                    saved_harvest, surg_pub_dir, max_photos=4, extra_pools=[],
+                    topic=f"{topic} {pq}"[:160], niche=niche, env=env, vision_qa=True,
+                )
+                picked_sp = ""
+                picked_src = ""
+                for fp_meta in (fresh or []):
+                    sp = str(fp_meta.get("static_path") or "").lstrip("/")
+                    if not sp or not (pub_root / sp).is_file():
+                        fn = str(fp_meta.get("filename") or "")
+                        cand_f = surg_pub_dir / fn if fn else None
+                        if cand_f and cand_f.is_file():
+                            sp = cand_f.resolve().relative_to(pub_root).as_posix()
+                        else:
+                            continue
+                    if sp not in used_photos:
+                        picked_sp = sp
+                        picked_src = str(fp_meta.get("source") or "")[:24]
+                        break
+                if picked_sp:
+                    beat["photo"] = picked_sp
+                    used_photos.add(picked_sp)
+                    if picked_src:
+                        beat["photo_credit"] = picked_src
+                        if not beat.get("source_credit"):
+                            beat["source_credit"] = picked_src
+                    if re.search(r"\b(?:wrong|replace|change|badlo)\b", edit_instructions, re.I):
+                        beat["video_src"] = ""
+                    media_fixed_cnt += 1
+                    changed_any = True
+                    print(f"[GH-SURGICAL] Beat {bi}: attached fresh photo -> {picked_sp}", flush=True)
+
+        if not changed_any or (media_needed_cnt > 0 and media_fixed_cnt == 0 and wants_media):
+            print(f"[GH-SURGICAL] Could not satisfy edit (changed={changed_any}, media={media_fixed_cnt}/{media_needed_cnt}) — full rebuild.", flush=True)
+            return None
+
+        new_props_path = job_dir / "studio_kit_props.json"
+        new_props_path.write_text(json.dumps(sk_props, indent=2, ensure_ascii=False), encoding="utf-8")
+        out_mp4 = job_dir / f"{new_job_id}_gh_fallback_1080p.mp4"
+
+        beat_lbl = ", ".join(str(x) for x in target_indices)
+        emit_event(queue_id, "rendering", 60, f"Surgical re-render: Beat(s) {beat_lbl} (keeping original audio & other beats)", job_id=new_job_id, env=env)
+        ok_ren, ren_info = _render_studio_kit_and_mux(new_props_path, src_wav, out_mp4)
+        if not ok_ren or not out_mp4.is_file():
+            print(f"[GH-SURGICAL WARN] Render failed ({ren_info}) — falling back to full rebuild.", flush=True)
+            return None
+
+        seo_pkg = {"yt_title": str(meta.get("title") or topic), "description": ""}
+        if (surg_dir / "seo_pkg.json").is_file():
+            try:
+                seo_pkg = json.loads((surg_dir / "seo_pkg.json").read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        comp_res = {"status": "WARN", "score": 80}
+        if (surg_dir / "compliance.json").is_file():
+            try:
+                comp_res = json.loads((surg_dir / "compliance.json").read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        if (surg_dir / "sources_used.txt").is_file():
+            shutil.copy2(surg_dir / "sources_used.txt", job_dir / "sources_used.txt")
+        if hp.is_file():
+            shutil.copy2(hp, job_dir / "shared_harvest.json")
+
+        total_sec = float(meta.get("total_sec") or (int(sk_props.get("durationInFrames") or 1500) / 30.0))
+        cover_fp = seo_packager.extract_cover_frame(out_mp4, job_dir / "cover_frame.jpg")
+        cover_url = seo_packager.upload_cover_to_supabase(cover_fp, new_job_id, env=env) if cover_fp else ""
+
+        ok_tmp, tmp_info = upload_temp_video_for_publish(out_mp4, new_job_id, env=env)
+        print(f"[GH-SURGICAL] temp_video_bucket ok={ok_tmp} info={str(tmp_info)[:80]}", flush=True)
+
+        ok_b, b_info = _pack_and_upload_render_bundle(
+            job_dir, new_job_id,
+            sk_props=sk_props, sk_props_path=new_props_path, wav_path=src_wav,
+            seo_pkg=seo_pkg, comp_res=comp_res,
+            meta={**meta, "job_id": new_job_id, "parent_job_id": src_job_id, "edited_beats": target_indices},
+            env=env,
+        )
+        print(f"[GH-SURGICAL] bundle_upload ok={ok_b} info={b_info}", flush=True)
+
+        emit_event(queue_id, "uploading", 95, f"Uploading surgical edit (Beat(s) {beat_lbl}) to Telegram", job_id=new_job_id, env=env)
+        mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
+        caption = f"[GH SURGICAL EDIT · Beat {beat_lbl}] {seo_pkg.get('yt_title') or topic}\nPolicy: {comp_res.get('status','WARN')} ({comp_res.get('score',0)}) | {total_sec:.1f}s | {mb:.1f} MB"
+        ok_tg, tg_info = send_telegram_video(out_mp4, caption=caption, env=env, width=1080, height=1920, duration=int(round(total_sec)))
+        if not ok_tg:
+            raise RuntimeError(f"telegram_upload_failed:{tg_info}")
+
+        if queue_id and env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID"):
+            try:
+                import httpx as _hx
+                _card = build_approval_card_payload(queue_id, title=str(seo_pkg.get("yt_title") or ""), seo=seo_pkg, env=env)
+                _hx.post(
+                    f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN'].strip()}/sendMessage",
+                    json={"chat_id": env["TELEGRAM_CHAT_ID"].strip(), "disable_web_page_preview": True, **_card},
+                    timeout=15.0,
+                )
+            except Exception:
+                pass
+
+        if queue_id:
+            job_queue.finalize_job(
+                queue_id, status=final_status, runner_used="github_mini_agent", job_id=new_job_id,
+                mp4_size_mb=mb, duration_sec=total_sec, cover_frame_url=cover_url,
+                seo_json=seo_pkg, compliance_status=str(comp_res.get("status") or "WARN"),
+                compliance_json=comp_res, env=env,
+            )
+        return 0
+    except Exception as exc:
+        print(f"[GH-SURGICAL WARN] Unexpected error ({type(exc).__name__}: {str(exc)[:180]}) — falling back to full rebuild.", flush=True)
+        return None
+    finally:
+        try:
+            dl_zip.unlink(missing_ok=True)
+        except Exception:
+            pass
+        try:
+            if surg_dir.is_dir():
+                shutil.rmtree(surg_dir, ignore_errors=True)
+        except Exception:
+            pass
+
+
 def _render_studio_kit_and_mux(
     props_json_path: Path,
     wav_path: Path,
@@ -2506,6 +2945,16 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
     try:
         send_telegram_alert(f"[GH FALLBACK] Started #{queue_id or 'dispatch'} ({job_type})\nTopic: {topic}\nWorld: {niche_world}", env=env)
 
+        # [PATCH] Patch 6B: Fast-path single-beat surgical edit (keeps original audio & untouched beats)
+        if job_type == "edit_episode" and target_job_id and edit_instructions:
+            _surg_rc = _try_surgical_studio_kit_edit(
+                queue_id=queue_id, target_job_id=target_job_id, edit_instructions=edit_instructions,
+                topic=topic, niche=niche, niche_world=niche_world, slug=slug,
+                final_status=final_status, env=env,
+            )
+            if _surg_rc == 0:
+                return 0
+
         # 0. Check structured Telegram Vault Packs FIRST (fail-soft if missing/empty)
         photos: List[Dict[str, Any]] = []
         clips: List[Dict[str, Any]] = []
@@ -2832,6 +3281,18 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
             print(f"[GH-FALLBACK] temp_video_bucket ok={ok_tmp} info={tmp_info[:80]}", flush=True)
         except Exception as tmp_exc:
             print(f"[GH-FALLBACK WARN] temp_video_bucket skipped: {type(tmp_exc).__name__}: {str(tmp_exc)[:160]}", flush=True)
+        if render_mode == "studio_kit" and sk_props is not None:
+            try:
+                ok_b, b_info = _pack_and_upload_render_bundle(
+                    job_dir, job_id,
+                    sk_props=sk_props, sk_props_path=sk_props_path, wav_path=wav_path,
+                    seo_pkg=seo_pkg, comp_res=comp_res,
+                    meta={"job_id": job_id, "slug": slug, "topic": topic, "niche": niche, "niche_world": niche_world, "title": title, "total_sec": total_sec, "total_frames": total_frames},
+                    env=env,
+                )
+                print(f"[GH-FALLBACK] render_bundle ok={ok_b} info={b_info}", flush=True)
+            except Exception as b_exc:
+                print(f"[GH-FALLBACK WARN] render_bundle skipped: {type(b_exc).__name__}", flush=True)
 
         emit_event(queue_id, "uploading", 95, "Uploading final MP4 to Telegram [GH FALLBACK]", job_id=job_id, env=env)
         mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
