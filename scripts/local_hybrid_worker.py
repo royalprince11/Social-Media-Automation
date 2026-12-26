@@ -81,7 +81,7 @@ WATCH_POLL_SEC = 45
 WORKER_HEARTBEAT_SEC = 150  # 2.5 min (online threshold in Supabase/Cloudflare is 240s = 4 min)
 SLEEP_BACKOFF_SEC = 20  # transient Wi-Fi / DNS reconnect grace after Windows Sleep
 HEARTBEAT_SEC = 180
-JOB_TIMEOUT_SEC = 1800  # 30 min hard cap
+JOB_TIMEOUT_SEC = 2700  # 45 min hard cap (for heavy 3D Remotion renders)
 META_POLL_SEC = 25
 TERMINAL_OK_STATUSES = {"awaiting_approval", "approved", "scheduled", "published", "completed"}
 
@@ -663,8 +663,22 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
             seo_packager.cleanup_old_assets(keep_latest=3)
             return 0
         if outcome == "timeout":
+            # [PATCH] timeout_terminal_guard — avoid false alarm if Antigravity just finalized
+            _cur_st = ""
+            try:
+                _u = str(env.get("SUPABASE_URL") or "").strip().rstrip("/")
+                _k = str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or "").strip()
+                if _u and _k:
+                    _cr = httpx.get(f"{_u}/rest/v1/episode_queue?id=eq.{qid}&select=status&limit=1", headers={"apikey": _k, "Authorization": f"Bearer {_k}"}, timeout=10.0)
+                    if _cr.status_code == 200 and _cr.json():
+                        _cur_st = str(_cr.json()[0].get("status") or "")
+            except Exception:
+                pass
+            if _cur_st in TERMINAL_OK_STATUSES:
+                seo_packager.cleanup_old_assets(keep_latest=3)
+                return 0
             job_queue.mark_failed(qid, f"timeout:{detail}", release_to_pending=False, env=env)
-            send_telegram_alert(f"[LOCAL v15] Timeout (30m) on #{qid} ({topic}). conv={conv_id}.", env=env)
+            send_telegram_alert(f"[LOCAL v15] Timeout ({int(JOB_TIMEOUT_SEC // 60)}m) on #{qid} ({topic}). conv={conv_id}.", env=env)
             return 1
 
         job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
