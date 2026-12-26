@@ -124,6 +124,89 @@ def delete_temp_video(job_id: str, *, env: Optional[Dict[str, str]] = None) -> b
             headers={"apikey": key, "Authorization": f"Bearer {key}"},
             timeout=20.0,
         )
+        try:
+            delete_render_bundle(job_id, env=e)
+        except Exception:
+            pass
+        return r.status_code in (200, 204, 404)
+    except Exception:
+        return False
+
+
+def _safe_bundle_obj(job_id: str) -> str:
+    sid = re.sub(r"[^A-Za-z0-9_.-]", "_", str(job_id or "").strip())
+    return f"bundles/{sid}.zip" if sid else ""
+
+
+def upload_render_bundle(zip_path: Path, job_id: str, *, env: Optional[Dict[str, str]] = None, max_mb: float = 45.0) -> Tuple[bool, str]:
+    """Upload StudioKit render bundle zip for single-beat surgical edits (non-fatal)."""
+    e = env if env is not None else load_env()
+    url, key = _sb_cfg(e)
+    zp = Path(zip_path)
+    obj = _safe_bundle_obj(job_id)
+    if not (url and key and obj and zp.is_file()):
+        return False, "missing_supabase_or_bundle"
+    size_b = zp.stat().st_size
+    if size_b > int(max_mb * 1024 * 1024):
+        return False, f"bundle_too_large:{size_b / (1024*1024):.1f}MB"
+    endpoint = f"{url}/storage/v1/object/{TEMP_VIDEO_BUCKET}/{obj}"
+    data = zp.read_bytes()
+    last_err = "unknown"
+    for ctype in ("application/zip", "application/octet-stream"):
+        try:
+            r = httpx.post(
+                endpoint,
+                headers={"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": ctype, "x-upsert": "true"},
+                content=data,
+                timeout=120.0,
+            )
+            if r.status_code in (200, 201):
+                return True, f"{obj} ({size_b / (1024*1024):.1f}MB)"
+            last_err = f"HTTP_{r.status_code}:{r.text[:140]}"
+            if r.status_code not in (400, 415):
+                break
+        except Exception as exc:
+            last_err = type(exc).__name__
+            break
+    return False, last_err
+
+
+def download_render_bundle(job_id: str, dest_zip: Path, *, env: Optional[Dict[str, str]] = None) -> bool:
+    """Download saved StudioKit render bundle zip for surgical edit."""
+    e = env if env is not None else load_env()
+    url, key = _sb_cfg(e)
+    obj = _safe_bundle_obj(job_id)
+    if not (url and key and obj):
+        return False
+    try:
+        r = httpx.get(
+            f"{url}/storage/v1/object/authenticated/{TEMP_VIDEO_BUCKET}/{obj}",
+            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            timeout=120.0,
+        )
+        if r.status_code == 200 and r.content:
+            dp = Path(dest_zip)
+            dp.parent.mkdir(parents=True, exist_ok=True)
+            dp.write_bytes(r.content)
+            return True
+        return False
+    except Exception:
+        return False
+
+
+def delete_render_bundle(job_id: str, *, env: Optional[Dict[str, str]] = None) -> bool:
+    """Auto-delete render bundle zip from `rendered-videos` bucket."""
+    e = env if env is not None else load_env()
+    url, key = _sb_cfg(e)
+    obj = _safe_bundle_obj(job_id)
+    if not (url and key and obj):
+        return False
+    try:
+        r = httpx.delete(
+            f"{url}/storage/v1/object/{TEMP_VIDEO_BUCKET}/{obj}",
+            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            timeout=20.0,
+        )
         return r.status_code in (200, 204, 404)
     except Exception:
         return False

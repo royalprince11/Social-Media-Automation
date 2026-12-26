@@ -41,7 +41,9 @@ _INDIA_BOOST_RE = re.compile(
 _NOISE_TITLE_RE = re.compile(
     r"\b(horoscope|zodiac|rashifal|live blog|live updates|quiz|crossword|weather today|gold rate today|"
     r"silver rate today|petrol price today|diesel price today|sensex today live|nifty today live|"
-    r"watch live|highlights:|full match|dream11|fantasy team|promo|teaser|trailer)\b",
+    r"watch live|highlights:|full match|dream11|fantasy team|promo|teaser|trailer|"
+    r"commentary|scorecard|live score|ball[- ]by[- ]ball|playing xi|playing 11|pitch report|"
+    r"match prediction|auction price|points table|where to watch|live streaming|head to head)\b",
     re.I,
 )
 _AD_SPONSORED_RE = re.compile(
@@ -687,6 +689,10 @@ def fetch_indian_trends(
             continue
         # Skip questions/clickbait YouTube fragments that are too vague or have heavy hashtag clutter
         if title.count("#") >= 2:
+            continue
+        if re.search(r"#(shorts?|reels?)\b", title, re.I):  # [PATCH] skip_competitor_shorts
+            continue
+        if re.search(r"-\s*cricbuzz\s*$", title, re.I) and re.search(r"\b(vs|auction|team|squad|commentary|final|series|stats|profile)\b", title, re.I):
             continue
         low_t = title.lower()
         if low_t in seen_titles:

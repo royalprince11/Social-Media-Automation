@@ -924,6 +924,20 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     });
     if (!upd.ok) return { ok: false, error: upd.error };
     if (act === "approve") await dispatchSocialSync(env, "publish").catch(() => {});
+    if (act === "reject") {  // [PATCH] cleanup_storage_on_reject
+      const rejRow = Array.isArray(upd.data) ? upd.data[0] : upd.data;
+      const rejJobId = String(rejRow?.job_id || "").trim();
+      const sbUrl = String(env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+      const sbKey = String(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_KEY || "").trim();
+      if (rejJobId && sbUrl && sbKey) {
+        const hdr = { apikey: sbKey, Authorization: `Bearer ${sbKey}` };
+        const safeId = encodeURIComponent(rejJobId.replace(/[^A-Za-z0-9_.-]/g, "_"));
+        await Promise.allSettled([
+          fetch(`${sbUrl}/storage/v1/object/rendered-videos/${safeId}.mp4`, { method: "DELETE", headers: hdr, signal: AbortSignal.timeout(8000) }),
+          fetch(`${sbUrl}/storage/v1/object/rendered-videos/bundles/${safeId}.zip`, { method: "DELETE", headers: hdr, signal: AbortSignal.timeout(8000) }),
+        ]);
+      }
+    }
     return {
       ok: true,
       queue_id: qid,
