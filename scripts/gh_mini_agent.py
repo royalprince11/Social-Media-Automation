@@ -1702,6 +1702,21 @@ def _validate_and_repair_studio_kit_props(
                 and not (t == "PinnedTimeline" and timeline_count >= 1)
             ]
             tpl = alt_pool[0] if alt_pool else "AccountabilityStack"
+        # [PATCH] soft_template_variety_cap — prefer unused templates before repeating middle beats
+        if 0 < i < n - 1 and tpl != "VideoClipBeat" and tpl in chosen_tpls:
+            _prev_t = chosen_tpls[-1]
+            _unused = [
+                _t for _t in ("NewspaperBroadsheet", "NewspaperQuote", "AccountabilityStack", "NumberedCauseCards", "SocialPostCard", "VerticalCrossSection", "CounterSkyline")
+                if _t in allowed_set and _t not in chosen_tpls and _t != _prev_t
+            ]
+            if _unused:
+                tpl = _unused[0]
+                if tpl == "NewspaperQuote":
+                    cand.setdefault("quote", str(mb.get("subline") or mb.get("headline") or title))
+                    cand.setdefault("quote_author", str(cand.get("source_credit") or mb.get("source_credit") or "NEWSPAPER EXCLUSIVE DESK"))
+                elif tpl == "NewspaperBroadsheet":
+                    cand.setdefault("headline", str(mb.get("headline") or title))
+                    cand.setdefault("subline", str(mb.get("subline") or ""))
         chosen_tpls.append(tpl)
         specs.append(cand)
 
@@ -1810,6 +1825,7 @@ def _validate_and_repair_studio_kit_props(
     photo_prefer_templates = {
         "HeroPoster",
         "NewspaperQuote",
+        "NewspaperBroadsheet",
         "CollageGrid",
         "CounterSkyline",
         "PinnedTimeline",

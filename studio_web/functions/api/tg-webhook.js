@@ -204,6 +204,93 @@ async function applyCaptionFieldEdit({ env, tg, chatId, queueId, field, value })
   });
 }
 
+// [PATCH] Patch 5B: Interactive Morning Digest callbacks (0 LLM hallucination, respects 04:00-07:15 IST wake hold)
+function _mdIstNow() {
+  const d = new Date(Date.now() + 330 * 60 * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return {
+    dateKey: `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`,
+    mins: d.getUTCHours() * 60 + d.getUTCMinutes(),
+  };
+}
+
+async function _mdLoadState(env) {
+  const r = await sbRest(env, "system_settings?key=eq.morning_digest_state&select=value_json&limit=1");
+  if (r.ok && Array.isArray(r.data) && r.data[0] && typeof r.data[0].value_json === "object") {
+    return { ...r.data[0].value_json };
+  }
+  return null;
+}
+
+async function _mdSaveState(env, state) {
+  await sbRest(env, "system_settings?on_conflict=key", {
+    method: "POST",
+    prefer: "resolution=merge-duplicates",
+    body: { key: "morning_digest_state", value_json: state },
+  });
+}
+
+async function enqueueDigestTopic({ env, tg, chatId, title, niche = "", source = "telegram_digest" }) {
+  const cleanTitle = String(title || "").replace(/\s+/g, " ").trim().slice(0, 200);
+  if (cleanTitle.length < 4) {
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: "❌ Topic bahut chhota hai." });
+    return { ok: false };
+  }
+  const cleanNiche = String(niche || detectNicheHeuristic(cleanTitle) || "breaking_news").trim();
+  const slug = slugifyTopic(cleanTitle);
+  const dup = await sbRest(
+    env,
+    `episode_queue?topic_slug=eq.${encodeURIComponent(slug)}&job_type=eq.create&status=in.(pending,claimed_local,claimed_gh,awaiting_approval,approved,scheduled,published,completed)&limit=1`
+  );
+  if (dup.ok && Array.isArray(dup.data) && dup.data[0]) {
+    const d = dup.data[0];
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `⚠️ Ye topic pehle se queue mein hai (#${d.id} · ${d.status}): ${d.topic}` });
+    return { ok: true, deduped: true, id: d.id };
+  }
+  const ins = await sbRest(env, "episode_queue", {
+    method: "POST",
+    prefer: "return=representation",
+    body: {
+      job_type: "create",
+      topic: cleanTitle,
+      topic_slug: slug,
+      niche: cleanNiche,
+      status: "pending",
+      source,
+      runner_preference: "auto",
+      retry_count: 0,
+    },
+  });
+  if (!ins.ok) {
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Queue fail hua: ${ins.error || "unknown"}` });
+    return { ok: false };
+  }
+  const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
+  const newId = Number(row?.id || 0);
+  const { dateKey, mins } = _mdIstNow();
+  const state = await _mdLoadState(env);
+  if (state && state.date_ist === dateKey) {
+    const pIds = Array.isArray(state.picked_ids) ? [...state.picked_ids] : [];
+    const pTops = Array.isArray(state.picked_topics) ? [...state.picked_topics] : [];
+    if (newId) pIds.push(newId);
+    pTops.push(cleanTitle);
+    state.picked_ids = pIds;
+    state.picked_topics = pTops;
+    const cap = Number(state.daily_cap || 1);
+    if (pIds.length >= cap) state.status = "done";
+    await _mdSaveState(env, state);
+  }
+  const inHold = mins >= 240 && mins < 435;
+  const runNote = inHold
+    ? "07:00 AM IST laptop wake (Antigravity) ka wait karega; 07:15 AM tak offline raha toh GitHub fallback chalega."
+    : "Laptop worker online hoga toh Antigravity turant uthayega, warna agle 30-min check par GitHub Cloud chalega.";
+  await tgApi(tg.token, "sendMessage", {
+    chat_id: chatId,
+    text: `✅ Queued #${newId} (${cleanNiche})\n📌 ${cleanTitle}\n⚙️ Runner: auto\n🚀 ${runNote}`,
+  });
+  return { ok: true, id: newId };
+}
+
 function getTg(env) {
   return {
     token: String(env.TELEGRAM_BOT_TOKEN || "").trim(),
@@ -1195,6 +1282,43 @@ async function processTelegramUpdate(update, env, origin = "") {
         });
         return;
       }
+      // [PATCH] Patch 5B: Morning Digest inline buttons
+      if (cmd === "md_pick") {
+        const idx = Number(draftId || 0);
+        const state = await _mdLoadState(env);
+        const cands = Array.isArray(state?.candidates) ? state.candidates : [];
+        const picked = cands[idx];
+        if (!picked || !picked.title) {
+          await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Topic expired ya nahi mila.", show_alert: true });
+          return;
+        }
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Queueing #${idx + 1}...` });
+        await enqueueDigestTopic({ env, tg, chatId, title: picked.title, niche: picked.niche, source: "telegram_digest" });
+        return;
+      }
+      if (cmd === "md_add") {
+        const { dateKey } = _mdIstNow();
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Send custom topic" });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: `[MORNING_ADD_TOPIC | DATE=${dateKey}]\nApna custom topic is message par reply karke bhejo:`,
+          reply_markup: { force_reply: true, selective: true },
+        });
+        return;
+      }
+      if (cmd === "md_auto") {
+        const state = await _mdLoadState(env);
+        const cands = Array.isArray(state?.candidates) ? state.candidates : [];
+        const pickedLow = new Set((state?.picked_topics || []).map((t) => String(t).trim().toLowerCase()));
+        const top = cands.find((c) => c?.title && !pickedLow.has(String(c.title).trim().toLowerCase()));
+        if (!top) {
+          await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Koi naya topic nahi bacha.", show_alert: true });
+          return;
+        }
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Auto-picking top topic..." });
+        await enqueueDigestTopic({ env, tg, chatId, title: top.title, niche: top.niche, source: "telegram_digest_auto" });
+        return;
+      }
       if (["eq_approve", "eq_schedule", "eq_reject"].includes(cmd)) {
         const eqAct = cmd.replace(/^eq_/, "");
         const cbRes = await handleEpisodeCallbackAction({ env, queueId: draftId, action: eqAct });
@@ -1453,6 +1577,12 @@ async function processTelegramUpdate(update, env, origin = "") {
         field: String(_capReplyMatch[2]).toLowerCase(),
         value: userText,
       });
+      return;
+    }
+    // [PATCH] Patch 5B: Direct handler for Morning Digest Add Topic reply
+    const _mdAddMatch = replyText.match(/\[MORNING_ADD_TOPIC\s*\|\s*DATE=([0-9-]+)\]/i);
+    if (_mdAddMatch && userText) {
+      await enqueueDigestTopic({ env, tg, chatId, title: userText, source: "telegram_digest_custom" });
       return;
     }
     // Phase 3B Unified Shared AI Brain for all plain-text Telegram messages

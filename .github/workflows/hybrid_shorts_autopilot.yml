@@ -24,8 +24,10 @@ on:
         default: ""
         type: string
   schedule:
-    # 05:30 IST = 00:00 UTC — Morning Trend Scout
-    - cron: "0 0 * * *"
+    # 04:00 IST = 22:30 UTC (prev day) — Morning 8-Topic Digest to Telegram
+    - cron: "30 22 * * *"
+    # 07:00 IST = 01:30 UTC — Auto-Pick top topic if user has not picked yet
+    - cron: "30 1 * * *"
     # Every 30 min — lightweight laptop-offline / stale-claim takeover check (exits in ~10s when idle)
     - cron: "*/30 * * * *"
 
@@ -52,7 +54,7 @@ env:
 
 jobs:
   morning_trend_scout:
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 0 * * *') || (github.event_name == 'workflow_dispatch' && github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true)
+    if: (github.event_name == 'schedule' && (github.event.schedule == '30 22 * * *' || github.event.schedule == '30 1 * * *')) || (github.event_name == 'workflow_dispatch' && github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -70,30 +72,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install httpx
 
-      - name: Check kill-switch & enqueue 1 unseen Indian trend
+      - name: Run Morning Digest (04:00 IST) or Auto-Pick (07:00 IST)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
         run: |
-          python -c "
-          import json, sys
-          from studio_v14 import job_queue
-          from boardroom_engine.trends_radar import fetch_indian_trends
-          if job_queue.is_automation_paused():
-              print('[SCOUT] automation_paused=true — skipping.')
-              sys.exit(0)
-          if job_queue.has_completed_or_active_today('Asia/Kolkata'):
-              print('[SCOUT] Today already completed or active — skipping.')
-              sys.exit(0)
-          q = job_queue.get_queue_status(limit=20)
-          if q.get('ok') and (q.get('counts', {}).get('pending', 0) > 0):
-              print('[SCOUT] Pending job already waiting in queue — skipping.')
-              sys.exit(0)
-          cands = fetch_indian_trends(limit=6, print_candidates=True)
-          if not cands:
-              print('[SCOUT] No trend candidates found.')
-              sys.exit(0)
-          top = cands[0]
-          res = job_queue.enqueue_job(top['title'], niche=top.get('niche', 'breaking_news'), source='github_cron')
-          print('[SCOUT] Enqueue result:', json.dumps(res, ensure_ascii=False))
-          "
+          if [ "$EVENT_NAME" = "schedule" ] && [ "$EVENT_SCHEDULE" = "30 1 * * *" ]; then
+            python scripts/morning_digest.py --mode auto-pick
+          else
+            python scripts/morning_digest.py --mode send
+          fi
 
   evening_fallback_render:
     if: (github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *') || (github.event_name == 'workflow_dispatch' && !(github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true))
@@ -155,7 +143,7 @@ jobs:
               else:
                   ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
                   ist_min = ist_now.hour * 60 + ist_now.minute
-                  if 330 <= ist_min < 435:
+                  if 240 <= ist_min < 435:
                       ist_hhmm = ist_now.strftime('%H:%M')
                       print(f'[GUARD] Pre-wake hold window ({ist_hhmm} IST, waiting for 07:00 AM wake until 07:15 IST) - skipping GH takeover.')
                       should_run = False

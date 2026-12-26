@@ -186,7 +186,7 @@ export const NewspaperQuote: React.FC<{
                     color: "#1A1714",
                   }}
                 >
-                  {(beat.masthead || "THE NATIONAL CHRONICLE").slice(0, 32).toUpperCase()}
+                  {(beat.masthead || "NEWSPAPER EXCLUSIVE").slice(0, 32).toUpperCase()}
                 </span>
                 <span
                   style={{
