@@ -119,14 +119,9 @@ export const VintageFrontPageScene: React.FC<VintageFrontPageProps> = ({
   const ruleAccent = noir ? "#F59E0B" : ink;
   const redAccent = noir ? "#EF4444" : "#B91C1C";
   const effectiveMasthead = noir && masthead === "THE CHRONICLE" ? "THE NOIR CHRONICLE" : masthead;
-  const leadCopy =
-    (bodyText || subHeadline || headline).trim() +
-    " — Verified details compiled from official records and published dispatches. " +
-    "Key figures, dates, and primary timelines were cross-checked prior to publication.";
-  const rightCopy =
-    (subHeadline || headline).trim() +
-    ". Primary reporting and visual documentation highlight the core developments shaping " +
-    "this story and its broader impact across the public record.";
+  const _baseLead = (bodyText || subHeadline || headline).trim();
+  const leadCopy = sourceCredit && _baseLead.length < 130 ? `${_baseLead} — ${sourceCredit}.` : _baseLead;
+  const rightCopy = (subHeadline && subHeadline.trim() !== _baseLead ? subHeadline : (quoteText || headline)).trim();
   const finalQuote = (quoteText || subHeadline || headline).trim().slice(0, 86);
 
   return (

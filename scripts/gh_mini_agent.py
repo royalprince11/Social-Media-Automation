@@ -1820,12 +1820,12 @@ def _validate_and_repair_studio_kit_props(
         "MapPinPolaroid",
         "SocialPostCard",
     }
-    must_have_photo_tpls = {"HeroPoster", "CounterSkyline", "OutroCard"}
-    # Pre-assign Beat 0 & last beat photos before middle beats run out!
+    must_have_photo_tpls = {"HeroPoster", "NewspaperBroadsheet", "CounterSkyline", "OutroCard"}  # [PATCH] newspaper_photo_prio
+    # Pre-assign Beat 0, Outro & NewspaperBroadsheet photos before middle beats run out!
     assigned_photos: Dict[int, Tuple[str, Dict[str, Any]]] = {}
     for prio_pass in (
         [i for i, t in enumerate(chosen_tpls) if t in ("HeroPoster", "OutroCard")],
-        [i for i, t in enumerate(chosen_tpls) if t == "CounterSkyline"],
+        [i for i, t in enumerate(chosen_tpls) if t in ("NewspaperBroadsheet", "CounterSkyline")],
         [i for i, t in enumerate(chosen_tpls) if t in photo_prefer_templates and t not in must_have_photo_tpls],
     ):
         for idx_p in prio_pass:
@@ -2760,8 +2760,17 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
 
         cover_fp = seo_packager.extract_cover_frame(out_mp4, job_dir / "cover_frame.jpg")
         cover_url = seo_packager.upload_cover_to_supabase(cover_fp, job_id, env=env) if cover_fp else ""
+        # [PATCH] strip_debug_seo_sources — keep debug logs in sources_used.txt only, never in YouTube description
+        _dbg_pfxs = ("RUNNER:", "TOPIC:", "NICHE_WORLD:", "COMPLIANCE:", "RENDER_MODE:", "TEMPLATES_USED:", "USED_MEDIA_COUNT:", "VISION_QA:", "DURATION_SEC:", "RENDER:")
+        _pub_src_lines: List[str] = []
+        for _sl in src_lines:
+            if _sl.strip() == "PHOTOS_USED:":
+                break
+            if not _sl.startswith(_dbg_pfxs):
+                _pub_src_lines.append(_sl)
+        public_sources_txt = "\n".join(_pub_src_lines).strip()
         seo_pkg = seo_packager.build_seo_package(
-            topic, niche, merged_beats, sources_txt=sources_txt, compliance_result=comp_res, job_dir=job_dir, use_llm=True, env=env,
+            topic, niche, merged_beats, sources_txt=public_sources_txt, compliance_result=comp_res, job_dir=job_dir, use_llm=True, env=env,
         )
         seo_packager.cleanup_old_assets(keep_latest=3, protected_job_ids={job_id})
 

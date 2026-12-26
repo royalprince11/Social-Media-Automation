@@ -503,15 +503,30 @@ def build_approval_card_payload(
     }
 
 
-def _classify_comment_ai(text: str, env: Dict[str, str]) -> Tuple[str, str]:
+def _is_own_channel_comment(channel: Dict[str, Any], author_name: str = "", author_channel_id: str = "") -> bool:
+    ext_id = str(channel.get("external_id") or "").strip()
+    if ext_id and author_channel_id and author_channel_id.strip() == ext_id:
+        return True
+    acc = re.sub(r"[^a-z0-9]", "", str(channel.get("account_name") or "").lstrip("@").lower())
+    auth = re.sub(r"[^a-z0-9]", "", str(author_name or "").lstrip("@").lower())
+    return bool(acc and auth and acc == auth)
+
+
+def _classify_comment_ai(text: str, env: Dict[str, str], *, video_title: str = "", pinned_question: str = "") -> Tuple[str, str]:
     h_sent, h_reply = classify_comment_heuristic(text)
     if h_sent == "spam" or _is_generic_short_comment(text):  # [PATCH] skip_generic_comment_ai
         return h_sent, ""
     try:
+        _ctx_parts = []
+        if video_title:
+            _ctx_parts.append(f'Video Title: "{video_title[:140]}"')
+        if pinned_question:
+            _ctx_parts.append(f'Pinned Question Asked by Channel: "{pinned_question[:220]}"')
+        _ctx_block = ("\n".join(_ctx_parts) + "\n") if _ctx_parts else ""
         parsed, _meta = call_agent_json(
             "A3_narrative",
-            "Classify a viewer comment for Newspaper Exclusive (an Indian explainer channel). Write a natural, varied, conversational reply (<= 160 chars) that adds thought or asks a brief follow-up on questions/debates. Avoid robotic templates, excessive emojis, or claiming a 60-second duration. Return strict JSON.",
-            f'Comment: "{str(text)[:350]}"\nReturn {{"sentiment":"positive|question|negative|spam|neutral","reply":"natural Hinglish/English reply matching commenter language"}}',
+            "You are the channel owner replying as Newspaper Exclusive (an Indian visual explainer channel) — NEVER reply as if you are a viewer. Classify the viewer comment and write a natural, varied, conversational reply (<= 160 chars). Short comments like 'Within 5 days' or 'Yes' may be direct answers to the pinned question — always use the video title and pinned question as context, and never scold a viewer for a short or incomplete comment. Avoid robotic templates, excessive emojis, or claiming a 60-second duration. Return strict JSON.",
+            f'{_ctx_block}Viewer Comment: "{str(text)[:350]}"\nReturn {{"sentiment":"positive|question|negative|spam|neutral","reply":"natural Hinglish/English reply matching commenter language"}}',
             env=env,
             max_tokens=220,
         )
@@ -854,8 +869,9 @@ def run_analytics_sync(env: Dict[str, str]) -> Dict[str, Any]:
 def run_comments_sync(env: Dict[str, str]) -> Dict[str, Any]:
     ok_c, _, channels, _ = _sb_rest("GET", "channels?select=*", env=env)
     ch_map = {int(c["id"]): c for c in (channels if ok_c and isinstance(channels, list) else []) if c.get("id") is not None}
-    ok_v, _, vids, _ = _sb_rest("GET", "published_videos?select=channel_id,platform,platform_video_id&order=published_at.desc&limit=15", env=env)
+    ok_v, _, vids, _ = _sb_rest("GET", "published_videos?select=channel_id,platform,platform_video_id,title,queue_id&order=published_at.desc&limit=15", env=env)
     vids = vids if (ok_v and isinstance(vids, list)) else []
+    pinned_q_cache: Dict[int, str] = {}
     fetched = 0
 
     for v in vids:
@@ -864,6 +880,18 @@ def run_comments_sync(env: Dict[str, str]) -> Dict[str, Any]:
             continue
         plat = str(v.get("platform") or "")
         vid_id = str(v.get("platform_video_id") or "")
+        vid_title = str(v.get("title") or "").strip()
+        vid_qid = int(v.get("queue_id") or 0)
+        vid_pinned_q = ""
+        if vid_qid:
+            if vid_qid not in pinned_q_cache:
+                _ok_q, _, _qr, _ = _sb_rest("GET", f"episode_queue?id=eq.{vid_qid}&select=seo_json&limit=1", env=env)
+                _pq = ""
+                if _ok_q and isinstance(_qr, list) and _qr and isinstance(_qr[0].get("seo_json"), dict):
+                    _pq = str(_qr[0]["seo_json"].get("pinned_comment_question") or "").strip()
+                pinned_q_cache[vid_qid] = _pq
+            vid_pinned_q = pinned_q_cache[vid_qid]
+        vid_live_q = ""
         new_rows: List[Dict[str, str]] = []
         if plat == "youtube":
             tok = _refresh_youtube_token(ch, env)
@@ -881,7 +909,14 @@ def run_comments_sync(env: Dict[str, str]) -> Dict[str, Any]:
                     tl = (it.get("snippet") or {}).get("topLevelComment") or {}
                     sn = tl.get("snippet") or {}
                     if tl.get("id") and sn.get("textOriginal"):
-                        new_rows.append({"cid": str(tl["id"]), "author": str(sn.get("authorDisplayName") or ""), "text": str(sn["textOriginal"])})
+                        _auth = str(sn.get("authorDisplayName") or "")
+                        _ach = str((sn.get("authorChannelId") or {}).get("value") or "")
+                        _txt = str(sn["textOriginal"])
+                        if _is_own_channel_comment(ch, _auth, _ach):
+                            if "?" in _txt and not vid_live_q:
+                                vid_live_q = _txt.replace("\n", " ").strip()[:240]
+                            continue
+                        new_rows.append({"cid": str(tl["id"]), "author": _auth, "text": _txt})
         elif plat == "instagram":
             tok = _refresh_instagram_token_if_due(ch, env)
             if not tok:
@@ -890,13 +925,19 @@ def run_comments_sync(env: Dict[str, str]) -> Dict[str, Any]:
             if r.status_code == 200:
                 for it in (r.json().get("data") or []):
                     if it.get("id") and it.get("text"):
-                        new_rows.append({"cid": str(it["id"]), "author": str(it.get("username") or ""), "text": str(it["text"])})
+                        _auth = str(it.get("username") or "")
+                        _txt = str(it["text"])
+                        if _is_own_channel_comment(ch, _auth):
+                            if "?" in _txt and not vid_live_q:
+                                vid_live_q = _txt.replace("\n", " ").strip()[:240]
+                            continue
+                        new_rows.append({"cid": str(it["id"]), "author": _auth, "text": _txt})
 
         for nr in new_rows:
             exists, _, ex_rows, _ = _sb_rest("GET", f"comments_inbox?platform_comment_id=eq.{quote(nr['cid'])}&select=id&limit=1", env=env)
             if exists and isinstance(ex_rows, list) and ex_rows:
                 continue
-            sent, draft = _classify_comment_ai(nr["text"], env)
+            sent, draft = _classify_comment_ai(nr["text"], env, video_title=vid_title, pinned_question=(vid_live_q or vid_pinned_q))
             _sb_rest(
                 "POST",
                 "comments_inbox",
@@ -923,6 +964,8 @@ def run_comments_sync(env: Dict[str, str]) -> Dict[str, Any]:
         ch = ch_map.get(int(cm.get("channel_id") or 0))
         reply_txt = str(cm.get("ai_draft_reply") or "").strip()
         if not ch or not reply_txt:
+            continue
+        if _is_own_channel_comment(ch, str(cm.get("author_name") or "")):
             continue
         is_auto_ok = cm.get("reply_status") == "pending" and cm.get("sentiment") in ("positive", "question") and bool(ch.get("auto_reply_comments"))
         if cm.get("reply_status") != "approved" and not is_auto_ok:
