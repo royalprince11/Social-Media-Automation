@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Privacy Policy — Newspaper Exclusive Studio</title>
+  <meta name="description" content="Privacy Policy for Newspaper Exclusive Studio, covering Google OAuth and YouTube API Services usage, data storage, sharing, and revocation." />
+  <link rel="stylesheet" href="/assets/app.css" />
+</head>
+<body>
+  <div class="legal-wrap">
+    <header class="legal-nav glass">
+      <a href="/" class="brand-row" style="text-decoration:none;color:inherit">
+        <div class="brand-mark">NE</div>
+        <div>
+          <strong style="font-size:14.5px;display:block;letter-spacing:-0.01em">Newspaper Exclusive Studio</strong>
+          <span class="muted" style="font-size:11.5px;display:block">Creator Editorial &amp; Scheduling Workspace</span>
+        </div>
+      </a>
+      <nav class="legal-nav-links" aria-label="Primary navigation">
+        <a href="/">Home</a>
+        <a href="/privacy.html" class="active">Privacy Policy</a>
+        <a href="/terms.html">Terms of Service</a>
+      </nav>
+    </header>
+
+    <main class="legal-card glass">
+      <span class="pill pill-blue" style="margin-bottom:12px">YouTube API Services Notice</span>
+      <h1>Privacy Policy</h1>
+      <p class="muted sm" style="margin:6px 0 22px">
+        Application: <strong>Newspaper Exclusive Studio</strong> &middot; Last updated: December 26, 2026
+      </p>
+
+      <section>
+        <h2>1. Overview &amp; YouTube API Services</h2>
+        <p>
+          <strong>Newspaper Exclusive Studio</strong> is an internal creator editorial, video-review, scheduling, and channel-management studio designed for authorized YouTube channel owners and operators.
+        </p>
+        <p>
+          This application uses <strong>YouTube API Services</strong> to help authorized creators manage video uploads, scheduled publishing, basic channel and video performance statistics, and viewer comment moderation/replies. By connecting a YouTube account to Newspaper Exclusive Studio, you also acknowledge and are subject to the
+          <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a>
+          and the
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.
+        </p>
+      </section>
+
+      <section>
+        <h2>2. Google &amp; YouTube Data We Access</h2>
+        <p>
+          When an authorized creator explicitly completes Google OAuth 2.0 consent, Newspaper Exclusive Studio requests only the minimum scopes required for the studio's active features:
+        </p>
+        <ul>
+          <li>
+            <strong>Video Uploading &amp; Scheduling</strong> (<code>youtube.upload</code>): Uploading creator-reviewed videos, titles, descriptions, tags, category IDs, privacy settings (including scheduled <code>publishAt</code> times), made-for-kids declarations, and synthetic-media disclosures (<code>containsSyntheticMedia</code>) to the authorized channel.
+          </li>
+          <li>
+            <strong>Channel Profile &amp; Video Statistics</strong> (<code>youtube.readonly</code>): Reading the connected channel's basic profile metadata (channel ID, title, and custom handle) so the operator can verify which channel is linked, and reading video-level performance statistics (view count, like count, and comment count) to display inside the private studio dashboard.
+          </li>
+          <li>
+            <strong>Comment Reading &amp; Replies</strong> (<code>youtube.force-ssl</code>): Reading comment threads on the connected channel's own published videos to categorize audience questions/feedback inside the private inbox, and posting creator-approved or explicitly enabled replies back to those comments.
+          </li>
+        </ul>
+        <p>
+          We do <strong>not</strong> access Google Gmail, Drive, Contacts, Calendar, passwords, payment details, or private viewer identities beyond public comment author display names returned by the YouTube Data API for the connected channel's videos.
+        </p>
+      </section>
+
+      <section>
+        <h2>3. How We Use Data</h2>
+        <ul>
+          <li>Execute user-approved video uploads and scheduled drops to the linked YouTube channel.</li>
+          <li>Display channel identity, daily API quota usage, and basic video performance rankings in the admin-gated studio dashboard.</li>
+          <li>Draft and submit replies to viewer comments on the authorized channel's own videos under operator-configured rules.</li>
+          <li>Maintain security and audit logs (such as compliance checks, upload status, and error diagnostics).</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>4. No Sale, Rental, or Advertising Sharing</h2>
+        <p>
+          <strong>Newspaper Exclusive Studio does not sell, rent, trade, or share Google user data or YouTube API data with any third parties for advertising, marketing, or data-broker purposes.</strong>
+        </p>
+        <p>
+          Data retrieved from Google/YouTube APIs is used strictly inside the authorized operator's private studio workflow. Newspaper Exclusive Studio does not use Google user data to train general-purpose or external AI models, and complies with Google's Limited Use requirements for API data.
+        </p>
+      </section>
+
+      <section>
+        <h2>5. Data Storage &amp; Security</h2>
+        <ul>
+          <li>
+            <strong>Storage Infrastructure:</strong> Authorized studio data &mdash; including OAuth access/refresh tokens, connected channel identifiers, video publishing metadata, synced video statistics, and comment inbox entries &mdash; is stored in a private <strong>Supabase</strong> PostgreSQL database (with Row Level Security enabled and server-side service-role access only) and accessed through <strong>Cloudflare Pages</strong> serverless functions.
+          </li>
+          <li>
+            <strong>Access Control:</strong> All non-public studio API endpoints are protected behind server-side authentication using an HMAC-SHA256 signed <code>HttpOnly</code> session cookie. OAuth tokens and server secrets are never exposed in client-side HTML or JavaScript.
+          </li>
+          <li>
+            <strong>Temporary Media Handling:</strong> Rendered MP4 files staged temporarily for cloud publishing are stored in a dedicated bucket and automatically deleted after publishing completes.
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>6. Revoking Access &amp; Data Deletion</h2>
+        <p>
+          You can revoke Newspaper Exclusive Studio's access to your Google account and YouTube channel at any time, effective immediately, via your Google Security Settings:
+        </p>
+        <p>
+          <a class="legal-cta" href="https://security.google.com/settings/security/permissions" target="_blank" rel="noopener noreferrer">Revoke Access in Google Security Settings &rarr;</a>
+        </p>
+        <p>
+          You may also disconnect a channel from the studio dashboard (removing stored tokens from the active connection) or request full deletion of all stored channel tokens, synced video statistics, and cached comment records by emailing
+          <a href="mailto:princekumar992651@gmail.com">princekumar992651@gmail.com</a>. Deletion requests are processed promptly, and cached YouTube API data is deleted or refreshed within 30 days (or immediately upon revocation/request).
+        </p>
+      </section>
+
+      <section>
+        <h2>7. Contact</h2>
+        <p>
+          For privacy questions, security concerns, or data-deletion requests related to Newspaper Exclusive Studio, contact:
+          <br />
+          <strong>Prince Kumar</strong> &middot; <a href="mailto:princekumar992651@gmail.com">princekumar992651@gmail.com</a>
+        </p>
+      </section>
+    </main>
+
+    <footer class="legal-footer">
+      <div>&copy; 2026 Newspaper Exclusive Studio &middot; Contact: <a href="mailto:princekumar992651@gmail.com">princekumar992651@gmail.com</a></div>
+      <div class="legal-footer-links">
+        <a href="/">Home</a>
+        <a href="/privacy.html">Privacy Policy</a>
+        <a href="/terms.html">Terms of Service</a>
+        <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms</a>
+        <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy</a>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

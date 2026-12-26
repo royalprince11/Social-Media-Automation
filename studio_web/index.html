@@ -4,30 +4,59 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <link rel="manifest" href="/manifest.json" />
-  <title>Shorts Empire — Control Room</title>
+  <title>Newspaper Exclusive Studio — Control Room</title>
   <link rel="stylesheet" href="/assets/app.css" />
 </head>
 <body>
-  <!-- Auth Gate (shown whenever unauthenticated; zero data ships in static HTML) -->
+  <!-- Auth Gate (shown whenever unauthenticated; zero private data ships in static HTML) -->
   <div id="authGate" class="auth-gate hidden">
-    <form id="loginForm" class="auth-card glass">
-      <div class="brand-row">
-        <div class="brand-mark">SE</div>
-        <div>
-          <h1>Shorts Empire</h1>
-          <span class="muted">24/7 Control Room</span>
+    <div class="auth-stack">
+      <section class="about-card glass" aria-label="About Newspaper Exclusive Studio">
+        <div class="brand-row">
+          <div class="brand-mark">NE</div>
+          <div>
+            <h1>Newspaper Exclusive Studio</h1>
+            <span class="muted">Creator Editorial &amp; YouTube Publishing Workspace</span>
+          </div>
         </div>
-      </div>
-      <p class="muted" style="margin:14px 0 18px;font-size:13.5px;line-height:1.5">
-        Enter your admin password to unlock live controls, channels, queue, and analytics.
-      </p>
-      <label class="field">
-        <span>Admin Password</span>
-        <input id="loginPassword" type="password" autocomplete="current-password" placeholder="••••••••" required />
-      </label>
-      <div id="loginError" class="err-box hidden"></div>
-      <button type="submit" class="btn btn-primary full">Unlock Control Room</button>
-    </form>
+        <p class="about-copy">
+          Newspaper Exclusive Studio is an internal editorial control room used by authorized creators to review finished short-form videos, schedule YouTube Data API v3 uploads with synthetic-media disclosure (<code>containsSyntheticMedia</code>), track basic video statistics, and moderate/reply to viewer comments on connected channels.
+        </p>
+        <div class="about-features">
+          <span class="pill pill-blue">Upload &amp; Schedule</span>
+          <span class="pill pill-green">Video Stats</span>
+          <span class="pill pill-violet">Comment Moderation</span>
+        </div>
+      </section>
+
+      <form id="loginForm" class="auth-card glass">
+        <div class="brand-row">
+          <div class="brand-mark">SE</div>
+          <div>
+            <strong style="font-size:15px;display:block;letter-spacing:-0.01em">Operator Sign In</strong>
+            <span class="muted">Protected Admin Control Room</span>
+          </div>
+        </div>
+        <p class="muted" style="margin:14px 0 18px;font-size:13.5px;line-height:1.5">
+          Enter your admin password to unlock live controls, channels, queue, and analytics.
+        </p>
+        <label class="field">
+          <span>Admin Password</span>
+          <input id="loginPassword" type="password" autocomplete="current-password" placeholder="••••••••" required />
+        </label>
+        <div id="loginError" class="err-box hidden"></div>
+        <button type="submit" class="btn btn-primary full">Unlock Control Room</button>
+      </form>
+
+      <footer class="legal-footer legal-footer-compact">
+        <div>&copy; 2026 Newspaper Exclusive Studio &middot; <a href="mailto:princekumar992651@gmail.com">princekumar992651@gmail.com</a></div>
+        <div class="legal-footer-links">
+          <a href="/privacy.html">Privacy Policy</a>
+          <a href="/terms.html">Terms of Service</a>
+          <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms</a>
+        </div>
+      </footer>
+    </div>
   </div>
 
   <!-- Main App Shell -->
@@ -53,6 +82,8 @@
       </div>
       <div class="sidebar-foot">
         <a href="/legacy.html" class="foot-link">Legacy Studio →</a>
+        <a href="/privacy.html" class="foot-link">Privacy Policy</a>
+        <a href="/terms.html" class="foot-link">Terms of Service</a>
         <button id="logoutBtn" class="btn btn-ghost full" style="margin-top:8px">Sign Out</button>
       </div>
     </aside>
@@ -295,6 +326,16 @@
           <div id="errorLogsList" class="stack"></div>
         </div>
       </section>
+
+      <footer class="legal-footer" style="margin-top:26px">
+        <div>Newspaper Exclusive Studio &middot; Creator editorial &amp; YouTube scheduling workspace &middot; <a href="mailto:princekumar992651@gmail.com">princekumar992651@gmail.com</a></div>
+        <div class="legal-footer-links">
+          <a href="/">Home</a>
+          <a href="/privacy.html">Privacy Policy</a>
+          <a href="/terms.html">Terms of Service</a>
+          <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms</a>
+        </div>
+      </footer>
     </main>
 
     <!-- Mobile Bottom Nav -->

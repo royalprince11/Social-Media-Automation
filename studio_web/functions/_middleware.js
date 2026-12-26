@@ -106,7 +106,20 @@ export async function isAuthenticatedRequest(request, env) {
   return { ok: false, unconfigured: false };
 }
 
+const PUBLIC_STATIC_PATHS = new Set([
+  "/",
+  "/index.html",
+  "/privacy",
+  "/privacy.html",
+  "/terms",
+  "/terms.html",
+]);
+const GOOGLE_VERIFICATION_HTML_RE = /^\/google[a-z0-9_-]*\.html$/i;
+
 function isPublicRoute(pathname, method) {
+  if (method === "GET" || method === "HEAD") {
+    if (PUBLIC_STATIC_PATHS.has(pathname) || GOOGLE_VERIFICATION_HTML_RE.test(pathname)) return true;
+  }
   if (!pathname.startsWith("/api/")) return true;
   if (pathname === "/api/auth") return true;
   if (pathname === "/api/tg-webhook") return true;
