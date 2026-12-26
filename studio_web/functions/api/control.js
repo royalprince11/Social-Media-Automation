@@ -21,20 +21,52 @@ function parseSettingsRows(rows) {
   const out = {
     automation_paused: false,
     approval_mode: "approve_first",
+    daily_post_cap: 1,
     yt_daily_quota_used: 0,
     yt_daily_quota_date: "",
     custom_design_notes: [],
   };
+  let hb = null;
   if (Array.isArray(rows)) {
     for (const r of rows) {
-      if (r?.key && r.key in out) out[r.key] = r.value_json;
+      if (!r?.key) continue;
+      if (r.key === "local_worker_heartbeat") {
+        hb = r.value_json && typeof r.value_json === "object" ? r.value_json : null;
+      } else if (r.key in out) {
+        out[r.key] = r.value_json;
+      }
     }
   }
   out.automation_paused = Boolean(out.automation_paused);
   out.approval_mode = out.approval_mode === "auto_publish" ? "auto_publish" : "approve_first";
   out.yt_daily_quota_used = Number(out.yt_daily_quota_used || 0);
   out.custom_design_notes = Array.isArray(out.custom_design_notes) ? out.custom_design_notes : [];
-  return out;
+  if (typeof out.daily_post_cap === "string" && out.daily_post_cap.trim().toLowerCase() === "auto") {
+    out.daily_post_cap = "auto";
+  } else {
+    const n = Number(out.daily_post_cap);
+    out.daily_post_cap = Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
+  }
+
+  let localWorker = { online: false, reason: "no_heartbeat", age_sec: null, host: "", antigravity_ready: false, last_seen_at_utc: "" };
+  if (hb && hb.last_seen_at_utc) {
+    const ts = Date.parse(String(hb.last_seen_at_utc));
+    if (Number.isFinite(ts)) {
+      const ageSec = Math.round((Date.now() - ts) / 1000);
+      const agReady = hb.antigravity_ready === true;
+      const fresh = ageSec >= -30 && ageSec <= 240;
+      const online = fresh && agReady;
+      localWorker = {
+        online,
+        reason: online ? "online" : !fresh ? "stale_heartbeat" : "antigravity_not_ready",
+        age_sec: ageSec,
+        host: String(hb.host || ""),
+        antigravity_ready: agReady,
+        last_seen_at_utc: String(hb.last_seen_at_utc),
+      };
+    }
+  }
+  return { settings: out, localWorker };
 }
 
 export async function onRequestGet({ env }) {
@@ -56,7 +88,7 @@ export async function onRequestGet({ env }) {
     sbRest(env, "chat_history?select=id,source,role,content,created_at&order=created_at.desc&limit=30"),
   ]);
 
-  const settings = parseSettingsRows(setRes.ok ? setRes.data : []);
+  const { settings, localWorker } = parseSettingsRows(setRes.ok ? setRes.data : []);
   const queue = eqRes.ok && Array.isArray(eqRes.data) ? eqRes.data : [];
   const events = evRes.ok && Array.isArray(evRes.data) ? evRes.data : [];
   const channels = chRes.ok && Array.isArray(chRes.data) ? chRes.data : [];
@@ -75,6 +107,7 @@ export async function onRequestGet({ env }) {
     time_ist: istNow().display,
     niches: ACTIVE_NICHES,
     settings,
+    local_worker: localWorker,
     active_job: activeJob,
     queue,
     events,

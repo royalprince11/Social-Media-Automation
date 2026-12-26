@@ -1,87 +1,72 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="obsidian">
+<html lang="en" data-theme="editorial-obsidian">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <link rel="manifest" href="/manifest.json" />
-  <title>Newspaper Exclusive Studio — Control Room</title>
+  <title>Newspaper Exclusive Studio</title>
   <script>
     (function () {
       try {
-        var t = localStorage.getItem("ne_theme");
-        document.documentElement.dataset.theme = (t === "claret-frost" || t === "obsidian") ? t : "obsidian";
+        var raw = localStorage.getItem("ne_theme");
+        var mapped = raw === "claret-frost" || raw === "broadsheet-paper" ? "broadsheet-paper" : "editorial-obsidian";
+        document.documentElement.dataset.theme = mapped;
       } catch (e) {
-        document.documentElement.dataset.theme = "obsidian";
+        document.documentElement.dataset.theme = "editorial-obsidian";
       }
     })();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600;6..72,700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/assets/app.css" />
 </head>
 <body>
-  <!-- Spatial Ambient Canvas -->
-  <div class="ambient-bg" aria-hidden="true">
-    <div class="ambient-orb orb-1"></div>
-    <div class="ambient-orb orb-2"></div>
-    <div class="ambient-orb orb-3"></div>
-  </div>
-  <div class="ambient-grain" aria-hidden="true"></div>
+  <div class="topbar-glow" aria-hidden="true"></div>
 
-  <!-- One-time Boot Radial Reveal Splash (skipped on reload in same tab / reduced motion) -->
-  <div id="bootSplash" class="boot-splash hidden" aria-hidden="true">
-    <div class="boot-mark">
-      <div class="brand-mark-lg">NE</div>
-      <small>Newspaper Exclusive</small>
-    </div>
-  </div>
-
-  <!-- Auth Gate (publicly visible for Google OAuth reviewers; zero private data in HTML) -->
-  <div id="authGate" class="auth-gate reveal-target hidden">
+  <!-- Public Auth Gate (100% readable without login for Google OAuth verification) -->
+  <div id="authGate" class="auth-gate hidden">
     <div class="auth-stack">
       <div class="auth-topbar">
-        <button type="button" class="icon-btn" data-theme-toggle aria-label="Toggle theme" title="Switch theme">
-          <svg class="theme-icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <button type="button" class="icon-btn" data-action="toggle-theme" aria-label="Toggle theme" title="Switch Editorial Obsidian / Broadsheet Paper">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
       </div>
 
       <div class="auth-split">
-        <section class="about-card spotlight" aria-label="About Newspaper Exclusive Studio">
-          <div class="brand-row">
+        <section class="about-card" aria-label="About Newspaper Exclusive Studio">
+          <div class="masthead">
             <div class="brand-mark">NE</div>
-            <div>
-              <h1>Newspaper Exclusive Studio</h1>
-              <span class="muted">Creator Editorial &amp; YouTube Publishing Workspace</span>
+            <div class="masthead-text">
+              <strong>Newspaper Exclusive</strong>
+              <span>STUDIO</span>
             </div>
           </div>
+          <h1>Editorial Broadcast Control Room</h1>
           <p class="about-copy">
-            Newspaper Exclusive Studio is an internal editorial control room used by authorized creators to review finished short-form videos, schedule YouTube Data API v3 uploads with synthetic-media disclosure (<code>containsSyntheticMedia</code>), track basic video statistics, and moderate/reply to viewer comments on connected channels.
+            Newspaper Exclusive Studio is an internal editorial workspace used by authorized creators to review finished short-form videos, schedule YouTube Data API v3 uploads with synthetic-media disclosure (<code>containsSyntheticMedia</code>), track basic video statistics, and moderate/reply to viewer comments on connected channels.
           </p>
           <div class="about-features">
-            <span class="pill">Upload &amp; Schedule</span>
-            <span class="pill">Video Stats</span>
-            <span class="pill">Comment Moderation</span>
+            <span class="pill pill-amber">Upload &amp; Schedule</span>
+            <span class="pill pill-green">Video Stats</span>
+            <span class="pill pill-sky">Comment Moderation</span>
           </div>
         </section>
 
-        <form id="loginForm" class="auth-card glass spotlight">
-          <div class="brand-row">
-            <div class="brand-mark">SE</div>
-            <div>
-              <strong style="font-size:16px;display:block;letter-spacing:-0.015em">Operator Sign In</strong>
-              <span class="muted">Protected Admin Control Room</span>
-            </div>
+        <form id="loginForm" class="auth-card">
+          <div>
+            <strong style="font-size:16px;display:block;letter-spacing:-0.01em">Operator Sign In</strong>
+            <span class="muted sm">Protected Admin Control Room</span>
           </div>
-          <p class="muted" style="margin:6px 0 4px;font-size:13.5px;line-height:1.52">
-            Enter your admin password to unlock live controls, channels, queue, watchlist, and analytics.
+          <p class="muted sm" style="margin:0">
+            Enter your admin password to unlock live queue controls, watchlist, comments, channels, and analytics.
           </p>
           <label class="field">
             <span>Admin Password</span>
             <input id="loginPassword" type="password" autocomplete="current-password" placeholder="••••••••" required />
           </label>
           <div id="loginError" class="err-box hidden"></div>
-          <button type="submit" class="btn btn-primary full">Unlock Control Room</button>
+          <button type="submit" class="btn btn-primary full">Unlock Studio</button>
         </form>
       </div>
 
@@ -96,561 +81,620 @@
     </div>
   </div>
 
-  <!-- Main Floating Spatial Glass Shell -->
-  <div id="appShell" class="shell reveal-target hidden">
-    <!-- Slim Floating Left Icon Rail (>= 640px) -->
-    <aside class="sidebar" aria-label="Primary navigation">
-      <div class="rail-top">
-        <div class="brand-mark" title="Newspaper Exclusive Studio">NE</div>
-        <div class="rail-divider"></div>
-        <nav class="nav" id="sideNav">
-          <button type="button" data-tab="mission" class="active" aria-label="Mission Control">
-            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>
-            <span id="navQueueBadge" class="nav-badge nav-badge-amber is-zero">0</span>
-            <span class="rail-tip" id="tipMission">Overview</span>
+  <!-- Main Edge-to-Edge Studio Shell -->
+  <div id="appShell" class="shell hidden">
+    <!-- Collapsible Labeled Sidebar (228px expanded / 68px collapsed) -->
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div>
+        <div class="sidebar-head">
+          <div class="masthead">
+            <div class="brand-mark">NE</div>
+            <div class="masthead-text">
+              <strong>Newspaper Exclusive</strong>
+              <span>STUDIO</span>
+            </div>
+          </div>
+          <button type="button" class="sidebar-collapse-btn" id="sidebarCollapseBtn" data-action="toggle-sidebar" aria-label="Collapse sidebar" title="Collapse sidebar">
+            <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
           </button>
+        </div>
 
-          <button type="button" data-tab="vault" aria-label="Vault and Policy">
-            <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
-            <span id="navVaultBadge" class="nav-badge nav-badge-green is-zero">0</span>
-            <span class="rail-tip" id="tipVault">Vault &amp; Policy</span>
-          </button>
+        <nav class="nav-groups" id="sideNav">
+          <div class="nav-group">
+            <div class="nav-group-label">Workspace</div>
+            <button type="button" class="nav-item active" data-tab="mission">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+              <span class="nav-label">Overview</span>
+              <span class="rail-tip">Overview</span>
+            </button>
+            <button type="button" class="nav-item" data-tab="queue">
+              <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+              <span class="nav-label">Queue</span>
+              <span id="navQueueBadge" class="nav-count amber is-zero">0</span>
+              <span class="rail-tip" id="tipQueue">Queue</span>
+            </button>
+            <button type="button" class="nav-item" data-tab="chat">
+              <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+              <span class="nav-label">AI Commander</span>
+              <span class="rail-tip">AI Commander</span>
+            </button>
+          </div>
 
-          <button type="button" data-tab="watchlist" aria-label="Creator Watchlist">
-            <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
-            <span id="navWatchBadge" class="nav-badge nav-badge-violet is-zero">0</span>
-            <span class="rail-tip" id="tipWatch">Watchlist</span>
-          </button>
+          <div class="nav-group">
+            <div class="nav-group-label">Intelligence</div>
+            <button type="button" class="nav-item" data-tab="watchlist">
+              <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span class="nav-label">Watchlist</span>
+              <span id="navWatchBadge" class="nav-count is-zero">0</span>
+              <span class="rail-tip" id="tipWatch">Watchlist</span>
+            </button>
+            <button type="button" class="nav-item" data-tab="vault">
+              <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+              <span class="nav-label">Vault</span>
+              <span id="navVaultBadge" class="nav-count amber is-zero">0</span>
+              <span class="rail-tip" id="tipVault">Vault</span>
+            </button>
+          </div>
 
-          <button type="button" data-tab="comments" aria-label="Comments">
-            <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span id="navCmtBadge" class="nav-badge nav-badge-blue is-zero">0</span>
-            <span class="rail-tip" id="tipCmt">Comments</span>
-          </button>
+          <div class="nav-group">
+            <div class="nav-group-label">Growth</div>
+            <button type="button" class="nav-item" data-tab="comments">
+              <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              <span class="nav-label">Comments</span>
+              <span id="navCmtBadge" class="nav-count is-zero">0</span>
+              <span class="rail-tip" id="tipCmt">Comments</span>
+            </button>
+            <button type="button" class="nav-item" data-tab="analytics">
+              <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+              <span class="nav-label">Analytics</span>
+              <span class="rail-tip">Analytics</span>
+            </button>
+            <button type="button" class="nav-item" data-tab="channels">
+              <svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M8 3l4 4 4-4"/></svg>
+              <span class="nav-label">Channels</span>
+              <span id="navChBadge" class="nav-count is-zero">0</span>
+              <span class="rail-tip" id="tipCh">Channels</span>
+            </button>
+          </div>
 
-          <button type="button" data-tab="chat" aria-label="AI Brain Chat">
-            <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
-            <span class="rail-tip">AI Commander</span>
-          </button>
-
-          <button type="button" data-tab="channels" aria-label="Channels">
-            <svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="3"/><path d="M8 3l4 4 4-4"/></svg>
-            <span id="navChBadge" class="nav-badge is-zero">0</span>
-            <span class="rail-tip" id="tipCh">Channels</span>
-          </button>
-
-          <button type="button" data-tab="analytics" aria-label="Analytics">
-            <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
-            <span class="rail-tip">Analytics</span>
-          </button>
-
-          <button type="button" data-tab="settings" aria-label="Settings">
-            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0A1.65 1.65 0 0 0 20.91 11H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span class="rail-tip">Settings</span>
-          </button>
+          <div class="nav-group">
+            <div class="nav-group-label">System</div>
+            <button type="button" class="nav-item" data-tab="settings">
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.93 4.93l2.12 2.12M16.95 16.95l2.12 2.12M2 12h3M19 12h3M4.93 19.07l2.12-2.12M16.95 7.05l2.12-2.12"/></svg>
+              <span class="nav-label">Settings</span>
+              <span class="rail-tip">Settings</span>
+            </button>
+          </div>
         </nav>
       </div>
 
-      <div class="rail-foot">
-        <div class="rail-divider"></div>
-        <a href="/legacy.html" class="rail-link-btn" aria-label="Legacy Studio">
-          <svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
-          <span class="rail-tip">Legacy Studio</span>
-        </a>
-        <button type="button" class="rail-icon-btn" data-theme-toggle aria-label="Toggle Theme">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-          <span class="rail-tip">Toggle Theme</span>
+      <div class="sidebar-foot">
+        <button type="button" class="nav-item" id="automationToggleSide" data-action="toggle-automation" title="Pause or resume automation">
+          <svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          <span class="nav-label auto-pill-text" id="sideAutoLabel">Automation: ON</span>
+          <span class="rail-tip">Pause / Resume</span>
         </button>
-        <button type="button" id="logoutBtn" class="rail-icon-btn" aria-label="Sign Out">
+        <button type="button" class="nav-item" id="logoutBtn">
           <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span class="nav-label">Sign Out</span>
           <span class="rail-tip">Sign Out</span>
         </button>
       </div>
     </aside>
 
-    <!-- Main Workspace -->
-    <main class="main">
-      <!-- Top Utility Bar -->
+    <!-- Main Workspace Column -->
+    <div class="workspace">
       <header class="topbar">
         <div class="topbar-left">
-          <div class="greeting-row">
-            <span id="greetingText" class="greeting-text">Good evening, Prince</span>
-            <span id="sidebarTime" class="greeting-date tabular">Live Control</span>
+          <div class="mobile-brand">
+            <div class="brand-mark" style="width:28px;height:28px;font-size:14px">NE</div>
           </div>
-          <div class="topbar-title-row">
-            <h2 id="pageTitle">Mission Control</h2>
-            <p id="pageSub" class="muted">Live Supabase queue &amp; pipeline feed</p>
-          </div>
+          <h1 id="pageTitle">Overview</h1>
+          <span class="topbar-meta" id="sidebarTime">IST · Live</span>
         </div>
 
-        <div class="topbar-actions">
-          <div class="search-pill" role="search">
+        <div class="topbar-right">
+          <div class="search-wrap" role="search">
             <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-            <input id="globalFilter" type="search" placeholder="Filter queue, creators…" autocomplete="off" />
+            <input id="globalFilter" type="search" placeholder="Search jobs, creators…" autocomplete="off" />
             <span class="search-kbd">Ctrl K</span>
           </div>
 
-          <button type="button" id="pausePollBtn" class="btn btn-ghost btn-sm" title="Pause or resume live polling">⏸ Pause Poll</button>
+          <button type="button" class="worker-pill" id="workerStatusPill" data-action="toggle-worker-popover" aria-expanded="false" aria-controls="workerPopover">
+            <span class="status-dot"></span>
+            <span id="workerStatusText">Offline</span>
+          </button>
 
-          <button type="button" id="refreshBtn" class="icon-btn" aria-label="Refresh data" title="Refresh">
+          <button type="button" class="icon-btn" id="refreshBtn" data-action="refresh" aria-label="Refresh" title="Refresh data">
             <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
           </button>
 
-          <button type="button" id="themeToggleBtn" class="icon-btn" data-theme-toggle aria-label="Toggle theme" title="Switch Obsidian / Claret Frost">
-            <svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
+          <button type="button" class="icon-btn" id="themeToggleBtn" data-action="toggle-theme" aria-label="Toggle theme" title="Switch theme">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           </button>
 
-          <span id="workerStatusPill" class="worker-pill" title="Derived from live claimed_local heartbeat">
-            <span class="status-dot"></span>
-            <span id="workerStatusText">Worker Idle</span>
-          </span>
-
-          <button type="button" id="quickNewVideoBtn" class="btn btn-primary btn-sm">+ New Video</button>
+          <button type="button" class="btn btn-primary btn-sm" id="openNewVideoBtn" data-action="open-new-video">+ New Video</button>
         </div>
       </header>
 
-      <div id="schemaBanner" class="warn-banner hidden">
-        Supabase schema incomplete. Run <code>studio_v14/schema_full.sql</code> in SQL Editor to activate all tables.
-      </div>
-      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+      <main class="main">
+        <div id="schemaBanner" class="warn-banner hidden">
+          Supabase schema incomplete. Run <code>studio_v14/schema_full.sql</code> in SQL Editor to activate all tables.
+        </div>
 
-      <!-- 1. LIVE MISSION CONTROL (12-Column Spatial Bento Overview) -->
-      <section id="tab-mission" class="tab-view active">
-        <div class="bento-grid">
-          <!-- Hero Banner Card (8 cols) -->
-          <div class="card hero-card bento-hero spotlight anim-in" style="--i:0">
-            <div>
-              <span class="hero-eyebrow" id="heroModeBadge">● Newspaper Exclusive · Live Desk</span>
-              <h3 class="hero-title" id="heroTitle">Pipeline is standing by</h3>
-              <p class="hero-sub" id="heroSub">Connect your queue or dispatch a fresh trend. <span id="automationDesc">Checking state…</span></p>
-              <div class="hero-controls">
-                <button type="button" id="automationToggle" class="toggle-btn">ON</button>
-                <div class="seg" id="approvalModeSeg">
-                  <button type="button" data-mode="approve_first" class="active">Approve First</button>
-                  <button type="button" data-mode="auto_publish">Auto Publish</button>
+        <!-- 1. OVERVIEW (Action-First Broadcast Desk) -->
+        <section id="tab-mission" class="tab-view active">
+          <!-- Row 1: 4 Clickable KPI Tiles -->
+          <div class="kpi-grid">
+            <button type="button" class="kpi-tile" data-action="jump-queue" data-filter-status="active">
+              <div class="kpi-top">
+                <span class="kpi-label">Active / Running</span>
+                <span class="pill pill-sky" id="kpiActiveBadge">Idle</span>
+              </div>
+              <div class="kpi-value" id="kpiActiveVal">0</div>
+              <div class="kpi-foot" id="kpiActiveFoot">Click to inspect active jobs</div>
+            </button>
+
+            <button type="button" class="kpi-tile" data-action="jump-queue" data-filter-status="pending">
+              <div class="kpi-top">
+                <span class="kpi-label">Pending Queue</span>
+                <span class="pill pill-amber">FIFO</span>
+              </div>
+              <div class="kpi-value" id="kpiPendingVal">0</div>
+              <div class="kpi-foot" id="kpiPendingFoot">Waiting for next runner</div>
+            </button>
+
+            <button type="button" class="kpi-tile" id="kpiAwaitingTile" data-action="jump-queue" data-filter-status="awaiting_approval">
+              <div class="kpi-top">
+                <span class="kpi-label">Awaiting Approval</span>
+                <span class="pill pill-amber" id="kpiAwaitBadge">Review</span>
+              </div>
+              <div class="kpi-value" id="kpiAwaitVal">0</div>
+              <div class="kpi-foot" id="kpiPubSubFoot">0 published total</div>
+            </button>
+
+            <button type="button" class="kpi-tile" data-tab="channels">
+              <div class="kpi-top">
+                <span class="kpi-label">YT Quota Used</span>
+                <span class="pill pill-muted mono" id="kpiCapModeBadge">CAP 1</span>
+              </div>
+              <div class="kpi-value mono" id="kpiQuotaVal">0</div>
+              <div class="progress-track"><div id="kpiQuotaBar" class="progress-fill" style="width:0%"></div></div>
+              <div class="kpi-foot" id="kpiQuotaFoot">of 10,000 units · soft cap 8,200</div>
+            </button>
+          </div>
+
+          <!-- Row 2: 2-Column Split (8fr / 4fr) -->
+          <div class="overview-split">
+            <!-- Left Column: Quick Dispatch + Live Queue -->
+            <div class="col-stack">
+              <div class="panel">
+                <div class="panel-head">
+                  <h2>Quick Dispatch</h2>
+                  <div class="row-gap">
+                    <button type="button" id="queueTrendBtn" class="btn btn-ghost btn-xs" data-action="queue-top-trend">+ Queue Top Trend</button>
+                    <button type="button" id="automationToggle" class="toggle-btn" data-action="toggle-automation">ON</button>
+                  </div>
                 </div>
-                <button type="button" id="heroCreateBtn" class="btn btn-primary btn-sm">+ Create Video</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-goto-tab="vault">Open Vault</button>
+                <form id="createVideoForm" class="dispatch-form">
+                  <input id="cvTopic" type="text" placeholder="Topic headline (e.g. ISRO Gaganyaan crew test update)" required />
+                  <select id="cvNiche" aria-label="Niche"></select>
+                  <select id="cvRunner" aria-label="Runner">
+                    <option value="auto">Auto (Local → GH)</option>
+                    <option value="local">Local v15</option>
+                    <option value="github">GitHub 2D</option>
+                  </select>
+                  <button type="submit" class="btn btn-primary btn-sm">Queue</button>
+                </form>
+                <div class="row-gap" style="justify-content:space-between;margin-top:10px">
+                  <span class="muted xs" id="automationDesc">Checking state…</span>
+                  <div class="seg" id="approvalModeSeg">
+                    <button type="button" data-mode="approve_first" class="active">Approve First</button>
+                    <button type="button" data-mode="auto_publish">Auto Publish</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <div class="row-gap">
+                    <h2>Live Queue</h2>
+                    <span class="muted sm mono" id="queueSummary">0 items</span>
+                  </div>
+                  <button type="button" class="btn-link" data-tab="queue">View all in Queue →</button>
+                </div>
+
+                <div id="overviewStatusPills" class="filter-pills" style="margin-bottom:10px"></div>
+                <div id="fifoQueueList" class="queue-list"></div>
               </div>
             </div>
-            <div class="hero-ring-slot">
-              <div class="ring-wrap ring-lg" title="YouTube Data API v3 daily quota used (soft cap 8,200 / 10,000)">
-                <svg class="ring-svg" viewBox="0 0 120 120">
-                  <defs>
-                    <linearGradient id="quotaRingGrad" x1="0" y1="0" x2="1" y2="1">
-                      <stop offset="0%" stop-color="#fb7185"/>
-                      <stop offset="60%" stop-color="#f59e0b"/>
-                      <stop offset="100%" stop-color="#10b981"/>
-                    </linearGradient>
-                  </defs>
-                  <circle class="ring-track" cx="60" cy="60" r="50"/>
-                  <circle id="heroQuotaRing" class="ring-prog" cx="60" cy="60" r="50" stroke="url(#quotaRingGrad)" stroke-dasharray="314.16" stroke-dashoffset="314.16"/>
-                </svg>
-                <div class="ring-center">
-                  <strong id="heroQuotaPct">0%</strong>
-                  <span id="heroQuotaSub">0 / 10k API</span>
+
+            <!-- Right Column: 7-Day Schedule + Pipeline Breakdown + Live Activity -->
+            <div class="col-stack">
+              <div class="panel">
+                <div class="panel-head">
+                  <h3>Today &amp; 7-Day Schedule</h3>
+                  <span class="pill pill-muted mono" id="selectedDayLabel">IST</span>
                 </div>
+                <div id="miniWeekStrip" class="week-strip" role="tablist" aria-label="7-day IST schedule"></div>
+                <div id="dayAgendaList" class="day-agenda"></div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <h3>Pipeline Breakdown</h3>
+                  <span class="muted xs">Click stage to filter</span>
+                </div>
+                <div id="stageBreakdownBars" class="stage-bars"></div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-head">
+                  <h3>Live Activity Feed</h3>
+                  <button type="button" id="pausePollBtn" class="btn btn-ghost btn-xs" data-action="toggle-poll">Pause Poll</button>
+                </div>
+                <div id="eventsFeed" class="events-list"></div>
               </div>
             </div>
           </div>
+        </section>
 
-          <!-- Right Rail Card: Week Strip + Recent Timeline + Mini Rings (4 cols, span 2 rows) -->
-          <div class="card glass bento-rail spotlight anim-in" style="--i:1">
-            <div>
-              <div class="card-head" style="margin-bottom:10px">
-                <h3>Today &amp; Schedule</h3>
-                <span class="pill pill-claret tabular" id="railTodayBadge">IST</span>
-              </div>
-              <div id="miniWeekStrip" class="week-strip" aria-label="7-day schedule strip"></div>
+        <!-- 2. QUEUE TAB (Dedicated Full View) -->
+        <section id="tab-queue" class="tab-view">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Full Episode Queue</h2>
+              <span class="muted sm mono" id="queueTabSummary">0 jobs</span>
             </div>
 
-            <div style="flex:1;display:flex;flex-direction:column;gap:8px;min-height:0">
-              <div class="muted sm" style="font-weight:700;letter-spacing:0.04em;text-transform:uppercase">Recent Pipeline Activity</div>
-              <div id="eventsFeed" class="events-list">
-                <div class="skeleton"></div>
-                <div class="skeleton"></div>
-              </div>
+            <div class="queue-toolbar">
+              <input id="queueSearchInput" type="search" placeholder="Search by #ID, topic, or niche…" autocomplete="off" />
+              <select id="queueRunnerFilter" aria-label="Filter by runner">
+                <option value="all">All Runners</option>
+                <option value="local">Local v15</option>
+                <option value="auto">Auto</option>
+                <option value="github">GitHub 2D</option>
+              </select>
+              <select id="queueSortSelect" aria-label="Sort order">
+                <option value="newest">Newest First</option>
+                <option value="oldest">Oldest FIFO</option>
+              </select>
             </div>
 
-            <div class="mini-rings-row">
-              <div class="mini-ring-item">
-                <div class="ring-wrap ring-sm">
-                  <svg class="ring-svg" viewBox="0 0 60 60">
-                    <circle class="ring-track-theme" cx="30" cy="30" r="24"/>
-                    <circle id="miniRingPub" class="ring-prog-sm" cx="30" cy="30" r="24" stroke="#10b981" stroke-dasharray="150.8" stroke-dashoffset="150.8"/>
-                  </svg>
-                  <div class="ring-center ring-center-sm"><strong id="miniValPub">0</strong></div>
-                </div>
-                <small>Published</small>
-              </div>
-              <div class="mini-ring-item">
-                <div class="ring-wrap ring-sm">
-                  <svg class="ring-svg" viewBox="0 0 60 60">
-                    <circle class="ring-track-theme" cx="30" cy="30" r="24"/>
-                    <circle id="miniRingPend" class="ring-prog-sm" cx="30" cy="30" r="24" stroke="#f59e0b" stroke-dasharray="150.8" stroke-dashoffset="150.8"/>
-                  </svg>
-                  <div class="ring-center ring-center-sm"><strong id="miniValPend">0</strong></div>
-                </div>
-                <small>Pending</small>
-              </div>
-              <div class="mini-ring-item">
-                <div class="ring-wrap ring-sm">
-                  <svg class="ring-svg" viewBox="0 0 60 60">
-                    <circle class="ring-track-theme" cx="30" cy="30" r="24"/>
-                    <circle id="miniRingQuota" class="ring-prog-sm" cx="30" cy="30" r="24" stroke="#d9466e" stroke-dasharray="150.8" stroke-dashoffset="0"/>
-                  </svg>
-                  <div class="ring-center ring-center-sm"><strong id="miniValQuota">100%</strong></div>
-                </div>
-                <small>Quota Left</small>
-              </div>
-            </div>
+            <div id="queueStatusPills" class="filter-pills" style="margin-bottom:12px"></div>
+            <div id="fullQueueList" class="queue-list"></div>
           </div>
+        </section>
 
-          <!-- Hero KPI Card (5 cols) -->
-          <div class="card glass bento-kpi spotlight anim-in" style="--i:2">
-            <div class="card-head" style="margin-bottom:0">
-              <h3>Queue Throughput</h3>
-              <span class="pill pill-green tabular" id="kpiRatePill">0% done</span>
+        <!-- 3. AI COMMANDER -->
+        <section id="tab-chat" class="tab-view">
+          <div class="panel chat-wrap">
+            <div class="panel-head">
+              <h2>AI Commander (Shared with Telegram)</h2>
+              <span class="pill pill-green">Gemini Tool Use</span>
             </div>
-            <div>
-              <div class="kpi-big" id="kpiTotalJobs">0</div>
-              <div class="muted sm">Total tracked jobs in live queue</div>
+            <div class="chip-row" id="chatChips">
+              <button type="button" data-msg="Live status batao">Live status batao</button>
+              <button type="button" data-msg="Sab pending ko local pe shift karo">Sab pending ko local pe shift karo</button>
+              <button type="button" data-msg="Watchlist dikhao">Watchlist dikhao</button>
+              <button type="button" data-msg="Aaj ka next slot kya hai?">Aaj ka next slot kya hai?</button>
+              <button type="button" data-msg="Negative comments dikhao">Negative comments</button>
             </div>
-            <div class="progress-track"><div id="kpiCompletionBar" class="progress-fill" style="width:0%"></div></div>
-            <div class="kpi-mini-row">
-              <div class="kpi-mini-pill"><span>Published</span><strong id="kpiPubCnt">0</strong></div>
-              <div class="kpi-mini-pill"><span>Pending</span><strong id="kpiPendCnt">0</strong></div>
-              <div class="kpi-mini-pill"><span>Failed / Rej</span><strong id="kpiFailCnt">0</strong></div>
-            </div>
-          </div>
-
-          <!-- Pipeline Stage Pill-Bar Chart (4 cols) -->
-          <div class="card glass bento-chart spotlight anim-in" style="--i:3">
-            <div class="card-head" style="margin-bottom:0">
-              <h3>Pipeline Stages</h3>
-              <span class="muted sm">Live counts</span>
-            </div>
-            <div id="pipelinePillChart" class="pill-chart" aria-label="Pipeline stage counts chart"></div>
-          </div>
-
-          <!-- Dark Accent Spotlight Card (3 cols) -->
-          <div class="card spotlight-card bento-spot spotlight anim-in" style="--i:4">
-            <div class="card-head" style="margin-bottom:0">
-              <h3 style="color:#fff">Active Pipeline</h3>
-              <span id="activeRunnerBadge" class="pill pill-muted">Idle</span>
-            </div>
-            <div id="activeJobBox" class="empty-state">No active job running right now.</div>
-          </div>
-
-          <!-- Quick Dispatch Row (12 cols) -->
-          <div class="card glass bento-full spotlight anim-in" style="--i:5">
-            <div class="card-head">
-              <h3>Quick Dispatch</h3>
-              <button type="button" id="queueTrendBtn" class="btn btn-ghost btn-sm">+ Queue Top Trend</button>
-            </div>
-            <form id="createVideoForm" class="dispatch-grid">
-              <label class="field">
-                <span>Topic</span>
-                <input id="cvTopic" type="text" placeholder="e.g., ISRO Gaganyaan 2026 Crew Test Update" required />
-              </label>
-              <label class="field">
-                <span>Niche</span>
-                <select id="cvNiche"></select>
-              </label>
-              <label class="field">
-                <span>Channel</span>
-                <select id="cvChannel"><option value="">All Connected</option></select>
-              </label>
-              <label class="field">
-                <span>Runner</span>
-                <select id="cvRunner">
-                  <option value="auto">Auto (Local → GH)</option>
-                  <option value="local">Local v15 Only</option>
-                  <option value="github">GitHub Fallback</option>
-                </select>
-              </label>
-              <button type="submit" class="btn btn-primary">+ Create Video</button>
+            <div id="chatMessages" class="chat-messages"></div>
+            <form id="chatForm" class="chat-form">
+              <textarea id="chatInput" rows="1" placeholder="Type in Hindi, Hinglish, or English… (Enter to send, Shift+Enter newline)"></textarea>
+              <button type="submit" class="btn btn-primary btn-sm">Send</button>
             </form>
           </div>
+        </section>
 
-          <!-- Live FIFO Queue (12 cols) -->
-          <div class="card glass bento-full spotlight anim-in" style="--i:6">
-            <div class="card-head">
-              <h3>Live FIFO Queue</h3>
-              <span id="queueSummary" class="muted sm tabular">0 items</span>
+        <!-- 4. WATCHLIST -->
+        <section id="tab-watchlist" class="tab-view">
+          <div class="warn-banner" id="wlInfoBanner">
+            YouTube scans run hourly via official RSS (0 API quota). Instagram handles use Meta Business Discovery API and auto-activate once your IG account is connected.
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Add Creator to Watchlist</h2>
+              <span id="wlIgStateBadge" class="pill pill-muted">Checking IG…</span>
             </div>
-            <div id="fifoQueueList" class="queue-list">
-              <div class="skeleton"></div>
-              <div class="skeleton"></div>
-              <div class="skeleton"></div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 2. AI BRAIN CHAT -->
-      <section id="tab-chat" class="tab-view">
-        <div class="card glass chat-wrap spotlight anim-in" style="--i:0">
-          <div class="card-head">
-            <h3>Unified AI Brain (Shared with Telegram)</h3>
-            <span class="pill pill-green">Gemini Tool Use</span>
-          </div>
-          <div class="chip-row" id="chatChips">
-            <button type="button" data-msg="Status batao">Status</button>
-            <button type="button" data-msg="Queue top ISRO space_science trend">Queue Top ISRO Trend</button>
-            <button type="button" data-msg="Kaun sa video top rank kar raha hai?">Top Video Analytics</button>
-            <button type="button" data-msg="Negative comments dikhao">Negative Comments</button>
-            <button type="button" data-msg="YouTube connect link bhejo">Connect YouTube</button>
-          </div>
-          <div id="chatMessages" class="chat-messages"></div>
-          <form id="chatForm" class="chat-form">
-            <input id="chatInput" type="text" placeholder="Type in Hindi, Hinglish, or English…" autocomplete="off" />
-            <button type="submit" class="btn btn-primary btn-sm">Send</button>
-          </form>
-        </div>
-      </section>
-
-      <!-- 3. CHANNELS & CONNECT -->
-      <section id="tab-channels" class="tab-view">
-        <div id="oauthToast" class="ok-banner hidden"></div>
-        <div class="card glass spotlight anim-in" style="--i:0;margin-bottom:16px">
-          <div class="card-head">
-            <h3>YouTube Daily API Quota</h3>
-            <span id="ytQuotaLabel" class="muted sm tabular">0 / 10,000 units</span>
-          </div>
-          <div class="progress-track"><div id="ytQuotaBar" class="progress-fill" style="width:0%"></div></div>
-          <p class="muted sm" style="margin:8px 0 0">Soft safety guard pauses uploads at 8,200 units/day (upload ≈ 1,600 units).</p>
-        </div>
-
-        <div class="grid-2" id="channelsGrid">
-          <div class="card glass spotlight anim-in" style="--i:1">
-            <div class="card-head">
-              <h3>YouTube</h3>
-              <button type="button" class="btn btn-primary btn-sm" data-oauth="youtube">Connect YouTube</button>
-            </div>
-            <div id="ytChannelsList" class="stack"></div>
-          </div>
-          <div class="card glass spotlight anim-in" style="--i:2">
-            <div class="card-head">
-              <h3>Instagram Reels</h3>
-              <button type="button" class="btn btn-primary btn-sm" data-oauth="instagram">Connect Instagram</button>
-            </div>
-            <div id="igChannelsList" class="stack"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 4. VAULT, POLICY & SCHEDULER -->
-      <section id="tab-vault" class="tab-view">
-        <div class="seg anim-in" id="vaultFilterSeg" style="--i:0;margin-bottom:16px">
-          <button type="button" data-vtab="awaiting_approval" class="active">Awaiting Approval</button>
-          <button type="button" data-vtab="scheduled">Scheduled</button>
-          <button type="button" data-vtab="published">Published</button>
-          <button type="button" data-vtab="failed">Failed</button>
-        </div>
-        <div id="vaultCards" class="vault-grid anim-in" style="--i:1"></div>
-      </section>
-
-      <!-- 4B. CREATOR WATCHLIST -->
-      <section id="tab-watchlist" class="tab-view">
-        <div class="warn-banner anim-in" id="wlInfoBanner" style="--i:0">
-          YouTube scans run hourly via official RSS (0 API quota). Instagram handles use Meta Business Discovery API and auto-activate once your IG account is connected.
-        </div>
-
-        <div class="card glass spotlight anim-in" style="--i:1;margin-bottom:16px">
-          <div class="card-head">
-            <h3>Add Creator to Watchlist</h3>
-            <span id="wlIgStateBadge" class="pill pill-muted">Checking IG…</span>
-          </div>
-          <form id="watchlistAddForm" class="stack">
-            <div class="grid-3-sm">
-              <label class="field">
-                <span>Platform</span>
-                <select id="wlPlatform">
-                  <option value="youtube">YouTube (RSS)</option>
-                  <option value="instagram">Instagram (Business API)</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>Handle or URL</span>
-                <input id="wlHandle" type="text" placeholder="@FactTechz or channel URL" required />
-              </label>
-              <label class="field">
-                <span>Niche (optional)</span>
-                <select id="wlNiche">
-                  <option value="">Auto-detect</option>
-                </select>
-              </label>
-            </div>
-            <div class="row-gap" style="justify-content:space-between">
-              <label class="switch-label">
-                <input id="wlAutoQueue" type="checkbox" checked />
-                <span>Auto-Queue High-Score Topics (score &ge; 7.5, original research only)</span>
-              </label>
-              <button type="submit" class="btn btn-primary btn-sm">+ Add Creator</button>
-            </div>
-          </form>
-        </div>
-
-        <div class="card glass spotlight anim-in" style="--i:2">
-          <div class="card-head">
-            <h3>Tracked Creators</h3>
-            <span id="wlCountLabel" class="muted sm tabular">0 creator(s)</span>
-          </div>
-          <div id="watchlistList" class="watchlist-grid"></div>
-        </div>
-      </section>
-
-      <!-- 5. ANALYTICS & RANKING -->
-      <section id="tab-analytics" class="tab-view">
-        <div class="toolbar anim-in" style="--i:0">
-          <div class="seg" id="analyticsPlatSeg">
-            <button type="button" data-plat="all" class="active">All</button>
-            <button type="button" data-plat="youtube">YouTube</button>
-            <button type="button" data-plat="instagram">Instagram</button>
-          </div>
-          <button type="button" id="syncAnalyticsBtn" class="btn btn-primary btn-sm">↻ Sync Now</button>
-        </div>
-        <div class="kpi-strip anim-in" style="--i:1">
-          <div class="kpi glass spotlight"><span class="muted sm">Total Views</span><strong id="kpiViews">0</strong></div>
-          <div class="kpi glass spotlight"><span class="muted sm">Total Likes</span><strong id="kpiLikes">0</strong></div>
-          <div class="kpi glass spotlight"><span class="muted sm">Total Comments</span><strong id="kpiComments">0</strong></div>
-          <div class="kpi glass spotlight"><span class="muted sm">Avg Engagement</span><strong id="kpiEng">0%</strong></div>
-        </div>
-        <div class="card glass spotlight anim-in" style="--i:2;margin-top:16px">
-          <div class="card-head"><h3>Video Ranking Board</h3></div>
-          <div id="rankingBoard" class="stack"></div>
-        </div>
-      </section>
-
-      <!-- 6. COMMENTS & SENTIMENT INBOX -->
-      <section id="tab-comments" class="tab-view">
-        <div class="card glass spotlight anim-in" style="--i:0;margin-bottom:16px">
-          <div class="card-head">
-            <h3>Overall Audience Response</h3>
-            <span id="cmtTotalLabel" class="muted sm tabular">0 comments</span>
-          </div>
-          <div id="sentimentBar" class="sentiment-bar"></div>
-          <div id="sentimentLegend" class="legend-row"></div>
-        </div>
-
-        <div class="filter-bar glass anim-in" style="--i:1">
-          <select id="cfChannel"><option value="">All Channels</option></select>
-          <input id="cfVideo" type="text" placeholder="Filter by Video ID" />
-          <select id="cfSentiment">
-            <option value="all">All Sentiments</option>
-            <option value="positive">Positive</option>
-            <option value="question">Question</option>
-            <option value="negative">Negative</option>
-            <option value="neutral">Neutral</option>
-            <option value="spam">Spam</option>
-          </select>
-          <select id="cfStatus">
-            <option value="all">All Status</option>
-            <option value="unreplied">Unreplied</option>
-            <option value="replied">Replied</option>
-          </select>
-          <button type="button" id="cfApplyBtn" class="btn btn-ghost btn-sm">Apply</button>
-        </div>
-
-        <div id="commentsList" class="stack anim-in" style="--i:2;margin-top:14px"></div>
-      </section>
-
-      <!-- 7. SETTINGS -->
-      <section id="tab-settings" class="tab-view">
-        <div class="grid-2">
-          <div class="card glass spotlight anim-in" style="--i:0">
-            <div class="card-head"><h3>Custom Design Notes</h3></div>
-            <p class="muted sm" style="margin-top:0">Saved in Supabase <code>system_settings.custom_design_notes</code> for local Antigravity &amp; GitHub agents.</p>
-            <form id="designNoteForm" class="row-gap" style="margin-bottom:14px">
-              <input id="designNoteInput" type="text" placeholder="e.g., Use warmer vignette on history reels" style="flex:1" />
-              <button type="submit" class="btn btn-primary btn-sm">Add</button>
+            <form id="watchlistAddForm" class="stack">
+              <div class="grid-3-sm">
+                <label class="field">
+                  <span>Platform</span>
+                  <select id="wlPlatform">
+                    <option value="youtube">YouTube (RSS)</option>
+                    <option value="instagram">Instagram (Business API)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Handle or URL</span>
+                  <input id="wlHandle" type="text" placeholder="@FactTechz or channel URL" required />
+                </label>
+                <label class="field">
+                  <span>Niche (optional)</span>
+                  <select id="wlNiche"><option value="">Auto-detect</option></select>
+                </label>
+              </div>
+              <div class="row-gap" style="justify-content:space-between">
+                <label class="switch-label">
+                  <input id="wlAutoQueue" type="checkbox" checked />
+                  <span>Auto-Queue High-Score Topics (score &ge; 7.5, original research only)</span>
+                </label>
+                <button type="submit" class="btn btn-primary btn-sm">+ Add Creator</button>
+              </div>
             </form>
-            <div id="designNotesList" class="stack"></div>
           </div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Tracked Creators</h2>
+              <span id="wlCountLabel" class="muted sm mono">0 creator(s)</span>
+            </div>
+            <div id="watchlistList" class="watchlist-grid"></div>
+          </div>
+        </section>
 
-          <div class="card glass spotlight anim-in" style="--i:1">
-            <div class="card-head"><h3>Active Niches &amp; Security</h3></div>
-            <div id="activeNichesChips" class="chip-row" style="margin-bottom:14px"></div>
-            <div class="muted sm" style="line-height:1.58">
-              Admin session uses an HMAC-SHA256 signed <code>HttpOnly</code> cookie gated by <code>STUDIO_ADMIN_PASSWORD</code>.
-              For extra defense-in-depth, layer <strong>Cloudflare Zero Trust Access</strong> in front of your Pages domain.
+        <!-- 5. VAULT -->
+        <section id="tab-vault" class="tab-view">
+          <div class="seg" id="vaultFilterSeg">
+            <button type="button" data-vtab="awaiting_approval" class="active">Awaiting Approval</button>
+            <button type="button" data-vtab="scheduled">Scheduled</button>
+            <button type="button" data-vtab="published">Published</button>
+            <button type="button" data-vtab="failed">Failed</button>
+          </div>
+          <div id="vaultCards" class="vault-grid"></div>
+        </section>
+
+        <!-- 6. COMMENTS -->
+        <section id="tab-comments" class="tab-view">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Overall Audience Response</h2>
+              <span id="cmtTotalLabel" class="muted sm mono">0 comments</span>
+            </div>
+            <div id="sentimentBar" class="sentiment-bar"></div>
+            <div id="sentimentLegend" class="legend-row"></div>
+          </div>
+          <div class="panel filter-bar">
+            <select id="cfChannel"><option value="">All Channels</option></select>
+            <input id="cfVideo" type="text" placeholder="Filter by Video ID" />
+            <select id="cfSentiment">
+              <option value="all">All Sentiments</option>
+              <option value="positive">Positive</option>
+              <option value="question">Question</option>
+              <option value="negative">Negative</option>
+              <option value="neutral">Neutral</option>
+              <option value="spam">Spam</option>
+            </select>
+            <select id="cfStatus">
+              <option value="all">All Status</option>
+              <option value="unreplied">Unreplied</option>
+              <option value="replied">Replied</option>
+            </select>
+            <button type="button" id="cfApplyBtn" class="btn btn-primary btn-sm">Apply</button>
+          </div>
+          <div id="commentsList" class="stack"></div>
+        </section>
+
+        <!-- 7. ANALYTICS -->
+        <section id="tab-analytics" class="tab-view">
+          <div class="toolbar">
+            <div class="seg" id="analyticsPlatSeg">
+              <button type="button" data-plat="all" class="active">All</button>
+              <button type="button" data-plat="youtube">YouTube</button>
+              <button type="button" data-plat="instagram">Instagram</button>
+            </div>
+            <button type="button" id="syncAnalyticsBtn" class="btn btn-primary btn-sm">↻ Sync Now</button>
+          </div>
+          <div class="kpi-strip">
+            <div class="kpi-box"><span class="kpi-label">Total Views</span><strong id="kpiViews">0</strong></div>
+            <div class="kpi-box"><span class="kpi-label">Total Likes</span><strong id="kpiLikes">0</strong></div>
+            <div class="kpi-box"><span class="kpi-label">Total Comments</span><strong id="kpiComments">0</strong></div>
+            <div class="kpi-box"><span class="kpi-label">Avg Engagement</span><strong id="kpiEng">0%</strong></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>Video Ranking Board</h2></div>
+            <div id="rankingBoard" class="stack"></div>
+          </div>
+        </section>
+
+        <!-- 8. CHANNELS -->
+        <section id="tab-channels" class="tab-view">
+          <div id="oauthToast" class="ok-banner hidden"></div>
+          <div class="panel">
+            <div class="panel-head">
+              <h2>YouTube Daily API Quota</h2>
+              <span id="ytQuotaLabel" class="muted sm mono">0 / 10,000 units</span>
+            </div>
+            <div class="progress-track"><div id="ytQuotaBar" class="progress-fill" style="width:0%"></div></div>
+            <p class="muted sm" style="margin:8px 0 0">Soft safety guard pauses uploads at 8,200 units/day (upload ≈ 1,600 units).</p>
+          </div>
+          <div class="grid-2" id="channelsGrid">
+            <div class="panel">
+              <div class="panel-head">
+                <h2>YouTube</h2>
+                <button type="button" class="btn btn-primary btn-sm" data-oauth="youtube">Connect YouTube</button>
+              </div>
+              <div id="ytChannelsList" class="stack"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <h2>Instagram Reels</h2>
+                <button type="button" class="btn btn-primary btn-sm" data-oauth="instagram">Connect Instagram</button>
+              </div>
+              <div id="igChannelsList" class="stack"></div>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="card glass spotlight anim-in" style="--i:2;margin-top:16px">
-          <div class="card-head"><h3>Recent Compliance &amp; Error Logs</h3></div>
-          <div id="errorLogsList" class="stack"></div>
-        </div>
-      </section>
+        <!-- 9. SETTINGS -->
+        <section id="tab-settings" class="tab-view">
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head"><h2>Custom Design Notes</h2></div>
+              <p class="muted sm" style="margin-top:0">Saved in Supabase <code>system_settings.custom_design_notes</code> for local Antigravity &amp; GitHub agents.</p>
+              <form id="designNoteForm" class="row-gap" style="margin-bottom:12px">
+                <input id="designNoteInput" type="text" placeholder="e.g. Use warmer vignette on history reels" style="flex:1" />
+                <button type="submit" class="btn btn-primary btn-sm">Add</button>
+              </form>
+              <div id="designNotesList" class="stack"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h2>Active Niches &amp; Security</h2></div>
+              <div id="activeNichesChips" class="row-gap" style="margin-bottom:12px"></div>
+              <p class="muted sm" style="margin:0;line-height:1.58">
+                Admin session uses an HMAC-SHA256 signed <code>HttpOnly</code> cookie gated by <code>STUDIO_ADMIN_PASSWORD</code>.
+                <a href="/legacy.html" style="color:var(--amber-fg);text-decoration:none">Open Legacy Studio →</a>
+              </p>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h2>Recent Compliance &amp; Error Logs</h2></div>
+            <div id="errorLogsList" class="stack"></div>
+          </div>
+        </section>
 
-      <footer class="legal-footer" style="margin-top:18px">
-        <div>Newspaper Exclusive Studio &middot; Creator editorial &amp; YouTube scheduling workspace &middot; <a href="mailto:princekumar992651@gmail.com">princekumar992651@gmail.com</a></div>
-        <div class="legal-footer-links">
-          <a href="/">Home</a>
-          <a href="/privacy.html">Privacy Policy</a>
-          <a href="/terms.html">Terms of Service</a>
-          <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms</a>
-        </div>
-      </footer>
-    </main>
+        <footer class="legal-footer">
+          <div>Newspaper Exclusive Studio &middot; Creator editorial &amp; YouTube scheduling workspace &middot; <a href="mailto:princekumar992651@gmail.com">princekumar992651@gmail.com</a></div>
+          <div class="legal-footer-links">
+            <a href="/">Home</a>
+            <a href="/privacy.html">Privacy Policy</a>
+            <a href="/terms.html">Terms of Service</a>
+            <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms</a>
+          </div>
+        </footer>
+      </main>
+    </div>
 
-    <!-- Mobile Floating Bottom Dock (< 640px: 5 primary + More sheet) -->
+    <!-- Mobile 5-Slot Bottom Navigation Dock (< 768px) -->
     <nav class="mobile-nav" id="mobileNav" aria-label="Mobile navigation">
       <button type="button" data-tab="mission" class="active">
-        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/></svg>
-        <small>Home</small>
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+        <small>Overview</small>
       </button>
-      <button type="button" data-tab="vault">
-        <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <small>Vault</small>
-      </button>
-      <button type="button" data-tab="watchlist">
-        <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
-        <small>Watch</small>
+      <button type="button" data-tab="queue">
+        <svg viewBox="0 0 24 24"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        <small>Queue</small>
       </button>
       <button type="button" data-tab="chat">
         <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8 5.8 1.9-5.8 1.9L12 18.4l-1.9-5.8L4.3 10.7l5.8-1.9L12 3z"/></svg>
         <small>AI</small>
       </button>
-      <button type="button" data-tab="comments">
-        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        <small>Inbox</small>
+      <button type="button" data-tab="watchlist">
+        <svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+        <small>Watch</small>
       </button>
-      <button type="button" id="mobileMoreBtn" aria-expanded="false" aria-controls="moreSheet">
+      <button type="button" id="mobileMoreBtn" data-action="toggle-more-sheet" aria-expanded="false" aria-controls="mobileMoreSheet">
         <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
         <small>More</small>
       </button>
     </nav>
 
-    <div id="moreSheet" class="more-sheet glass hidden" aria-label="More navigation">
-      <button type="button" data-tab="channels">
-        <svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="3"/><path d="M8 3l4 4 4-4"/></svg>
-        <span>Channels</span>
-      </button>
-      <button type="button" data-tab="analytics">
-        <svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
-        <span>Analytics</span>
-      </button>
-      <button type="button" data-tab="settings">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3"/></svg>
-        <span>Settings</span>
-      </button>
-      <button type="button" data-theme-toggle>
-        <svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
-        <span>Theme</span>
-      </button>
-      <a href="/legacy.html">
-        <svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg>
-        <span>Legacy</span>
-      </a>
-      <button type="button" id="mobileLogoutBtn">
-        <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/></svg>
-        <span>Sign Out</span>
-      </button>
+    <div id="mobileMoreSheet" class="more-sheet hidden" aria-hidden="true" aria-label="More studio sections">
+      <button type="button" data-tab="vault"><svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span>Vault</span></button>
+      <button type="button" data-tab="comments"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>Comments</span></button>
+      <button type="button" data-tab="analytics"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg><span>Analytics</span></button>
+      <button type="button" data-tab="channels"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M8 3l4 4 4-4"/></svg><span>Channels</span></button>
+      <button type="button" data-tab="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg><span>Settings</span></button>
+      <button type="button" data-action="toggle-automation"><svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg><span>Pause/On</span></button>
+      <button type="button" data-action="toggle-theme"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg><span>Theme</span></button>
+      <a href="/legacy.html"><svg viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></svg><span>Legacy</span></a>
+      <button type="button" data-action="logout"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/></svg><span>Sign Out</span></button>
     </div>
   </div>
+
+  <!-- Shared Dismissible Backdrop -->
+  <div id="overlayBackdrop" class="overlay-backdrop hidden" data-action="close-overlays" aria-hidden="true"></div>
+
+  <!-- Episode Inspector Drawer (480px slide-over desktop, full sheet mobile) -->
+  <aside id="jobDrawer" class="drawer hidden" aria-hidden="true" aria-label="Episode Inspector">
+    <div class="drawer-head">
+      <div style="min-width:0">
+        <div class="row-gap" id="drawerMetaTop"></div>
+        <h2 id="drawerTitle" style="margin:6px 0 0;font-size:16px;line-height:1.3">Episode</h2>
+      </div>
+      <button type="button" class="icon-btn" data-action="close-overlays" aria-label="Close inspector">
+        <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div id="drawerBody" class="drawer-body"></div>
+    <div id="drawerFoot" class="drawer-foot"></div>
+  </aside>
+
+  <!-- + New Video Modal -->
+  <div id="newVideoModal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="newVideoModalTitle">
+    <div class="panel-head" style="margin-bottom:12px">
+      <h2 id="newVideoModalTitle" style="font-size:16px">Create New Video</h2>
+      <button type="button" class="icon-btn" data-action="close-overlays" aria-label="Close modal">
+        <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="seg" style="margin-bottom:14px;width:100%" id="modalModeSeg">
+      <button type="button" data-modal-tab="create" class="active" style="flex:1;justify-content:center">Create Episode</button>
+      <button type="button" data-modal-tab="link" style="flex:1;justify-content:center">From YT / IG Link</button>
+    </div>
+
+    <form id="modalCreateForm" class="stack">
+      <label class="field">
+        <span>Topic Headline</span>
+        <input id="mvTopic" type="text" placeholder="e.g. RBI Digital Rupee cross-border pilot update" required />
+      </label>
+      <div class="grid-2">
+        <label class="field">
+          <span>Niche</span>
+          <select id="mvNiche"></select>
+        </label>
+        <label class="field">
+          <span>Runner</span>
+          <select id="mvRunner">
+            <option value="auto">Auto (Local → GH)</option>
+            <option value="local">Local v15</option>
+            <option value="github">GitHub 2D</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        <span>Target Channel (optional)</span>
+        <select id="mvChannel"><option value="">All Connected</option></select>
+      </label>
+      <button type="submit" class="btn btn-primary full">Queue Episode</button>
+    </form>
+
+    <div id="modalLinkPane" class="stack hidden">
+      <div class="warn-banner">
+        Direct cookie-free YouTube / Instagram link scanning currently runs via the <strong>Telegram Bot</strong> (dispatches <code>watchlist_and_link_scan.yml</code> automatically — no separate web endpoint exists yet).
+      </div>
+      <div class="copy-box">
+        <div class="copy-box-head">
+          <span class="muted xs mono">HOW TO USE</span>
+          <button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-copy="https://www.youtube.com/shorts/VIDEO_ID">Copy Example</button>
+        </div>
+        <pre>Paste any YouTube Watch / Shorts / youtu.be URL or Instagram Reel URL directly into your Newspaper Exclusive Telegram Bot. It scans metadata + captions safely and auto-queues an original script.</pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Worker Status Popover -->
+  <div id="workerPopover" class="popover hidden" role="dialog" aria-hidden="true" aria-label="Local worker status">
+    <div class="panel-head" style="margin-bottom:0">
+      <h3>Local Laptop Worker</h3>
+      <button type="button" class="icon-btn" style="width:28px;height:28px" data-action="close-overlays" aria-label="Close popover">
+        <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <div id="workerPopoverContent" class="stack" style="gap:8px"></div>
+    <div class="copy-box">
+      <div class="copy-box-head">
+        <span class="muted xs mono">START COMMAND (POWERSHELL)</span>
+        <button type="button" class="btn btn-ghost btn-xs" data-action="copy-text" data-copy='Start-ScheduledTask -TaskName "Run-Local-Worker-Studio"'>Copy</button>
+      </div>
+      <pre class="mono" style="font-size:11px">Start-ScheduledTask -TaskName "Run-Local-Worker-Studio"</pre>
+    </div>
+    <div class="muted xs">Or double-click <code>Start-Studio-Worker.bat</code> on Desktop.</div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="/assets/app.js"></script>
 </body>
