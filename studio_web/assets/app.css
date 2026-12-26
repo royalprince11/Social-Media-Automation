@@ -303,13 +303,17 @@ details summary { cursor: pointer; font-weight: 600; color: var(--text-2); }
   .divider-v { display: none; }
   .mobile-nav {
     display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
-    justify-content: space-around; padding: 6px 4px env(safe-area-inset-bottom, 6px);
+    justify-content: space-around; gap: 2px; overflow-x: auto;
+    padding: 6px 4px env(safe-area-inset-bottom, 6px);
     border-left: 0; border-right: 0; border-bottom: 0;
   }
   .mobile-nav button {
     all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;
-    min-width: 44px; min-height: 46px; justify-content: center; color: var(--muted); font-size: 16px; border-radius: 10px; padding: 0 4px;
+    min-width: 40px; min-height: 46px; flex: 1 0 auto; justify-content: center; color: var(--muted); font-size: 16px; border-radius: 10px; padding: 0 4px;
   }
-  .mobile-nav button small { font-size: 9.5px; font-weight: 600; }
+  .mobile-nav button small { font-size: 9px; font-weight: 600; }
   .mobile-nav button.active { color: var(--acc); background: rgba(56,189,248,0.12); }
 }
+
+/* Watchlist */
+.wl-row { align-items: flex-start; }

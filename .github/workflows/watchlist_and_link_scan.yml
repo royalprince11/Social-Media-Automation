@@ -1,0 +1,62 @@
+name: Watchlist & Link Inspector (V2 Intelligence)
+
+on:
+  schedule:
+    # Hourly safe creator scan (0 YT API quota via official RSS + official IG Business Discovery if connected)
+    - cron: "15 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "watchlist | inspect_link"
+        required: false
+        default: "watchlist"
+        type: string
+      inspect_url:
+        description: "YouTube or Instagram URL to inspect (used when mode=inspect_link)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: watchlist-and-link-scan
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PYTHONIOENCODING: "utf-8"
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+jobs:
+  scan_or_inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install lightweight watchlist & link deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install httpx youtube-transcript-api yt-dlp
+
+      - name: Run Watchlist Scanner or Link Inspector
+        env:
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+          INSPECT_URL: ${{ github.event.inputs.inspect_url }}
+        run: |
+          if [ "$INPUT_MODE" = "inspect_link" ] || [ -n "$INSPECT_URL" ]; then
+            python scripts/link_inspector.py --url "$INSPECT_URL"
+          else
+            python scripts/watchlist_scanner.py
+          fi

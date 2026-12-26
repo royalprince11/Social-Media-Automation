@@ -14,6 +14,7 @@ import {
 } from "./commander.js";
 import { dispatchEditorialWorkflow as _dispatchEditorial } from "./boardroom.js";
 import { runSharedBrain, handleEpisodeCallbackAction, executeBrainTool, isAdOrSponsoredCopy, scoreIndiaRelevance, resolveRunnerOverride, LOCAL_WORKER_OFFLINE_HELP } from "../_lib/brain.js";
+import { addWatchlistCreator, isInstagramConnected, loadWatchlist, removeWatchlistCreator } from "./watchlist.js";
 
 const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "style": "style", "cfg": "run_config_json", "cat": "custom_category"};
 const INBOX_STATE_PATH = "_state/tg_inbox.json";
@@ -882,6 +883,47 @@ async function getLocalWorkerHeartbeat(env, maxAgeSeconds = 240) {
   };
 }
 
+const WATCHLIST_WORKFLOW_FILE = "watchlist_and_link_scan.yml";
+const INSPECT_YT_URL_RE = /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=|shorts\/)|youtu\.be\/)[A-Za-z0-9_-]{6,}[^\s]*/i;
+const INSPECT_IG_URL_RE = /https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:reel|p)\/[A-Za-z0-9_-]+[^\s]*/i;
+
+export function detectInspectableVideoUrl(text) {
+  const s = String(text || "");
+  const ym = s.match(INSPECT_YT_URL_RE);
+  if (ym) return ym[0].replace(/[),.;!?]+$/, "");
+  const im = s.match(INSPECT_IG_URL_RE);
+  if (im) return im[0].replace(/[),.;!?]+$/, "");
+  return "";
+}
+
+async function dispatchWatchlistWorkflow(env, { mode = "inspect_link", inspectUrl = "" }) {
+  const { token, repo } = getGhDetails(env);
+  if (!token) return { ok: false, error: "GITHUB_PAT / GH_TOKEN missing in Cloudflare env" };
+  try {
+    const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${WATCHLIST_WORKFLOW_FILE}/dispatches`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json",
+        "User-Agent": "ShortsEmpire-Watchlist-V2",
+      },
+      body: JSON.stringify({
+        ref: "main",
+        inputs: {
+          mode: String(mode || "inspect_link"),
+          inspect_url: String(inspectUrl || "").slice(0, 400),
+        },
+      }),
+    });
+    if (r.ok) return { ok: true, repo, workflow: WATCHLIST_WORKFLOW_FILE };
+    const txt = await r.text().catch(() => "");
+    return { ok: false, error: `GH ${r.status}: ${txt.slice(0, 140)}` };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err).slice(0, 120) };
+  }
+}
+
 async function dispatchHybridFallback(env, { topic = "", niche = "breaking_news", forceRun = true, queueId = "" }) {
   const { token, repo } = getGhDetails(env);
   if (!token) return { ok: false, error: "GITHUB_PAT / GH_TOKEN missing in Cloudflare env" };
@@ -1121,6 +1163,69 @@ async function processTelegramUpdate(update, env, origin = "") {
         } else {
           await _cmdSendTg(env, `[COMMANDER] Dispatch failed: ${_disp.error}`, _cChatId);
         }
+        return;
+      }
+      if (_cCmd === "/watchlist") {
+        const [_wl, _igOk] = await Promise.all([loadWatchlist(env), isInstagramConnected(env)]);
+        if (!_wl.length) {
+          await _cmdSendTg(env, "👀 Watchlist abhi khaali hai.\nAdd: /watch yt @FactTechz ya /watch ig @handle\nRemove: /unwatch @FactTechz", _cChatId);
+          return;
+        }
+        const _wlLines = _wl.map((c, idx) => {
+          const st = c.platform === "instagram" ? (_igOk ? "active" : "waiting_ig") : (c.status || "active");
+          const aq = c.auto_queue !== false ? "auto" : "alert";
+          return `${idx + 1}. [${c.platform.toUpperCase()}] ${c.handle} (${st}, ${aq})${c.last_video_title ? ` · last: ${String(c.last_video_title).slice(0, 44)}` : ""}`;
+        });
+        await _cmdSendTg(env, [`👀 Creator Watchlist (${_wl.length}):`, ..._wlLines].join("\n"), _cChatId);
+        return;
+      }
+      if (_cCmd === "/watch") {
+        const toks = _cArg.split(/\s+/).filter(Boolean);
+        let plat = "youtube";
+        let target = "";
+        let niche = "";
+        if (toks.length >= 2 && ["yt", "youtube", "ig", "insta", "instagram"].includes(toks[0].toLowerCase())) {
+          plat = ["ig", "insta", "instagram"].includes(toks[0].toLowerCase()) ? "instagram" : "youtube";
+          target = toks[1];
+          niche = toks[2] ? toks[2].replace(/^\[|\]$/g, "") : "";
+        } else if (toks.length >= 1) {
+          target = toks[0];
+          if (/instagram\.com/i.test(target)) plat = "instagram";
+          niche = toks[1] ? toks[1].replace(/^\[|\]$/g, "") : "";
+        }
+        if (!target) {
+          await _cmdSendTg(env, "Usage:\n/watch yt @FactTechz [niche]\n/watch ig @username [niche]", _cChatId);
+          return;
+        }
+        const resAdd = await addWatchlistCreator({ env, platform: plat, handle: target, niche, auto_queue: true });
+        if (!resAdd.ok) {
+          await _cmdSendTg(env, `❌ Watchlist add fail: ${resAdd.error}`, _cChatId);
+          return;
+        }
+        const c = resAdd.creator;
+        await _cmdSendTg(
+          env,
+          `✅ Added to Watchlist: [${c.platform.toUpperCase()}] ${c.handle} (${c.status})${c.channel_id ? `\nChannel ID: ${c.channel_id}` : ""}${c.status === "pending_ig_oauth" ? "\nInstagram OAuth connect hote hi auto-activate ho jayega." : ""}`,
+          _cChatId
+        );
+        return;
+      }
+      if (_cCmd === "/unwatch") {
+        const toks = _cArg.split(/\s+/).filter(Boolean);
+        let plat = "";
+        let target = "";
+        if (toks.length >= 2 && ["yt", "youtube", "ig", "insta", "instagram"].includes(toks[0].toLowerCase())) {
+          plat = ["ig", "insta", "instagram"].includes(toks[0].toLowerCase()) ? "instagram" : "youtube";
+          target = toks[1];
+        } else if (toks.length >= 1) {
+          target = toks[0];
+        }
+        if (!target) {
+          await _cmdSendTg(env, "Usage: /unwatch @FactTechz", _cChatId);
+          return;
+        }
+        const resRm = await removeWatchlistCreator({ env, handle: target, platform: plat });
+        await _cmdSendTg(env, resRm.ok ? `🗑️ Removed ${target} from Watchlist.` : `❌ ${resRm.error}`, _cChatId);
         return;
       }
     }
@@ -1605,6 +1710,25 @@ async function processTelegramUpdate(update, env, origin = "") {
       await enqueueDigestTopic({ env, tg, chatId, title: userText, source: "telegram_digest_custom" });
       return;
     }
+    // Direct YouTube / Instagram link inspector (before AI Brain)
+    const _inspectedUrl = (!hasPhoto && !hasImgDoc && !hasVideo && !hasVoice && userText)
+      ? detectInspectableVideoUrl(userText)
+      : "";
+    if (_inspectedUrl) {
+      await tgApi(tg.token, "sendMessage", {
+        chat_id: chatId,
+        text: "🔍 Link mila! Video scan karke topic, hook aur angle nikaal raha hoon (~30–60s)...",
+      });
+      const _wDisp = await dispatchWatchlistWorkflow(env, { mode: "inspect_link", inspectUrl: _inspectedUrl });
+      if (!_wDisp.ok) {
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: `❌ Link inspector dispatch fail hua: ${_wDisp.error}\n(1-line topic summary bhej do, main turant queue kar dunga.)`,
+        });
+      }
+      return;
+    }
+
     // Phase 3B Unified Shared AI Brain for all plain-text Telegram messages
     if (!hasPhoto && !hasImgDoc && !hasVideo && !hasVoice && userText && !low.startsWith("/start") && !low.startsWith("/help") && !replyText.includes("DAILY VIRAL BRAIN REPORT")) {
       const replyTo = msg.reply_to_message

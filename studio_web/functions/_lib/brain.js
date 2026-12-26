@@ -10,6 +10,7 @@
  */
 
 import { getGhConfig, getSbConfig, ghFetch, istNow, sbRest } from "../../_lib/backend.js";
+import { addWatchlistCreator, isInstagramConnected, loadWatchlist, removeWatchlistCreator } from "../api/watchlist.js";
 
 const HYBRID_WORKFLOW = "hybrid_shorts_autopilot.yml";
 const SOCIAL_WORKFLOW = "social_sync_and_publish.yml";
@@ -644,6 +645,21 @@ export const TOOL_DECLARATIONS = [
       required: ["action"],
     },
   },
+  {
+    name: "manage_watchlist",
+    description: "Manage Creator Watchlist (list, add, or remove YouTube channels or Instagram handles stored in system_settings.creator_watchlist).",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        action: { type: "STRING", enum: ["list", "add", "remove"] },
+        platform: { type: "STRING", enum: ["youtube", "instagram"] },
+        handle: { type: "STRING", description: "Channel @handle, URL, UC... ID (YouTube) or @username (Instagram)" },
+        niche: { type: "STRING", description: "Optional niche tag" },
+        auto_queue: { type: "BOOLEAN", description: "Auto-queue high-score topics (default true)" },
+      },
+      required: ["action"],
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1150,6 +1166,55 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     const u = await rest(env, `comments_inbox?id=eq.${cid}`, { method: "PATCH", body: patch });
     if (u.ok) await dispatchSocialSync(env, "comments").catch(() => {});
     return { ok: u.ok, summary: `Comment #${cid} reply approved & queued for posting.` };
+  }
+
+  if (name === "manage_watchlist") {
+    const act = String(args.action || "list").trim().toLowerCase();
+    if (act === "list") {
+      const [creators, igConn] = await Promise.all([loadWatchlist(env, rest), isInstagramConnected(env, rest)]);
+      if (!creators.length) {
+        return { ok: true, creators: [], ig_connected: igConn, summary: "Watchlist abhi khaali hai. Add karne ke liye bolo: '/watch yt @FactTechz' ya '/watch ig @username'." };
+      }
+      const lines = creators.map((c, i) => {
+        const effSt = c.platform === "instagram" ? (igConn ? "active" : "pending_ig_oauth") : (c.status || "active");
+        const aq = c.auto_queue !== false ? "auto" : "alert";
+        return `${i + 1}. [${c.platform.toUpperCase()}] ${c.handle} (${effSt}, ${aq}${c.niche ? `, ${c.niche}` : ""})${c.last_video_title ? ` · last: ${String(c.last_video_title).slice(0, 42)}` : ""}`;
+      });
+      return {
+        ok: true,
+        creators,
+        ig_connected: igConn,
+        summary: `Creator Watchlist (${creators.length}):\n${lines.join("\n")}${igConn ? "" : "\n\nNote: Instagram Business Discovery IG OAuth connect hone par auto-activate hoga."}`,
+      };
+    }
+    if (act === "add") {
+      const res = await addWatchlistCreator({
+        env,
+        platform: args.platform || (String(args.handle || "").includes("instagram.com") ? "instagram" : "youtube"),
+        handle: args.handle || "",
+        niche: args.niche || "",
+        auto_queue: args.auto_queue !== false,
+        restFn: rest,
+      });
+      if (!res.ok) return { ok: false, error: res.error, summary: `❌ Watchlist add fail: ${res.error}` };
+      const c = res.creator;
+      return {
+        ok: true,
+        creator: c,
+        summary: `✅ Added to Watchlist: [${c.platform.toUpperCase()}] ${c.handle} (${c.status})${c.channel_id ? ` · ${c.channel_id}` : ""}${c.status === "pending_ig_oauth" ? "\nInstagram account connect hote hi auto-activate ho jayega." : ""}`,
+      };
+    }
+    if (act === "remove") {
+      const res = await removeWatchlistCreator({
+        env,
+        handle: args.handle || "",
+        platform: args.platform || "",
+        restFn: rest,
+      });
+      if (!res.ok) return { ok: false, error: res.error, summary: `❌ Watchlist remove fail: ${res.error}` };
+      return { ok: true, removed: res.removed, summary: `🗑️ Removed ${args.handle} from Watchlist.` };
+    }
+    return { ok: false, error: `Unknown manage_watchlist action: ${act}` };
   }
 
   return { ok: false, error: `Unknown tool: ${name}` };

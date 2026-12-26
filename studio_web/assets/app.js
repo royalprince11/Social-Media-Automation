@@ -15,6 +15,7 @@
     chat: ["AI Brain Chat", "Shared memory with Telegram webhook"],
     channels: ["Channels & Connect", "YouTube & Instagram OAuth + quota"],
     vault: ["Vault, Policy & Scheduler", "Compliance gates, SEO & approvals"],
+    watchlist: ["Creator Watchlist", "Hourly YouTube RSS & official IG Business Discovery"],
     analytics: ["Analytics & Ranking", "Real synced channel performance"],
     comments: ["Comments & Sentiment", "Audience breakdown & draft replies"],
     settings: ["Settings", "Design notes, niches & recent logs"],
@@ -66,6 +67,7 @@
     document.querySelectorAll("#sideNav button, #mobileNav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     $("pageTitle").textContent = TITLES[tab][0];
     $("pageSub").textContent = TITLES[tab][1];
+    if (tab === "watchlist") loadWatchlist();
     if (tab === "analytics") loadAnalytics();
     if (tab === "comments") loadComments();
   }
@@ -106,6 +108,12 @@
     const cvN = $("cvNiche");
     if (cvN && cvN.options.length !== niches.length) {
       cvN.innerHTML = niches.map((n) => `<option value="${esc(n)}">${esc(n.replace(/_/g, " "))}</option>`).join("");
+    }
+    const wlN = $("wlNiche");
+    if (wlN && wlN.options.length !== niches.length + 1) {
+      wlN.innerHTML =
+        `<option value="">Auto-detect</option>` +
+        niches.map((n) => `<option value="${esc(n)}">${esc(n.replace(/_/g, " "))}</option>`).join("");
     }
     const chs = d.channels || [];
     const cvC = $("cvChannel");
@@ -354,6 +362,64 @@
       : `<div class="empty-state">No compliance warnings or errors logged.</div>`;
   }
 
+  function fmtShortTime(iso) {
+    if (!iso) return "Never";
+    const ts = Date.parse(iso);
+    if (!Number.isFinite(ts)) return String(iso);
+    return new Date(ts).toLocaleString();
+  }
+
+  async function loadWatchlist() {
+    const { data } = await api("/api/watchlist");
+    const list = Array.isArray(data?.creators) ? data.creators : [];
+    const igConn = Boolean(data?.ig_connected);
+    const badge = $("wlIgStateBadge");
+    if (badge) {
+      badge.className = `pill ${igConn ? "pill-green" : "pill-amber"}`;
+      badge.textContent = igConn ? "IG Business Connected" : "IG Waiting for OAuth";
+    }
+    const navB = $("navWatchBadge");
+    if (navB) navB.textContent = String(list.length);
+    const cntL = $("wlCountLabel");
+    if (cntL) cntL.textContent = `${list.length} creator(s)`;
+    const box = $("watchlistList");
+    if (!box) return;
+    if (!list.length) {
+      box.innerHTML = `<div class="empty-state">No creators tracked yet. Add a YouTube handle (e.g. @FactTechz) or Instagram username above.</div>`;
+      return;
+    }
+    box.innerHTML = list
+      .map((c) => {
+        const isYt = c.platform === "youtube";
+        const isActive = c.status === "active";
+        return `
+          <div class="item-row wl-row">
+            <div style="min-width:220px;flex:1">
+              <div class="row-gap" style="margin-bottom:4px">
+                <span class="pill ${isYt ? "pill-red" : "pill-violet"}">${isYt ? "YouTube" : "Instagram"}</span>
+                <strong>${esc(c.handle)}</strong>
+                <span class="pill ${isActive ? "pill-green" : "pill-amber"}">${isActive ? "Active" : "Waiting for IG"}</span>
+                ${c.niche ? `<span class="pill pill-blue">${esc(c.niche.replace(/_/g, " "))}</span>` : ""}
+              </div>
+              <div class="muted sm">
+                ${c.name && c.name !== c.handle ? `${esc(c.name)} · ` : ""}Last checked: ${esc(fmtShortTime(c.last_checked_at))}
+              </div>
+              <div class="muted sm" style="margin-top:2px">
+                Last spotted: ${esc(c.last_video_title || "None yet")}
+              </div>
+            </div>
+            <div class="row-gap">
+              <label class="row-gap sm" style="cursor:pointer">
+                <input type="checkbox" style="width:auto" data-wlauto="${esc(c.id)}" ${c.auto_queue !== false ? "checked" : ""} />
+                <span>Auto-Queue</span>
+              </label>
+              <button class="btn btn-danger btn-sm" data-wldel="${esc(c.id)}">Remove</button>
+            </div>
+          </div>`;
+      })
+      .join("");
+  }
+
   async function loadControl() {
     const { data } = await api("/api/control");
     if (data?.ok) renderAll(data);
@@ -569,6 +635,14 @@
       toast("Note removed.");
       return loadControl();
     }
+
+    const wlDel = e.target.closest("[data-wldel]");
+    if (wlDel) {
+      if (!confirm("Remove this creator from the Watchlist?")) return;
+      const { data } = await api(`/api/watchlist?id=${encodeURIComponent(wlDel.dataset.wldel)}`, { method: "DELETE" });
+      toast(data.ok ? "Creator removed." : (data.error || "Remove failed."));
+      return loadWatchlist();
+    }
   });
 
   document.addEventListener("change", async (e) => {
@@ -578,6 +652,15 @@
       body[chCb.dataset.chflag] = chCb.checked;
       const { data } = await api("/api/control", { method: "POST", body });
       toast(data.ok ? "Channel setting saved." : data.error);
+    }
+
+    const wlAuto = e.target.closest("[data-wlauto]");
+    if (wlAuto) {
+      const { data } = await api("/api/watchlist", {
+        method: "PATCH",
+        body: { id: wlAuto.dataset.wlauto, auto_queue: wlAuto.checked },
+      });
+      toast(data.ok ? `Auto-Queue ${wlAuto.checked ? "enabled" : "disabled"}.` : (data.error || "Update failed."));
     }
   });
 
@@ -613,9 +696,35 @@
 
   $("refreshBtn").addEventListener("click", () => {
     loadControl();
+    if (state.tab === "watchlist") loadWatchlist();
     if (state.tab === "analytics") loadAnalytics();
     if (state.tab === "comments") loadComments();
   });
+
+  const wlForm = $("watchlistAddForm");
+  if (wlForm) {
+    wlForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const handle = $("wlHandle").value.trim();
+      if (!handle) return;
+      const { data } = await api("/api/watchlist", {
+        method: "POST",
+        body: {
+          platform: $("wlPlatform").value,
+          handle,
+          niche: $("wlNiche").value,
+          auto_queue: $("wlAutoQueue").checked,
+        },
+      });
+      if (data.ok) {
+        $("wlHandle").value = "";
+        toast(`Added ${data.creator?.handle || handle} (${data.creator?.status || "active"}).`);
+        loadWatchlist();
+      } else {
+        toast(data.error || "Could not add creator.");
+      }
+    });
+  }
 
   $("automationToggle").addEventListener("click", async () => {
     const cur = Boolean(state.data?.settings?.automation_paused);
@@ -697,6 +806,7 @@
     if (d.authenticated) {
       showApp();
       await loadControl();
+      loadWatchlist().catch(() => {});
     } else {
       showAuthGate();
     }

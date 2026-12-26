@@ -75,6 +75,7 @@
           <button data-tab="chat"><span>🤖 AI Brain Chat</span></button>
           <button data-tab="channels"><span>📺 Channels</span><span id="navChBadge" class="pill pill-amber">0</span></button>
           <button data-tab="vault"><span>🛡️ Vault &amp; Policy</span><span id="navVaultBadge" class="pill pill-green">0</span></button>
+          <button data-tab="watchlist"><span>👀 Watchlist</span><span id="navWatchBadge" class="pill pill-violet">0</span></button>
           <button data-tab="analytics"><span>📈 Analytics</span></button>
           <button data-tab="comments"><span>💬 Comments</span><span id="navCmtBadge" class="pill pill-blue">0</span></button>
           <button data-tab="settings"><span>⚙️ Settings</span></button>
@@ -243,6 +244,56 @@
         <div id="vaultCards" class="vault-grid"></div>
       </section>
 
+      <!-- 4B. CREATOR WATCHLIST -->
+      <section id="tab-watchlist" class="tab-view">
+        <div class="warn-banner" id="wlInfoBanner">
+          YouTube scans run hourly via official RSS (0 API quota). Instagram handles use Meta Business Discovery API and auto-activate once your IG account is connected.
+        </div>
+
+        <div class="card glass" style="margin-bottom:16px">
+          <div class="card-head">
+            <h3>Add Creator to Watchlist</h3>
+            <span id="wlIgStateBadge" class="pill pill-muted">Checking IG…</span>
+          </div>
+          <form id="watchlistAddForm" class="stack">
+            <div class="grid-3-sm">
+              <label class="field">
+                <span>Platform</span>
+                <select id="wlPlatform">
+                  <option value="youtube">YouTube (RSS)</option>
+                  <option value="instagram">Instagram (Business API)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Handle or URL</span>
+                <input id="wlHandle" type="text" placeholder="@FactTechz or channel URL" required />
+              </label>
+              <label class="field">
+                <span>Niche (optional)</span>
+                <select id="wlNiche">
+                  <option value="">Auto-detect</option>
+                </select>
+              </label>
+            </div>
+            <div class="row-gap" style="justify-content:space-between">
+              <label class="row-gap sm" style="cursor:pointer">
+                <input id="wlAutoQueue" type="checkbox" style="width:auto" checked />
+                <span>Auto-Queue High-Score Topics (score &ge; 7.5, original research only)</span>
+              </label>
+              <button type="submit" class="btn btn-primary btn-sm">+ Add Creator</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card glass">
+          <div class="card-head">
+            <h3>Tracked Creators</h3>
+            <span id="wlCountLabel" class="muted sm">0 creator(s)</span>
+          </div>
+          <div id="watchlistList" class="stack"></div>
+        </div>
+      </section>
+
       <!-- 5. ANALYTICS & RANKING -->
       <section id="tab-analytics" class="tab-view">
         <div class="toolbar">
@@ -344,6 +395,7 @@
       <button data-tab="chat"><span>🤖</span><small>Chat</small></button>
       <button data-tab="channels"><span>📺</span><small>Links</small></button>
       <button data-tab="vault"><span>🛡️</span><small>Vault</small></button>
+      <button data-tab="watchlist"><span>👀</span><small>Watch</small></button>
       <button data-tab="analytics"><span>📈</span><small>Stats</small></button>
       <button data-tab="comments"><span>💬</span><small>Inbox</small></button>
       <button data-tab="settings"><span>⚙️</span><small>Set</small></button>
