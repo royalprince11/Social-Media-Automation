@@ -21,6 +21,7 @@ function parseSettingsRows(rows) {
   const out = {
     automation_paused: false,
     approval_mode: "approve_first",
+    render_policy: "local_only_default",
     daily_post_cap: 1,
     yt_daily_quota_used: 0,
     yt_daily_quota_date: "",
@@ -39,6 +40,7 @@ function parseSettingsRows(rows) {
   }
   out.automation_paused = Boolean(out.automation_paused);
   out.approval_mode = out.approval_mode === "auto_publish" ? "auto_publish" : "approve_first";
+  out.render_policy = out.render_policy === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
   out.yt_daily_quota_used = Number(out.yt_daily_quota_used || 0);
   out.custom_design_notes = Array.isArray(out.custom_design_notes) ? out.custom_design_notes : [];
   if (typeof out.daily_post_cap === "string" && out.daily_post_cap.trim().toLowerCase() === "auto") {
@@ -130,7 +132,9 @@ export async function onRequestPost({ request, env }) {
         topic: String(body.topic || "").trim(),
         niche: String(body.niche || "breaking_news").trim(),
         channel_id: body.channel_id ? Number(body.channel_id) : undefined,
-        runner_preference: String(body.runner_preference || "auto").trim(),
+        runner_preference: ["local", "auto", "github"].includes(String(body.runner_preference || "").trim().toLowerCase())
+          ? String(body.runner_preference).trim().toLowerCase()
+          : "local",
       },
       ctx
     );
@@ -146,7 +150,9 @@ export async function onRequestPost({ request, env }) {
         niche: String(body.niche || "breaking_news").trim(),
         target_job_id: String(body.target_job_id || "").trim(),
         edit_instructions: String(body.edit_instructions || "").trim(),
-        runner_preference: String(body.runner_preference || "auto").trim(),
+        runner_preference: ["local", "auto", "github"].includes(String(body.runner_preference || "").trim().toLowerCase())
+          ? String(body.runner_preference).trim().toLowerCase()
+          : "local",
       },
       ctx
     );
@@ -165,14 +171,129 @@ export async function onRequestPost({ request, env }) {
     return jsonResp({ ok: r.ok, error: r.error });
   }
 
-  if (action === "retry_job") {
+  if (action === "retry_job" || action === "retry") {
     const qid = Number(body.queue_id || 0);
     if (!qid) return jsonResp({ ok: false, error: "queue_id required" }, 400);
-    const r = await sbRest(env, `episode_queue?id=eq.${qid}`, {
-      method: "PATCH",
-      body: { status: "pending", retry_count: 0, claimed_by: null, claimed_at: null, heartbeat_at: null, error_log: null },
+    const curRes = await sbRest(env, `episode_queue?id=eq.${qid}&select=id,job_type,target_job_id,runner_preference,runner_used,topic,niche&limit=1`);
+    const cur = curRes.ok && Array.isArray(curRes.data) && curRes.data[0] ? curRes.data[0] : null;
+    if (!cur) return jsonResp({ ok: false, error: `Queue #${qid} not found.` }, 404);
+
+    const reqPref = String(body.runner_preference || "").trim().toLowerCase();
+    // STRICT: default to 'local' on retry; NEVER silently switch to 'github' or dispatch GH Actions.
+    const nextPref = ["local", "auto", "github"].includes(reqPref) ? reqPref : "local";
+    const patch = {
+      status: "pending",
+      runner_preference: nextPref,
+      retry_count: 0,
+      claimed_by: null,
+      claimed_at: null,
+      heartbeat_at: null,
+      error_log: null,
+    };
+
+    let convertedToCreate = false;
+    if (String(cur.job_type || "").toLowerCase() === "edit_episode") {
+      const targetId = String(cur.target_job_id || "").trim();
+      let parentIsLocal = false;
+      if (targetId && !/^ed_(?:gh|surg)_/i.test(targetId)) {
+        const pRes = await sbRest(env, `episode_queue?job_id=eq.${encodeURIComponent(targetId)}&select=id,job_id,runner_used&limit=1`);
+        const pRow = pRes.ok && Array.isArray(pRes.data) && pRes.data[0] ? pRes.data[0] : null;
+        parentIsLocal = Boolean(pRow && String(pRow.runner_used || "").toLowerCase() === "antigravity_local");
+      }
+      if (!parentIsLocal) {
+        patch.job_type = "create";
+        patch.target_job_id = null;
+        convertedToCreate = true;
+      }
+    }
+
+    const r = await sbRest(env, `episode_queue?id=eq.${qid}`, { method: "PATCH", body: patch });
+    return jsonResp({
+      ok: r.ok,
+      queue_id: qid,
+      runner_preference: nextPref,
+      converted_to_create: convertedToCreate,
+      error: r.error,
     });
-    return jsonResp({ ok: r.ok, error: r.error });
+  }
+
+  if (action === "switch_runner") {
+    const qid = Number(body.queue_id || 0);
+    const pref = String(body.runner_preference || "").trim().toLowerCase();
+    if (!qid) return jsonResp({ ok: false, error: "queue_id required" }, 400);
+    if (!["local", "auto", "github"].includes(pref)) {
+      return jsonResp({ ok: false, error: "runner_preference must be one of: local, auto, github" }, 400);
+    }
+    const rowRes = await sbRest(env, `episode_queue?id=eq.${qid}&select=id,topic,niche,status&limit=1`);
+    const row = rowRes.ok && Array.isArray(rowRes.data) && rowRes.data[0] ? rowRes.data[0] : null;
+    if (!row) return jsonResp({ ok: false, error: `Queue #${qid} not found.` }, 404);
+    const patch = { runner_preference: pref };
+    const r = await sbRest(env, `episode_queue?id=eq.${qid}`, { method: "PATCH", body: patch });
+    if (!r.ok) return jsonResp({ ok: false, error: r.error }, 500);
+
+    let ghDispatched = false;
+    let ghDispatchError = "";
+    const shouldDispatch = pref === "github" && body.dispatch !== false && String(row.status || "") === "pending";
+    if (shouldDispatch) {
+      const gh = getGhConfig(env);
+      if (!gh.configured) {
+        ghDispatchError = "GITHUB_PAT missing in Cloudflare Pages env.";
+      } else {
+        const d = await ghFetch(env, `/repos/${gh.repo}/actions/workflows/hybrid_shorts_autopilot.yml/dispatches`, {
+          method: "POST",
+          body: {
+            ref: "main",
+            inputs: {
+              topic: String(row.topic || "").slice(0, 200),
+              niche: String(row.niche || "breaking_news"),
+              force_run: true,
+              queue_id: String(qid),
+            },
+          },
+        });
+        ghDispatched = Boolean(d.ok);
+        if (!d.ok) ghDispatchError = d.error || "dispatch_failed";
+      }
+    }
+    return jsonResp({
+      ok: true,
+      queue_id: qid,
+      runner_preference: pref,
+      gh_dispatched: ghDispatched,
+      gh_dispatch_error: ghDispatchError,
+    });
+  }
+
+  if (action === "inspect_link") {
+    const rawUrl = String(body.url || "").trim();
+    const ytRe = /^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=|shorts\/)|youtu\.be\/)[A-Za-z0-9_-]{6,}[^\s]*$/i;
+    const igRe = /^https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:reel|p)\/[A-Za-z0-9_-]+[^\s]*$/i;
+    const cleanUrl = rawUrl.replace(/[),.;!?]+$/, "");
+    if (!cleanUrl || (!ytRe.test(cleanUrl) && !igRe.test(cleanUrl))) {
+      return jsonResp({ ok: false, error: "Enter a valid YouTube or Instagram video/reel URL." }, 400);
+    }
+    const gh = getGhConfig(env);
+    if (!gh.configured) return jsonResp({ ok: false, error: "GITHUB_PAT missing in Cloudflare Pages env." }, 400);
+    const d = await ghFetch(env, `/repos/${gh.repo}/actions/workflows/watchlist_and_link_scan.yml/dispatches`, {
+      method: "POST",
+      body: {
+        ref: "main",
+        inputs: {
+          mode: "inspect_link",
+          inspect_url: cleanUrl.slice(0, 400),
+        },
+      },
+    });
+    return jsonResp(
+      {
+        ok: d.ok,
+        url: cleanUrl,
+        workflow: "watchlist_and_link_scan.yml",
+        message: d.ok ? "Link scan dispatched! Check Telegram in ~30-60s." : d.error,
+        error: d.error,
+      },
+      d.ok ? 200 : 502
+    );
   }
 
   if (action === "approve_or_schedule") {

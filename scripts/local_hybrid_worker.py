@@ -55,7 +55,7 @@ import sys
 import threading
 import time
 import traceback
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -429,6 +429,9 @@ def build_episode_prompt(job: Dict[str, Any], approval_mode: str = "approve_firs
     target_job_id = str(job.get("target_job_id") or "").strip()
     edit_instructions = str(job.get("edit_instructions") or "").strip()
     final_status = "approved" if approval_mode == "auto_publish" else "awaiting_approval"
+    ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    cur_date_ist = ist_now.strftime("%Y-%m-%d")
+    cur_year = ist_now.year
 
     if jtype == "edit_episode":
         return f"""AUTONOMOUS HYBRID WORKER EDIT ASSIGNMENT (queue_id={qid}, job_type=edit_episode)
@@ -437,6 +440,7 @@ Workspace: {ROOT_DIR}
 Target Job ID: {target_job_id}
 Topic: {topic}
 Niche: {niche}
+Current Date (IST): {cur_date_ist} (Year: {cur_year})
 Requested Edit Instructions:
 {edit_instructions}
 
@@ -444,6 +448,11 @@ Runner Tag: [LOCAL v15]
 Target Final Queue Status: {final_status} (approval_mode={approval_mode})
 
 Channel Brand: @newspaper.exclusive (Professor of How / FactTechz style, 1 Analogy + Max 3 Facts, avoid repeating the last 2 visual themes, live non-static branding + 2s animated outro).
+STRICT INTEGRITY LOCKS:
+- Date Lock: Current IST date is {cur_date_ist} ({cur_year}). NEVER output past years (2024, 2025) unless explicitly quoting a historical date from verified scraped articles.
+- Zero Fabricated Tweets/Quotes/Stats: Only use SocialPostCard if a real verified tweet/post URL exists in scraped sources; only use NewspaperQuote with a real named person & quote from scraped articles (ban Rajeev Sharma, Anil Kumar, Amit Verma, Priya Singh, John Doe, Expert Panel, Analysts); never invent fake "100%" stats.
+- Masthead Lock: Always use "NEWSPAPER EXCLUSIVE" — never invent fake publication mastheads.
+- Visual Uniqueness: STRICTLY zero duplicate photo or cutout reuse across beats.
 
 MANDATORY INSTRUCTIONS:
 1. Locate existing episode files under `boardroom_output/{target_job_id}/` and `engines/remotion_studio/src/episodes/` (do NOT recreate unrelated beats or change working scenes!).
@@ -464,10 +473,15 @@ MANDATORY INSTRUCTIONS:
 Workspace: {ROOT_DIR}
 Topic: {topic}
 Niche: {niche}
+Current Date (IST): {cur_date_ist} (Year: {cur_year})
 Runner Tag: [LOCAL v15]
 Target Final Queue Status: {final_status} (approval_mode={approval_mode})
 
 CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & YouTube Shorts):
+- Date Lock: Current IST date is {cur_date_ist} (Year: {cur_year}). NEVER output past years (2024, 2025) unless explicitly quoting a verified historical event date from scraped articles.
+- Masthead Lock: Always lock newspaper mastheads to `"NEWSPAPER EXCLUSIVE"` — NEVER invent fake publication names.
+- Zero Fabricated Tweets, Quotes, or Filler Stats: NEVER invent fake `@GoI_MeitY` / official tweets (only use `SocialPostCard` if an actual verified tweet/post exists in scraped sources). Only use `NewspaperQuote` with a real named person & quote present in verified scraped articles (strictly ban placeholder names like `Rajeev Sharma`, `Anil Kumar`, `Amit Verma`, `Priya Singh`, `John Doe`, `Expert Panel`, `Technology Analyst`, `Analysts`). Reject fake `"100%"` filler stats unless explicitly backed by scraped sources.
+- Strict Visual Uniqueness: ZERO duplicate photo or cutout reuse across beats — every beat with a photo or cutout MUST use a unique filename/asset.
 - Tone & Pacing: Professor of How / FactTechz clarity + Shubhankar Mishra (News Book) conversational Hindi storytelling.
 - Spoken Delivery (Human Touch, NO Flat News Bulletin): Write like you are explaining an intense story to a friend over chai - natural, warm, grounded North Indian (subtle UP-Bihar cadence, STRICTLY Hindi, NO Bhojpuri). NEVER start with a dry headline drop like 'Bitcoin 50,000 dollar se neeche gira'. Use engaging conversational starters and transitions (written in Devanagari for `tts_devanagari`) such as: 'Dekhiye...', 'Ab zara sochiye...', 'Kahani mein asli mod yahin se aata hai...', 'Matlab saaf hai...'. Keep sentences crisp with natural spoken pauses (`...` and `,`) so TTS breathes like a real narrator.
 - 1 Analogy + Max 3 Facts Rule: Explain ONE core mechanism clearly using a relatable everyday analogy (e.g., UPI ID vs ATM PIN). NO jargon dumps or 9-topic headline lists. Explain WHY/HOW it works or matters to an Indian viewer.
@@ -496,7 +510,7 @@ MANDATORY INSTRUCTIONS:
 8. MANDATORY 2D + 3D HYBRID EPISODE: Build bespoke TSX episode matching one of the 8 theme packs (`ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, `history_culture`):
    - MUST include **at least 2-3 real 3D explainer scenes** powered by `Three.js` / `React Three Fiber` (`@remotion/three` — e.g. 3D extruded map/globe via `RealGlobeArc` + `india_official_outline.json`, 3D cutaway diagram, 3D orbiting object/device, or 3D glassmorphic chart/timeline).
    - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat, and the **1.8s (`54` frames) outro tail + smooth 0.6s fade-to-black + BGM fade-out**.
-   - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `SocialPostCard`, `VerticalCrossSection`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`, `LiveEditionBrand`, `DiegeticMasthead`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
+   - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`, `LiveEditionBrand`, `DiegeticMasthead`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
 9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps`, mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB` to protect Supabase/Telegram quota).
 10. Dual-frame visual QA: extract `start+5f` AND `mid-beat` JPGs, inspect ALL via `read_file`, run 1 auto-fix pass if needed.
 11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.

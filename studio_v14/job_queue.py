@@ -38,6 +38,9 @@ MAX_RETRY_COUNT = 2  # retry_count allowed: 0, 1, 2 (3rd failure dead-letters as
 VALID_JOB_TYPES = {"create", "edit_episode"}
 VALID_SOURCES = {"telegram", "github_cron", "web_ui", "local_cli"}
 VALID_PREFS = {"auto", "local", "github"}
+VALID_RENDER_POLICIES = {"local_only_default", "hybrid_auto"}
+OFFLINE_ALERT_KEY = "offline_alert_sent"
+OFFLINE_ALERT_COOLDOWN_SEC = 6 * 3600
 VALID_STATUSES = {
     "pending",
     "claimed_local",
@@ -162,6 +165,182 @@ def get_approval_mode(env: Optional[Dict[str, str]] = None) -> str:
     return val if val in ("approve_first", "auto_publish", "draft_only") else "approve_first"
 
 
+def get_render_policy(env: Optional[Dict[str, str]] = None) -> str:
+    """Return routing policy: 'local_only_default' (strict default) or 'hybrid_auto'."""
+    val = str(get_setting("render_policy", "local_only_default", env=env) or "local_only_default").strip().lower()
+    return val if val in VALID_RENDER_POLICIES else "local_only_default"
+
+
+def get_job_row(queue_id: int, *, env: Optional[Dict[str, str]] = None) -> Optional[Dict[str, Any]]:
+    ok, _, rows, _ = _rest_request(
+        "GET",
+        TABLE,
+        f"id=eq.{int(queue_id)}&select=id,topic,niche,status,runner_preference,job_type,target_job_id,retry_count&limit=1",
+        env=env,
+    )
+    if ok and isinstance(rows, list) and rows:
+        return rows[0]
+    return None
+
+
+def get_pending_local_or_auto_jobs(limit: int = 15, *, env: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
+    lim = max(1, min(30, int(limit)))
+    ok, _, rows, _ = _rest_request(
+        "GET",
+        TABLE,
+        f"status=eq.pending&runner_preference=in.(auto,local)&retry_count=lte.{MAX_RETRY_COUNT}"
+        f"&select=id,topic,runner_preference,job_type,created_at&order=created_at.asc&limit={lim}",
+        env=env,
+    )
+    return rows if (ok and isinstance(rows, list)) else []
+
+
+def send_offline_worker_alerts(pending_jobs: List[Dict[str, Any]], *, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Send at most ONE Telegram alert per pending local/auto job per 6h when laptop worker is offline."""
+    e = env if env is not None else load_env()
+    tok = str(e.get("TELEGRAM_BOT_TOKEN") or os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    cid = str(e.get("TELEGRAM_CHAT_ID") or os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+    if not (tok and cid):
+        return {"ok": False, "sent": 0, "skipped": len(pending_jobs), "reason": "telegram_not_configured"}
+
+    raw_state = get_setting(OFFLINE_ALERT_KEY, {}, env=e)
+    alerts: Dict[str, str] = dict(raw_state) if isinstance(raw_state, dict) else {}
+    now = _utc_now()
+
+    # Prune stale alert markers older than 7 days so settings row stays compact.
+    pruned: Dict[str, str] = {}
+    for k, ts_s in alerts.items():
+        try:
+            dt = datetime.fromisoformat(str(ts_s).replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if (now - dt.astimezone(timezone.utc)).total_seconds() < 7 * 86400:
+                pruned[str(k)] = str(ts_s)
+        except Exception:
+            continue
+    alerts = pruned
+
+    sent_ids: List[int] = []
+    skipped_ids: List[int] = []
+    dirty = False
+    for job in pending_jobs:
+        if len(sent_ids) >= 3:
+            break
+        qid = int(job.get("id") or 0)
+        if not qid:
+            continue
+        key = str(qid)
+        prev_s = alerts.get(key)
+        if prev_s:
+            try:
+                prev_dt = datetime.fromisoformat(str(prev_s).replace("Z", "+00:00"))
+                if prev_dt.tzinfo is None:
+                    prev_dt = prev_dt.replace(tzinfo=timezone.utc)
+                if (now - prev_dt.astimezone(timezone.utc)).total_seconds() < OFFLINE_ALERT_COOLDOWN_SEC:
+                    skipped_ids.append(qid)
+                    continue
+            except Exception:
+                pass
+
+        topic_clean = re.sub(r"\s+", " ", str(job.get("topic") or "Untitled")).strip()[:140]
+        msg = (
+            f"⏸️ Laptop worker offline hai — #{qid} ({topic_clean}) waiting for Antigravity 3D.\n"
+            "Laptop ON hai toh Desktop par Start-Studio-Worker.bat chalao."
+        )
+        payload = {
+            "chat_id": cid,
+            "text": msg,
+            "disable_web_page_preview": True,
+            "reply_markup": {
+                "inline_keyboard": [
+                    [
+                        {"text": "⚡ Force Cloud 2D", "callback_data": f"eq_force_gh:{qid}"},
+                        {"text": "⏳ Wait for Laptop", "callback_data": f"eq_wait_local:{qid}"},
+                    ]
+                ]
+            },
+        }
+        try:
+            r = httpx.post(f"https://api.telegram.org/bot{tok}/sendMessage", json=payload, timeout=15.0)
+            if r.status_code == 200 and bool((r.json() or {}).get("ok")):
+                alerts[key] = _utc_iso(now)
+                sent_ids.append(qid)
+                dirty = True
+            else:
+                skipped_ids.append(qid)
+        except Exception:
+            skipped_ids.append(qid)
+
+    if dirty:
+        set_setting(OFFLINE_ALERT_KEY, alerts, env=e)
+    return {"ok": True, "sent": len(sent_ids), "sent_ids": sent_ids, "skipped_ids": skipped_ids}
+
+
+def evaluate_gh_guard(
+    *,
+    force_run: bool = False,
+    explicit_qid: str = "",
+    explicit_topic: str = "",
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Centralized GitHub Actions takeover guard honoring render_policy & strict local lock."""
+    e = env if env is not None else load_env()
+    rel_local = release_stale_claims(stale_minutes=20, runner_status_filter="claimed_local", env=e)
+    rel_gh = release_stale_claims(stale_minutes=40, runner_status_filter="claimed_gh", env=e)
+    paused = is_automation_paused(env=e)
+    render_policy = get_render_policy(env=e)
+    qid_s = str(explicit_qid or "").strip()
+    topic_s = str(explicit_topic or "").strip()
+
+    base: Dict[str, Any] = {
+        "paused": paused,
+        "render_policy": render_policy,
+        "stale_local": rel_local,
+        "stale_gh": rel_gh,
+        "github_only": False,
+        "alert_summary": None,
+    }
+    if paused and not force_run:
+        return {**base, "should_run": False, "reason": "automation_paused"}
+
+    if qid_s.isdigit() and int(qid_s) > 0:
+        row = get_job_row(int(qid_s), env=e)
+        if row and str(row.get("runner_preference") or "").strip().lower() == "local":
+            return {**base, "should_run": False, "reason": "explicit_job_locked_local"}
+        return {**base, "should_run": True, "reason": f"explicit_queue_id={qid_s}"}
+
+    if force_run or topic_s:
+        return {**base, "should_run": True, "reason": "explicit_force_or_topic"}
+
+    elig_gh = has_eligible_pending_job("gh", github_only=True, env=e)
+    if elig_gh.get("has_pending"):
+        return {**base, "should_run": True, "github_only": True, "reason": f"explicit_github_pending({elig_gh.get('count', 0)})"}
+
+    wstat = get_local_worker_status(max_age_seconds=240, env=e)
+    base["local_worker"] = {k: wstat.get(k) for k in ("online", "reason", "age_sec", "antigravity_ready")}
+    if wstat.get("online"):
+        return {**base, "should_run": False, "reason": "local_worker_online"}
+
+    if render_policy == "local_only_default":
+        waiting = get_pending_local_or_auto_jobs(env=e)
+        base["waiting_local_auto_count"] = len(waiting)
+        if waiting:
+            base["alert_summary"] = send_offline_worker_alerts(waiting, env=e)
+        return {**base, "should_run": False, "reason": "local_only_default_never_auto_cloud"}
+
+    elig = has_eligible_pending_job("gh", github_only=False, env=e)
+    base["eligible_pending"] = elig
+    if not elig.get("has_pending"):
+        return {**base, "should_run": False, "reason": "no_eligible_pending"}
+
+    ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    ist_min = ist_now.hour * 60 + ist_now.minute
+    if 240 <= ist_min < 435:
+        return {**base, "should_run": False, "reason": f"pre_wake_hold({ist_now.strftime('%H:%M')}_IST)"}
+
+    return {**base, "should_run": True, "reason": "hybrid_auto_takeover"}
+
+
 def update_worker_heartbeat(
     antigravity_ready: bool,
     *,
@@ -230,10 +409,13 @@ def is_local_worker_online(
     )
 
 
-def has_eligible_pending_job(runner_type: str = "gh", *, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+def has_eligible_pending_job(runner_type: str = "gh", *, github_only: bool = False, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """Lightweight check whether any pending job exists for runner_type ('gh' or 'local')."""
     rt = str(runner_type or "gh").strip().lower()
-    allowed_prefs = "in.(auto,local)" if rt in ("local", "antigravity_local") else "in.(auto,github)"
+    if rt in ("local", "antigravity_local"):
+        allowed_prefs = "in.(auto,local)"
+    else:
+        allowed_prefs = "eq.github" if github_only else "in.(auto,github)"
     query = (
         f"status=eq.pending&runner_preference={allowed_prefs}&retry_count=lte.{MAX_RETRY_COUNT}"
         "&select=id,topic,runner_preference,job_type,edit_instructions,created_at&order=runner_preference.desc,created_at.asc&limit=15"
@@ -334,6 +516,7 @@ def claim_next_job(
     *,
     target_queue_id: Optional[int] = None,
     respect_pause: bool = True,
+    github_only: bool = False,
     env: Optional[Dict[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Atomically claim one pending job matching runner_preference & dead-letter cap."""
@@ -350,7 +533,7 @@ def claim_next_job(
     elif rt in ("gh", "github", "github_mini_agent", "claimed_gh"):
         target_status = "claimed_gh"
         runner_used = "github_mini_agent"
-        allowed_prefs = "in.(auto,github)"
+        allowed_prefs = "eq.github" if github_only else "in.(auto,github)"
         order = "runner_preference.desc,created_at.asc"  # 'github' before 'auto'
     else:
         raise ValueError(f"Unsupported runner_type: {runner_type}")
@@ -642,6 +825,7 @@ def get_queue_status(limit: int = 12, *, env: Optional[Dict[str, str]] = None) -
         "ok": True,
         "automation_paused": is_automation_paused(env=env),
         "approval_mode": get_approval_mode(env=env),
+        "render_policy": get_render_policy(env=env),
         "counts": counts,
         "recent": rows if isinstance(rows, list) else [],
     }

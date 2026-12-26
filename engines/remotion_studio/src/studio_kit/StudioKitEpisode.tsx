@@ -142,7 +142,7 @@ export const STUDIO_KIT_DEFAULT_PROPS: StudioKitProps = {
       duration_frames: 90,
       eyebrow: "PRESS ARCHIVE · 2026",
       headline: "OFFICIAL STATEMENT",
-      masthead: "THE NATIONAL CHRONICLE",
+      masthead: "NEWSPAPER EXCLUSIVE",
       date_label: "2026 EDITION",
       quote: "The framework sets clear benchmarks for transparent review and measured rollout across states.",
       highlight_phrase: "clear benchmarks for transparent review",

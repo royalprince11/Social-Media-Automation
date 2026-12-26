@@ -13,7 +13,7 @@ import {
   sendTelegram as _cmdSendTg,
 } from "./commander.js";
 import { dispatchEditorialWorkflow as _dispatchEditorial } from "./boardroom.js";
-import { runSharedBrain, handleEpisodeCallbackAction, executeBrainTool, isAdOrSponsoredCopy, scoreIndiaRelevance, resolveRunnerOverride, LOCAL_WORKER_OFFLINE_HELP } from "../_lib/brain.js";
+import { runSharedBrain, handleEpisodeCallbackAction, executeBrainTool, getRenderPolicy, isAdOrSponsoredCopy, scoreIndiaRelevance, resolveRunnerOverride, LOCAL_WORKER_OFFLINE_HELP } from "../_lib/brain.js";
 import { addWatchlistCreator, isInstagramConnected, loadWatchlist, removeWatchlistCreator } from "./watchlist.js";
 
 const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "style": "style", "cfg": "run_config_json", "cat": "custom_category"};
@@ -282,12 +282,15 @@ async function enqueueDigestTopic({ env, tg, chatId, title, niche = "", source =
     await _mdSaveState(env, state);
   }
   const inHold = mins >= 240 && mins < 435;
-  const runNote = inHold
-    ? "07:00 AM IST laptop wake (Antigravity) ka wait karega; 07:15 AM tak offline raha toh GitHub fallback chalega."
-    : "Laptop worker online hoga toh Antigravity turant uthayega, warna agle 30-min check par GitHub Cloud chalega.";
+  const renderPolicy = await getRenderPolicy(env);
+  const runNote = renderPolicy === "local_only_default"
+    ? "Strict Local-First lock ON hai — Antigravity 3D (laptop worker) ka wait karega; Cloud 2D automatically nahi chalega."
+    : inHold
+      ? "07:00 AM IST laptop wake (Antigravity) ka wait karega; 07:15 AM tak offline raha toh GitHub fallback chalega."
+      : "Laptop worker online hoga toh Antigravity turant uthayega, warna agle 30-min check par GitHub Cloud chalega.";
   await tgApi(tg.token, "sendMessage", {
     chat_id: chatId,
-    text: `✅ Queued #${newId} (${cleanNiche})\n📌 ${cleanTitle}\n⚙️ Runner: auto\n🚀 ${runNote}`,
+    text: `✅ Queued #${newId} (${cleanNiche})\n📌 ${cleanTitle}\n⚙️ Runner: auto (policy=${renderPolicy})\n🚀 ${runNote}`,
   });
   return { ok: true, id: newId };
 }
@@ -1056,20 +1059,31 @@ async function processTelegramUpdate(update, env, origin = "") {
           await _cmdSendTg(env, `[QUEUE] Added #${_j.id} (forced pref=local) — waiting for local laptop worker.\nTopic: ${_j.topic}\nNiche: ${_j.niche}`, _cChatId);
           return;
         }
-        const _w = await getLocalWorkerHeartbeat(env, 240);
+        const [_w, _rp] = await Promise.all([getLocalWorkerHeartbeat(env, 240), getRenderPolicy(env)]);
         if (_w.online) {
           await _cmdSendTg(
             env,
             `[QUEUE] Added #${_j.id} (pending, pref=auto)\nTopic: ${_j.topic}\nNiche: ${_j.niche}\nRunner: Local laptop worker is ONLINE (${_w.age_sec}s ago) and will pick it up shortly!`,
             _cChatId
           );
+        } else if (_rp === "local_only_default") {
+          await tgApi(tg.token, "sendMessage", {
+            chat_id: _cChatId,
+            text: `⏸️ Laptop worker offline hai — #${_j.id} (${_j.topic}) waiting for Antigravity 3D.\nLaptop ON hai toh Desktop par Start-Studio-Worker.bat chalao.`,
+            reply_markup: {
+              inline_keyboard: [[
+                { text: "⚡ Force Cloud 2D", callback_data: `eq_force_gh:${_j.id}` },
+                { text: "⏳ Wait for Laptop", callback_data: `eq_wait_local:${_j.id}` },
+              ]],
+            },
+          });
         } else {
           const _disp = await dispatchHybridFallback(env, { topic: _j.topic, niche: _j.niche, forceRun: true, queueId: _j.id });
           await _cmdSendTg(
             env,
             _disp.ok
-              ? `[QUEUE] Added #${_j.id} (pref=auto) — Laptop OFFLINE (${_w.reason}), so GitHub Cloud was triggered immediately!\nTopic: ${_j.topic}\nNiche: ${_j.niche}`
-              : `[QUEUE] Added #${_j.id} (pref=auto) — Laptop OFFLINE (${_w.reason}); immediate GH dispatch skipped (${_disp.error}). 30-min safety-net takeover will pick it up.\nTopic: ${_j.topic}`,
+              ? `[QUEUE] Added #${_j.id} (pref=auto, hybrid_auto) — Laptop OFFLINE (${_w.reason}), so GitHub Cloud was triggered immediately!\nTopic: ${_j.topic}\nNiche: ${_j.niche}`
+              : `[QUEUE] Added #${_j.id} (pref=auto, hybrid_auto) — Laptop OFFLINE (${_w.reason}); immediate GH dispatch skipped (${_disp.error}). 30-min safety-net takeover will pick it up.\nTopic: ${_j.topic}`,
             _cChatId
           );
         }
@@ -1099,13 +1113,26 @@ async function processTelegramUpdate(update, env, origin = "") {
           await _cmdSendTg(env, `[TREND] Already queued #${_j.id}\nTopic: ${_j.topic}\nNiche: ${_j.niche}`, _cChatId);
           return;
         }
-        const _w = await getLocalWorkerHeartbeat(env, 240);
+        const [_w, _rp] = await Promise.all([getLocalWorkerHeartbeat(env, 240), getRenderPolicy(env)]);
+        if (!_w.online && _rp === "local_only_default") {
+          await tgApi(tg.token, "sendMessage", {
+            chat_id: _cChatId,
+            text: `⏸️ Laptop worker offline hai — #${_j.id} (${_j.topic}) waiting for Antigravity 3D.\nLaptop ON hai toh Desktop par Start-Studio-Worker.bat chalao.`,
+            reply_markup: {
+              inline_keyboard: [[
+                { text: "⚡ Force Cloud 2D", callback_data: `eq_force_gh:${_j.id}` },
+                { text: "⏳ Wait for Laptop", callback_data: `eq_wait_local:${_j.id}` },
+              ]],
+            },
+          });
+          return;
+        }
         let _routeMsg = `Local laptop worker is ONLINE (${_w.age_sec}s ago) — will pick it up shortly.`;
         if (!_w.online) {
           const _disp = await dispatchHybridFallback(env, { topic: _j.topic, niche: _j.niche, forceRun: true, queueId: _j.id });
           _routeMsg = _disp.ok
-            ? `Laptop OFFLINE (${_w.reason}) — GitHub Cloud triggered immediately!`
-            : `Laptop OFFLINE (${_w.reason}) — dispatch skipped (${_disp.error}); 30-min takeover will pick it up.`;
+            ? `Laptop OFFLINE (${_w.reason}, hybrid_auto) — GitHub Cloud triggered immediately!`
+            : `Laptop OFFLINE (${_w.reason}, hybrid_auto) — dispatch skipped (${_disp.error}); 30-min takeover will pick it up.`;
         }
         await _cmdSendTg(
           env,
@@ -1442,6 +1469,70 @@ async function processTelegramUpdate(update, env, origin = "") {
           pState.picked_topics = pTops;
           await _mdSaveState(env, pState, "news_pulse_state");
         }
+        return;
+      }
+      if (cmd === "eq_force_gh") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Forcing Cloud 2D #${draftId}...` });
+        const rowRes = await sbRest(env, `episode_queue?id=eq.${draftId}&select=id,topic,niche,status&limit=1`);
+        const row = rowRes.ok && Array.isArray(rowRes.data) && rowRes.data[0] ? rowRes.data[0] : null;
+        if (!row) {
+          await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Queue #${draftId} nahi mila.` });
+          return;
+        }
+        if (["published", "completed", "approved", "scheduled", "claimed_local", "claimed_gh"].includes(String(row.status || ""))) {
+          await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `⚠️ Queue #${draftId} already '${row.status}' hai — Cloud 2D force skip kiya.` });
+          return;
+        }
+        const updBody = { runner_preference: "github" };
+        if (row.status === "failed" || row.status === "rejected") {
+          updBody.status = "pending";
+          updBody.retry_count = 0;
+          updBody.claimed_by = null;
+          updBody.claimed_at = null;
+          updBody.heartbeat_at = null;
+          updBody.error_log = null;
+        }
+        const upd = await sbRest(env, `episode_queue?id=eq.${draftId}`, { method: "PATCH", body: updBody });
+        if (!upd.ok) {
+          await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Update fail hua (#${draftId}): ${upd.error || "unknown"}` });
+          return;
+        }
+        const disp = await dispatchHybridFallback(env, { topic: row.topic || "", niche: row.niche || "breaking_news", forceRun: true, queueId: draftId });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: disp.ok
+            ? `⚡ Queue #${draftId} switched to runner_preference='github' & dispatched Cloud 2D immediately!\n📌 ${row.topic || ""}`
+            : `⚠️ Queue #${draftId} set to runner_preference='github', dispatch failed (${disp.error || "GITHUB_PAT missing"}). Next 30-min check will pick it up.`,
+        });
+        return;
+      }
+      if (cmd === "eq_wait_local") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Locked Local 3D #${draftId}` });
+        const rowRes = await sbRest(env, `episode_queue?id=eq.${draftId}&select=id,topic,status&limit=1`);
+        const row = rowRes.ok && Array.isArray(rowRes.data) && rowRes.data[0] ? rowRes.data[0] : null;
+        if (!row) {
+          await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Queue #${draftId} nahi mila.` });
+          return;
+        }
+        const updBody = { runner_preference: "local" };
+        const wasFailed = String(row.status || "") === "failed";
+        if (wasFailed) {
+          updBody.status = "pending";
+          updBody.retry_count = 0;
+          updBody.claimed_by = null;
+          updBody.claimed_at = null;
+          updBody.heartbeat_at = null;
+          updBody.error_log = null;
+        }
+        const upd = await sbRest(env, `episode_queue?id=eq.${draftId}`, { method: "PATCH", body: updBody });
+        if (!upd.ok) {
+          await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Update fail hua (#${draftId}): ${upd.error || "unknown"}` });
+          return;
+        }
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: `⏳ Queue #${draftId} ${wasFailed ? "reset to pending & " : ""}locked to Local Antigravity 3D (runner_preference='local').\nDesktop par Start-Studio-Worker.bat chalate hi ye render start ho jayega.`,
+        });
         return;
       }
       if (["eq_approve", "eq_schedule", "eq_post_now", "eq_reject"].includes(cmd)) {

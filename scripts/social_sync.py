@@ -317,13 +317,68 @@ def _refresh_instagram_token_if_due(channel: Dict[str, Any], env: Dict[str, str]
 # ---------------------------------------------------------------------------
 # Payload Builders (Exported for Dry-Run & Unit Checks)
 # ---------------------------------------------------------------------------
+_PUBLIC_DEBUG_LINE_RE = re.compile(
+    r"^\s*(?:JOB_ID|RUNNER|TOPIC|NICHE_WORLD|COMPLIANCE|RENDER_MODE|TEMPLATES_USED|"
+    r"USED_MEDIA_COUNT|VISION_QA|DURATION_SEC|RENDER|DEBUG|QUEUE_ID|ERROR_LOG|"
+    r"LOCAL_WORKER|CLIP_CREDIT|SHA256|PHOTO_ASPECT)\s*:",
+    re.I,
+)
+_PUBLIC_DEBUG_INLINE_RE = re.compile(
+    r"\b(?:JOB_ID|VISION_QA|RENDER|RENDER_MODE|TEMPLATES_USED|USED_MEDIA_COUNT|DURATION_SEC|QUEUE_ID)\s*:\s*[^|\n]*",
+    re.I,
+)
+_INTERNAL_ID_TOKEN_RE = re.compile(r"\b(?:ed_gh|ed_surg|ed_\d{8})[A-Za-z0-9_-]*\b", re.I)
+
+
+def _sanitize_public_description(desc: str, *, strip_trailing_hashtags: bool = False) -> str:
+    """Strip JOB_ID/VISION_QA/RENDER debug tokens (and optionally trailing hashtag lines) from descriptions."""
+    lines: List[str] = []
+    for raw in str(desc or "").splitlines():
+        st = raw.strip()
+        if st.upper().startswith("PHOTOS_USED:"):
+            break
+        if _PUBLIC_DEBUG_LINE_RE.match(st):
+            continue
+        cleaned = _PUBLIC_DEBUG_INLINE_RE.sub("", raw).rstrip()
+        if st and not cleaned.strip():
+            continue
+        lines.append(cleaned)
+    # Remove dangling empty "Verified Sources:" header when all source lines were debug tokens
+    compact: List[str] = []
+    for idx, ln in enumerate(lines):
+        if ln.strip().lower() in ("verified sources:", "sources:"):
+            # Look ahead to next non-empty line
+            nxt = ""
+            for j in range(idx + 1, len(lines)):
+                if lines[j].strip():
+                    nxt = lines[j].strip()
+                    break
+            nxt_toks = nxt.split()
+            if not nxt or (nxt_toks and all(t.startswith("#") for t in nxt_toks)):
+                continue
+        compact.append(ln)
+    if strip_trailing_hashtags:
+        while compact:
+            tail = compact[-1].strip()
+            if not tail:
+                compact.pop()
+                continue
+            toks = tail.split()
+            if toks and all(t.startswith("#") for t in toks):
+                compact.pop()
+                continue
+            break
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(compact)).strip()
+
+
 def build_youtube_video_metadata(seo: Dict[str, Any], compliance: Dict[str, Any], *, is_verified_app: bool = False, requested_privacy: str = "public") -> Dict[str, Any]:
     privacy = requested_privacy if is_verified_app else "private"
     tags = [str(t).lstrip("#") for t in (seo.get("yt_hashtags") or ["#Shorts"]) if str(t).strip()][:10]
+    clean_desc = _sanitize_public_description(str(seo.get("description") or ""))[:4900]
     return {
         "snippet": {
             "title": str(seo.get("yt_title") or "Short Update")[:90],
-            "description": str(seo.get("description") or "")[:4900],
+            "description": clean_desc,
             "tags": tags,
             "categoryId": "25",
         },
@@ -664,10 +719,21 @@ def format_instagram_caption(seo: Dict[str, Any], topic: str = "") -> str:
         elif section == "src":
             if not st or st == "...":
                 continue
-            if re.match(r"^(JOB_ID|RUNNER|TOPIC|NICHE_WORLD|COMPLIANCE|RENDER_MODE|TEMPLATES_USED|USED_MEDIA_COUNT|VISION_QA|DURATION_SEC|RENDER):", st):
+            # Stop collecting sources when hashtag tail begins!
+            tokens = st.split()
+            if tokens and all(t.startswith("#") for t in tokens):
+                section = "tags"
+                continue
+            if st.upper().startswith("PHOTOS_USED:") or _PUBLIC_DEBUG_LINE_RE.match(st):
+                continue
+            # Strip any inline debug tokens, hashtags, and internal job IDs before extracting publisher name
+            no_dbg = _PUBLIC_DEBUG_INLINE_RE.sub("", st)
+            no_dbg = re.sub(r"#\S+", "", no_dbg)
+            no_dbg = _INTERNAL_ID_TOKEN_RE.sub("", no_dbg).strip()
+            if not no_dbg:
                 continue
             # Extract publisher name from patterns like "- Reuters: https://..." or "- photo_01.jpg (Wikimedia Commons): https://..."
-            item = re.sub(r"^[-•*]\s*", "", st)
+            item = re.sub(r"^[-•*]\s*", "", no_dbg)
             paren_m = re.search(r"\(([^()]{2,48})\)", item)
             name = ""
             if paren_m and not re.search(r"https?://", paren_m.group(1)):
@@ -675,7 +741,14 @@ def format_instagram_caption(seo: Dict[str, Any], topic: str = "") -> str:
             else:
                 no_url = re.sub(r"https?://\S+", "", item).strip(" :-–—|")
                 name = no_url.split(":")[0].strip(" -–—|")
-            if name and len(name) >= 2 and not re.search(r"\.(jpg|jpeg|png|webp|mp4)$", name, re.I):
+            if (
+                name
+                and len(name) >= 2
+                and "#" not in name
+                and not _PUBLIC_DEBUG_LINE_RE.match(name + ":")
+                and not _INTERNAL_ID_TOKEN_RE.search(name)
+                and not re.search(r"\.(jpg|jpeg|png|webp|mp4)$", name, re.I)
+            ):
                 lk = name.lower()
                 if lk not in seen_src:
                     seen_src.add(lk)
@@ -755,9 +828,21 @@ def build_approval_card_payload(
             seo_obj = merged
 
     yt_title = str(seo_obj.get("yt_title") or topic_fb or f"Queue #{queue_id}").strip()
-    desc = str(seo_obj.get("description") or "").strip()
-    yt_tags = seo_obj.get("yt_hashtags") if isinstance(seo_obj.get("yt_hashtags"), list) else []
-    tags_line = " ".join(str(t).strip() for t in yt_tags[:10] if str(t).strip()) or "#Shorts"
+    desc = _sanitize_public_description(str(seo_obj.get("description") or "").strip(), strip_trailing_hashtags=True)
+    yt_tags_raw = seo_obj.get("yt_hashtags") if isinstance(seo_obj.get("yt_hashtags"), list) else []
+    dedup_yt_tags: List[str] = []
+    seen_yt_tags: set = set()
+    for _t in yt_tags_raw:
+        _ts = str(_t).strip()
+        if not _ts:
+            continue
+        _lk = _ts.lower()
+        if _lk not in seen_yt_tags:
+            seen_yt_tags.add(_lk)
+            dedup_yt_tags.append(_ts)
+            if len(dedup_yt_tags) >= 10:
+                break
+    tags_line = " ".join(dedup_yt_tags) or "#Shorts"
     ig_caption = format_instagram_caption(seo_obj, topic=yt_title)
     first_comment = str(seo_obj.get("pinned_comment_question") or "").strip()
 
@@ -777,7 +862,7 @@ def build_approval_card_payload(
         slot_line = f"Next optimal IST slot ({mode_tag})"
 
     yt_priv_line = "🔒 YouTube: Private (YT Studio mein Public flip karna padega)"
-    ig_status_line = "📱 Instagram: Manual Reel needed (copy caption below)"
+    ig_status_line = "📱 Instagram: Manual Reel needed (copy caption above)"
     try:
         ok_c, _, chs, _ = _sb_rest("GET", "channels?select=platform,is_verified_app", env=e)
         if ok_c and isinstance(chs, list):

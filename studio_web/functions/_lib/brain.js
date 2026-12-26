@@ -303,10 +303,15 @@ export async function appendChatHistory(env, source, role, content, sbRestFn = s
   }).catch(() => {});
 }
 
-async function getSystemSetting(env, key, fallback) {
-  const r = await sbRest(env, `system_settings?key=eq.${encodeURIComponent(key)}&select=value_json&limit=1`);
+async function getSystemSetting(env, key, fallback, sbRestFn = sbRest) {
+  const r = await sbRestFn(env, `system_settings?key=eq.${encodeURIComponent(key)}&select=value_json&limit=1`);
   if (r.ok && Array.isArray(r.data) && r.data[0]) return r.data[0].value_json;
   return fallback;
+}
+
+export async function getRenderPolicy(env, sbRestFn = sbRest) {
+  const val = String(await getSystemSetting(env, "render_policy", "local_only_default", sbRestFn) || "local_only_default").trim().toLowerCase();
+  return val === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
 }
 
 async function setSystemSetting(env, key, value) {
@@ -600,12 +605,12 @@ export const TOOL_DECLARATIONS = [
   },
   {
     name: "toggle_setting",
-    description: "Change system_settings: automation_paused (bool), approval_mode ('approve_first'|'approve_with_timeout'|'auto_publish'), or auto_reply_comments (bool on channels). Confirm with user before switching to auto_publish unless user already confirmed.",
+    description: "Change system_settings: automation_paused (bool), approval_mode ('approve_first'|'approve_with_timeout'|'auto_publish'), render_policy ('local_only_default'|'hybrid_auto'), or auto_reply_comments (bool on channels). Confirm with user before switching to auto_publish unless user already confirmed.",
     parameters: {
       type: "OBJECT",
       properties: {
-        key: { type: "STRING", enum: ["automation_paused", "approval_mode", "auto_reply_comments"] },
-        value: { type: "STRING", description: "true/false or approve_first/approve_with_timeout/auto_publish" },
+        key: { type: "STRING", enum: ["automation_paused", "approval_mode", "render_policy", "auto_reply_comments"] },
+        value: { type: "STRING", description: "true/false, approve_first/approve_with_timeout/auto_publish, or local_only_default/hybrid_auto" },
       },
       required: ["key", "value"],
     },
@@ -753,12 +758,13 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
 
     let dispatched = null;
     let workerStatus = null;
+    const renderPolicy = await getRenderPolicy(env, rest);
     if (pref === "github") {
       dispatched = await dispatchHybridWorkflow(env, { topic, niche, forceRun: true, queueId: row?.id || "" });
     } else if (pref === "auto") {
       workerStatus = await getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest);
-      if (!workerStatus.online) {
-        // Laptop is offline / stale heartbeat / Antigravity not ready -> trigger GitHub Cloud immediately!
+      if (!workerStatus.online && renderPolicy === "hybrid_auto") {
+        // Only auto-dispatch GitHub Cloud when user explicitly enabled hybrid_auto policy.
         dispatched = await dispatchHybridWorkflow(env, { topic, niche, forceRun: true, queueId: row?.id || "" });
       }
     }
@@ -766,9 +772,11 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       pref === "auto"
         ? workerStatus?.online
           ? "Local laptop worker is online and will pick it up shortly."
-          : dispatched?.ok
-            ? `${LOCAL_WORKER_OFFLINE_HELP}\nIsliye GitHub Cloud immediately trigger kar diya (queue_id=${row?.id}).`
-            : `${LOCAL_WORKER_OFFLINE_HELP}\nImmediate GH dispatch skipped (${dispatched?.error || "GITHUB_PAT missing"}; ${NEXT_GH_FALLBACK_DESC}).`
+          : renderPolicy === "local_only_default"
+            ? `⏸️ Laptop worker offline hai — #${row?.id} waiting for Antigravity 3D (render_policy=local_only_default; Cloud 2D auto-dispatch disabled).\n${LOCAL_WORKER_OFFLINE_HELP}`
+            : dispatched?.ok
+              ? `${LOCAL_WORKER_OFFLINE_HELP}\nIsliye GitHub Cloud immediately trigger kar diya (queue_id=${row?.id}, hybrid_auto).`
+              : `${LOCAL_WORKER_OFFLINE_HELP}\nImmediate GH dispatch skipped (${dispatched?.error || "GITHUB_PAT missing"}; ${NEXT_GH_FALLBACK_DESC}).`
         : pref === "github"
           ? dispatched?.ok
             ? `GitHub Cloud triggered immediately (queue_id=${row?.id}).`
@@ -777,11 +785,12 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     return {
       ok: true,
       job: row,
+      render_policy: renderPolicy,
       local_worker: workerStatus,
       gh_dispatched: Boolean(dispatched?.ok),
       gh_dispatch_error: dispatched && !dispatched.ok ? dispatched.error : "",
-      needs_laptop_note: pref === "local" ? "Note: cloud/Telegram cannot wake a sleeping laptop — local_hybrid_worker.py runs only when your laptop is awake." : "",
-      summary: `Queued #${row?.id} (${jobType}, ${niche}, pref=${pref}): ${topic}\n${autoRouteNote}`,
+      needs_laptop_note: pref === "local" || (pref === "auto" && renderPolicy === "local_only_default") ? "Note: cloud/Telegram cannot wake a sleeping laptop — local_hybrid_worker.py runs only when your laptop is awake." : "",
+      summary: `Queued #${row?.id} (${jobType}, ${niche}, pref=${pref}, policy=${renderPolicy}): ${topic}\n${autoRouteNote}`,
     };
   }
 
@@ -848,6 +857,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       ? `Job ${idLabel} already had runner_preference='${pref}'.`
       : `Updated ${idLabel} runner_preference -> '${pref}'.`;
     const restNote = idsToPatch.length > 1 ? " Baaki switched jobs sequentially next takeover run mein uthenge." : "";
+    const renderPolicyNow = await getRenderPolicy(env, rest);
     const dispatchNote =
       pref === "github"
         ? dispatched?.ok
@@ -855,7 +865,9 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
           : `Could not trigger immediate dispatch (${dispatched?.error || "GITHUB_PAT missing"}). Next scheduled GitHub fallback run: ${NEXT_GH_FALLBACK_DESC}.`
         : pref === "local"
           ? LOCAL_WORKER_OFFLINE_HELP
-          : "Laptop-first heartbeat routing: local worker picks it up immediately if online; otherwise GitHub Cloud 30-min takeover.";
+          : renderPolicyNow === "local_only_default"
+            ? `Laptop-first lock active (render_policy=local_only_default): waiting for Antigravity 3D (never auto-dispatches Cloud 2D).`
+            : "Laptop-first heartbeat routing (hybrid_auto): local worker picks it up immediately if online; otherwise GitHub Cloud 30-min takeover.";
     return {
       ok: true,
       job: firstRow,
@@ -948,11 +960,12 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
   }
 
   if (name === "get_live_status") {
-    const [eq, ev, pausedRes, modeRes, workerStatus] = await Promise.all([
+    const [eq, ev, pausedRes, modeRes, rpRes, workerStatus] = await Promise.all([
       rest(env, "episode_queue?select=id,topic,niche,status,runner_preference,runner_used,compliance_status,created_at&order=created_at.desc&limit=15"),
       rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=6"),
       rest(env, "system_settings?key=eq.automation_paused&select=value_json&limit=1"),
       rest(env, "system_settings?key=eq.approval_mode&select=value_json&limit=1"),
+      rest(env, "system_settings?key=eq.render_policy&select=value_json&limit=1"),
       getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest),
     ]);
     const rows = eq.ok && Array.isArray(eq.data) ? eq.data : [];
@@ -961,11 +974,13 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     const active = rows.find((r) => r.status === "claimed_local" || r.status === "claimed_gh") || null;
     const paused = pausedRes.ok && pausedRes.data?.[0] ? Boolean(pausedRes.data[0].value_json) : false;
     const mode = modeRes.ok && modeRes.data?.[0] ? String(modeRes.data[0].value_json) : "approve_first";
+    const renderPolicy = rpRes.ok && rpRes.data?.[0]?.value_json === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
     return {
       ok: true,
       time_ist: istNow().display,
       automation_paused: paused,
       approval_mode: mode,
+      render_policy: renderPolicy,
       local_worker: workerStatus,
       active_job: active,
       counts,
@@ -1094,6 +1109,18 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       }
       const s = await setSystemSetting(env, "approval_mode", mode);
       return { ok: s.ok, key, value: mode, summary: `approval_mode set to ${mode}.` };
+    }
+    if (key === "render_policy") {
+      const rp = rawVal === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
+      const s = await setSystemSetting(env, "render_policy", rp);
+      return {
+        ok: s.ok,
+        key,
+        value: rp,
+        summary: rp === "local_only_default"
+          ? "render_policy set to local_only_default (strict Local Antigravity 3D lock; Cloud 2D runs only on explicit Force)."
+          : "render_policy set to hybrid_auto (auto jobs may fail over to GitHub Cloud when laptop is offline outside 04:00-07:15 IST).",
+      };
     }
     if (key === "auto_reply_comments") {
       const val = rawVal === "true" || rawVal === "1" || rawVal === "yes";
@@ -1365,7 +1392,7 @@ function summarizeToolResultForUser(toolName, res) {
     const cnt = Object.entries(res.counts || {}).map(([k, v]) => `${k}:${v}`).join(", ") || "empty";
     const wHint = res.local_worker && !res.local_worker.online ? `\nWorker Help: ${LOCAL_WORKER_OFFLINE_HELP}` : "";
     return [
-      `Status (${res.time_ist}) | Paused: ${res.automation_paused} | Mode: ${res.approval_mode}`,
+      `Status (${res.time_ist}) | Paused: ${res.automation_paused} | Mode: ${res.approval_mode} | Policy: ${res.render_policy || "local_only_default"}`,
       `Active Job: ${act}`,
       ev ? `Latest Event: #${ev.queue_id || "-"} ${ev.stage} (${ev.progress_pct}%) — ${ev.message}` : "Latest Event: (none)",
       `Queue: ${cnt}${wHint}`,
@@ -1416,12 +1443,13 @@ export function detectShortConfirmAction(userMsg, historyRows) {
 }
 
 async function fetchLivePipelineSnapshot(env, rest) {
-  const [activeRes, recentRes, evRes, pausedRes, modeRes, worker] = await Promise.all([
+  const [activeRes, recentRes, evRes, pausedRes, modeRes, rpRes, worker] = await Promise.all([
     rest(env, "episode_queue?status=in.(pending,claimed_local,claimed_gh)&select=id,status,niche,runner_preference,runner_used,topic,error_log,created_at&order=id.asc&limit=50"),
     rest(env, "episode_queue?select=id,status,niche,runner_preference,runner_used,topic,error_log,created_at&order=created_at.desc&limit=8"),
     rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=8"),
     rest(env, "system_settings?key=eq.automation_paused&select=value_json&limit=1"),
     rest(env, "system_settings?key=eq.approval_mode&select=value_json&limit=1"),
+    rest(env, "system_settings?key=eq.render_policy&select=value_json&limit=1"),
     getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest),
   ]);
   const activeRows = activeRes.ok && Array.isArray(activeRes.data) ? activeRes.data : [];
@@ -1436,7 +1464,8 @@ async function fetchLivePipelineSnapshot(env, rest) {
   const events = evRes.ok && Array.isArray(evRes.data) ? evRes.data : [];
   const paused = pausedRes.ok && pausedRes.data?.[0] ? Boolean(pausedRes.data[0].value_json) : false;
   const approvalMode = modeRes.ok && modeRes.data?.[0] ? String(modeRes.data[0].value_json) : "approve_first";
-  return { jobs, activeRows, recentRows, events, paused, approvalMode, worker };
+  const renderPolicy = rpRes.ok && rpRes.data?.[0]?.value_json === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
+  return { jobs, activeRows, recentRows, events, paused, approvalMode, renderPolicy, worker };
 }
 
 // ---------------------------------------------------------------------------
@@ -1540,7 +1569,7 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     `- Understand natural Hinglish, follow-ups, sarcasm, "?", "kyu", "kya hua", and references like "isko", "wo wala", "pichla" using the 35-turn history AND live snapshot below.`,
     `- Clearly distinguish CHATTING/ASKING (answer directly, NO tool call!) vs EXPLICIT ACTION REQUEST (call the right tool).`,
     `LIVE PIPELINE SNAPSHOT (always check this to explain what happened even when external workers send notifications outside the webhook!):`,
-    `- Automation Paused: ${snap.paused} | Approval Mode: ${snap.approvalMode}`,
+    `- Automation Paused: ${snap.paused} | Approval Mode: ${snap.approvalMode} | Render Policy: ${snap.renderPolicy || "local_only_default"}`,
     `- Local Laptop Worker: ${wLine}`,
     `- ALL Pending / Claimed Active Jobs (${(snap.activeRows || []).length}):\n  ${activeLine}`,
     `- Recent Completed / Rejected / Other Jobs:\n  ${jobsLine}`,

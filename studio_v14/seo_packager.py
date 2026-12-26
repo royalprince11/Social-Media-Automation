@@ -141,6 +141,57 @@ def _clean_tags(tags: List[str], limit: int, required: str) -> List[str]:
     return out
 
 
+_DEBUG_LINE_RE = re.compile(
+    r"^\s*(?:JOB_ID|RUNNER|TOPIC|NICHE_WORLD|COMPLIANCE|RENDER_MODE|TEMPLATES_USED|"
+    r"USED_MEDIA_COUNT|VISION_QA|DURATION_SEC|RENDER|DEBUG|QUEUE_ID|ERROR_LOG|"
+    r"LOCAL_WORKER|CLIP_CREDIT|SHA256|PHOTO_ASPECT)\s*:",
+    re.I,
+)
+_DEBUG_INLINE_RE = re.compile(
+    r"\b(?:JOB_ID|VISION_QA|RENDER|RENDER_MODE|TEMPLATES_USED|USED_MEDIA_COUNT|DURATION_SEC|QUEUE_ID)\s*:\s*[^|\n]*",
+    re.I,
+)
+
+
+def sanitize_public_sources(sources_txt: str) -> str:
+    """Strip internal debug tokens (JOB_ID, VISION_QA, RENDER, PHOTOS_USED, etc.) from public-facing text."""
+    out_lines: List[str] = []
+    for raw in str(sources_txt or "").splitlines():
+        st = raw.strip()
+        if not st:
+            continue
+        if st.upper().startswith("PHOTOS_USED:"):
+            break
+        if _DEBUG_LINE_RE.match(st):
+            continue
+        cleaned = _DEBUG_INLINE_RE.sub("", st).strip(" |•-")
+        if not cleaned or cleaned == "...":
+            continue
+        # Drop pure hashtag lines accidentally embedded inside sources text
+        toks = cleaned.split()
+        if toks and all(t.startswith("#") for t in toks):
+            continue
+        out_lines.append(cleaned)
+    return "\n".join(out_lines).strip()
+
+
+def sanitize_public_description(text: str) -> str:
+    """Remove any internal debug lines/tokens from a YouTube description before persisting or publishing."""
+    kept: List[str] = []
+    for raw in str(text or "").splitlines():
+        st = raw.strip()
+        if _DEBUG_LINE_RE.match(st):
+            continue
+        if st.upper().startswith("PHOTOS_USED:"):
+            break
+        cleaned = _DEBUG_INLINE_RE.sub("", raw).rstrip()
+        if st and not cleaned.strip():
+            continue
+        kept.append(cleaned)
+    out = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+    return out
+
+
 def build_seo_package(
     topic: str,
     niche: str,
@@ -204,17 +255,17 @@ def build_seo_package(
     yt_tags = _clean_tags(yt_tags, 8, "#Shorts")
     ig_tags = _clean_tags(ig_tags, 12, "#Reels")
 
-    sources_block = str(sources_txt or "").strip()
+    sources_block = sanitize_public_sources(sources_txt)
     if len(sources_block) > 1600:
         sources_block = sources_block[:1590] + "\n..."
 
-    desc_parts = [summary or base_title]
+    desc_parts = [sanitize_public_description(summary or base_title)]
     if disclosures:
         desc_parts.append("\nDisclosures:\n" + "\n".join(f"• {d}" for d in disclosures))
     if sources_block:
         desc_parts.append("\nVerified Sources:\n" + sources_block)
     desc_parts.append("\n" + " ".join(yt_tags))
-    description = "\n".join(desc_parts).strip()[:4800]
+    description = sanitize_public_description("\n".join(desc_parts).strip())[:4800]
 
     pkg = {
         "yt_title": yt_title[:90],
