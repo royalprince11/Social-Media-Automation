@@ -9,7 +9,7 @@
  * - 100% zero-cost (no paid APIs).
  */
 
-import { getGhConfig, getSbConfig, ghFetch, istNow, sbRest } from "../../_lib/backend.js";
+import { getGhConfig, getSbConfig, ghFetch, istNow, normalizeJobType, normalizeQueueSource, normalizeRunnerPreference, sbRest } from "../../_lib/backend.js";
 import { addWatchlistCreator, isInstagramConnected, loadWatchlist, removeWatchlistCreator } from "../api/watchlist.js";
 
 const HYBRID_WORKFLOW = "hybrid_shorts_autopilot.yml";
@@ -740,7 +740,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       method: "POST",
       prefer: "return=representation",
       body: {
-        job_type: jobType,
+        job_type: normalizeJobType(jobType),
         target_job_id: targetJobId || null,
         edit_instructions: args.edit_instructions ? String(args.edit_instructions).slice(0, 2000) : null,
         topic,
@@ -748,8 +748,8 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         niche,
         channel_id: args.channel_id ? Number(args.channel_id) : null,
         status: "pending",
-        source,
-        runner_preference: pref,
+        source: normalizeQueueSource(source),
+        runner_preference: normalizeRunnerPreference(pref),
         retry_count: 0,
       },
     });

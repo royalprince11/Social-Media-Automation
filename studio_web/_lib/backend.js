@@ -253,6 +253,75 @@ export const PIPELINE_PHASES = [
   { key: "schedule_publish", label: "9. Approval / Publish" },
 ];
 
+export const VALID_QUEUE_SOURCES = ["telegram", "github_cron", "web_ui", "local_cli"];
+export const VALID_RUNNER_PREFERENCES = ["auto", "local", "github"];
+export const VALID_JOB_TYPES = ["create", "edit_episode"];
+export const VALID_QUEUE_STATUSES = [
+  "pending",
+  "claimed_local",
+  "claimed_gh",
+  "awaiting_approval",
+  "approved",
+  "scheduled",
+  "published",
+  "rejected",
+  "completed",
+  "failed",
+];
+
+/**
+ * Coerce any caller/tag string into a value allowed by public.episode_queue's
+ * Postgres CHECK constraint: ('telegram', 'github_cron', 'web_ui', 'local_cli').
+ */
+export function normalizeQueueSource(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (!s) return "local_cli";
+  if (VALID_QUEUE_SOURCES.includes(s)) return s;
+  if (
+    s === "force_gh" ||
+    s === "telegram_link" ||
+    s.startsWith("telegram") ||
+    s.startsWith("tg_") ||
+    s.startsWith("tg-")
+  ) {
+    return "telegram";
+  }
+  if (
+    s === "morning_digest" ||
+    s === "morning_autopick" ||
+    s === "news_pulse" ||
+    s === "auto_pick" ||
+    s === "watchlist" ||
+    s.startsWith("github") ||
+    s.startsWith("gh_") ||
+    s.startsWith("gh-") ||
+    s.includes("cron") ||
+    s.includes("digest") ||
+    s.includes("pulse")
+  ) {
+    return "github_cron";
+  }
+  if (s.startsWith("web") || s.startsWith("ui") || s.includes("dashboard")) {
+    return "web_ui";
+  }
+  return "local_cli";
+}
+
+export function normalizeRunnerPreference(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return VALID_RUNNER_PREFERENCES.includes(s) ? s : "auto";
+}
+
+export function normalizeJobType(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return VALID_JOB_TYPES.includes(s) ? s : "create";
+}
+
+export function normalizeQueueStatus(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  return VALID_QUEUE_STATUSES.includes(s) ? s : "pending";
+}
+
 export function jsonResp(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
@@ -429,7 +498,21 @@ export async function sbRest(env, pathWithQuery, opts = {}) {
     } catch {
       data = text;
     }
-    const errStr = res.ok ? "" : `HTTP ${res.status}: ${String(text).slice(0, 240)}`;
+    let errDetail = "";
+    if (!res.ok) {
+      if (data && typeof data === "object") {
+        const parts = [
+          data.code ? `code=${data.code}` : "",
+          data.message ? `message=${data.message}` : "",
+          data.details ? `details=${data.details}` : "",
+          data.hint ? `hint=${data.hint}` : "",
+        ].filter(Boolean);
+        errDetail = parts.length ? parts.join(" | ") : String(text || "");
+      } else {
+        errDetail = String(text || "");
+      }
+    }
+    const errStr = res.ok ? "" : `HTTP ${res.status}: ${errDetail.slice(0, 450)}`;
     const missingTable = !res.ok && (res.status === 404 || errStr.includes("PGRST205"));
     return { ok: res.ok, status: res.status, data, error: errStr, missingTable };
   } catch (err) {

@@ -1,4 +1,4 @@
-"""Morning Trend Digest (04:00 IST), Auto-Pick (07:00 IST) & News Pulse (10:30/14:30/18:30 IST).
+"""Morning Trend Digest (03:00 IST), Auto-Pick (07:00 IST) & News Pulse (10:30/14:30/18:30 IST).
 
 - `--mode send`      : Fetch top 8 viewer-first Indian trends (with age_hours), save to
                        `system_settings.morning_digest_state`, and send Telegram digest
@@ -220,7 +220,7 @@ def run_send(env: Dict[str, str], dry_run: bool = False) -> int:
 
     cap_lbl = f"AUTO (ceiling {cap}/day, rem {policy['remaining_uploads']})" if is_auto else f"{cap}/day"
     lines = [
-        f"☀️ MORNING TREND REPORT ({today_dk} · 04:00 IST)",
+        f"☀️ MORNING TREND REPORT ({today_dk} · 03:00 IST)",
         f"Daily Cap: {cap_lbl} | Already queued: {already} | Next Peak Slot: ~{slot_lbl}",
         "",
         "Top 8 viewer-first topics (pick below):",
@@ -233,7 +233,7 @@ def run_send(env: Dict[str, str], dry_run: bool = False) -> int:
             lines.append(f"   → {it['hook_angle']}")
     lines.extend([
         "",
-        "⏰ 07:00 AM IST tak pick nahi kiya toh top-ranked topic auto-queue ho jayega (07:00 AM laptop wake -> Antigravity, 07:15 AM tak offline raha toh GitHub fallback).",
+        "⏰ 07:00 AM IST tak pick nahi kiya toh high-score topics auto-queue honge (Local-First 3D; offline rehne par har ~30 min alert aur target slot se 1h pehle no-reply hone par upgraded GitHub Cloud 2D + Auto QA).",
     ])
     msg = "\n".join(lines)
 
@@ -329,7 +329,7 @@ def run_auto_pick(env: Dict[str, str], dry_run: bool = False) -> int:
         res = job_queue.enqueue_job(
             title,
             niche=niche,
-            source="morning_autopick",
+            source="github_cron",
             job_type="create",
             runner_preference="auto",
             env=env,
@@ -357,7 +357,7 @@ def run_auto_pick(env: Dict[str, str], dry_run: bool = False) -> int:
             env,
             "⏰ 07:00 AM IST Auto-Pick — Queued:\n"
             + "\n".join(queued_lines)
-            + "\n\nLaptop wake par Antigravity run karega; 07:15 AM IST tak offline raha toh GitHub fallback chalega.",
+            + "\n\nLocal-First 3D lock active: laptop wake par Antigravity run karega; offline rehne par har ~30 min alert aur target slot se 1h pehle no-reply hone par upgraded GitHub Cloud 2D + Auto QA chalega.",
         )
     else:
         print("[AUTO-PICK] No new unique topic enqueued.", flush=True)

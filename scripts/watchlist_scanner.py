@@ -364,7 +364,7 @@ def run_scan(env: Dict[str, str], dry_run: bool = False) -> int:
                 enq = job_queue.enqueue_job(
                     ev["original_topic"],
                     niche=ev["niche"],
-                    source="watchlist",
+                    source="github_cron",
                     job_type="create",
                     edit_instructions=insp_note,
                     runner_preference="auto",

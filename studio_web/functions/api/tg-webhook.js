@@ -3,6 +3,9 @@ import {
   getSbConfig,
   istNow,
   jsonResp,
+  normalizeJobType,
+  normalizeQueueSource,
+  normalizeRunnerPreference,
   sbRest,
   sbStorageGetJson,
   sbStoragePutJson,
@@ -269,13 +272,30 @@ async function _updateOfflineAlertUserResponse(env, queueId, userResponse) {
   } catch {}
 }
 
-async function enqueueDigestTopic({ env, tg, chatId, title, niche = "", source = "telegram_digest" }) {
+function _formatPgError(res) {
+  const data = res?.data;
+  if (data && typeof data === "object") {
+    const parts = [
+      data.code ? `code=${data.code}` : "",
+      data.message ? `message=${data.message}` : "",
+      data.details ? `details=${data.details}` : "",
+      data.hint ? `hint=${data.hint}` : "",
+    ].filter(Boolean);
+    if (parts.length) {
+      return `HTTP ${res.status || 0}: ${parts.join(" | ")}`.slice(0, 450);
+    }
+  }
+  return String(res?.error || "unknown").slice(0, 450);
+}
+
+async function enqueueDigestTopic({ env, tg, chatId, title, niche = "", source = "telegram" }) {
   const cleanTitle = String(title || "").replace(/\s+/g, " ").trim().slice(0, 200);
   if (cleanTitle.length < 4) {
     await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: "❌ Topic bahut chhota hai." });
     return { ok: false };
   }
   const cleanNiche = String(niche || detectNicheHeuristic(cleanTitle) || "breaking_news").trim();
+  const safeSource = normalizeQueueSource(source);
   const slug = slugifyTopic(cleanTitle);
   const dup = await sbRest(
     env,
@@ -290,19 +310,21 @@ async function enqueueDigestTopic({ env, tg, chatId, title, niche = "", source =
     method: "POST",
     prefer: "return=representation",
     body: {
-      job_type: "create",
+      job_type: normalizeJobType("create"),
       topic: cleanTitle,
       topic_slug: slug,
       niche: cleanNiche,
       status: "pending",
-      source,
-      runner_preference: "auto",
+      source: safeSource,
+      runner_preference: normalizeRunnerPreference("auto"),
       retry_count: 0,
     },
   });
   if (!ins.ok) {
-    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Queue fail hua: ${ins.error || "unknown"}` });
-    return { ok: false };
+    const pgErr = _formatPgError(ins);
+    console.error("[enqueueDigestTopic] episode_queue POST failed:", pgErr);
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Queue fail hua: ${pgErr}` });
+    return { ok: false, error: pgErr };
   }
   const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
   const newId = Number(row?.id || 0);
@@ -858,17 +880,22 @@ async function enqueueEpisodeJob(env, { topic, niche = "", source = "telegram", 
     method: "POST",
     prefer: "return=representation",
     body: {
-      job_type: "create",
+      job_type: normalizeJobType("create"),
+      target_job_id: null,
       topic: cleanTopic,
       topic_slug: slug,
       niche: cleanNiche,
       status: "pending",
-      source: source === "force_gh" ? "telegram" : source,
-      runner_preference: finalPref,
+      source: normalizeQueueSource(source),
+      runner_preference: normalizeRunnerPreference(finalPref),
       retry_count: 0,
     },
   });
-  if (!ins.ok) return { ok: false, error: ins.error };
+  if (!ins.ok) {
+    const pgErr = _formatPgError(ins);
+    console.error("[enqueueEpisodeJob] episode_queue POST failed:", pgErr);
+    return { ok: false, error: pgErr };
+  }
   const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
   return { ok: true, deduped: false, job: row };
 }
@@ -1463,7 +1490,7 @@ async function processTelegramUpdate(update, env, origin = "") {
           return;
         }
         await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Queueing #${idx + 1}...` });
-        await enqueueDigestTopic({ env, tg, chatId, title: picked.title, niche: picked.niche, source: "telegram_digest" });
+        await enqueueDigestTopic({ env, tg, chatId, title: picked.title, niche: picked.niche, source: "telegram" });
         return;
       }
       if (cmd === "md_add") {
@@ -1486,7 +1513,7 @@ async function processTelegramUpdate(update, env, origin = "") {
           return;
         }
         await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Auto-picking top topic..." });
-        await enqueueDigestTopic({ env, tg, chatId, title: top.title, niche: top.niche, source: "telegram_digest_auto" });
+        await enqueueDigestTopic({ env, tg, chatId, title: top.title, niche: top.niche, source: "telegram" });
         return;
       }
       // [PATCH] Daytime News Pulse inline buttons (uses separate news_pulse_state)
@@ -1500,7 +1527,7 @@ async function processTelegramUpdate(update, env, origin = "") {
           return;
         }
         await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Queueing Pulse #${idx + 1}...` });
-        const enqOut = await enqueueDigestTopic({ env, tg, chatId, title: picked.title, niche: picked.niche, source: "telegram_pulse" });
+        const enqOut = await enqueueDigestTopic({ env, tg, chatId, title: picked.title, niche: picked.niche, source: "telegram" });
         if (enqOut?.ok && pState) {
           const pTops = Array.isArray(pState.picked_topics) ? [...pState.picked_topics] : [];
           if (!pTops.includes(picked.title)) pTops.push(picked.title);
@@ -1838,7 +1865,7 @@ async function processTelegramUpdate(update, env, origin = "") {
     // [PATCH] Patch 5B: Direct handler for Morning Digest Add Topic reply
     const _mdAddMatch = replyText.match(/\[MORNING_ADD_TOPIC\s*\|\s*DATE=([0-9-]+)\]/i);
     if (_mdAddMatch && userText) {
-      await enqueueDigestTopic({ env, tg, chatId, title: userText, source: "telegram_digest_custom" });
+      await enqueueDigestTopic({ env, tg, chatId, title: userText, source: "telegram" });
       return;
     }
     // Direct YouTube / Instagram link inspector (before AI Brain)

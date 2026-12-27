@@ -271,7 +271,7 @@ def inspect_url(url: str, env: Dict[str, str], dry_run: bool = False) -> int:
     enq = job_queue.enqueue_job(
         analysis["original_topic"],
         niche=analysis["niche"],
-        source="telegram_link",
+        source="telegram",
         job_type="create",
         edit_instructions=insp_note[:1900],
         runner_preference="auto",
