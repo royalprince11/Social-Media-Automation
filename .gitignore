@@ -78,3 +78,5 @@ v4_output/
 v6_output/
 smoke_*.py
 verify_ui.py
+assets/3d_library/
+verify_*.py
