@@ -1,12 +1,18 @@
-"""Safe Hourly Creator Watchlist Scanner (V2 Intelligence — Part B).
+"""Smart Creator Watchlist Scanner (Track -> Analyze -> Gate -> Capped Auto-Queue).
 
-Sources (100% official & cookie-free):
-- YouTube: Official RSS feed `https://www.youtube.com/feeds/videos.xml?channel_id=UC...` (0 API quota).
-- Instagram: Official Meta Graph API `business_discovery` (only if IG Business OAuth is connected).
+Sources (100% official, zero-quota, cookie-free):
+- YouTube: Official RSS feed `https://www.youtube.com/feeds/videos.xml?channel_id=UC...`
 
-NEVER copies scripts verbatim or re-uploads third-party media.
-Any queued job is strictly marked as INSPIRATION ONLY for 100% original research & script.
-NEVER prints secrets or tokens.
+Anti-plagiarism & copyright lock:
+- Acts strictly as a **Topic Radar** — NEVER copies scripts, narration, or visuals.
+- Every queued job is an original Newspaper Exclusive angle (`source='github_cron'`,
+  `runner_preference='auto'`), filtered through the 7-day duplicate topic guard and
+  strict quality/daily/backlog caps.
+
+CLI:
+  python scripts/watchlist_scanner.py [--dry-run] [--force] [--seed-seen]
+
+NEVER prints secrets, API keys, or tokens.
 """
 from __future__ import annotations
 
@@ -14,6 +20,7 @@ import argparse
 import json
 import re
 import sys
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -27,23 +34,58 @@ if str(ROOT_DIR) not in sys.path:
 
 from boardroom_engine.brains import load_env  # noqa: E402
 from boardroom_engine.commander import send_telegram_alert  # noqa: E402
-from scripts.social_sync import _get_posting_policy, _sb_rest  # noqa: E402
+from scripts.social_sync import _parse_iso_utc, _sb_rest  # noqa: E402
+from scripts.viral_brain import get_channel_feedback, rerank_topics_for_virality  # noqa: E402
 from studio_v14 import job_queue  # noqa: E402
 
+IST = timezone(timedelta(hours=5, minutes=30))
 WATCHLIST_KEY = "creator_watchlist"
-SEEN_KEY = "watchlist_seen"
-SEEN_MAX = 300
-MAX_AGE_HOURS = 48.0
-GRAPH_VER = "v21.0"
+SEEN_KEY = "watchlist_seen_ids"
+LEGACY_SEEN_KEY = "watchlist_seen"
+MIN_SCORE_KEY = "watchlist_min_score"
+SEEN_MAX = 400
+MAX_AGE_HOURS = 24.0
+FIRST_RUN_AGE_HOURS = 12.0
+DEFAULT_MIN_SCORE = 75
+DEFAULT_DAILY_CAP = 2
+MAX_ACTIVE_BACKLOG = 2
+MAX_QUEUE_PER_RUN = 1
+MAX_WATCHLIST_PER_DAY = 2
+WATCHLIST_TAG = "[WATCHLIST_PICK]"
+
 ATOM_NS = {
     "atom": "http://www.w3.org/2005/Atom",
     "yt": "http://www.youtube.com/xml/schemas/2015",
     "media": "http://search.yahoo.com/mrss/",
 }
 VALID_NICHES = {
-    "ai_tech", "geopolitics", "cricket_sports", "bollywood_ent",
-    "finance_business", "breaking_disaster", "india_stories", "history_culture",
+    "ai_tech",
+    "geopolitics",
+    "cricket_sports",
+    "bollywood_ent",
+    "finance_business",
+    "breaking_disaster",
+    "india_stories",
+    "history_culture",
 }
+_NICHE_ALIAS = {
+    "tech_ai": "ai_tech",
+    "space_science": "ai_tech",
+    "science_mystery": "ai_tech",
+    "india_geopolitics": "geopolitics",
+    "finance_policy": "finance_business",
+    "sports_culture": "cricket_sports",
+    "breaking_news": "breaking_disaster",
+    "crime_noir": "breaking_disaster",
+    "history_archive": "history_culture",
+    "history_untold": "history_culture",
+}
+_PROMO_REJECT_RE = re.compile(
+    r"\b(giveaway|sponsored|promo\s+code|discount\s+code|use\s+code|merch\s+drop|live\s+q\s*&\s*a|"
+    r"q\s*&\s*a\s+with|official\s+trailer|teaser\s+out\s+now|vlog|unboxing|behind\s+the\s+scenes|"
+    r"channel\s+update|thank\s+you\s+for\s+\d+|subscriber\s+special|course\s+launch|join\s+my\s+batch)\b",
+    re.I,
+)
 
 
 def _utc_now() -> datetime:
@@ -52,207 +94,6 @@ def _utc_now() -> datetime:
 
 def _utc_iso(dt: Optional[datetime] = None) -> str:
     return (dt or _utc_now()).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _parse_iso(ts: Any) -> Optional[datetime]:
-    s = str(ts or "").strip()
-    if not s:
-        return None
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    try:
-        dt = datetime.fromisoformat(s)
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
-    except Exception:
-        return None
-
-
-def _get_gemini_keys(env: Dict[str, str]) -> List[str]:
-    raw = ",".join(
-        str(env.get(k) or "")
-        for k in ("GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3")
-    )
-    out: List[str] = []
-    seen = set()
-    for tok in re.split(r"[\s,;]+", raw):
-        k = tok.strip().strip('"').strip("'")
-        if len(k) >= 16 and k not in seen:
-            seen.add(k)
-            out.append(k)
-    return out
-
-
-def _call_gemini_json(prompt: str, env: Dict[str, str]) -> Optional[Dict[str, Any]]:
-    keys = _get_gemini_keys(env)
-    if not keys:
-        return None
-    models = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest")
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.25, "maxOutputTokens": 500, "responseMimeType": "application/json"},
-    }
-    for model in models:
-        for key in keys[:2]:
-            try:
-                r = httpx.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
-                    json=payload,
-                    timeout=18.0,
-                )
-                if r.status_code != 200:
-                    continue
-                parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
-                raw = "".join(str(p.get("text") or "") for p in parts).strip()
-                raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I).strip()
-                data = json.loads(raw)
-                if isinstance(data, dict):
-                    return data
-            except Exception:
-                continue
-    return None
-
-
-def _fetch_yt_transcript_snippet(video_id: str, max_chars: int = 900) -> str:
-    vid = str(video_id or "").strip()
-    if not vid:
-        return ""
-    try:
-        from youtube_transcript_api import YouTubeTranscriptApi
-        if hasattr(YouTubeTranscriptApi, "get_transcript"):
-            rows = YouTubeTranscriptApi.get_transcript(vid, languages=["hi", "en", "en-IN"])
-            txt = " ".join(str(r.get("text") or "") for r in rows)
-        else:
-            api = YouTubeTranscriptApi()
-            fetched = api.fetch(vid, languages=["hi", "en", "en-IN"])
-            txt = " ".join(str(getattr(item, "text", "") or "") for item in fetched)
-        return re.sub(r"\s+", " ", txt).strip()[:max_chars]
-    except Exception:
-        return ""
-
-
-def _parse_yt_rss(xml_text: str, cutoff_utc: datetime) -> List[Dict[str, str]]:
-    items: List[Dict[str, str]] = []
-    try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError:
-        return items
-    for entry in root.findall("atom:entry", ATOM_NS):
-        vid_el = entry.find("yt:videoId", ATOM_NS)
-        title_el = entry.find("atom:title", ATOM_NS)
-        pub_el = entry.find("atom:published", ATOM_NS)
-        link_el = entry.find("atom:link", ATOM_NS)
-        desc_el = entry.find("media:group/media:description", ATOM_NS)
-        vid = str(vid_el.text or "").strip() if vid_el is not None else ""
-        title = str(title_el.text or "").strip() if title_el is not None else ""
-        pub_s = str(pub_el.text or "").strip() if pub_el is not None else ""
-        dt = _parse_iso(pub_s)
-        if not (vid and title and dt) or dt < cutoff_utc:
-            continue
-        url = str(link_el.attrib.get("href") or f"https://www.youtube.com/watch?v={vid}") if link_el is not None else f"https://www.youtube.com/watch?v={vid}"
-        desc = str(desc_el.text or "").strip()[:500] if desc_el is not None else ""
-        items.append({"uid": f"yt:{vid}", "video_id": vid, "title": title, "url": url, "desc": desc, "published_at": _utc_iso(dt)})
-    return items
-
-
-def _fetch_ig_business_media(ig_channel: Dict[str, Any], handle: str, cutoff_utc: datetime) -> Tuple[List[Dict[str, str]], str]:
-    tok = str(ig_channel.get("access_token") or "").strip()
-    ig_id = str(ig_channel.get("external_id") or "").strip()
-    uname = re.sub(r"[^A-Za-z0-9._]", "", str(handle or "").lstrip("@"))
-    if not (tok and ig_id and uname):
-        return [], "ig_missing_creds"
-    fields = f"business_discovery.username({uname}){{media.limit(5){{id,caption,media_type,permalink,timestamp}}}}"
-    try:
-        r = httpx.get(
-            f"https://graph.facebook.com/{GRAPH_VER}/{ig_id}",
-            params={"fields": fields, "access_token": tok},
-            timeout=18.0,
-        )
-        if r.status_code != 200:
-            return [], f"HTTP_{r.status_code}"
-        media = (((r.json().get("business_discovery") or {}).get("media") or {}).get("data")) or []
-        out: List[Dict[str, str]] = []
-        for m in media:
-            mid = str(m.get("id") or "").strip()
-            dt = _parse_iso(m.get("timestamp"))
-            if not (mid and dt) or dt < cutoff_utc:
-                continue
-            cap = re.sub(r"\s+", " ", str(m.get("caption") or "").strip())
-            title = (cap[:120] or f"IG {m.get('media_type') or 'POST'} by @{uname}")
-            out.append({
-                "uid": f"ig:{mid}",
-                "video_id": mid,
-                "title": title,
-                "url": str(m.get("permalink") or f"https://www.instagram.com/{uname}/"),
-                "desc": cap[:500],
-                "published_at": _utc_iso(dt),
-            })
-        return out, "ok"
-    except Exception as exc:
-        return [], type(exc).__name__
-
-
-def _detect_niche_fb(text: str, default_niche: str = "") -> str:
-    if default_niche in VALID_NICHES:
-        return default_niche
-    t = str(text or "").lower()
-    if re.search(r"\b(isro|ai|openai|gemini|chip|gpu|tech|space|rocket|science|quantum)\b", t):
-        return "ai_tech"
-    if re.search(r"\b(rbi|sebi|upi|gdp|nifty|stock|finance|bank|tax|economy|startup)\b", t):
-        return "finance_business"
-    if re.search(r"\b(cricket|ipl|bcci|kohli|rohit|match|t20|odi)\b", t):
-        return "cricket_sports"
-    if re.search(r"\b(bollywood|film|movie|actor|box office|ott)\b", t):
-        return "bollywood_ent"
-    if re.search(r"\b(history|ancient|empire|temple|fort|heritage)\b", t):
-        return "history_culture"
-    if re.search(r"\b(china|pakistan|usa|border|army|navy|missile|diplomacy|defence)\b", t):
-        return "geopolitics"
-    return "india_stories"
-
-
-def _evaluate_item(creator: Dict[str, Any], item: Dict[str, str], snippet: str, env: Dict[str, str]) -> Dict[str, Any]:
-    handle = str(creator.get("handle") or "")
-    pref_niche = str(creator.get("niche") or "")
-    prompt = (
-        "You evaluate newly uploaded creator videos for 'Newspaper Exclusive', an Indian Hindi/Hinglish Shorts explainer channel.\n"
-        "NEVER copy the creator's title or script verbatim — propose a fresh, original news/explainer angle if relevant.\n"
-        f"Creator: {handle} ({creator.get('platform')})\n"
-        f"Title: {item['title']}\n"
-        f"Description: {item['desc'][:350]}\n"
-        f"Transcript snippet: {snippet[:700]}\n"
-        "Return STRICT JSON ONLY:\n"
-        '{"score": 1-10 number, "original_topic": "fresh non-clickbait news/explainer headline <= 110 chars", '
-        '"hook_angle": "1-line curiosity angle (inspiration only)", '
-        '"niche": "ai_tech|geopolitics|cricket_sports|bollywood_ent|finance_business|breaking_disaster|india_stories|history_culture", '
-        '"is_promo_or_vlog": true/false, "reason": "short 1-line reason"}'
-    )
-    parsed = _call_gemini_json(prompt, env)
-    if isinstance(parsed, dict):
-        try:
-            score = round(max(1.0, min(10.0, float(parsed.get("score") or 5.0))), 1)
-        except Exception:
-            score = 5.0
-        is_promo = bool(parsed.get("is_promo_or_vlog"))
-        niche = str(parsed.get("niche") or "").strip().lower()
-        if niche not in VALID_NICHES:
-            niche = _detect_niche_fb(f"{item['title']} {parsed.get('original_topic', '')}", pref_niche)
-        decision = "skip" if is_promo or score < 5.0 else ("auto_queue" if score >= 7.5 else "alert_only")
-        return {
-            "score": score,
-            "decision": decision,
-            "original_topic": str(parsed.get("original_topic") or item["title"]).strip()[:160],
-            "hook_angle": str(parsed.get("hook_angle") or "").strip()[:240],
-            "niche": niche,
-            "reason": str(parsed.get("reason") or "AI evaluated").strip()[:160],
-        }
-    return {
-        "score": 5.0,
-        "decision": "alert_only",
-        "original_topic": item["title"][:160],
-        "hook_angle": "",
-        "niche": _detect_niche_fb(item["title"], pref_niche),
-        "reason": "AI unavailable — alert only fallback",
-    }
 
 
 def _load_setting(key: str, default: Any, env: Dict[str, str]) -> Any:
@@ -273,140 +114,469 @@ def _save_setting(key: str, val: Any, env: Dict[str, str]) -> bool:
     return bool(ok)
 
 
-def run_scan(env: Dict[str, str], dry_run: bool = False) -> int:
-    if not dry_run and job_queue.is_automation_paused(env=env):
+def _norm_niche(raw: Any, fallback: str = "india_stories") -> str:
+    n = str(raw or "").strip().lower()
+    if n in VALID_NICHES:
+        return n
+    if n in _NICHE_ALIAS:
+        return _NICHE_ALIAS[n]
+    fb = str(fallback or "").strip().lower()
+    return fb if fb in VALID_NICHES else _NICHE_ALIAS.get(fb, "india_stories")
+
+
+def _detect_niche_fb(text: str, default_niche: str = "") -> str:
+    mapped_def = _norm_niche(default_niche, "") if default_niche else ""
+    t = str(text or "").lower()
+    if re.search(r"\b(isro|ai|openai|gemini|chip|gpu|tech|smartphone|iphone|android|space|rocket|science|quantum)\b", t):
+        return "ai_tech"
+    if re.search(r"\b(rbi|sebi|upi|gdp|nifty|stock|finance|bank|tax|gst|emi|loan|economy|startup|salary|job)\b", t):
+        return "finance_business"
+    if re.search(r"\b(cricket|ipl|bcci|kohli|rohit|dhoni|match|t20|odi)\b", t):
+        return "cricket_sports"
+    if re.search(r"\b(bollywood|film|movie|actor|box office|ott)\b", t):
+        return "bollywood_ent"
+    if re.search(r"\b(history|ancient|empire|temple|fort|heritage)\b", t):
+        return "history_culture"
+    if re.search(r"\b(china|pakistan|usa|trump|tariff|border|army|navy|missile|diplomacy|defence|war)\b", t):
+        return "geopolitics"
+    return mapped_def if mapped_def in VALID_NICHES else "india_stories"
+
+
+def _get_gemini_keys(env: Dict[str, str]) -> List[str]:
+    raw = ",".join(
+        str(env.get(k) or "")
+        for k in ("GEMINI_API_KEY", "GEMINI_API_KEYS", "GEMINI_API_KEY_2", "GEMINI_API_KEY_3")
+    )
+    out: List[str] = []
+    seen: set[str] = set()
+    for tok in re.split(r"[\s,;]+", raw):
+        k = tok.strip().strip('"').strip("'")
+        if len(k) >= 16 and k not in seen:
+            seen.add(k)
+            out.append(k)
+    return out
+
+
+def _parse_json_obj(raw: str) -> Optional[Dict[str, Any]]:
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(raw or "").strip(), flags=re.I).strip()
+    if not cleaned:
+        return None
+    try:
+        obj = json.loads(cleaned)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+                return obj if isinstance(obj, dict) else None
+            except Exception:
+                return None
+    return None
+
+
+def _call_llm_json(prompt: str, env: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """Fail-soft Gemini REST -> Groq REST JSON caller (zero extra SDKs)."""
+    keys = _get_gemini_keys(env)
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 450, "responseMimeType": "application/json"},
+    }
+    for model in ("gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-flash-latest"):
+        for key in keys[:2]:
+            try:
+                r = httpx.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
+                    json=payload,
+                    timeout=18.0,
+                )
+                if r.status_code != 200:
+                    continue
+                parts = ((r.json().get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
+                obj = _parse_json_obj("".join(str(p.get("text") or "") for p in parts))
+                if obj is not None:
+                    return obj
+            except Exception:
+                continue
+
+    groq_key = str(env.get("GROQ_API_KEY") or "").strip()
+    if groq_key:
+        try:
+            r = httpx.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+                json={
+                    "model": "llama-3.1-8b-instant",
+                    "temperature": 0.2,
+                    "response_format": {"type": "json_object"},
+                    "messages": [{"role": "user", "content": prompt}],
+                },
+                timeout=18.0,
+            )
+            if r.status_code == 200:
+                txt = str((((r.json().get("choices") or [{}])[0].get("message") or {}).get("content")) or "")
+                obj = _parse_json_obj(txt)
+                if obj is not None:
+                    return obj
+        except Exception:
+            pass
+    return None
+
+
+def _parse_yt_rss(xml_text: str, *, max_entries: int = 12) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return items
+    for entry in root.findall("atom:entry", ATOM_NS)[:max_entries]:
+        vid_el = entry.find("yt:videoId", ATOM_NS)
+        title_el = entry.find("atom:title", ATOM_NS)
+        pub_el = entry.find("atom:published", ATOM_NS)
+        link_el = entry.find("atom:link", ATOM_NS)
+        desc_el = entry.find("media:group/media:description", ATOM_NS)
+        vid = str(vid_el.text or "").strip() if vid_el is not None else ""
+        title = re.sub(r"\s+", " ", str(title_el.text or "")).strip() if title_el is not None else ""
+        dt = _parse_iso_utc(pub_el.text if pub_el is not None else "")
+        if not (vid and title and dt):
+            continue
+        url = (
+            str(link_el.attrib.get("href") or f"https://www.youtube.com/watch?v={vid}")
+            if link_el is not None
+            else f"https://www.youtube.com/watch?v={vid}"
+        )
+        desc = re.sub(r"\s+", " ", str(desc_el.text or "")).strip()[:450] if desc_el is not None else ""
+        items.append({
+            "video_id": vid,
+            "title": title,
+            "url": url,
+            "desc": desc,
+            "published_dt": dt.astimezone(timezone.utc),
+            "published_at": _utc_iso(dt),
+        })
+    return items
+
+
+def _fetch_queue_caps(env: Dict[str, str]) -> Dict[str, int]:
+    """Return active backlog count, today's IST total count, and today's watchlist count."""
+    ok, _, rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?select=id,status,job_type,edit_instructions,created_at&order=created_at.desc&limit=120",
+        env=env,
+    )
+    active_backlog = 0
+    today_total = 0
+    today_watchlist = 0
+    today_dk = _utc_now().astimezone(IST).strftime("%Y-%m-%d")
+    count_statuses = {"pending", "claimed_local", "claimed_gh", "awaiting_approval", "scheduled", "published"}
+    if ok and isinstance(rows, list):
+        for r in rows:
+            st = str(r.get("status") or "").lower()
+            if st in ("pending", "claimed_local", "claimed_gh"):
+                active_backlog += 1
+            dt = _parse_iso_utc(r.get("created_at"))
+            if dt and dt.astimezone(IST).strftime("%Y-%m-%d") == today_dk and st in count_statuses:
+                today_total += 1
+                if WATCHLIST_TAG in str(r.get("edit_instructions") or ""):
+                    today_watchlist += 1
+
+    raw_cap = _load_setting("daily_post_cap", DEFAULT_DAILY_CAP, env)
+    daily_cap = DEFAULT_DAILY_CAP
+    if isinstance(raw_cap, str) and raw_cap.strip().lower() == "auto":
+        daily_cap = 6
+    else:
+        try:
+            n = int(raw_cap)
+            if 1 <= n <= 10:
+                daily_cap = n
+        except Exception:
+            daily_cap = DEFAULT_DAILY_CAP
+
+    return {
+        "active_backlog": active_backlog,
+        "today_total": today_total,
+        "today_watchlist": today_watchlist,
+        "daily_cap": daily_cap,
+    }
+
+
+def _evaluate_candidate(cand: Dict[str, Any], env: Dict[str, str]) -> Dict[str, Any]:
+    """Combine viral_brain base score with strict Topic Radar LLM gate (fail-soft)."""
+    title = str(cand.get("title") or "")
+    desc = str(cand.get("desc") or "")
+    vb_score = float(cand.get("virality_score") or 0.0)
+    handle = str(cand.get("handle") or "")
+    def_niche = _norm_niche(cand.get("creator_niche") or "", "india_stories")
+
+    if _PROMO_REJECT_RE.search(title):
+        return {
+            "worthy": False,
+            "score": round(min(25.0, vb_score * 0.4), 1),
+            "original_topic": title[:140],
+            "hook_angle": "",
+            "niche": def_niche,
+            "reason": "promo_vlog_trailer_or_qa_filtered",
+            "evaluator": "regex_gate",
+        }
+
+    prompt = (
+        "You are the Topic Radar for 'Newspaper Exclusive', an original Indian Hindi/Hinglish 9:16 Shorts channel.\n"
+        "STRICT ANTI-PLAGIARISM: NEVER copy the creator's script, wording, or visuals. Reframe into an ORIGINAL, "
+        "independently verifiable news/fact explainer angle.\n"
+        "Reject routine promos, giveaways, vlogs, trailers, Q&As, or sponsorships (worthy=false).\n"
+        "Evaluate: mass India appeal, curiosity gap/shock, personal impact (wallet/phone/job/safety), freshness.\n"
+        f"Creator: {handle}\n"
+        f"Uploaded Title: {title}\n"
+        f"Description excerpt: {desc[:320]}\n"
+        f"Valid niches: {', '.join(sorted(VALID_NICHES))}\n"
+        "Return STRICT JSON ONLY:\n"
+        '{"worthy": true/false, "score": 0-100, '
+        '"original_topic": "<fresh original news/fact topic headline, English/Hinglish>", '
+        '"hook_angle": "<1-line sharp curiosity/personal-stakes hook>", '
+        '"niche": "<valid niche key>", "reason": "<short reason>"}'
+    )
+    parsed = _call_llm_json(prompt, env)
+    if isinstance(parsed, dict):
+        worthy = parsed.get("worthy") is True
+        try:
+            llm_score = max(0.0, min(100.0, float(parsed.get("score") or 0.0)))
+        except Exception:
+            llm_score = vb_score
+        # Blend LLM editorial judgement (65%) with deterministic viral_brain score (35%)
+        combined = round(0.65 * llm_score + 0.35 * vb_score, 1) if worthy else round(min(40.0, llm_score), 1)
+        orig_topic = re.sub(r"\s+", " ", str(parsed.get("original_topic") or title)).strip()[:160]
+        niche = _norm_niche(parsed.get("niche"), _detect_niche_fb(f"{title} {orig_topic}", def_niche))
+        return {
+            "worthy": worthy,
+            "score": combined,
+            "llm_score": round(llm_score, 1),
+            "vb_score": round(vb_score, 1),
+            "original_topic": orig_topic,
+            "hook_angle": re.sub(r"\s+", " ", str(parsed.get("hook_angle") or "")).strip()[:220],
+            "niche": niche,
+            "reason": str(parsed.get("reason") or "llm_topic_radar").strip()[:160],
+            "evaluator": "llm+viral_brain",
+        }
+
+    # Fail-soft fallback to deterministic viral_brain score
+    return {
+        "worthy": vb_score >= 60.0,
+        "score": round(vb_score, 1),
+        "llm_score": None,
+        "vb_score": round(vb_score, 1),
+        "original_topic": title[:160],
+        "hook_angle": "",
+        "niche": _detect_niche_fb(title, def_niche),
+        "reason": "viral_brain_fallback_llm_unavailable",
+        "evaluator": "viral_brain_only",
+    }
+
+
+def _load_seen_ids(env: Dict[str, str]) -> Tuple[List[str], bool]:
+    raw = _load_setting(SEEN_KEY, None, env)
+    if isinstance(raw, list) and len(raw) > 0:
+        return [str(x).strip() for x in raw if str(x).strip()], False
+    # Seed silently from legacy watchlist_seen if present (strip yt: prefix)
+    legacy = _load_setting(LEGACY_SEEN_KEY, [], env)
+    if isinstance(legacy, list) and len(legacy) > 0:
+        migrated = [re.sub(r"^yt:", "", str(x).strip()) for x in legacy if str(x).strip() and not str(x).startswith("ig:")]
+        if migrated:
+            return migrated[-SEEN_MAX:], False
+    return [], True
+
+
+def run_scan(
+    env: Dict[str, str],
+    *,
+    dry_run: bool = False,
+    force: bool = False,
+    seed_seen: bool = False,
+) -> int:
+    if not dry_run and not force and job_queue.is_automation_paused(env=env):
         print("[WATCHLIST] automation_paused=true — skipping.", flush=True)
         return 0
 
     creators_raw = _load_setting(WATCHLIST_KEY, [], env)
-    creators = [dict(c) for c in creators_raw if isinstance(c, dict) and c.get("handle")] if isinstance(creators_raw, list) else []
+    creators = [
+        dict(c) for c in creators_raw
+        if isinstance(c, dict)
+        and c.get("enabled") is not False
+        and str(c.get("platform") or "").strip().lower() in ("youtube", "yt")
+        and str(c.get("channel_id") or "").strip().startswith("UC")
+    ] if isinstance(creators_raw, list) else []
+
     if not creators:
-        print("[WATCHLIST] Watchlist is empty — nothing to scan.", flush=True)
+        print("[WATCHLIST] No enabled YouTube creators with channel_id found.", flush=True)
         return 0
 
-    seen_raw = _load_setting(SEEN_KEY, [], env)
-    seen_list: List[str] = [str(x) for x in seen_raw] if isinstance(seen_raw, list) else []
+    seen_list, is_first_run = _load_seen_ids(env)
     seen_set = set(seen_list)
+    raw_min_score = _load_setting(MIN_SCORE_KEY, DEFAULT_MIN_SCORE, env)
+    try:
+        min_score = max(1, min(100, int(raw_min_score)))
+    except Exception:
+        min_score = DEFAULT_MIN_SCORE
 
-    ok_ig, _, ig_rows, _ = _sb_rest("GET", "channels?platform=eq.instagram&select=id,external_id,access_token,token_expires_at&limit=5", env=env)
-    ig_channel = next((c for c in (ig_rows if ok_ig and isinstance(ig_rows, list) else []) if c.get("external_id") and c.get("access_token")), None)
-
-    policy = _get_posting_policy(env, default_cap=1)
-    rem_uploads = int(policy.get("remaining_uploads") or 0)
-    cutoff_utc = _utc_now() - timedelta(hours=MAX_AGE_HOURS)
-    queued_cnt = 0
-    spotted_cnt = 0
+    now = _utc_now()
+    cutoff_24h = now - timedelta(hours=MAX_AGE_HOURS)
+    cutoff_first_run = now - timedelta(hours=FIRST_RUN_AGE_HOURS)
+    candidates: List[Dict[str, Any]] = []
+    rss_ok_count = 0
+    rss_fail_count = 0
+    auto_seeded_old = 0
 
     for c in creators:
-        plat = str(c.get("platform") or "").strip().lower()
-        handle = str(c.get("handle") or "").strip()
-        new_items: List[Dict[str, str]] = []
-        note = "ok"
-
-        if plat == "youtube":
-            cid = str(c.get("channel_id") or "").strip()
-            if not cid:
-                print(f"[WATCHLIST WARN] {handle}: missing channel_id — skipping.", flush=True)
-                continue
-            try:
-                r = httpx.get(
-                    f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}",
-                    headers={"User-Agent": "Mozilla/5.0 (compatible; ShortsEmpireRSS/2.0)"},
-                    timeout=15.0,
-                )
-                if r.status_code == 200:
-                    new_items = [it for it in _parse_yt_rss(r.text, cutoff_utc) if it["uid"] not in seen_set]
-                    c["status"] = "active"
-                else:
-                    note = f"rss_HTTP_{r.status_code}"
-            except Exception as exc:
-                note = f"rss_exc:{type(exc).__name__}"
-        elif plat == "instagram":
-            if not ig_channel:
-                c["status"] = "pending_ig_oauth"
-                print(f"[WATCHLIST] Skipping IG {handle} (no connected IG Business channel).", flush=True)
-                continue
-            c["status"] = "active"
-            fetched_ig, note = _fetch_ig_business_media(ig_channel, handle, cutoff_utc)
-            new_items = [it for it in fetched_ig if it["uid"] not in seen_set]
-        else:
-            continue
-
-        c["last_checked_at"] = _utc_iso()
-        if note != "ok":
-            print(f"[WATCHLIST WARN] {plat}:{handle} -> {note}", flush=True)
-            continue
-
-        # Process oldest-first so last_video_title ends up as newest
-        for item in reversed(new_items[:4]):
-            spotted_cnt += 1
-            seen_list.append(item["uid"])
-            seen_set.add(item["uid"])
-            c["last_video_title"] = item["title"][:160]
-
-            snippet = _fetch_yt_transcript_snippet(item["video_id"]) if plat == "youtube" else ""
-            ev = _evaluate_item(c, item, snippet, env)
-            decision = ev["decision"]
-            can_queue = decision == "auto_queue" and bool(c.get("auto_queue", True)) and rem_uploads > 0
-
-            print(
-                f"[WATCHLIST] {handle} | score={ev['score']}/10 | dec={decision} | queue={can_queue} | {item['title'][:80]}",
-                flush=True,
+        handle = str(c.get("handle") or c.get("name") or c.get("channel_id")).strip()
+        cid = str(c.get("channel_id") or "").strip()
+        rss_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}"
+        try:
+            r = httpx.get(
+                rss_url,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; NewspaperExclusiveRSS/2.0)"},
+                timeout=15.0,
             )
+            if r.status_code != 200:
+                rss_fail_count += 1
+                print(f"[WATCHLIST WARN] {handle}: RSS HTTP {r.status_code}", flush=True)
+                continue
+            entries = _parse_yt_rss(r.text, max_entries=10)
+            rss_ok_count += 1
+        except Exception as exc:
+            rss_fail_count += 1
+            print(f"[WATCHLIST WARN] {handle}: RSS {type(exc).__name__}", flush=True)
+            continue
 
-            queued_id_txt = ""
-            if can_queue and not dry_run:
-                insp_note = (
-                    "INSPIRATION ONLY — write 100% original script & verify facts independently. "
-                    f"Do NOT copy title/script/media. Source inspiration: {handle} ({item['url']}). "
-                    f"Hook angle: {ev['hook_angle']}. Reason: {ev['reason']}."
+        for entry in entries:
+            vid = entry["video_id"]
+            if vid in seen_set:
+                continue
+            if seed_seen:
+                seen_list.append(vid)
+                seen_set.add(vid)
+                auto_seeded_old += 1
+                continue
+            pub_dt = entry["published_dt"]
+            # First-run safety: mark entries older than 12h as seen without queueing/flooding
+            if is_first_run and pub_dt < cutoff_first_run:
+                seen_list.append(vid)
+                seen_set.add(vid)
+                auto_seeded_old += 1
+                continue
+            if pub_dt < cutoff_24h:
+                continue
+            age_h = max(0.0, (now - pub_dt).total_seconds() / 3600.0)
+            candidates.append({
+                **entry,
+                "handle": handle,
+                "creator_name": str(c.get("name") or handle),
+                "creator_niche": str(c.get("niche") or "india_stories"),
+                "niche": _norm_niche(c.get("niche"), "india_stories"),
+                "auto_queue": c.get("auto_queue") is not False,
+                "age_hours": round(age_h, 2),
+            })
+        time.sleep(0.2)
+
+    if seed_seen:
+        if not dry_run:
+            _save_setting(SEEN_KEY, seen_list[-SEEN_MAX:], env)
+        print(
+            f"[WATCHLIST SEED] creators={len(creators)} rss_ok={rss_ok_count} rss_fail={rss_fail_count} seeded_ids={auto_seeded_old} dry_run={dry_run}",
+            flush=True,
+        )
+        return 0
+
+    fb = get_channel_feedback(
+        str(env.get("SUPABASE_URL") or ""),
+        str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or ""),
+    )
+    ranked_cands = rerank_topics_for_virality(candidates, feedback=fb) if candidates else []
+
+    evaluated: List[Dict[str, Any]] = []
+    for cand in ranked_cands[:12]:
+        ev = _evaluate_candidate(cand, env)
+        evaluated.append({**cand, **ev})
+        seen_list.append(cand["video_id"])
+        seen_set.add(cand["video_id"])
+
+    evaluated.sort(key=lambda x: float(x.get("score") or 0.0), reverse=True)
+    worthy_hits = [
+        x for x in evaluated
+        if x.get("worthy") is True and float(x.get("score") or 0.0) >= float(min_score) and x.get("auto_queue", True)
+    ]
+
+    caps = _fetch_queue_caps(env)
+    queued_id = 0
+    queued_reason = "no_worthy_candidate"
+    if not worthy_hits:
+        queued_reason = f"no_candidate_ge_{min_score}"
+    elif caps["active_backlog"] >= MAX_ACTIVE_BACKLOG:
+        queued_reason = f"backlog_cap_reached({caps['active_backlog']}>={MAX_ACTIVE_BACKLOG})"
+    elif caps["today_total"] >= caps["daily_cap"]:
+        queued_reason = f"daily_post_cap_reached({caps['today_total']}>={caps['daily_cap']})"
+    elif caps["today_watchlist"] >= MAX_WATCHLIST_PER_DAY:
+        queued_reason = f"watchlist_daily_cap_reached({caps['today_watchlist']}>={MAX_WATCHLIST_PER_DAY})"
+    else:
+        top = worthy_hits[0]
+        if dry_run:
+            queued_reason = f"dry_run_would_queue({top['handle']} score={top['score']}/100)"
+        else:
+            insp_note = (
+                f"{WATCHLIST_TAG} INSPIRATION ONLY — write 100% original script & verify facts independently. "
+                f"Do NOT copy title/script/media. Source inspiration: {top['handle']} ({top['url']}). "
+                f"Hook angle: {top['hook_angle']}. Reason: {top['reason']}."
+            )
+            enq = job_queue.enqueue_job(
+                top["original_topic"],
+                niche=top["niche"],
+                source="github_cron",
+                job_type="create",
+                edit_instructions=insp_note[:1900],
+                runner_preference="auto",
+                env=env,
+            )
+            if enq.get("ok") and not enq.get("deduped"):
+                queued_id = int((enq.get("job") or {}).get("id") or 0)
+                queued_reason = f"queued_#{queued_id}"
+                short_title = str(top["title"])[:85]
+                msg = (
+                    f"Watchlist Pick: {top['handle']} posted '{short_title}' -> Original angle queued as #{queued_id} (Score {top['score']}/100)\n"
+                    f"Angle: {top['original_topic']}\n"
+                    "Render hone par Telegram approval aayega (60m no-reply + QA PASS -> auto-schedule)."
                 )
-                enq = job_queue.enqueue_job(
-                    ev["original_topic"],
-                    niche=ev["niche"],
-                    source="github_cron",
-                    job_type="create",
-                    edit_instructions=insp_note,
-                    runner_preference="auto",
-                    env=env,
-                )
-                if enq.get("ok") and not enq.get("deduped"):
-                    jid = int((enq.get("job") or {}).get("id") or 0)
-                    queued_cnt += 1
-                    rem_uploads = max(0, rem_uploads - 1)
-                    queued_id_txt = f" -> Queued #{jid} (auto)"
-                elif enq.get("deduped"):
-                    queued_id_txt = " -> Already in queue (deduped)"
-            elif decision == "auto_queue" and not bool(c.get("auto_queue", True)):
-                queued_id_txt = " (auto_queue OFF)"
-            elif decision == "auto_queue" and rem_uploads <= 0:
-                queued_id_txt = " (quota ceiling reached)"
+                send_telegram_alert(msg, env=env)
+            elif enq.get("deduped"):
+                dup_id = (enq.get("job") or {}).get("id")
+                queued_reason = f"deduped_existing_#{dup_id}"
+            else:
+                queued_reason = f"enqueue_failed:{enq.get('error')}"
 
-            if not dry_run and decision != "skip":
-                short_title = item["title"][:95]
-                msg_lines = [
-                    f"👀 Watchlist: {handle} uploaded \"{short_title}\" | Score: {ev['score']}/10 | Decision: {decision}{queued_id_txt}",
-                    f"Original Angle ({ev['niche']}): {ev['original_topic']}",
-                ]
-                if ev.get("hook_angle"):
-                    msg_lines.append(f"Hook Idea: {ev['hook_angle']}")
-                if ev.get("reason"):
-                    msg_lines.append(f"Reason: {ev['reason']}")
-                send_telegram_alert("\n".join(msg_lines), env=env)
-
-    if not dry_run:
-        _save_setting(WATCHLIST_KEY, creators, env)
+    if not dry_run and (evaluated or auto_seeded_old > 0 or is_first_run):
         _save_setting(SEEN_KEY, seen_list[-SEEN_MAX:], env)
 
-    print(f"[WATCHLIST DONE] creators={len(creators)} spotted={spotted_cnt} queued={queued_cnt} dry_run={dry_run}", flush=True)
+    print(
+        f"[WATCHLIST DONE] creators={len(creators)} rss_ok={rss_ok_count} rss_fail={rss_fail_count} "
+        f"fresh_24h={len(candidates)} evaluated={len(evaluated)} worthy={len(worthy_hits)} "
+        f"auto_seeded_old={auto_seeded_old} min_score={min_score} "
+        f"caps=(backlog={caps['active_backlog']}/{MAX_ACTIVE_BACKLOG}, today={caps['today_total']}/{caps['daily_cap']}, wl_today={caps['today_watchlist']}/{MAX_WATCHLIST_PER_DAY}) "
+        f"result={queued_reason} dry_run={dry_run}",
+        flush=True,
+    )
+    for item in evaluated[:5]:
+        print(
+            f"  - [{item['evaluator']}] {item['handle']} score={item['score']}/100 worthy={item['worthy']} "
+            f"niche={item['niche']} title='{item['title'][:65]}' -> '{item['original_topic'][:65]}'",
+            flush=True,
+        )
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Safe hourly Creator Watchlist scanner")
-    ap.add_argument("--dry-run", action="store_true")
+    ap = argparse.ArgumentParser(description="Smart Creator Watchlist RSS scanner & capped auto-queuer")
+    ap.add_argument("--dry-run", action="store_true", help="Evaluate without queueing, alerting, or saving seen IDs")
+    ap.add_argument("--force", action="store_true", help="Run even when automation_paused=true")
+    ap.add_argument("--seed-seen", action="store_true", help="Mark current RSS entries as seen without queueing")
     args = ap.parse_args()
-    return run_scan(load_env(), dry_run=args.dry_run)
+    return run_scan(load_env(), dry_run=args.dry_run, force=args.force, seed_seen=args.seed_seen)
 
 
 if __name__ == "__main__":

@@ -137,6 +137,18 @@ jobs:
         if: github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *'
         run: python scripts/auto_approve_pending.py
 
+      - name: Run Watchlist RSS Scanner (every 2h, fail-soft)
+        if: github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *'
+        continue-on-error: true
+        run: |
+          UTC_H=$(date -u +%-H)
+          UTC_M=$(date -u +%-M)
+          if [ $((UTC_H % 2)) -eq 0 ] && [ "$UTC_M" -lt 30 ]; then
+            python scripts/watchlist_scanner.py
+          else
+            echo "[WATCHLIST] Skipping off-cycle tick (${UTC_H}:${UTC_M} UTC; runs every 2h on even UTC hours)."
+          fi
+
       - name: Set up Node 22 (cached npm)
         if: steps.guard.outputs.should_run == 'true'
         uses: actions/setup-node@v4
