@@ -413,6 +413,158 @@ export async function findRecentDuplicateJob(
   return { ok: true, duplicate: null, error: "", missingTable: false };
 }
 
+const _CAPTION_DEBUG_START_RE = /^\s*(?:={3,}\s*VERIFIED\b|VERIFIED SOURCES\s*&\s*ASSET LOG\b|PHOTOS_USED\s*:|ASSET LOG\s*:)/i;
+const _CAPTION_DEBUG_LINE_RE = /^\s*(?:={3,}.*|.*5[\s-]*agent\s+disjoint.*|.*0\s+duplicate\s+scrapes.*|DATE_IST\s*:.*|NICHE(?:_WORLD)?\s*:.*|Sources?\s*:\s*NICHE\b.*|(?:JOB_ID|RUNNER|TOPIC|COMPLIANCE|RENDER_MODE|TEMPLATES_USED|USED_MEDIA_COUNT|VISION_QA|DURATION_SEC|RENDER|BLOCKED|DEADLINE_FALLBACK|MP4_CHECK)\s*:.*|VERIFIED SOURCES\s*&\s*ASSET LOG.*)\s*$/i;
+const _CAPTION_DEBUG_INLINE_RE = /(?:\b5[\s-]*Agent\s+Disjoint[^\n]*|\b0\s+duplicate\s+scrapes[^\n]*|\bDATE_IST\s*:\s*\S+|\bNICHE\s*:\s*[a-z0-9_]+)/gi;
+const _CAPTION_PUBLISHERS = [
+  ["indian express", "The Indian Express"],
+  ["the hindu", "The Hindu"],
+  ["hindustan times", "Hindustan Times"],
+  ["times of india", "Times of India"],
+  ["economic times", "The Economic Times"],
+  ["business standard", "Business Standard"],
+  ["financial express", "Financial Express"],
+  ["livemint", "Livemint"],
+  ["mint", "Mint"],
+  ["reuters", "Reuters"],
+  ["bloomberg", "Bloomberg"],
+  ["ndtv", "NDTV"],
+  ["news18", "News18"],
+  ["india today", "India Today"],
+  ["moneycontrol", "Moneycontrol"],
+  ["cnbc", "CNBC-TV18"],
+  ["pib", "PIB"],
+  ["rbi", "RBI"],
+  ["sebi", "SEBI"],
+  ["isro", "ISRO"],
+  ["bcci", "BCCI"],
+  ["ani", "ANI"],
+  ["pti", "PTI"],
+  ["bbc", "BBC"],
+];
+
+function _extractCleanSourceNames(rawLines = []) {
+  const found = [];
+  const seen = new Set();
+  const blobLow = rawLines.join("\n").toLowerCase();
+  for (const [needle, label] of _CAPTION_PUBLISHERS) {
+    const re = new RegExp(`\\b${needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+    if (re.test(blobLow) && !seen.has(label.toLowerCase())) {
+      seen.add(label.toLowerCase());
+      found.push(label);
+    }
+  }
+  if (found.length) return found.slice(0, 5);
+  for (const ln of rawLines) {
+    const st = String(ln || "")
+      .replace(/^\s*(?:verified\s+)?sources?\s*:\s*/i, "")
+      .replace(/^\s*[-•*]\s*/, "")
+      .trim();
+    if (!st || _CAPTION_DEBUG_LINE_RE.test(st) || st.startsWith("#")) continue;
+    for (const part of st.split(/[,|;]/)) {
+      const p = part.replace(/https?:\/\/\S+/g, "").replace(/^[\s\-–—:.]+|[\s\-–—:.]+$/g, "");
+      if (!p || p.length < 2 || p.length > 40 || p.startsWith("#")) continue;
+      if (/\b(?:niche|disjoint|scrapes|duplicate|log|verified|asset|date_ist|agent)\b/i.test(p)) continue;
+      const pk = p.toLowerCase();
+      if (!seen.has(pk)) {
+        seen.add(pk);
+        found.push(p);
+      }
+    }
+  }
+  return found.slice(0, 5);
+}
+
+/**
+ * Strip internal debug logs/blocks from public YT/IG captions and Telegram previews
+ * while preserving currency amounts like `$1.17B`.
+ */
+export function sanitizePublicCaption(text, { fallbackSources = [] } = {}) {
+  const raw = String(text || "");
+  if (!raw.trim()) return "";
+  const out = [];
+  const noisy = [];
+  let inDebugBlock = false;
+  let inSourceBlock = false;
+
+  for (const line of raw.split(/\r?\n/)) {
+    const st = line.trim();
+    if (_CAPTION_DEBUG_START_RE.test(st)) {
+      inDebugBlock = true;
+      noisy.push(st);
+      continue;
+    }
+    if (inDebugBlock) {
+      if (/^(?:#[A-Za-z0-9_]|🏷|📸|💬|⏰|🔒|🌐|📱|✅|▶|📝)/.test(st)) {
+        inDebugBlock = false;
+      } else {
+        noisy.push(st);
+        continue;
+      }
+    }
+    if (/^\s*(?:verified\s+)?sources?\s*:\s*/i.test(st)) {
+      if (/\b(?:NICHE|DATE_IST|5[\s-]*Agent|duplicate|JOB_ID|VERIFIED)\b/i.test(st)) {
+        noisy.push(st);
+        inSourceBlock = true;
+        continue;
+      }
+      const rest = st.replace(/^\s*(?:verified\s+)?sources?\s*:\s*/i, "").trim();
+      if (!rest) {
+        inSourceBlock = true;
+        continue;
+      }
+      noisy.push(rest);
+      continue;
+    }
+    if (inSourceBlock) {
+      if (!st) {
+        inSourceBlock = false;
+        continue;
+      }
+      if (st.startsWith("#")) {
+        inSourceBlock = false;
+      } else {
+        noisy.push(st);
+        continue;
+      }
+    }
+    if (_CAPTION_DEBUG_LINE_RE.test(st)) {
+      noisy.push(st);
+      continue;
+    }
+    const cleaned = line.replace(_CAPTION_DEBUG_INLINE_RE, "").trimEnd();
+    if (st && !cleaned.trim()) continue;
+    out.push(cleaned);
+  }
+
+  const compact = [];
+  let prevBlank = false;
+  for (const ln of out) {
+    const isBlank = !ln.trim();
+    if (isBlank && prevBlank) continue;
+    compact.push(ln);
+    prevBlank = isBlank;
+  }
+  while (compact.length && !compact[compact.length - 1].trim()) compact.pop();
+
+  let srcNames = _extractCleanSourceNames(noisy);
+  if (!srcNames.length && Array.isArray(fallbackSources) && fallbackSources.length) {
+    srcNames = fallbackSources.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 5);
+  }
+  if (srcNames.length) {
+    const srcLine = `Sources: ${srcNames.join(", ")}`;
+    const last = compact[compact.length - 1] || "";
+    if (last.trim() && last.trim().split(/\s+/).every((tok) => tok.startsWith("#"))) {
+      const tagsTail = compact.pop();
+      while (compact.length && !compact[compact.length - 1].trim()) compact.pop();
+      compact.push("", srcLine, "", tagsTail);
+    } else {
+      compact.push("", srcLine);
+    }
+  }
+  return compact.join("\n").trim();
+}
+
 export function jsonResp(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,

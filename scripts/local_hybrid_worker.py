@@ -410,6 +410,12 @@ def ship_temp_video_and_buttons(
                 job_id=job_id,
                 env=env,
             )
+            if isinstance(_card, dict) and isinstance(_card.get("text"), str):
+                try:
+                    from scripts.viral_brain import sanitize_public_caption
+                    _card = {**_card, "text": sanitize_public_caption(_card["text"])}
+                except Exception:
+                    pass
             r = httpx.post(
                 f"https://api.telegram.org/bot{tok}/sendMessage",
                 json={"chat_id": cid, "disable_web_page_preview": True, **_card},
@@ -484,21 +490,26 @@ CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & You
 - Strict Visual Uniqueness: ZERO duplicate photo or cutout reuse across beats — every beat with a photo or cutout MUST use a unique filename/asset.
 - Local Motion-Design Upgrades (LOCAL 3D ONLY — never used in GitHub Cloud 2D): For physics-heavy finance/tech beats (falling coins/chips/blocks), use `engines/remotion_studio/src/studio_kit/DeterministicPhysics.tsx` (`@react-three/rapier` frame-locked via `useCurrentFrame()`).
   Reference `.agents/skills/video-shotcraft/SKILL.md` for extra shot-card motion-graphic polish, and optionally run `python scripts/bgm_beats.py --audio <bgm.mp3> --out <beats.json>` for subtle BGM beat markers (never altering Hindi voiceover pacing).
+- Marketing Skills for Hook/Title/Caption Polish: Reference `.agents/skills/` (`copywriting`, `copy-editing`, `content-strategy`, `social`, `marketing-psychology`) when drafting hooks, titles, captions, and comment-driving CTAs.
 - PHASE 2 3D DIRECTOR RULES (LOCAL 3D ONLY — crisp, readable in 3s with sound off, fast on i5 CPU/iGPU):
   * No boxy primitives for real objects: NEVER hand-code complex objects (vehicles, buildings, people, organs, gold bars, vaults, planes, phones) out of raw `BoxGeometry`/`SphereGeometry`. First run `python scripts/fetch_3d_asset.py --query "<object>" --out-dir <episode_public_assets>` and load with `GlbProp` (auto-scaled). If unavailable, use sleek beveled/procedural geometry or a verified full-bleed editorial photo instead.
   * Always use `StudioStage`: Wrap 3D scenes in `engines/remotion_studio/src/studio_kit/StudioStage.tsx` (`editorial_dark` / `studio_warm` / `vault_gold` / `clean_cyclorama`) instead of hand-coding raw flat lights.
   * ExplainerKit3D + Mute-Test Blueprint: For every 3D beat, pick **1 clear visual metaphor** using `ExplainerKit3D.tsx` (`CutawayReveal3D`, `ExplodedView3D`, `ScaleCompare3D`, `FlowStream3D`, `CalloutPin3D`) + optional `DeterministicPhysics.tsx`. Before each 3D beat in code, write a 1-line comment: `// MUTE-TEST: <Hero> | <Action> | <What viewer understands in 3s with sound off>`.
   * i5 CPU/iGPU speed guard: Keep `dpr={{1}}`, `frames={{1}}` on `<Environment>`/`<ContactShadows>` unless the hero moves across the floor, and keep `enableBloom={{false}}` unless truly needed for 1 short hero beat.
+- VIRALITY & RETENTION RULES (STRICT — overrides generic templates):
+  * Ban boring openings: NEVER start voiceover with `"Dekhiye"`, `"Namaskar"`, or `"Aaj hum baat karenge"`. First **1.5 seconds** MUST be a sharp question, number shock, or personal-stakes hook.
+  * Natural spoken Hinglish/Hindi: Use everyday words (`tariff`, `interim deal` / `antarim deal` — NEVER mistranslate as `aantarik`, `extra`, `tax`). Ban stiff textbook/DD-News words (`shulk`, `shunya atirikt`, `va`, `chinta ka vishay`).
+  * Fast visual cuts & NO dead outro: Max **3 seconds** per static camera/slide (zero 5-6s frozen frames, zero half-empty bottom screen). **NO blank ~2.5s `LIVE EDITION` outro card** — end immediately on a punchy, opinion-splitting 1-line comment question (comments drive ~4x stronger trending signal) for a tight loop.
+  * 3D Variety Lock: Max **1** bar-chart / cylinder / turntable 3D scene per video. Do NOT repeat spinning-cylinder + dashed-arc layouts across beats. Mix: real fetched `.glb` prop (`fetch_3d_asset.py`), `CutawayReveal3D` / `ExplodedView3D`, full-bleed verified editorial photo/B-roll, and bold kinetic typography.
 - Tone & Pacing: Professor of How / FactTechz clarity + Shubhankar Mishra (News Book) conversational Hindi storytelling.
-- Spoken Delivery (Human Touch, NO Flat News Bulletin): Write like you are explaining an intense story to a friend over chai - natural, warm, grounded North Indian (subtle UP-Bihar cadence, STRICTLY Hindi, NO Bhojpuri). NEVER start with a dry headline drop like 'Bitcoin 50,000 dollar se neeche gira'. Use engaging conversational starters and transitions (written in Devanagari for `tts_devanagari`) such as: 'Dekhiye...', 'Ab zara sochiye...', 'Kahani mein asli mod yahin se aata hai...', 'Matlab saaf hai...'. Keep sentences crisp with natural spoken pauses (`...` and `,`) so TTS breathes like a real narrator.
+- Spoken Delivery (Human Touch, NO Flat News Bulletin): Write like you are explaining an intense story to a friend over chai - natural, warm, grounded North Indian (subtle UP-Bihar cadence, STRICTLY Hindi, NO Bhojpuri). NEVER start with a dry headline drop or filler opener. After the sharp 1.5s hook, use crisp conversational pivots in Devanagari such as: 'Ab zara sochiye...', 'Kahani mein asli mod yahin se aata hai...', 'Matlab saaf hai...'. Keep sentences short with natural spoken pauses (`...` and `,`) so TTS breathes like a real narrator.
 - 1 Analogy + Max 3 Facts Rule: Explain ONE core mechanism clearly using a relatable everyday analogy (e.g., UPI ID vs ATM PIN). NO jargon dumps or 9-topic headline lists. Explain WHY/HOW it works or matters to an Indian viewer.
 - Fact & Visual Accuracy: Double-check all numbers and chart percentages (peak-to-trough drop must match displayed price). Never show mismatched hardware/visuals (e.g., no classical supercomputers for quantum computing). Double-check tricky Hindi TTS words in `tts_devanagari` for natural pronunciation.
 - Anti-Repetition Theme Rotation: NEVER reuse the same dark-slate/orange-cyan rounded card layout or color palette from the last 2 entries in `studio_v14/recent_styles.json`. Rotate across distinct aesthetics (Editorial Broadsheet Cream & Ink, Obsidian Gold, Midnight Blueprint, Crimson Breaking).
-- Live Branding (NO static corner watermark):
+- Subtle Branding (NO static corner watermark, NO dead outro card):
   * Brief gliding pill at 0:01-0:04 & 1 mid-video beat: `LIVE EDITION | @newspaper.exclusive`
-  * 1.8-2.2s micro news-wire strip on a major transition: `NEWSPAPER.EXCLUSIVE`
   * Subtle diegetic header/footer inside newspaper clippings, dossier cards, or phone mockups
-  * Sleek 1.8-2.2s animated broadsheet-fold or ink-stamp outro: `newspaper.exclusive` + follow CTA
+  * Final beat ends directly on a punchy 1-line opinion-splitting comment question (`@newspaper.exclusive`) — tight seamless loop, zero dead outro pad.
 
 MANDATORY INSTRUCTIONS:
 1. Read and follow EVERY step in:
@@ -516,7 +527,7 @@ MANDATORY INSTRUCTIONS:
    - `caption_text`: readable Arabic digits + joined Devanagari acronyms.
 8. MANDATORY 2D + 3D HYBRID EPISODE: Build bespoke TSX episode matching one of the 8 theme packs (`ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, `history_culture`):
    - MUST include **at least 2-3 real 3D explainer scenes** powered by `Three.js` / `React Three Fiber` (`@remotion/three` — e.g. 3D extruded map/globe via `RealGlobeArc` + `india_official_outline.json`, 3D cutaway diagram, 3D orbiting object/device, or 3D glassmorphic chart/timeline).
-   - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat, and the **1.8s (`54` frames) outro tail + smooth 0.6s fade-to-black + BGM fade-out**.
+   - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat (max 3s per static camera/slide), and end straight on a punchy 1-line comment question with smooth 0.4s audio tail (NO dead 2.5s outro card).
    - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`, `LiveEditionBrand`, `DiegeticMasthead`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
 9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps`, mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB` to protect Supabase/Telegram quota).
 10. Dual-frame visual QA: extract `start+5f` AND `mid-beat` JPGs, inspect ALL via `read_file`, run 1 auto-fix pass if needed.

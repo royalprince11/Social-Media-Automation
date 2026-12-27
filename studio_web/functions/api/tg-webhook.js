@@ -7,6 +7,7 @@ import {
   normalizeJobType,
   normalizeQueueSource,
   normalizeRunnerPreference,
+  sanitizePublicCaption,
   sbRest,
   sbStorageGetJson,
   sbStoragePutJson,
@@ -125,7 +126,7 @@ async function openCaptionEditorMenu({ env, tg, chatId, queueId }) {
   }
   const seo = (row.seo_json && typeof row.seo_json === "object") ? row.seo_json : {};
   const title = String(seo.yt_title || row.topic || "(empty)");
-  const desc = String(seo.description || "(empty)");
+  const desc = sanitizePublicCaption(String(seo.description || "")) || "(empty)";
   const tags = Array.isArray(seo.yt_hashtags) ? seo.yt_hashtags.join(" ") : (Array.isArray(seo.ig_hashtags) ? seo.ig_hashtags.join(" ") : "(none)");
   const text = [
     `✏️ Edit Caption — Queue #${qid}`,
@@ -174,7 +175,7 @@ async function applyCaptionFieldEdit({ env, tg, chatId, queueId, field, value })
     seo.yt_title = val.slice(0, 95);
     preview = seo.yt_title;
   } else if (field === "description") {
-    seo.description = val.slice(0, 4800);
+    seo.description = sanitizePublicCaption(val).slice(0, 4800);
     preview = seo.description.slice(0, 350) + (seo.description.length > 350 ? "..." : "");
   } else if (field === "hashtags") {
     const tags = val

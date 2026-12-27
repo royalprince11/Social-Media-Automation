@@ -133,6 +133,10 @@ jobs:
               fh.write(f\"target_queue_id={str(res.get('target_queue_id') or '').strip()}\n\")
           "
 
+      - name: Auto-approve aged QA-PASS awaiting_approval jobs (hands-off timeout)
+        if: github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *'
+        run: python scripts/auto_approve_pending.py
+
       - name: Set up Node 22 (cached npm)
         if: steps.guard.outputs.should_run == 'true'
         uses: actions/setup-node@v4

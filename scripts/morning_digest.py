@@ -201,6 +201,17 @@ def run_send(env: Dict[str, str], dry_run: bool = False) -> int:
         print("[DIGEST] No trend candidates found.", flush=True)
         return 0
 
+    try:
+        from scripts.viral_brain import get_channel_feedback, rerank_topics_for_virality
+        fb = get_channel_feedback(
+            str(env.get("SUPABASE_URL") or ""),
+            str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or ""),
+        )
+        raw_cands = rerank_topics_for_virality(raw_cands, feedback=fb)
+        print(f"[DIGEST] Viral rerank applied ({fb.get('note', '')})", flush=True)
+    except Exception as exc:
+        print(f"[DIGEST WARN] Viral rerank skipped: {type(exc).__name__}", flush=True)
+
     items: List[Dict[str, Any]] = []
     for i, c in enumerate(raw_cands[:8], 1):
         items.append({
@@ -209,6 +220,7 @@ def run_send(env: Dict[str, str], dry_run: bool = False) -> int:
             "niche": str(c.get("niche") or "breaking_news").strip(),
             "score": round(float(c.get("score") or 0.0), 1),
             "viewer_score": c.get("viewer_score"),
+            "virality_score": c.get("virality_score"),
             "age_hours": c.get("age_hours"),
             "hook_angle": str(c.get("hook_angle") or "").strip()[:100],
         })
