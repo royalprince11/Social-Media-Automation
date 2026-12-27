@@ -71,11 +71,94 @@ VALID_STATUSES = {
 }
 DONE_TODAY_STATUSES = ("awaiting_approval", "approved", "scheduled", "published", "completed")
 DEDUPE_STATUSES = ("pending", "claimed_local", "claimed_gh", "awaiting_approval", "approved", "scheduled", "published", "completed")
+DUP_GUARD_STATUSES = ("pending", "claimed_local", "claimed_gh", "awaiting_approval", "scheduled", "published")
+_TOPIC_STOPWORDS = {
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
+    "in", "on", "at", "to", "for", "of", "and", "or", "but", "with", "from",
+    "by", "as", "about", "into", "over", "after", "before", "how", "why",
+    "what", "when", "where", "who", "this", "that", "these", "those", "it",
+    "its", "new", "latest", "update", "updates", "news", "breaking", "report",
+    "reports", "says", "said", "ka", "ki", "ke", "ko", "me", "mein", "se",
+    "par", "pe", "hai", "hain", "tha", "thi", "kya", "kyu", "kyun", "aur",
+    "ya", "bhi", "ne", "ho", "hua", "hui", "will", "can", "may", "now",
+}
 
 
 def slugify_topic(text: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", str(text or "").lower()).strip("-")
     return s[:64] or "untitled"
+
+
+def normalize_topic_for_dedupe(text: str) -> Tuple[str, str, set[str]]:
+    """Normalize headline for 7-day duplicate checks: strip publisher suffix, punctuation & stopwords."""
+    raw = re.sub(r"\s+", " ", str(text or "")).strip()
+    # Strip trailing publisher suffix after ' - ', ' | ', ' — ', ' – ' when short (<= 35 chars, <= 5 words)
+    m = re.match(r"^(.+?)\s+(?:[-|—–])\s+([^-|—–]{2,35})$", raw)
+    if m and len(m.group(1).split()) >= 3 and len(m.group(2).split()) <= 5:
+        raw = m.group(1).strip()
+    cleaned = re.sub(r"[^a-z0-9\u0900-\u097f\s]+", " ", raw.lower())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    slug = re.sub(r"[^a-z0-9\u0900-\u097f]+", "-", cleaned).strip("-")[:64]
+    tokens = {
+        tok for tok in cleaned.split()
+        if len(tok) >= 2 and tok not in _TOPIC_STOPWORDS
+    }
+    return cleaned, slug, tokens
+
+
+def topic_token_jaccard(tokens_a: set[str], tokens_b: set[str]) -> float:
+    if not tokens_a or not tokens_b:
+        return 0.0
+    union = tokens_a | tokens_b
+    return (len(tokens_a & tokens_b) / len(union)) if union else 0.0
+
+
+def is_duplicate_topic(
+    topic_a: str,
+    topic_b: str,
+    *,
+    threshold: float = 0.78,
+    min_words: int = 3,
+) -> bool:
+    """True when normalized slugs match or meaningful token Jaccard >= threshold (min_words each)."""
+    _, slug_a, tok_a = normalize_topic_for_dedupe(topic_a)
+    _, slug_b, tok_b = normalize_topic_for_dedupe(topic_b)
+    if slug_a and slug_b and slug_a == slug_b:
+        return True
+    if len(tok_a) >= min_words and len(tok_b) >= min_words:
+        return topic_token_jaccard(tok_a, tok_b) >= threshold
+    return False
+
+
+def find_recent_duplicate_job(
+    topic: str,
+    *,
+    days: int = 7,
+    threshold: float = 0.78,
+    min_words: int = 3,
+    env: Optional[Dict[str, str]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Return matching episode_queue row created within `days` ignoring failed/rejected rows."""
+    cutoff_iso = _utc_iso(_utc_now() - timedelta(days=max(1, int(days))))
+    st_csv = ",".join(DUP_GUARD_STATUSES)
+    ok_d, _, rows, err_d = _rest_request(
+        "GET",
+        TABLE,
+        f"job_type=eq.create&status=in.({st_csv})&created_at=gte.{quote(cutoff_iso)}"
+        "&select=id,topic,topic_slug,status,runner_preference,niche,created_at&order=created_at.desc&limit=100",
+        env=env,
+    )
+    if not ok_d or not isinstance(rows, list):
+        return None
+    _, target_slug, _ = normalize_topic_for_dedupe(topic)
+    for row in rows:
+        cand_topic = str(row.get("topic") or "")
+        cand_slug = str(row.get("topic_slug") or "")
+        if target_slug and cand_slug and target_slug == cand_slug:
+            return row
+        if is_duplicate_topic(topic, cand_topic, threshold=threshold, min_words=min_words):
+            return row
+    return None
 
 
 def _utc_now() -> datetime:
@@ -874,19 +957,16 @@ def enqueue_job(
         clean_source = "local_cli"
     slug = slugify_topic(clean_topic)
 
-    # Dedupe only fresh `create` jobs (`edit_episode` is intentionally allowed on an existing episode).
+    # 7-day duplicate guard only on fresh `create` jobs (ignores rejected/failed so retries work).
     if jtype == "create" and not allow_duplicate:
-        st_csv = ",".join(DEDUPE_STATUSES)
-        ok_d, _, rows, err_d = _rest_request(
-            "GET",
-            TABLE,
-            f"topic_slug=eq.{quote(slug)}&job_type=eq.create&status=in.({st_csv})&order=created_at.desc&limit=1",
-            env=env,
-        )
-        if not ok_d:
-            return {"ok": False, "error": f"dedupe_check_failed:{err_d}"}
-        if isinstance(rows, list) and rows:
-            return {"ok": True, "deduped": True, "job": rows[0]}
+        dup_row = find_recent_duplicate_job(clean_topic, days=7, env=env)
+        if dup_row:
+            return {
+                "ok": True,
+                "deduped": True,
+                "job": dup_row,
+                "message": f"Already queued/published as #{dup_row.get('id')} ({dup_row.get('status')})",
+            }
 
     payload: Dict[str, Any] = {
         "job_type": jtype,

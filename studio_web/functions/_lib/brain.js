@@ -9,7 +9,7 @@
  * - 100% zero-cost (no paid APIs).
  */
 
-import { getGhConfig, getSbConfig, ghFetch, istNow, normalizeJobType, normalizeQueueSource, normalizeRunnerPreference, sbRest } from "../../_lib/backend.js";
+import { findRecentDuplicateJob, getGhConfig, getSbConfig, ghFetch, istNow, normalizeJobType, normalizeQueueSource, normalizeRunnerPreference, sbRest } from "../../_lib/backend.js";
 import { addWatchlistCreator, isInstagramConnected, loadWatchlist, removeWatchlistCreator } from "../api/watchlist.js";
 
 const HYBRID_WORKFLOW = "hybrid_shorts_autopilot.yml";
@@ -724,14 +724,14 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
 
     const slug = slugifyTopic(topic);
     if (jobType === "create") {
-      const dup = await rest(env, `episode_queue?topic_slug=eq.${encodeURIComponent(slug)}&job_type=eq.create&status=in.(pending,claimed_local,claimed_gh,awaiting_approval,approved,scheduled,published,completed)&limit=1`);
-      if (dup.ok && Array.isArray(dup.data) && dup.data[0]) {
-        const dRow = dup.data[0];
+      const dupRes = await findRecentDuplicateJob(env, topic, { days: 7, sbRestFn: rest });
+      if (dupRes.duplicate) {
+        const dRow = dupRes.duplicate;
         return {
           ok: true,
           deduped: true,
           job: dRow,
-          summary: `Already in queue (#${dRow.id} · ${dRow.status} · pref=${dRow.runner_preference}): ${dRow.topic}\nUse update_job_runner(job_id=${dRow.id}, runner_preference='github') to run on GitHub, or cancel_job(job_id=${dRow.id}) to reject it.`,
+          summary: `Already queued/published as #${dRow.id} (${dRow.status} · pref=${dRow.runner_preference}): ${dRow.topic}\nUse update_job_runner(job_id=${dRow.id}, runner_preference='github') to switch runner, or cancel_job(job_id=${dRow.id}) to reject it.`,
         };
       }
     }

@@ -71,3 +71,10 @@ _state/agent_env.local
 _state/PROJECT_MEMORY.md
 
 _backup_patch_*/
+_backup_env_*
+_backup_*/
+CHATGPT_HANDOFF_BUNDLE.zip
+v4_output/
+v6_output/
+smoke_*.py
+verify_ui.py

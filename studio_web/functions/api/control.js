@@ -363,5 +363,25 @@ export async function onRequestPost({ request, env }) {
     return jsonResp({ ok: d.ok, message: d.ok ? "Social sync dispatched!" : d.error, error: d.error }, d.ok ? 200 : 502);
   }
 
+  if (action === "run_digest") {
+    const gh = getGhConfig(env);
+    if (!gh.configured) return jsonResp({ ok: false, error: "GITHUB_PAT missing in Cloudflare Pages env." }, 400);
+    const d = await ghFetch(env, `/repos/${gh.repo}/actions/workflows/hybrid_shorts_autopilot.yml/dispatches`, {
+      method: "POST",
+      body: { ref: "main", inputs: { topic: "", niche: "breaking_news", force_run: false, queue_id: "" } },
+    });
+    return jsonResp({ ok: d.ok, message: d.ok ? "Morning Digest dispatched! Check Telegram in ~15-30s." : d.error, error: d.error }, d.ok ? 200 : 502);
+  }
+
+  if (action === "run_vault") {
+    const gh = getGhConfig(env);
+    if (!gh.configured) return jsonResp({ ok: false, error: "GITHUB_PAT missing in Cloudflare Pages env." }, 400);
+    const d = await ghFetch(env, `/repos/${gh.repo}/actions/workflows/vault_curator_autopilot.yml/dispatches`, {
+      method: "POST",
+      body: { ref: "main", inputs: { max_packs: "1", niche: String(body.niche || "").trim() } },
+    });
+    return jsonResp({ ok: d.ok, message: d.ok ? "Vault Curator dispatched!" : d.error, error: d.error }, d.ok ? 200 : 502);
+  }
+
   return jsonResp({ ok: false, error: `Unknown control action: ${action}` }, 400);
 }

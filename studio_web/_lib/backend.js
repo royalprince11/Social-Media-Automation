@@ -322,6 +322,97 @@ export function normalizeQueueStatus(raw) {
   return VALID_QUEUE_STATUSES.includes(s) ? s : "pending";
 }
 
+export const DUP_GUARD_STATUSES = [
+  "pending",
+  "claimed_local",
+  "claimed_gh",
+  "awaiting_approval",
+  "scheduled",
+  "published",
+];
+
+const _TOPIC_STOPWORDS = new Set([
+  "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
+  "in", "on", "at", "to", "for", "of", "and", "or", "but", "with", "from",
+  "by", "as", "about", "into", "over", "after", "before", "how", "why",
+  "what", "when", "where", "who", "this", "that", "these", "those", "it",
+  "its", "new", "latest", "update", "updates", "news", "breaking", "report",
+  "reports", "says", "said", "ka", "ki", "ke", "ko", "me", "mein", "se",
+  "par", "pe", "hai", "hain", "tha", "thi", "kya", "kyu", "kyun", "aur",
+  "ya", "bhi", "ne", "ho", "hua", "hui", "will", "can", "may", "now",
+]);
+
+export function normalizeTopicForDedupe(text) {
+  let raw = String(text || "").replace(/\s+/g, " ").trim();
+  // Strip short trailing publisher suffix after ' - ', ' | ', ' — ', ' – '
+  const m = raw.match(/^(.+?)\s+(?:[-|—–])\s+([^-|—–]{2,35})$/);
+  if (m && m[1].trim().split(/\s+/).length >= 3 && m[2].trim().split(/\s+/).length <= 5) {
+    raw = m[1].trim();
+  }
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const slug = cleaned
+    .replace(/[^a-z0-9\u0900-\u097f]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  const tokens = new Set(
+    cleaned
+      .split(" ")
+      .filter((tok) => tok.length >= 2 && !_TOPIC_STOPWORDS.has(tok))
+  );
+  return { cleaned, slug, tokens };
+}
+
+export function topicTokenJaccard(tokensA, tokensB) {
+  if (!tokensA?.size || !tokensB?.size) return 0;
+  let inter = 0;
+  for (const t of tokensA) {
+    if (tokensB.has(t)) inter += 1;
+  }
+  const union = tokensA.size + tokensB.size - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+export function isDuplicateTopic(topicA, topicB, { threshold = 0.78, minWords = 3 } = {}) {
+  const a = normalizeTopicForDedupe(topicA);
+  const b = normalizeTopicForDedupe(topicB);
+  if (a.slug && b.slug && a.slug === b.slug) return true;
+  if (a.tokens.size >= minWords && b.tokens.size >= minWords) {
+    return topicTokenJaccard(a.tokens, b.tokens) >= threshold;
+  }
+  return false;
+}
+
+export async function findRecentDuplicateJob(
+  env,
+  topic,
+  { days = 7, threshold = 0.78, minWords = 3, sbRestFn = sbRest } = {}
+) {
+  const cutoffIso = new Date(Date.now() - Math.max(1, Number(days) || 7) * 86400 * 1000).toISOString();
+  const stCsv = DUP_GUARD_STATUSES.join(",");
+  const res = await sbRestFn(
+    env,
+    `episode_queue?job_type=eq.create&status=in.(${stCsv})&created_at=gte.${encodeURIComponent(cutoffIso)}&select=id,topic,topic_slug,status,runner_preference,niche,created_at&order=created_at.desc&limit=100`
+  );
+  if (!res?.ok || !Array.isArray(res.data)) {
+    return { ok: Boolean(res?.ok), duplicate: null, error: res?.error || "", missingTable: Boolean(res?.missingTable) };
+  }
+  const target = normalizeTopicForDedupe(topic);
+  for (const row of res.data) {
+    if (!row || !DUP_GUARD_STATUSES.includes(String(row.status || ""))) continue;
+    if (target.slug && row.topic_slug && target.slug === String(row.topic_slug)) {
+      return { ok: true, duplicate: row, error: "", missingTable: false };
+    }
+    if (isDuplicateTopic(topic, row.topic || "", { threshold, minWords })) {
+      return { ok: true, duplicate: row, error: "", missingTable: false };
+    }
+  }
+  return { ok: true, duplicate: null, error: "", missingTable: false };
+}
+
 export function jsonResp(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,

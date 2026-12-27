@@ -326,6 +326,8 @@
                 <div class="panel-head">
                   <h2>Quick Dispatch</h2>
                   <div class="row-gap">
+                    <button type="button" class="btn btn-ghost btn-xs" data-action="run-digest">Run Digest</button>
+                    <button type="button" class="btn btn-ghost btn-xs" data-action="run-vault">Run Vault</button>
                     <button type="button" id="queueTrendBtn" class="btn btn-ghost btn-xs" data-action="queue-top-trend">+ Queue Top Trend</button>
                     <button type="button" id="automationToggle" class="toggle-btn" data-action="toggle-automation">ON</button>
                   </div>
@@ -575,11 +577,29 @@
             </div>
             <button type="button" id="syncAnalyticsBtn" class="btn btn-primary btn-sm">↻ Sync Now</button>
           </div>
+          <div id="analyticsPrivateBanner" class="warn-banner hidden"></div>
           <div class="kpi-strip">
             <div class="kpi-box glass-card"><span class="kpi-label">Total Views</span><strong class="tabular" id="kpiViews">0</strong></div>
             <div class="kpi-box glass-card"><span class="kpi-label">Total Likes</span><strong class="tabular" id="kpiLikes">0</strong></div>
             <div class="kpi-box glass-card"><span class="kpi-label">Total Comments</span><strong class="tabular" id="kpiComments">0</strong></div>
             <div class="kpi-box glass-card"><span class="kpi-label">Avg Engagement</span><strong class="tabular" id="kpiEng">0%</strong></div>
+          </div>
+          <div class="grid-2" id="analyticsBreakdownGrid">
+            <div class="panel glass-card">
+              <div class="panel-head">
+                <h3>By Niche (30d)</h3>
+                <span class="muted xs mono" id="analyticsPipeTotal">0 jobs</span>
+              </div>
+              <div id="analyticsByNiche" class="stage-bars"></div>
+            </div>
+            <div class="panel glass-card">
+              <div class="panel-head">
+                <h3>By Runner &amp; Outcome (30d)</h3>
+                <span class="muted xs mono">Local 3D vs Cloud 2D</span>
+              </div>
+              <div id="analyticsByRunner" class="stage-bars"></div>
+              <div id="analyticsOutcomes" class="outcome-pills"></div>
+            </div>
           </div>
           <div class="panel glass-card">
             <div class="panel-head"><h2>Video Ranking Board</h2></div>

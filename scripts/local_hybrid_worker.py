@@ -660,6 +660,41 @@ def _poll_agent_until_done(
     return "timeout", f"exceeded_{timeout_sec}s_last={last_state}"
 
 
+class _KeepSystemAwake:
+    """Keep Windows awake during active renders while allowing the display to turn off."""
+
+    ES_CONTINUOUS = 0x80000000
+    ES_SYSTEM_REQUIRED = 0x00000001
+
+    def __init__(self) -> None:
+        self._active = False
+
+    def __enter__(self) -> "_KeepSystemAwake":
+        if os.name == "nt":
+            try:
+                import ctypes
+
+                ctypes.windll.kernel32.SetThreadExecutionState(
+                    self.ES_CONTINUOUS | self.ES_SYSTEM_REQUIRED
+                )
+                self._active = True
+                print("[LOCAL-WORKER] Sleep-inhibit ON (ES_SYSTEM_REQUIRED; screen may turn off)", flush=True)
+            except Exception as exc:
+                print(f"[LOCAL-WORKER WARN] Sleep-inhibit unavailable: {type(exc).__name__}", flush=True)
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._active:
+            try:
+                import ctypes
+
+                ctypes.windll.kernel32.SetThreadExecutionState(self.ES_CONTINUOUS)
+                print("[LOCAL-WORKER] Sleep-inhibit OFF", flush=True)
+            except Exception:
+                pass
+            self._active = False
+
+
 def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
     qid = int(job["id"])
     jtype = str(job.get("job_type") or "create")
@@ -670,95 +705,96 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
     emit_event(qid, "coding_tsx", 5, f"Claimed by local worker ({jtype}, approval={approval_mode})", env=env)
 
     hb = HeartbeatLoop(qid, interval_sec=HEARTBEAT_SEC)
-    hb.start()
-    try:
-        if not AGENTAPI_BAT.is_file():
-            msg = f"[LOCAL v15] agentapi.bat missing at {AGENTAPI_BAT}. Releasing #{qid} for GH fallback."
-            job_queue.mark_failed(qid, "agentapi_bat_missing", release_to_pending=True, env=env)
-            send_telegram_alert(msg, env=env)
-            return 1
-
-        env_ready, child_env, env_reason = _resolve_agent_runtime_env(env)
-        if not env_ready:
-            action_msg = _actionable_missing_env_msg(env_reason)
-            print(f"[LOCAL-WORKER] {action_msg}", flush=True)
-            job_queue.mark_failed(qid, env_reason, release_to_pending=True, env=env)
-            send_telegram_alert(f"[LOCAL v15] #{qid} re-queued: {action_msg}", env=env)
-            return 1
-
-        prompt_file = _write_prompt_file(qid, build_episode_prompt(job, approval_mode=approval_mode))
-        cmd = _build_launch_cmd(qid, prompt_file, topic, job_type=jtype)
-        send_telegram_alert(
-            f"[LOCAL v15] Started queue #{qid} ({jtype})\nTopic: {topic}\nNiche: {niche}\nApproval: {approval_mode}",
-            env=env,
-        )
-
+    with _KeepSystemAwake():
+        hb.start()
         try:
-            proc = subprocess.run(cmd, cwd=str(ROOT_DIR), env=child_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, creationflags=_NO_WIN)
-        except Exception as exc:
-            reason = f"agentapi_launch_exception:{type(exc).__name__}:{str(exc)[:180]}"
-            job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-            send_telegram_alert(f"[LOCAL v15] Desktop app unreachable for #{qid}: {reason}. Re-queued.", env=env)
-            return 1
+            if not AGENTAPI_BAT.is_file():
+                msg = f"[LOCAL v15] agentapi.bat missing at {AGENTAPI_BAT}. Releasing #{qid} for GH fallback."
+                job_queue.mark_failed(qid, "agentapi_bat_missing", release_to_pending=True, env=env)
+                send_telegram_alert(msg, env=env)
+                return 1
 
-        combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-        if proc.returncode != 0:
-            reason = f"agentapi_rc_{proc.returncode}:{combined[:240]}"
-            job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-            send_telegram_alert(f"[LOCAL v15] Launch failed for #{qid}: {reason}. Re-queued.", env=env)
-            return 1
+            env_ready, child_env, env_reason = _resolve_agent_runtime_env(env)
+            if not env_ready:
+                action_msg = _actionable_missing_env_msg(env_reason)
+                print(f"[LOCAL-WORKER] {action_msg}", flush=True)
+                job_queue.mark_failed(qid, env_reason, release_to_pending=True, env=env)
+                send_telegram_alert(f"[LOCAL v15] #{qid} re-queued: {action_msg}", env=env)
+                return 1
 
-        conv_id = _extract_conversation_id(combined)
-        if not conv_id:
-            reason = f"no_conversation_id_parsed:{combined[:220]}"
-            job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-            send_telegram_alert(f"[LOCAL v15] Could not parse conversation_id for #{qid}: {reason}", env=env)
-            return 1
+            prompt_file = _write_prompt_file(qid, build_episode_prompt(job, approval_mode=approval_mode))
+            cmd = _build_launch_cmd(qid, prompt_file, topic, job_type=jtype)
+            send_telegram_alert(
+                f"[LOCAL v15] Started queue #{qid} ({jtype})\nTopic: {topic}\nNiche: {niche}\nApproval: {approval_mode}",
+                env=env,
+            )
 
-        emit_event(qid, "coding_tsx", 12, f"Launched Antigravity Pro conv={conv_id}", env=env)
-        outcome, detail = _poll_agent_until_done(conv_id, qid, child_env=child_env, timeout_sec=JOB_TIMEOUT_SEC)
-        print(f"[LOCAL-WORKER] Finished queue_id={qid} outcome={outcome} detail={detail}", flush=True)
-
-        if outcome == "completed":
-            seo_packager.cleanup_old_assets(keep_latest=3)
-            return 0
-        if outcome == "timeout":
-            # [PATCH] timeout_terminal_guard — avoid false alarm if Antigravity just finalized
-            _cur_st = ""
             try:
-                _u = str(env.get("SUPABASE_URL") or "").strip().rstrip("/")
-                _k = str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or "").strip()
-                if _u and _k:
-                    _cr = httpx.get(f"{_u}/rest/v1/episode_queue?id=eq.{qid}&select=status&limit=1", headers={"apikey": _k, "Authorization": f"Bearer {_k}"}, timeout=10.0)
-                    if _cr.status_code == 200 and _cr.json():
-                        _cur_st = str(_cr.json()[0].get("status") or "")
-            except Exception:
-                pass
-            if _cur_st in TERMINAL_OK_STATUSES:
+                proc = subprocess.run(cmd, cwd=str(ROOT_DIR), env=child_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, creationflags=_NO_WIN)
+            except Exception as exc:
+                reason = f"agentapi_launch_exception:{type(exc).__name__}:{str(exc)[:180]}"
+                job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+                send_telegram_alert(f"[LOCAL v15] Desktop app unreachable for #{qid}: {reason}. Re-queued.", env=env)
+                return 1
+
+            combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+            if proc.returncode != 0:
+                reason = f"agentapi_rc_{proc.returncode}:{combined[:240]}"
+                job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+                send_telegram_alert(f"[LOCAL v15] Launch failed for #{qid}: {reason}. Re-queued.", env=env)
+                return 1
+
+            conv_id = _extract_conversation_id(combined)
+            if not conv_id:
+                reason = f"no_conversation_id_parsed:{combined[:220]}"
+                job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+                send_telegram_alert(f"[LOCAL v15] Could not parse conversation_id for #{qid}: {reason}", env=env)
+                return 1
+
+            emit_event(qid, "coding_tsx", 12, f"Launched Antigravity Pro conv={conv_id}", env=env)
+            outcome, detail = _poll_agent_until_done(conv_id, qid, child_env=child_env, timeout_sec=JOB_TIMEOUT_SEC)
+            print(f"[LOCAL-WORKER] Finished queue_id={qid} outcome={outcome} detail={detail}", flush=True)
+
+            if outcome == "completed":
                 seo_packager.cleanup_old_assets(keep_latest=3)
                 return 0
-            job_queue.mark_failed(qid, f"timeout:{detail}", release_to_pending=False, env=env)
-            send_telegram_alert(f"[LOCAL v15] Timeout ({int(JOB_TIMEOUT_SEC // 60)}m) on #{qid} ({topic}). conv={conv_id}.", env=env)
-            return 1
+            if outcome == "timeout":
+                # [PATCH] timeout_terminal_guard — avoid false alarm if Antigravity just finalized
+                _cur_st = ""
+                try:
+                    _u = str(env.get("SUPABASE_URL") or "").strip().rstrip("/")
+                    _k = str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or "").strip()
+                    if _u and _k:
+                        _cr = httpx.get(f"{_u}/rest/v1/episode_queue?id=eq.{qid}&select=status&limit=1", headers={"apikey": _k, "Authorization": f"Bearer {_k}"}, timeout=10.0)
+                        if _cr.status_code == 200 and _cr.json():
+                            _cur_st = str(_cr.json()[0].get("status") or "")
+                except Exception:
+                    pass
+                if _cur_st in TERMINAL_OK_STATUSES:
+                    seo_packager.cleanup_old_assets(keep_latest=3)
+                    return 0
+                job_queue.mark_failed(qid, f"timeout:{detail}", release_to_pending=False, env=env)
+                send_telegram_alert(f"[LOCAL v15] Timeout ({int(JOB_TIMEOUT_SEC // 60)}m) on #{qid} ({topic}). conv={conv_id}.", env=env)
+                return 1
 
-        job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
-        send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
-        return 1
-    except Exception as exc:
-        tb_txt = traceback.format_exc()
-        print(f"[LOCAL-WORKER CRASH] queue_id={qid}\n{tb_txt}", flush=True)
-        reason = f"local_worker_crash:{type(exc).__name__}:{str(exc)[:220]}"
-        try:
-            job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-        except Exception:
-            pass
-        try:
-            send_telegram_alert(f"[LOCAL v15] Worker crash on #{qid} ({topic}): {reason}. Released cleanly.", env=env)
-        except Exception:
-            pass
-        return 1
-    finally:
-        hb.stop()
+            job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
+            send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
+            return 1
+        except Exception as exc:
+            tb_txt = traceback.format_exc()
+            print(f"[LOCAL-WORKER CRASH] queue_id={qid}\n{tb_txt}", flush=True)
+            reason = f"local_worker_crash:{type(exc).__name__}:{str(exc)[:220]}"
+            try:
+                job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+            except Exception:
+                pass
+            try:
+                send_telegram_alert(f"[LOCAL v15] Worker crash on #{qid} ({topic}): {reason}. Released cleanly.", env=env)
+            except Exception:
+                pass
+            return 1
+        finally:
+            hb.stop()
 
 
 def print_optional_schtasks_note() -> None:

@@ -931,15 +931,102 @@ def _harvest_ytdlp_clip_failsoft(
 # =========================================================================
 # YOUTUBE RSS + TRANSCRIPT + LLM CURATOR (CONFIG-DRIVEN, 8 CANONICAL NICHES)
 # =========================================================================
+_WATCHLIST_NICHE_MAP: Dict[str, str] = {
+    "ai_tech": "ai_tech",
+    "tech_ai": "ai_tech",
+    "space_science": "ai_tech",
+    "science_mystery": "ai_tech",
+    "geopolitics": "geopolitics",
+    "india_geopolitics": "geopolitics",
+    "defense_security": "geopolitics",
+    "cricket_sports": "cricket_sports",
+    "sports_culture": "cricket_sports",
+    "bollywood_ent": "bollywood_ent",
+    "entertainment": "bollywood_ent",
+    "finance_business": "finance_business",
+    "finance_policy": "finance_business",
+    "breaking_disaster": "breaking_disaster",
+    "breaking_news": "breaking_disaster",
+    "crime_noir": "breaking_disaster",
+    "india_stories": "india_stories",
+    "health_medical": "india_stories",
+    "history_culture": "history_culture",
+    "history_archive": "history_culture",
+    "history_untold": "history_culture",
+}
+
+
+def _norm_channel_dedupe_key(val: str) -> str:
+    s = str(val or "").strip().lower()
+    s = re.sub(r"^https?://(?:www\.|m\.)?youtube\.com/", "", s)
+    s = s.strip("/").lstrip("@")
+    return s
+
+
 def _load_vault_channel_config() -> Dict[str, List[Dict[str, str]]]:
-    if not VAULT_CHANNELS_CFG.is_file():
-        return {}
-    try:
-        data = json.loads(VAULT_CHANNELS_CFG.read_text(encoding="utf-8"))
-        niches = data.get("niches") if isinstance(data, dict) else {}
-        return niches if isinstance(niches, dict) else {}
-    except Exception:
-        return {}
+    niches: Dict[str, List[Dict[str, str]]] = {}
+    if VAULT_CHANNELS_CFG.is_file():
+        try:
+            data = json.loads(VAULT_CHANNELS_CFG.read_text(encoding="utf-8"))
+            raw_niches = data.get("niches") if isinstance(data, dict) else {}
+            if isinstance(raw_niches, dict):
+                for nk, items in raw_niches.items():
+                    if isinstance(items, list):
+                        niches[str(nk)] = [dict(it) for it in items if isinstance(it, dict)]
+        except Exception:
+            pass
+
+    # Merge enabled YouTube creators from Supabase `system_settings.creator_watchlist` (fail-soft)
+    sb_url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+    sb_key = ((os.getenv("SUPABASE_SERVICE_ROLE_KEY") or "").strip() or (os.getenv("SUPABASE_KEY") or "").strip())
+    if sb_url and sb_key:
+        try:
+            seen_keys: set[str] = set()
+            for items in niches.values():
+                for ch in items:
+                    for fld in ("handle", "channel_id", "url"):
+                        nk_val = _norm_channel_dedupe_key(str(ch.get(fld) or ""))
+                        if nk_val:
+                            seen_keys.add(nk_val)
+            r = httpx.get(
+                f"{sb_url}/rest/v1/system_settings?key=eq.creator_watchlist&select=value_json&limit=1",
+                headers={"apikey": sb_key, "Authorization": f"Bearer {sb_key}"},
+                timeout=10.0,
+            )
+            if r.status_code == 200:
+                rows = r.json()
+                wl = rows[0].get("value_json") if (isinstance(rows, list) and rows and isinstance(rows[0], dict)) else []
+                if isinstance(wl, list):
+                    added = 0
+                    for entry in wl:
+                        if not isinstance(entry, dict) or entry.get("enabled") is False:
+                            continue
+                        plat = str(entry.get("platform") or "").strip().lower()
+                        if plat not in ("youtube", "yt"):
+                            continue
+                        raw_h = str(entry.get("handle") or "").strip()
+                        raw_cid = str(entry.get("channel_id") or "").strip()
+                        raw_url = str(entry.get("url") or "").strip()
+                        keys = [k for k in (_norm_channel_dedupe_key(raw_h), _norm_channel_dedupe_key(raw_cid), _norm_channel_dedupe_key(raw_url)) if k]
+                        if not keys or any(k in seen_keys for k in keys):
+                            continue
+                        mapped_niche = _WATCHLIST_NICHE_MAP.get(str(entry.get("niche") or "").strip().lower(), "breaking_disaster")
+                        if mapped_niche not in ALL_NICHES:
+                            mapped_niche = "breaking_disaster"
+                        niches.setdefault(mapped_niche, []).append({
+                            "handle": raw_h or raw_cid,
+                            "channel_id": raw_cid,
+                            "name": str(entry.get("label") or entry.get("name") or raw_h or raw_cid)[:80],
+                            "region": str(entry.get("region") or "IN").upper(),
+                            "source": "watchlist",
+                        })
+                        seen_keys.update(keys)
+                        added += 1
+                    if added:
+                        print(f"[Newsroom] Synced {added} YouTube creator(s) from creator_watchlist.", flush=True)
+        except Exception as exc:
+            print(f"[Newsroom WARN] creator_watchlist sync skipped: {type(exc).__name__}", flush=True)
+    return niches
 
 
 def _load_yt_cid_cache() -> Dict[str, Dict[str, Any]]:

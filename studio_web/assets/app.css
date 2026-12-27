@@ -1091,6 +1091,25 @@ button svg, a svg { pointer-events: none; flex-shrink: 0; }
 .stage-bar-track { height: 9px; border-radius: 999px; background: var(--glass-inset); overflow: hidden; pointer-events: none; }
 .stage-bar-fill { display: block; height: 100%; border-radius: 999px; transition: width 0.5s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none; }
 .stage-bar-val { font-family: var(--font-mono); font-size: 11.5px; font-weight: 700; color: var(--text); text-align: right; pointer-events: none; }
+.analytics-bar-row {
+  display: grid;
+  grid-template-columns: 112px 1fr 34px;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 2px;
+}
+.outcome-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.fill-sky { background: linear-gradient(90deg, #0284c7, var(--sky)); }
+.fill-green { background: linear-gradient(90deg, #059669, var(--green)); }
+.fill-amber { background: linear-gradient(90deg, #d97706, var(--amber)); }
+.fill-slate { background: linear-gradient(90deg, #64748b, #94a3b8); }
 
 /* Activity Feed */
 .events-list { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; }

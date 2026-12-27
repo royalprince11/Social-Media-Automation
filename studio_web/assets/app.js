@@ -1435,10 +1435,78 @@
   async function loadAnalytics() {
     const { data } = await api(`/api/analytics?platform=${encodeURIComponent(state.analyticsPlat)}`);
     const t = data?.totals || {};
+    const p = data?.pipeline || {};
     animateNumber("kpiViews", Number(t.views || 0));
     animateNumber("kpiLikes", Number(t.likes || 0));
     animateNumber("kpiComments", Number(t.comments || 0));
     if ($("kpiEng")) $("kpiEng").textContent = `${Number(t.avg_engagement_rate || 0).toFixed(1)}%`;
+
+    const privBanner = $("analyticsPrivateBanner");
+    if (privBanner) {
+      const privCount = Number(p.private_count || 0);
+      if (privCount > 0) {
+        privBanner.textContent = `${privCount} video(s) abhi YouTube par PRIVATE hain — views/likes Public flip aur Sync Now ke baad update honge.`;
+        privBanner.classList.remove("hidden");
+      } else {
+        privBanner.classList.add("hidden");
+      }
+    }
+
+    if ($("analyticsPipeTotal")) {
+      $("analyticsPipeTotal").textContent = `${Number(p.total || 0)} jobs`;
+    }
+    const nicheBox = $("analyticsByNiche");
+    if (nicheBox) {
+      const niches = Array.isArray(p.by_niche) ? p.by_niche : [];
+      const maxN = Math.max(1, ...niches.map((x) => Number(x.count || 0)));
+      nicheBox.innerHTML = niches.length
+        ? niches
+            .map((x) => {
+              const pct = Math.max(4, Math.round((Number(x.count || 0) / maxN) * 100));
+              return `
+                <div class="analytics-bar-row">
+                  <span class="stage-bar-lbl">${esc(String(x.niche || "").replace(/_/g, " "))}</span>
+                  <span class="stage-bar-track"><span class="stage-bar-fill fill-sky" style="width:${pct}%"></span></span>
+                  <span class="stage-bar-val">${Number(x.count || 0)}</span>
+                </div>`;
+            })
+            .join("")
+        : `<div class="muted sm">No jobs recorded in the last 30 days.</div>`;
+    }
+    const runnerBox = $("analyticsByRunner");
+    if (runnerBox) {
+      const br = p.by_runner || {};
+      const rows = [
+        { lbl: "Local 3D", val: Number(br.antigravity_local || 0), cls: "fill-green" },
+        { lbl: "Cloud 2D", val: Number(br.github_mini_agent || 0), cls: "fill-amber" },
+        { lbl: "Pending / Other", val: Number(br.other || 0), cls: "fill-slate" },
+      ];
+      const maxR = Math.max(1, ...rows.map((r) => r.val));
+      runnerBox.innerHTML = rows
+        .map((r) => {
+          const pct = r.val > 0 ? Math.max(4, Math.round((r.val / maxR) * 100)) : 0;
+          return `
+            <div class="analytics-bar-row">
+              <span class="stage-bar-lbl">${esc(r.lbl)}</span>
+              <span class="stage-bar-track"><span class="stage-bar-fill ${r.cls}" style="width:${pct}%"></span></span>
+              <span class="stage-bar-val">${r.val}</span>
+            </div>`;
+        })
+        .join("");
+    }
+    const outBox = $("analyticsOutcomes");
+    if (outBox) {
+      const bs = p.by_status || {};
+      outBox.innerHTML = `
+        <span class="pill pill-green">Published: ${Number(bs.published || 0)}</span>
+        <span class="pill pill-sky">Scheduled: ${Number(bs.scheduled || 0)}</span>
+        <span class="pill pill-amber">Awaiting: ${Number(bs.awaiting_approval || 0)}</span>
+        <span class="pill pill-muted">Pending: ${Number(bs.pending || 0)}</span>
+        <span class="pill pill-rose">Rejected: ${Number(bs.rejected || 0)}</span>
+        <span class="pill pill-rose">Failed: ${Number(bs.failed || 0)}</span>
+      `;
+    }
+
     const vids = data?.videos || [];
     const board = $("rankingBoard");
     if (!board) return;
@@ -1767,6 +1835,20 @@
         state.pollPaused = !state.pollPaused;
         if ($("pausePollBtn")) $("pausePollBtn").textContent = state.pollPaused ? "Resume Poll" : "Pause Poll";
         toast(state.pollPaused ? "Auto-poll paused." : "Auto-poll resumed (9s).", "info");
+        return;
+      }
+      if (act === "run-digest") {
+        await withBusy(actEl, "Dispatching…", async () => {
+          const { data } = await api("/api/control", { method: "POST", body: { action: "run_digest" } });
+          toast(data.message || data.error || "Digest dispatched!", data.ok ? "ok" : "err");
+        });
+        return;
+      }
+      if (act === "run-vault") {
+        await withBusy(actEl, "Dispatching…", async () => {
+          const { data } = await api("/api/control", { method: "POST", body: { action: "run_vault" } });
+          toast(data.message || data.error || "Vault Curator dispatched!", data.ok ? "ok" : "err");
+        });
         return;
       }
       if (act === "queue-top-trend") {

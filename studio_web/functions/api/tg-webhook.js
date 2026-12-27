@@ -1,4 +1,5 @@
 import {
+  findRecentDuplicateJob,
   getGhConfig,
   getSbConfig,
   istNow,
@@ -297,14 +298,11 @@ async function enqueueDigestTopic({ env, tg, chatId, title, niche = "", source =
   const cleanNiche = String(niche || detectNicheHeuristic(cleanTitle) || "breaking_news").trim();
   const safeSource = normalizeQueueSource(source);
   const slug = slugifyTopic(cleanTitle);
-  const dup = await sbRest(
-    env,
-    `episode_queue?topic_slug=eq.${encodeURIComponent(slug)}&job_type=eq.create&status=in.(pending,claimed_local,claimed_gh,awaiting_approval,approved,scheduled,published,completed)&limit=1`
-  );
-  if (dup.ok && Array.isArray(dup.data) && dup.data[0]) {
-    const d = dup.data[0];
-    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `⚠️ Ye topic pehle se queue mein hai (#${d.id} · ${d.status}): ${d.topic}` });
-    return { ok: true, deduped: true, id: d.id };
+  const dupRes = await findRecentDuplicateJob(env, cleanTitle, { days: 7 });
+  if (dupRes.duplicate) {
+    const d = dupRes.duplicate;
+    await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `⚠️ Already queued/published as #${d.id} (${d.status}): ${d.topic}` });
+    return { ok: true, deduped: true, id: d.id, job: d };
   }
   const ins = await sbRest(env, "episode_queue", {
     method: "POST",
@@ -862,18 +860,16 @@ async function enqueueEpisodeJob(env, { topic, niche = "", source = "telegram", 
   const slug = slugifyTopic(cleanTopic);
   const finalPref = forceGh ? "github" : (["auto", "local", "github"].includes(runnerPreference) ? runnerPreference : "auto");
 
-  const dup = await sbRest(
-    env,
-    `episode_queue?topic_slug=eq.${encodeURIComponent(slug)}&status=in.(pending,claimed_local,claimed_gh,completed)&order=created_at.desc&limit=1`
-  );
-  if (!dup.ok) {
+  const dupRes = await findRecentDuplicateJob(env, cleanTopic, { days: 7 });
+  if (!dupRes.ok && dupRes.missingTable) {
     return {
       ok: false,
-      error: dup.missingTable ? "episode_queue table missing — run studio_v14/episode_queue.sql in Supabase SQL Editor" : dup.error,
+      error: "episode_queue table missing — run studio_v14/schema_full.sql in Supabase SQL Editor",
     };
   }
-  if (Array.isArray(dup.data) && dup.data[0]) {
-    return { ok: true, deduped: true, job: dup.data[0] };
+  if (dupRes.duplicate) {
+    const d = dupRes.duplicate;
+    return { ok: true, deduped: true, job: d, message: `Already queued/published as #${d.id} (${d.status})` };
   }
 
   const ins = await sbRest(env, "episode_queue", {
