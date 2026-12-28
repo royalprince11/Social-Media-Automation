@@ -375,8 +375,9 @@ def run_full_growth_and_health_sync() -> Dict[str, Any]:
 
     creds = _load_channel_credentials()
     yt_app = creds.get("youtube_app:global") or {}
-    yt_cid = str(yt_app.get("account_id") or os.getenv("YOUTUBE_CLIENT_ID") or "").strip()
-    yt_csec = str(yt_app.get("access_token") or os.getenv("YOUTUBE_CLIENT_SECRET") or "").strip()
+    # Match actual YouTube upload path (`scripts/social_sync.py` reads YT_CLIENT_ID / YT_CLIENT_SECRET + `channels` table).
+    yt_cid = str(yt_app.get("account_id") or os.getenv("YT_CLIENT_ID") or os.getenv("YOUTUBE_CLIENT_ID") or "").strip()
+    yt_csec = str(yt_app.get("access_token") or os.getenv("YT_CLIENT_SECRET") or os.getenv("YOUTUBE_CLIENT_SECRET") or "").strip()
 
     all_metrics: List[Dict[str, Any]] = []
     connectors_health: List[Dict[str, Any]] = []
@@ -399,10 +400,26 @@ def run_full_growth_and_health_sync() -> Dict[str, Any]:
         "detail": "Token configured & ready" if gh_tok else "GH_PAT not in local env (check Actions Secrets)",
     })
 
-    # 3. Check & Sync Connected YouTube Channels
+    # 3. Check & Sync Connected YouTube Channels (channel_credentials -> channels table -> env fallback)
     yt_rows = [v for k, v in creds.items() if k.startswith("youtube:") and v.get("refresh_token")]
-    if not yt_rows and os.getenv("YOUTUBE_REFRESH_TOKEN"):
-        yt_rows = [{"key": "youtube:global", "niche": "tech_ai", "account_handle": "Env Channel", "refresh_token": os.getenv("YOUTUBE_REFRESH_TOKEN")}]
+    if not yt_rows:
+        db_yt_ch = _sb_select_table("channels?platform=eq.youtube&select=id,account_name,external_id,default_niche,access_token,refresh_token&limit=20")
+        for ch in db_yt_ch:
+            if ch.get("refresh_token") or ch.get("access_token"):
+                yt_rows.append({
+                    "key": f"youtube:{ch.get('default_niche') or ch.get('id')}",
+                    "niche": str(ch.get("default_niche") or "breaking_news"),
+                    "account_handle": str(ch.get("account_name") or ch.get("external_id") or "YouTube Channel"),
+                    "access_token": str(ch.get("access_token") or "").strip(),
+                    "refresh_token": str(ch.get("refresh_token") or "").strip(),
+                })
+    if not yt_rows and (os.getenv("YT_REFRESH_TOKEN") or os.getenv("YOUTUBE_REFRESH_TOKEN")):
+        yt_rows = [{
+            "key": "youtube:global",
+            "niche": "tech_ai",
+            "account_handle": "Env Channel",
+            "refresh_token": os.getenv("YT_REFRESH_TOKEN") or os.getenv("YOUTUBE_REFRESH_TOKEN"),
+        }]
     if not yt_rows:
         connectors_health.append({
             "connector": "YouTube Shorts OAuth",
@@ -413,7 +430,23 @@ def run_full_growth_and_health_sync() -> Dict[str, Any]:
     for yr in yt_rows:
         nk = str(yr.get("niche") or yr.get("key", "youtube:tech_ai").split(":")[-1] or "tech_ai")
         rtok = str(yr.get("refresh_token") or "").strip()
-        atok, err = _refresh_youtube_access_token(yt_cid, yt_csec, rtok)
+        atok = ""
+        err = ""
+        if yt_cid and yt_csec and rtok:
+            atok, err = _refresh_youtube_access_token(yt_cid, yt_csec, rtok)
+        elif str(yr.get("access_token") or "").strip():
+            # Reuse live access_token from `channels` when this runner lacks YT_CLIENT_ID/SECRET env vars.
+            atok, err = str(yr.get("access_token")).strip(), "ok_cached_token"
+        else:
+            missing_names = [
+                nm for nm, present in (
+                    ("YT_CLIENT_ID", bool(yt_cid)),
+                    ("YT_CLIENT_SECRET", bool(yt_csec)),
+                    ("refresh_token", bool(rtok)),
+                )
+                if not present
+            ]
+            err = f"missing_oauth_fields({','.join(missing_names)})"
         if atok:
             vids = fetch_youtube_channel_performance(atok, nk, limit=10)
             all_metrics.extend(vids)
@@ -422,6 +455,14 @@ def run_full_growth_and_health_sync() -> Dict[str, Any]:
                 "key": str(yr.get("key") or f"youtube:{nk}"),
                 "status": "healthy",
                 "detail": f"OAuth active • {len(vids)} videos synced",
+            })
+        elif err.startswith("missing_oauth_fields"):
+            # Do not fire a false-alarm Telegram error when this runner simply lacks client env vars.
+            connectors_health.append({
+                "connector": f"YouTube ({yr.get('account_handle') or nk})",
+                "key": str(yr.get("key") or f"youtube:{nk}"),
+                "status": "warning",
+                "detail": f"Skipped refresh on this runner: {err}",
             })
         else:
             connectors_health.append({

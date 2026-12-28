@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -40,6 +41,8 @@ IST = timezone(timedelta(hours=5, minutes=30))
 STATE_KEY = "morning_digest_state"
 PULSE_STATE_KEY = "news_pulse_state"
 PULSE_MAX_AGE_HOURS = 8.0
+DIGEST_MAX_AGE_HOURS = float(os.environ.get("DIGEST_MAX_AGE_HOURS", "36") or 36.0)
+_EVERGREEN_NICHES = {"science_mystery", "history_untold", "history_culture", "history_archive"}
 HIGH_CONF_VIEWER_SCORE = 7.5
 AUTO_MORNING_MAX_PICK = 2
 
@@ -196,9 +199,56 @@ def run_send(env: Dict[str, str], dry_run: bool = False) -> int:
         print(f"[DIGEST] Auto mode quota ceiling reached ({policy['yt_quota_used']}/{policy['yt_quota_soft_cap']}) — skipping.", flush=True)
         return 0
 
-    raw_cands = fetch_indian_trends(limit=8, print_candidates=True)
+    raw_cands = fetch_indian_trends(limit=16, print_candidates=True)
     if not raw_cands:
         print("[DIGEST] No trend candidates found.", flush=True)
+        return 0
+
+    try:
+        max_age_h = float(str(env.get("DIGEST_MAX_AGE_HOURS") or os.environ.get("DIGEST_MAX_AGE_HOURS") or DIGEST_MAX_AGE_HOURS))
+    except Exception:
+        max_age_h = DIGEST_MAX_AGE_HOURS
+
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    recent_topics: List[str] = []
+    ok_d, _, dup_rows, _ = _sb_rest(
+        "GET",
+        f"episode_queue?job_type=eq.create&status=in.({','.join(job_queue.DUP_GUARD_STATUSES)})"
+        f"&created_at=gte.{cutoff_iso}&select=id,topic,status&order=created_at.desc&limit=100",
+        env=env,
+    )
+    if ok_d and isinstance(dup_rows, list):
+        recent_topics = [str(r.get("topic") or "") for r in dup_rows if r.get("topic")]
+
+    filtered_cands: List[Dict[str, Any]] = []
+    dropped_stale = 0
+    dropped_dup = 0
+    for c in raw_cands:
+        title = str(c.get("title") or "").strip()
+        niche_low = str(c.get("niche") or "").strip().lower()
+        if not title:
+            continue
+        is_evergreen = (
+            niche_low in _EVERGREEN_NICHES
+            or any(kw in f"{niche_low} {title.lower()}" for kw in ("evergreen", "mystery", "untold"))
+        )
+        age_raw = c.get("age_hours")
+        if age_raw is not None and not is_evergreen:
+            try:
+                if float(age_raw) > max_age_h:
+                    dropped_stale += 1
+                    continue
+            except Exception:
+                pass
+        if recent_topics and any(job_queue.is_duplicate_topic(title, prev_t) for prev_t in recent_topics):
+            dropped_dup += 1
+            continue
+        filtered_cands.append(c)
+
+    print(f"[DIGEST] Freshness/7d-dedupe: kept={len(filtered_cands)} dropped_stale={dropped_stale} dropped_dup={dropped_dup} max_age_h={max_age_h}", flush=True)
+    raw_cands = filtered_cands
+    if not raw_cands:
+        print("[DIGEST] All trend candidates were stale or duplicates — skipping.", flush=True)
         return 0
 
     try:

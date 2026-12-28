@@ -81,7 +81,7 @@ WATCH_POLL_SEC = 45
 WORKER_HEARTBEAT_SEC = 150  # 2.5 min (online threshold in Supabase/Cloudflare is 240s = 4 min)
 SLEEP_BACKOFF_SEC = 20  # transient Wi-Fi / DNS reconnect grace after Windows Sleep
 HEARTBEAT_SEC = 180
-JOB_TIMEOUT_SEC = 2700  # 45 min hard cap (for heavy 3D Remotion renders)
+JOB_TIMEOUT_SEC = 3600  # 60 min hard cap (for heavy 3D/2.5D Remotion renders)
 META_POLL_SEC = 25
 TERMINAL_OK_STATUSES = {"awaiting_approval", "approved", "scheduled", "published", "completed"}
 
@@ -453,7 +453,7 @@ Requested Edit Instructions:
 Runner Tag: [LOCAL v15]
 Target Final Queue Status: {final_status} (approval_mode={approval_mode})
 
-Channel Brand: @newspaper.exclusive (Professor of How / FactTechz style, 1 Analogy + Max 3 Facts, avoid repeating the last 2 visual themes, live non-static branding + 2s animated outro).
+Channel Brand: @newspaper.exclusive (Professor of How / FactTechz style, 1 Analogy + Max 3 Facts, avoid repeating the last 2 visual themes, NO blank outro card — end on a sharp 1-line comment question).
 STRICT INTEGRITY LOCKS:
 - Date Lock: Current IST date is {cur_date_ist} ({cur_year}). NEVER output past years (2024, 2025) unless explicitly quoting a historical date from verified scraped articles.
 - Zero Fabricated Tweets/Quotes/Stats: Only use SocialPostCard if a real verified tweet/post URL exists in scraped sources; only use NewspaperQuote with a real named person & quote from scraped articles (ban Rajeev Sharma, Anil Kumar, Amit Verma, Priya Singh, John Doe, Expert Panel, Analysts); never invent fake "100%" stats.
@@ -461,6 +461,10 @@ STRICT INTEGRITY LOCKS:
 - Visual Uniqueness: STRICTLY zero duplicate photo or cutout reuse across beats.
 
 MANDATORY INSTRUCTIONS:
+0. V2 BRAIN & VISUAL PIVOT (READ FIRST):
+   - Read `brand/brand-voice.md`, `brand/editing-style.md`, `brand/sound-rules.md`, `brand/review-checklist.md`, `memory/learnings.md`, and `memory/learnings_live.md` (if present) FIRST.
+   - Read the parent episode folder & inspect extracted frames of the parent video FIRST, list the exact faulty beat(s), fix ONLY the flagged issue(s) surgically, and preserve existing approved scenes/quality.
+   - If regenerating voiceover, run `python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>"`. If replacing weak visuals, prefer `scripts/fetch_3d_still.py` (2.5D Flux stills) or verified India-accurate photos (ZERO foreign stock).
 1. Locate existing episode files under `boardroom_output/{target_job_id}/` and `engines/remotion_studio/src/episodes/` (do NOT recreate unrelated beats or change working scenes!).
 2. Apply ONLY the exact edits requested above while keeping `studio_v14/EPISODE_DESIGN_RULES.md` intact (zero SaaS cards, zero dev/QA text, pure Devanagari `tts_devanagari` if audio changes, `1.00x` Puck, never send `systemInstruction` or English style prompts).
 3. Run `studio_v14/compliance_agent.py` (`evaluate_compliance(...)`) on the updated script + sources.
@@ -488,7 +492,11 @@ CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & You
 - Masthead Lock: Always lock newspaper mastheads to `"NEWSPAPER EXCLUSIVE"` — NEVER invent fake publication names.
 - Zero Fabricated Tweets, Quotes, or Filler Stats: NEVER invent fake `@GoI_MeitY` / official tweets (only use `SocialPostCard` if an actual verified tweet/post exists in scraped sources). Only use `NewspaperQuote` with a real named person & quote present in verified scraped articles (strictly ban placeholder names like `Rajeev Sharma`, `Anil Kumar`, `Amit Verma`, `Priya Singh`, `John Doe`, `Expert Panel`, `Technology Analyst`, `Analysts`). Reject fake `"100%"` filler stats unless explicitly backed by scraped sources.
 - Strict Visual Uniqueness: ZERO duplicate photo or cutout reuse across beats — every beat with a photo or cutout MUST use a unique filename/asset.
-- Local Motion-Design Upgrades (LOCAL 3D ONLY — never used in GitHub Cloud 2D): For physics-heavy finance/tech beats (falling coins/chips/blocks), use `engines/remotion_studio/src/studio_kit/DeterministicPhysics.tsx` (`@react-three/rapier` frame-locked via `useCurrentFrame()`).
+- V2 BRAIN & VISUAL PIVOT (READ FIRST — overrides older boxy/3D-heavy habits):
+  1. Read `brand/brand-voice.md`, `brand/editing-style.md`, `brand/sound-rules.md`, `brand/review-checklist.md`, `memory/learnings.md`, and `memory/learnings_live.md` (if present) FIRST.
+  2. Apply **5-Hooks-Pick-1** (draft 5 hooks for first 1.5s, score 1-10, use only #1) and **2.5D-first** visual strategy: 70-80% AI editorial 3D-style stills via `python scripts/fetch_3d_still.py --prompt "<scene>" --out "<path.png>" --style editorial_3d` (animated with smooth 2.5D push-in/parallax) + isometric/2D motion graphics + verified India-accurate photos; cap real Three.js (`StudioStage.tsx`/`ExplainerKit3D.tsx`/`RealGlobeArc.tsx`) to **MAX 1-2 beats**.
+  3. Always run `python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>"` on narration audio before muxing (fail-soft keeps original if needed).
+- Local Motion-Design Upgrades (LOCAL ONLY — never used in GitHub Cloud 2D): For physics-heavy finance/tech beats (falling coins/chips/blocks), use `engines/remotion_studio/src/studio_kit/DeterministicPhysics.tsx` (`@react-three/rapier` frame-locked via `useCurrentFrame()`).
   Reference `.agents/skills/video-shotcraft/SKILL.md` for extra shot-card motion-graphic polish, and optionally run `python scripts/bgm_beats.py --audio <bgm.mp3> --out <beats.json>` for subtle BGM beat markers (never altering Hindi voiceover pacing).
 - Marketing Skills for Hook/Title/Caption Polish: Reference `.agents/skills/` (`copywriting`, `copy-editing`, `content-strategy`, `social`, `marketing-psychology`) when drafting hooks, titles, captions, and comment-driving CTAs.
 - PHASE 2 3D DIRECTOR RULES (LOCAL 3D ONLY — crisp, readable in 3s with sound off, fast on i5 CPU/iGPU):
@@ -525,8 +533,9 @@ MANDATORY INSTRUCTIONS:
 7. Pure `1.00x` `Puck` Hindi audio (`<= 58.0s`) using the 4-part viral retention arc (Hook 0-3s -> Stakes 3-12s -> Escalation/Twist 12-38s -> Payoff & Closing CTA):
    - `tts_devanagari`: 0 Latin letters, 0 Arabic digits. NEVER send `systemInstruction` or English style prompts to Gemini TTS.
    - `caption_text`: readable Arabic digits + joined Devanagari acronyms.
-8. MANDATORY 2D + 3D HYBRID EPISODE: Build bespoke TSX episode matching one of the 8 theme packs (`ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, `history_culture`):
-   - MUST include **at least 2-3 real 3D explainer scenes** powered by `Three.js` / `React Three Fiber` (`@remotion/three` — e.g. 3D extruded map/globe via `RealGlobeArc` + `india_official_outline.json`, 3D cutaway diagram, 3D orbiting object/device, or 3D glassmorphic chart/timeline).
+8. MANDATORY 2.5D-FIRST + HYBRID EPISODE: Build bespoke TSX episode matching one of the 8 theme packs (`ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, `history_culture`):
+   - Primary 70-80%: AI editorial 3D-style stills (`scripts/fetch_3d_still.py`) animated with smooth 2.5D camera push-in/parallax + isometric/2D motion graphics + verified India-accurate editorial photos/B-roll + bold kinetic typography.
+   - Real Three.js (`Three.js` / `React Three Fiber` / `@remotion/three` — e.g. `RealGlobeArc`, `StudioStage.tsx`, `ExplainerKit3D.tsx`, real `.glb` via `fetch_3d_asset.py`): **MAX 1-2 beats per video** ONLY when real 3D rotation or a globe truly adds clarity. NO boxy raw primitives or repeated spinning-cylinder bar charts.
    - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat (max 3s per static camera/slide), and end straight on a punchy 1-line comment question with smooth 0.4s audio tail (NO dead 2.5s outro card).
    - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`, `LiveEditionBrand`, `DiegeticMasthead`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
 9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps`, mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB` to protect Supabase/Telegram quota).
@@ -737,6 +746,17 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                 job_queue.mark_failed(qid, env_reason, release_to_pending=True, env=env)
                 send_telegram_alert(f"[LOCAL v15] #{qid} re-queued: {action_msg}", env=env)
                 return 1
+
+            try:
+                from scripts.viral_brain import sync_learnings_to_md
+                sync_res = sync_learnings_to_md(
+                    str(env.get("SUPABASE_URL") or ""),
+                    str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or ""),
+                    out_path=str(ROOT_DIR / "memory" / "learnings_live.md"),
+                )
+                print(f"[LOCAL-WORKER] learnings_live sync ok={sync_res.get('ok')} count={sync_res.get('count', 0)}", flush=True)
+            except Exception as sync_exc:
+                print(f"[LOCAL-WORKER WARN] learnings_live sync skipped: {type(sync_exc).__name__}", flush=True)
 
             prompt_file = _write_prompt_file(qid, build_episode_prompt(job, approval_mode=approval_mode))
             cmd = _build_launch_cmd(qid, prompt_file, topic, job_type=jtype)

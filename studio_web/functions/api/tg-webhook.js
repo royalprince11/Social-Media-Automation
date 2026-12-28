@@ -41,7 +41,7 @@ const EDIT_ISSUE_OPTIONS = [
 function buildEditMenuPayload(queueId, mask = 0) {
   const m = Number(mask) || 0;
   const selected = EDIT_ISSUE_OPTIONS.filter((o) => (m & o.bit) !== 0);
-  const runner = (m & 16) ? "local (Antigravity 3D)" : "github (Cloud 2D)";
+  const runner = "local (Antigravity 3D/2.5D)";
   const btn = (opt) => ({
     text: `${(m & opt.bit) ? "✅" : "⬜"} ${opt.label}`,
     callback_data: `eq_etog:${queueId}:${m ^ opt.bit}`,
@@ -78,8 +78,9 @@ async function submitStructuredEdit({ env, tg, chatId, queueId, mask = 0, custom
   const orig = (origRes.ok && Array.isArray(origRes.data) && origRes.data[0]) ? origRes.data[0] : null;
   const parts = selected.map((s) => `- ${s.label}: ${s.inst}`);
   if (note) parts.push(`- Custom Note: ${note}`);
-  const instructions = parts.join("\n");
-  const pref = (m & 16) ? "local" : "github";
+  const instructions = `[PARENT:#${qid}]\n${parts.join("\n")}`;
+  // Default ALL edit_episode jobs strictly to local Antigravity 3D/2.5D (never downgrade to 2D Cloud).
+  const pref = "local";
   const res = await executeBrainTool(
     "create_or_edit_video",
     {
@@ -90,7 +91,7 @@ async function submitStructuredEdit({ env, tg, chatId, queueId, mask = 0, custom
       edit_instructions: instructions,
       runner_preference: pref,
     },
-    { env, source: "telegram", rawUserText: "" }
+    { env, source: "telegram", rawUserText: note }
   );
   if (!res.ok) {
     await tgApi(tg.token, "sendMessage", {
@@ -1265,7 +1266,12 @@ async function processTelegramUpdate(update, env, origin = "") {
           const aq = c.auto_queue !== false ? "auto" : "alert";
           return `${idx + 1}. [${c.platform.toUpperCase()}] ${c.handle} (${st}, ${aq})${c.last_video_title ? ` · last: ${String(c.last_video_title).slice(0, 44)}` : ""}`;
         });
-        await _cmdSendTg(env, [`👀 Creator Watchlist (${_wl.length}):`, ..._wlLines].join("\n"), _cChatId);
+        const _ytActiveCnt = _wl.filter((c) => c.platform === "youtube" && c.enabled !== false).length;
+        await _cmdSendTg(
+          env,
+          [`👀 Creator Watchlist (${_wl.length}):`, ..._wlLines, "", `All ${_ytActiveCnt} YouTube RSS feeds are active (Instagram link is NOT required for YouTube tracking).`].join("\n"),
+          _cChatId
+        );
         return;
       }
       if (_cCmd === "/watch") {
@@ -1294,7 +1300,7 @@ async function processTelegramUpdate(update, env, origin = "") {
         const c = resAdd.creator;
         await _cmdSendTg(
           env,
-          `✅ Added to Watchlist: [${c.platform.toUpperCase()}] ${c.handle} (${c.status})${c.channel_id ? `\nChannel ID: ${c.channel_id}` : ""}${c.status === "pending_ig_oauth" ? "\nInstagram OAuth connect hote hi auto-activate ho jayega." : ""}`,
+          `✅ Added to Watchlist: [${c.platform.toUpperCase()}] ${c.handle} (${c.status})${c.channel_id ? `\nChannel ID: ${c.channel_id}` : ""}${c.status === "pending_ig_oauth" ? "\nNote: YouTube RSS tracking active hai; sirf IG handles ko Instagram account link chahiye." : ""}`,
           _cChatId
         );
         return;
@@ -2040,8 +2046,18 @@ async function processTelegramUpdate(update, env, origin = "") {
     }
 
     if (intent === "scan") {
-      const disp = await dispatchWorkflow(env, { action: "daily_scan", niche: "all", topic: "", style: "auto", runConfig: { trigger_source: "telegram_scan" } });
-      finalReply = disp.ok ? (decision.reply_hinglish || "🛰️ 7 niches ka fresh YouTube + News Radar Scan start kar diya bhai! ~2 min mein report aayegi.") : `❌ Scan failed: ${disp.error}`;
+      const isCreatorScan = /\b(?:scan\s+creators?|creators?\s+ko\s+scan|watchlist\s+scan|scan\s+(?:the\s+)?watchlist|scan\s+latest\s+videos?|check\s+creators?)\b/i.test(userText);
+      if (isCreatorScan) {
+        const _wlAll = await loadWatchlist(env);
+        const _ytCnt = _wlAll.filter((c) => c.platform === "youtube" && c.enabled !== false).length;
+        const _wDisp = await dispatchWatchlistWorkflow(env, { mode: "watchlist" });
+        finalReply = _wDisp.ok
+          ? `YouTube watchlist scan triggered for ${_ytCnt} active creators. Agar score >= 75 ka koi fresh topic mila toh queue hokar Telegram alert aayega.`
+          : `❌ Watchlist scan failed: ${_wDisp.error}`;
+      } else {
+        const disp = await dispatchWorkflow(env, { action: "daily_scan", niche: "all", topic: "", style: "auto", runConfig: { trigger_source: "telegram_scan" } });
+        finalReply = disp.ok ? (decision.reply_hinglish || "🛰️ 7 niches ka fresh YouTube + News Radar Scan start kar diya bhai! ~2 min mein report aayegi.") : `❌ Scan failed: ${disp.error}`;
+      }
       await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: finalReply });
       await appendChatMemory(env, ctx.chatTurns, userText, finalReply, "scan");
       return;

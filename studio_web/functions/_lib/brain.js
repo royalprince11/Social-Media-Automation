@@ -14,6 +14,9 @@ import { addWatchlistCreator, isInstagramConnected, loadWatchlist, removeWatchli
 
 const HYBRID_WORKFLOW = "hybrid_shorts_autopilot.yml";
 const SOCIAL_WORKFLOW = "social_sync_and_publish.yml";
+const WATCHLIST_WORKFLOW = "watchlist_and_link_scan.yml";
+const WATCHLIST_SCAN_RE =
+  /\b(?:scan\s+creators?|creators?\s+ko\s+scan|watchlist\s+scan|scan\s+(?:the\s+)?watchlist|scan\s+latest\s+videos?|check\s+creators?)\b/i;
 const NEXT_GH_FALLBACK_DESC = "30-min GitHub Cloud safety-net check";
 const WORKER_ONLINE_MAX_AGE_SEC = 240; // 4 min heartbeat threshold
 const MIN_POST_SPACING_MIN = 120;
@@ -361,6 +364,21 @@ async function dispatchHybridWorkflow(env, { topic = "", niche = "breaking_news"
   });
 }
 
+async function dispatchWatchlistScan(env, { mode = "watchlist", inspectUrl = "" } = {}) {
+  const gh = getGhConfig(env);
+  if (!gh.configured) return { ok: false, error: "GITHUB_PAT / GH_TOKEN missing in Cloudflare env" };
+  return ghFetch(env, `/repos/${gh.repo}/actions/workflows/${WATCHLIST_WORKFLOW}/dispatches`, {
+    method: "POST",
+    body: {
+      ref: "main",
+      inputs: {
+        mode: String(mode || "watchlist"),
+        inspect_url: String(inspectUrl || "").slice(0, 400),
+      },
+    },
+  });
+}
+
 // [PATCH] Smart IST Scheduler (peak windows + analytics boost + jitter + daily cap)
 const _IST_OFFSET_MS = 330 * 60 * 1000;
 function _istParts(msUtc) {
@@ -652,11 +670,11 @@ export const TOOL_DECLARATIONS = [
   },
   {
     name: "manage_watchlist",
-    description: "Manage Creator Watchlist (list, add, or remove YouTube channels or Instagram handles stored in system_settings.creator_watchlist).",
+    description: "Manage Creator Watchlist (list, add, remove, or live scan YouTube creators stored in system_settings.creator_watchlist).",
     parameters: {
       type: "OBJECT",
       properties: {
-        action: { type: "STRING", enum: ["list", "add", "remove"] },
+        action: { type: "STRING", enum: ["list", "add", "remove", "scan"] },
         platform: { type: "STRING", enum: ["youtube", "instagram"] },
         handle: { type: "STRING", description: "Channel @handle, URL, UC... ID (YouTube) or @username (Instagram)" },
         niche: { type: "STRING", description: "Optional niche tag" },
@@ -693,13 +711,37 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     const topic = String(args.topic || "").trim().slice(0, 220) || (jobType === "edit_episode" ? "Episode Revision" : "");
     if (!topic) return { ok: false, error: "Topic missing" };
     const niche = VALID_NICHES.includes(args.niche) ? args.niche : detectNicheHeuristic(`${topic} ${args.edit_instructions || ""}`);
-    const pref = resolveRunnerOverride(`${ctx.rawUserText || ""} ${args.edit_instructions || ""}`, args.runner_preference);
+    const explicitCloudEdit =
+      GH_OVERRIDE_RE.test(String(ctx.rawUserText || "")) ||
+      /\bforce_gh\b/i.test(`${ctx.rawUserText || ""} ${args.edit_instructions || ""}`);
+    // Default ALL edit_episode jobs strictly to local Antigravity 3D/2.5D unless user explicitly requested cloud/github/force_gh.
+    const pref = jobType === "edit_episode"
+      ? (explicitCloudEdit ? "github" : "local")
+      : resolveRunnerOverride(`${ctx.rawUserText || ""} ${args.edit_instructions || ""}`, args.runner_preference);
     let targetJobId = String(args.target_job_id || "").trim();
+    let editInst = args.edit_instructions ? String(args.edit_instructions).trim().slice(0, 2000) : "";
+    let parentQueueId = 0;
 
-    if (jobType === "edit_episode" && !targetJobId) {
-      const latest = await rest(env, "episode_queue?job_id=not.is.null&select=job_id,topic,niche&order=created_at.desc&limit=1");
-      if (latest.ok && Array.isArray(latest.data) && latest.data[0]?.job_id) {
-        targetJobId = String(latest.data[0].job_id);
+    if (jobType === "edit_episode") {
+      const pTag = editInst.match(/\[PARENT:#(\d+)\]/i);
+      if (pTag) parentQueueId = Number(pTag[1]) || 0;
+      if (!parentQueueId && /^\d+$/.test(targetJobId)) {
+        parentQueueId = Number(targetJobId) || 0;
+      }
+      if (!targetJobId) {
+        const latest = await rest(env, "episode_queue?job_id=not.is.null&select=id,job_id,topic,niche&order=created_at.desc&limit=1");
+        if (latest.ok && Array.isArray(latest.data) && latest.data[0]?.job_id) {
+          targetJobId = String(latest.data[0].job_id);
+          if (!parentQueueId && latest.data[0].id) parentQueueId = Number(latest.data[0].id) || 0;
+        }
+      } else if (!parentQueueId) {
+        const pLookup = await rest(env, `episode_queue?job_id=eq.${encodeURIComponent(targetJobId)}&select=id&limit=1`);
+        if (pLookup.ok && Array.isArray(pLookup.data) && pLookup.data[0]?.id) {
+          parentQueueId = Number(pLookup.data[0].id) || 0;
+        }
+      }
+      if (parentQueueId > 0 && !/\[PARENT:#\d+\]/i.test(editInst)) {
+        editInst = `[PARENT:#${parentQueueId}] ${editInst}`.trim().slice(0, 2000);
       }
     }
 
@@ -742,7 +784,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       body: {
         job_type: normalizeJobType(jobType),
         target_job_id: targetJobId || null,
-        edit_instructions: args.edit_instructions ? String(args.edit_instructions).slice(0, 2000) : null,
+        edit_instructions: editInst || null,
         topic,
         topic_slug: slug,
         niche,
@@ -755,6 +797,18 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     });
     if (!ins.ok) return { ok: false, error: ins.error };
     const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
+    if (jobType === "edit_episode" && parentQueueId > 0 && row?.id) {
+      await rest(env, "pipeline_events", {
+        method: "POST",
+        body: {
+          queue_id: parentQueueId,
+          job_id: targetJobId || null,
+          stage: "queued",
+          progress_pct: 0,
+          message: `Edit #${row.id} requested (auto-approve locked for #${parentQueueId})`,
+        },
+      }).catch(() => {});
+    }
 
     let dispatched = null;
     let workerStatus = null;
@@ -1197,11 +1251,26 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
 
   if (name === "manage_watchlist") {
     const act = String(args.action || "list").trim().toLowerCase();
+    if (act === "scan") {
+      const creators = await loadWatchlist(env, rest);
+      const ytActive = creators.filter((c) => c.platform === "youtube" && c.enabled !== false).length;
+      const disp = await dispatchWatchlistScan(env, { mode: "watchlist" });
+      if (!disp.ok) {
+        return { ok: false, active_youtube: ytActive, error: disp.error, summary: `❌ Watchlist scan dispatch fail: ${disp.error}` };
+      }
+      return {
+        ok: true,
+        active_youtube: ytActive,
+        workflow: WATCHLIST_WORKFLOW,
+        summary: `YouTube watchlist scan triggered for ${ytActive} active creators. Agar score >= 75 ka koi fresh topic mila toh queue hokar Telegram alert aayega.`,
+      };
+    }
     if (act === "list") {
       const [creators, igConn] = await Promise.all([loadWatchlist(env, rest), isInstagramConnected(env, rest)]);
       if (!creators.length) {
         return { ok: true, creators: [], ig_connected: igConn, summary: "Watchlist abhi khaali hai. Add karne ke liye bolo: '/watch yt @FactTechz' ya '/watch ig @username'." };
       }
+      const ytActive = creators.filter((c) => c.platform === "youtube" && c.enabled !== false).length;
       const lines = creators.map((c, i) => {
         const effSt = c.platform === "instagram" ? (igConn ? "active" : "pending_ig_oauth") : (c.status || "active");
         const aq = c.auto_queue !== false ? "auto" : "alert";
@@ -1211,7 +1280,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         ok: true,
         creators,
         ig_connected: igConn,
-        summary: `Creator Watchlist (${creators.length}):\n${lines.join("\n")}${igConn ? "" : "\n\nNote: Instagram Business Discovery IG OAuth connect hone par auto-activate hoga."}`,
+        summary: `Creator Watchlist (${creators.length}):\n${lines.join("\n")}\n\nAll ${ytActive} YouTube RSS feeds are active (Instagram link is NOT required for YouTube tracking).`,
       };
     }
     if (act === "add") {
@@ -1228,7 +1297,7 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       return {
         ok: true,
         creator: c,
-        summary: `✅ Added to Watchlist: [${c.platform.toUpperCase()}] ${c.handle} (${c.status})${c.channel_id ? ` · ${c.channel_id}` : ""}${c.status === "pending_ig_oauth" ? "\nInstagram account connect hote hi auto-activate ho jayega." : ""}`,
+        summary: `✅ Added to Watchlist: [${c.platform.toUpperCase()}] ${c.handle} (${c.status})${c.channel_id ? ` · ${c.channel_id}` : ""}${c.status === "pending_ig_oauth" ? "\nNote: YouTube RSS tracking active hai; sirf IG handles ko Instagram account link chahiye." : ""}`,
       };
     }
     if (act === "remove") {
@@ -1514,6 +1583,13 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     await appendChatHistory(env, src, "user", promptText, rest);
     await appendChatHistory(env, src, "assistant", reply, rest);
     return { ok: true, reply, tool_used: "toggle_setting", tool_result: res, provider: "shortcut" };
+  }
+  if (WATCHLIST_SCAN_RE.test(msg)) {
+    const res = await executeBrainTool("manage_watchlist", { action: "scan" }, ctx);
+    const reply = summarizeToolResultForUser("manage_watchlist", res);
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", reply, rest);
+    return { ok: true, reply, tool_used: "manage_watchlist", tool_result: res, provider: "shortcut" };
   }
 
   // HARD ACKNOWLEDGMENT GUARD: Pure reactions ("Ok", "Thanks", "👍", etc.) NEVER invoke any tool!

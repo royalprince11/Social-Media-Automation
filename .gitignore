@@ -80,3 +80,4 @@ smoke_*.py
 verify_ui.py
 assets/3d_library/
 verify_*.py
+memory/learnings_live.md

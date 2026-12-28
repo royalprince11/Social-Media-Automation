@@ -492,3 +492,107 @@ def rerank_topics_for_virality(
         reverse=True,
     )
     return ranked
+
+
+def sync_learnings_to_md(
+    sb_url: Optional[str] = None,
+    sb_key: Optional[str] = None,
+    *,
+    out_path: str = "memory/learnings_live.md",
+    max_entries: int = 40,
+) -> Dict[str, Any]:
+    """Fail-soft sync of recent rejected/failed/edit_episode lessons from Supabase into markdown."""
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    url = str(sb_url or os.environ.get("SUPABASE_URL") or "").strip().rstrip("/")
+    key = str(
+        sb_key
+        or os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+        or os.environ.get("SUPABASE_KEY")
+        or ""
+    ).strip()
+    if not (url and key):
+        return {"ok": False, "count": 0, "reason": "supabase_not_configured"}
+
+    headers = {"apikey": key, "Authorization": f"Bearer {key}"}
+    rows: List[Dict[str, Any]] = []
+    try:
+        r_rf = httpx.get(
+            f"{url}/rest/v1/episode_queue",
+            params={
+                "select": "id,job_type,status,topic,error_log,edit_instructions,created_at",
+                "status": "in.(rejected,failed)",
+                "order": "id.desc",
+                "limit": 15,
+            },
+            headers=headers,
+            timeout=12.0,
+        )
+        if r_rf.status_code == 200 and isinstance(r_rf.json(), list):
+            rows.extend(r_rf.json())
+
+        r_ed = httpx.get(
+            f"{url}/rest/v1/episode_queue",
+            params={
+                "select": "id,job_type,status,topic,error_log,edit_instructions,created_at",
+                "job_type": "eq.edit_episode",
+                "order": "id.desc",
+                "limit": 15,
+            },
+            headers=headers,
+            timeout=12.0,
+        )
+        if r_ed.status_code == 200 and isinstance(r_ed.json(), list):
+            rows.extend(r_ed.json())
+    except Exception as exc:
+        return {"ok": False, "count": 0, "reason": f"fetch_error:{type(exc).__name__}"}
+
+    def _scrub(val: Any, lim: int = 160) -> str:
+        s = re.sub(r"\s+", " ", str(val or "")).strip()
+        s = re.sub(r"(?:AIza|ghp_|gho_|sk-|eyJ)[A-Za-z0-9._-]{10,}", "[REDACTED]", s)
+        return s[:lim]
+
+    seen_ids: set[int] = set()
+    bullets: List[str] = []
+    rows.sort(key=lambda r: int(r.get("id") or 0), reverse=True)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            qid = int(row.get("id") or 0)
+        except Exception:
+            continue
+        if not qid or qid in seen_ids:
+            continue
+        err = _scrub(row.get("error_log"), 150)
+        edit_inst = _scrub(row.get("edit_instructions"), 160)
+        note = edit_inst if (str(row.get("job_type") or "") == "edit_episode" and edit_inst) else (err or edit_inst)
+        if not note:
+            continue
+        seen_ids.add(qid)
+        topic = _scrub(row.get("topic"), 64)
+        tag = f"{row.get('job_type') or 'job'}/{row.get('status') or 'unknown'}"
+        bullets.append(f"- **#{qid}** (`{tag}` — {topic}): {note}")
+        if len(bullets) >= max(1, int(max_entries)):
+            break
+
+    dest = Path(out_path)
+    if not dest.is_absolute():
+        dest = Path(__file__).resolve().parent.parent / dest
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        body = [
+            "# Live Studio Learnings (Auto-Synced — Gitignored)",
+            f"_Last synced: {stamp} | Entries: {len(bullets)}_",
+            "",
+        ]
+        if bullets:
+            body.extend(bullets)
+        else:
+            body.append("- No recent rejected/failed/edit notes found.")
+        dest.write_text("\n".join(body) + "\n", encoding="utf-8")
+        return {"ok": True, "count": len(bullets), "path": str(dest)}
+    except Exception as exc:
+        return {"ok": False, "count": 0, "reason": f"write_error:{type(exc).__name__}"}

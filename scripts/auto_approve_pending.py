@@ -11,6 +11,7 @@ Checks `episode_queue` for `status = 'awaiting_approval'` older than
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,6 +61,42 @@ def _is_strict_qa_pass(row: Dict[str, Any]) -> bool:
     return True
 
 
+EDIT_LOCK_STATUSES = ("pending", "claimed_local", "claimed_gh", "awaiting_approval", "failed", "scheduled")
+
+
+def find_blocking_edit_job(row: Dict[str, Any], edit_rows: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Return a newer active/pending edit_episode row referencing `row` (prevents auto-approving stale parent)."""
+    qid = int(row.get("id") or 0)
+    if not qid or not edit_rows:
+        return None
+    job_id = str(row.get("job_id") or "").strip()
+    slug = str(row.get("topic_slug") or "").strip().lower()
+    parent_dt = _parse_iso_utc(row.get("created_at"))
+    parent_tag_re = re.compile(rf"\[PARENT:#{qid}\]", re.I)
+
+    for er in edit_rows:
+        eid = int(er.get("id") or 0)
+        if not eid or eid == qid:
+            continue
+        est = str(er.get("status") or "").strip().lower()
+        if est not in EDIT_LOCK_STATUSES:
+            continue
+        edit_dt = _parse_iso_utc(er.get("created_at"))
+        is_newer = (eid > qid) or (parent_dt is not None and edit_dt is not None and edit_dt >= parent_dt)
+        if not is_newer:
+            continue
+        t_id = str(er.get("target_job_id") or "").strip()
+        e_inst = str(er.get("edit_instructions") or "")
+        e_slug = str(er.get("topic_slug") or "").strip().lower()
+        if t_id and (t_id == str(qid) or (job_id and t_id == job_id)):
+            return er
+        if parent_tag_re.search(e_inst):
+            return er
+        if slug and e_slug and e_slug == slug and eid > qid:
+            return er
+    return None
+
+
 def _send_tg_note(env: Dict[str, str], text: str) -> bool:
     tok = str(env.get("TELEGRAM_BOT_TOKEN") or "").strip()
     cid = str(env.get("TELEGRAM_CHAT_ID") or "").strip()
@@ -95,7 +132,7 @@ def run_auto_approve(
     ok, _, rows, err = _sb_rest(
         "GET",
         "episode_queue?status=eq.awaiting_approval"
-        "&select=id,topic,niche,status,compliance_status,compliance_json,completed_at,created_at"
+        "&select=id,job_id,topic,topic_slug,niche,status,compliance_status,compliance_json,completed_at,created_at"
         "&order=completed_at.asc&limit=20",
         env=e,
     )
@@ -103,6 +140,14 @@ def run_auto_approve(
         return {"ok": False, "approved": [], "skipped": [], "reason": f"queue_read_failed:{err}"}
     if not rows:
         return {"ok": True, "approved": [], "skipped": [], "reason": "none_awaiting_approval"}
+
+    ok_e, _, edit_rows_raw, _ = _sb_rest(
+        "GET",
+        f"episode_queue?job_type=eq.edit_episode&status=in.({','.join(EDIT_LOCK_STATUSES)})"
+        "&select=id,target_job_id,edit_instructions,topic_slug,status,created_at&order=id.desc&limit=50",
+        env=e,
+    )
+    edit_rows: List[Dict[str, Any]] = edit_rows_raw if (ok_e and isinstance(edit_rows_raw, list)) else []
 
     policy = _get_posting_policy(e, default_cap=DEFAULT_CAP)
     rem_slots = int(policy.get("remaining_uploads") or 0)
@@ -130,6 +175,13 @@ def run_auto_approve(
 
         if not _is_strict_qa_pass(row):
             skipped.append({"id": qid, "reason": f"compliance_not_pass:{row.get('compliance_status')}"})
+            continue
+
+        blocking_edit = find_blocking_edit_job(row, edit_rows)
+        if blocking_edit:
+            edit_id = int(blocking_edit.get("id") or 0)
+            print(f"[AUTO-APPROVE] Skipping #{qid} — active/pending edit #{edit_id} exists ({blocking_edit.get('status')})", flush=True)
+            skipped.append({"id": qid, "reason": f"active_edit_exists:#{edit_id}"})
             continue
 
         niche = str(row.get("niche") or "").strip().lower()

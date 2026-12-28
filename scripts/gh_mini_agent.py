@@ -2647,7 +2647,7 @@ def _try_surgical_studio_kit_edit(
 ) -> Optional[int]:
     """Attempt single-beat surgical edit from saved bundle zip. Returns 0 on success, or None to fall back to full rebuild."""
     import zipfile
-    from datetime import datetime, timedelta, timezone as _dt, timezone as _tz
+    from datetime import datetime, datetime as _dt, timedelta, timezone as _tz
     from scripts.social_sync import (
         build_approval_card_payload,
         download_render_bundle,

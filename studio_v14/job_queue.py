@@ -945,10 +945,13 @@ def enqueue_job(
     if jtype not in VALID_JOB_TYPES:
         jtype = "create"
 
-    pref = str(runner_preference or "auto").strip().lower()
+    pref = str(runner_preference or "").strip().lower()
     if force_gh:
         pref = "github"
-    if pref not in VALID_PREFS:
+    elif jtype == "edit_episode" and pref in ("", "auto"):
+        # Keep edits strictly on local Antigravity 3D/2.5D unless explicitly overridden to github.
+        pref = "local"
+    elif pref not in VALID_PREFS:
         pref = "auto"
 
     clean_niche = re.sub(r"[^a-z0-9_]+", "_", str(niche or "breaking_news").lower()).strip("_") or "breaking_news"
@@ -956,6 +959,11 @@ def enqueue_job(
     if clean_source not in VALID_SOURCES:
         clean_source = "local_cli"
     slug = slugify_topic(clean_topic)
+
+    clean_target_id = str(target_job_id or "").strip()[:120]
+    clean_edit_inst = str(edit_instructions or "").strip()[:2000]
+    if jtype == "edit_episode" and clean_target_id.isdigit() and f"[PARENT:#{clean_target_id}]" not in clean_edit_inst.upper():
+        clean_edit_inst = (f"[PARENT:#{clean_target_id}] " + clean_edit_inst).strip()[:2000]
 
     # 7-day duplicate guard only on fresh `create` jobs (ignores rejected/failed so retries work).
     if jtype == "create" and not allow_duplicate:
@@ -970,8 +978,8 @@ def enqueue_job(
 
     payload: Dict[str, Any] = {
         "job_type": jtype,
-        "target_job_id": str(target_job_id or "")[:120] or None,
-        "edit_instructions": str(edit_instructions or "")[:2000] or None,
+        "target_job_id": clean_target_id or None,
+        "edit_instructions": clean_edit_inst or None,
         "topic": clean_topic,
         "topic_slug": slug,
         "niche": clean_niche,
