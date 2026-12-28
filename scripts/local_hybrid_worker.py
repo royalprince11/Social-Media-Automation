@@ -138,6 +138,53 @@ class _TeeStream:
             pass
 
 
+def _sanitize_call_text(message: str) -> str:
+    """Clean plain-text message for Android TTS via MacroDroid (ASCII only, no URLs/tokens/markdown)."""
+    s = str(message or "")
+    s = re.sub(r"https?://\S+|www\.\S+", " ", s, flags=re.I)
+    s = re.sub(r"\bBearer\s+\S+", " ", s, flags=re.I)
+    s = re.sub(r"\b(?:sk-[A-Za-z0-9_-]*|ghp_[A-Za-z0-9_-]*|gho_[A-Za-z0-9_-]*|AIza[A-Za-z0-9_-]*)", " ", s)
+    s = re.sub(r"[*_`#\[\]]", "", s)
+    s = s.replace("\r", " ").replace("\n", " ")
+    s = re.sub(r"[^\x20-\x7E]", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    # Reserve 7 chars for "[CALL] " prefix so full message stays <= 180 chars.
+    return s[:173].rstrip()
+
+
+def send_call_alert(event: str, message: str, env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Fail-soft MacroDroid [CALL] plain-text Telegram trigger alert (zero third-party services)."""
+    try:
+        ev = str(event or "").strip().lower()
+        eff_env = env if env is not None else load_env()
+
+        def _cfg(name: str, default: str) -> str:
+            if name in os.environ:
+                return str(os.environ.get(name) or "")
+            if isinstance(eff_env, dict) and name in eff_env:
+                return str(eff_env.get(name) or "")
+            return default
+
+        enabled_raw = _cfg("MACRODROID_CALL_ALERTS", "true").strip().lower()
+        if enabled_raw in {"false", "0", "no", "off"}:
+            return {"ok": True, "sent": False, "reason": "disabled", "event": ev}
+
+        events_raw = _cfg("MACRODROID_CALL_EVENTS", "crash,fail,ready").strip().lower()
+        allowed = {tok.strip() for tok in events_raw.split(",") if tok.strip()}
+        if "all" not in allowed and ev not in allowed:
+            return {"ok": True, "sent": False, "reason": "event_filtered", "event": ev}
+
+        clean = _sanitize_call_text(message)
+        if not clean:
+            return {"ok": True, "sent": False, "reason": "empty_message", "event": ev}
+
+        full_text = f"[CALL] {clean}"[:180]
+        ok, info = send_telegram_alert(full_text, env=eff_env)
+        return {"ok": bool(ok), "sent": bool(ok), "event": ev, "text": full_text, "reason": str(info)}
+    except Exception as exc:
+        return {"ok": False, "sent": False, "reason": f"error:{type(exc).__name__}"}
+
+
 def _install_file_logging() -> None:
     if not isinstance(sys.stdout, _TeeStream):
         sys.stdout = _TeeStream(sys.stdout, WORKER_LOG_FILE)  # type: ignore[assignment]
@@ -147,6 +194,10 @@ def _install_file_logging() -> None:
     def _excepthook(exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         tb_txt = "".join(traceback.format_exception(exc_type, exc_val, exc_tb))
         print(f"[LOCAL-WORKER FATAL]\n{tb_txt}", flush=True)
+        try:
+            send_call_alert("crash", "Newspaper Exclusive worker crashed. Please check your laptop or Telegram.")
+        except Exception:
+            pass
 
     sys.excepthook = _excepthook
     if hasattr(threading, "excepthook"):
@@ -422,6 +473,14 @@ def ship_temp_video_and_buttons(
                 timeout=15.0,
             )
             out["buttons_ok"] = bool(r.status_code == 200 and r.json().get("ok"))
+            if out["buttons_ok"]:
+                _st = _check_queue_row_status(queue_id)
+                if not _st or _st == "awaiting_approval":
+                    send_call_alert(
+                        "ready",
+                        f"Queue {queue_id} is ready for review. Please open Telegram to approve or reject.",
+                        env=env,
+                    )
         except Exception as exc:
             out["buttons_error"] = type(exc).__name__
     return out
@@ -492,9 +551,9 @@ CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & You
 - Masthead Lock: Always lock newspaper mastheads to `"NEWSPAPER EXCLUSIVE"` — NEVER invent fake publication names.
 - Zero Fabricated Tweets, Quotes, or Filler Stats: NEVER invent fake `@GoI_MeitY` / official tweets (only use `SocialPostCard` if an actual verified tweet/post exists in scraped sources). Only use `NewspaperQuote` with a real named person & quote present in verified scraped articles (strictly ban placeholder names like `Rajeev Sharma`, `Anil Kumar`, `Amit Verma`, `Priya Singh`, `John Doe`, `Expert Panel`, `Technology Analyst`, `Analysts`). Reject fake `"100%"` filler stats unless explicitly backed by scraped sources.
 - Strict Visual Uniqueness: ZERO duplicate photo or cutout reuse across beats — every beat with a photo or cutout MUST use a unique filename/asset.
-- V2 BRAIN & VISUAL PIVOT (READ FIRST — overrides older boxy/3D-heavy habits):
+- V2.1 BRAIN & AUTHENTIC NEWSPAPER MIX (READ FIRST — overrides dark AI-heavy habits):
   1. Read `brand/brand-voice.md`, `brand/editing-style.md`, `brand/sound-rules.md`, `brand/review-checklist.md`, `memory/learnings.md`, and `memory/learnings_live.md` (if present) FIRST.
-  2. Apply **5-Hooks-Pick-1** (draft 5 hooks for first 1.5s, score 1-10, use only #1) and **2.5D-first** visual strategy: 70-80% AI editorial 3D-style stills via `python scripts/fetch_3d_still.py --prompt "<scene>" --out "<path.png>" --style editorial_3d` (animated with smooth 2.5D push-in/parallax) + isometric/2D motion graphics + verified India-accurate photos; cap real Three.js (`StudioStage.tsx`/`ExplainerKit3D.tsx`/`RealGlobeArc.tsx`) to **MAX 1-2 beats**.
+  2. Apply **5-Hooks-Pick-1** (draft 5 hooks for first 1.5s, score 1-10, use only #1) and the **V2.1 Authentic Newspaper Hybrid Mix**: **45-55% real verified editorial photos & video clips** (cream/off-white cutout frames, torn/taped edges, shutter flashes, stamps, real face photos for quoted public figures — never plain initials like `SN`), **20-25% crisp 2D/isometric motion graphics & data cards** (alternate cream newspaper beats with dark charcoal beats), **15-20% MAX AI editorial 3D stills** (`python scripts/fetch_3d_still.py`, abstract metaphors ONLY, never >2 consecutive AI stills, never for real Indian shops/landmarks/people), and **MAX 1-2 beats real Three.js 3D** (`StudioStage.tsx`/`ExplainerKit3D.tsx`/`RealGlobeArc.tsx`).
   3. Always run `python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>"` on narration audio before muxing (fail-soft keeps original if needed).
 - Local Motion-Design Upgrades (LOCAL ONLY — never used in GitHub Cloud 2D): For physics-heavy finance/tech beats (falling coins/chips/blocks), use `engines/remotion_studio/src/studio_kit/DeterministicPhysics.tsx` (`@react-three/rapier` frame-locked via `useCurrentFrame()`).
   Reference `.agents/skills/video-shotcraft/SKILL.md` for extra shot-card motion-graphic polish, and optionally run `python scripts/bgm_beats.py --audio <bgm.mp3> --out <beats.json>` for subtle BGM beat markers (never altering Hindi voiceover pacing).
@@ -533,10 +592,12 @@ MANDATORY INSTRUCTIONS:
 7. Pure `1.00x` `Puck` Hindi audio (`<= 58.0s`) using the 4-part viral retention arc (Hook 0-3s -> Stakes 3-12s -> Escalation/Twist 12-38s -> Payoff & Closing CTA):
    - `tts_devanagari`: 0 Latin letters, 0 Arabic digits. NEVER send `systemInstruction` or English style prompts to Gemini TTS.
    - `caption_text`: readable Arabic digits + joined Devanagari acronyms.
-8. MANDATORY 2.5D-FIRST + HYBRID EPISODE: Build bespoke TSX episode matching one of the 8 theme packs (`ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, `history_culture`):
-   - Primary 70-80%: AI editorial 3D-style stills (`scripts/fetch_3d_still.py`) animated with smooth 2.5D camera push-in/parallax + isometric/2D motion graphics + verified India-accurate editorial photos/B-roll + bold kinetic typography.
-   - Real Three.js (`Three.js` / `React Three Fiber` / `@remotion/three` — e.g. `RealGlobeArc`, `StudioStage.tsx`, `ExplainerKit3D.tsx`, real `.glb` via `fetch_3d_asset.py`): **MAX 1-2 beats per video** ONLY when real 3D rotation or a globe truly adds clarity. NO boxy raw primitives or repeated spinning-cylinder bar charts.
-   - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat (max 3s per static camera/slide), and end straight on a punchy 1-line comment question with smooth 0.4s audio tail (NO dead 2.5s outro card).
+8. MANDATORY V2.1 AUTHENTIC NEWSPAPER HYBRID EPISODE: Build bespoke TSX episode matching one of the 8 theme packs (`ai_tech`, `geopolitics`, `cricket_sports`, `bollywood_ent`, `finance_business`, `breaking_disaster`, `india_stories`, `history_culture`):
+   - **45-55% Real Verified Editorial Photos & Video Clips** (real people, CEOs, ministers, Indian shops/streets/Parliament/RBI, Media Vault clips) in crisp cream newspaper cutout frames, shutter flashes, bold stamps, and real face photos for quoted figures (never initials like `SN`).
+   - **20-25% Crisp 2D/Isometric Motion Graphics & Data Cards** (alternate light cream newspaper beats with dark charcoal beats for punchy contrast).
+   - **15-20% MAX AI Editorial 3D Stills** (`scripts/fetch_3d_still.py`) — abstract/unphotographable metaphors ONLY, never >2 consecutive AI stills, never for real places/people.
+   - **MAX 1-2 beats Real Three.js 3D** (`RealGlobeArc`, `StudioStage.tsx`, `ExplainerKit3D.tsx`, real `.glb` via `fetch_3d_asset.py`) ONLY when genuine 3D clarity adds value. NO boxy raw primitives or repeated spinning-cylinder bar charts.
+   - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat (max 2.5-3.0s per static camera/slide), and end straight on a punchy 1-line comment question with smooth 0.4s audio tail (NO dead 2.5s outro card).
    - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`, `LiveEditionBrand`, `DiegeticMasthead`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
 9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps`, mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB` to protect Supabase/Telegram quota).
 10. Dual-frame visual QA: extract `start+5f` AND `mid-beat` JPGs, inspect ALL via `read_file`, run 1 auto-fix pass if needed.
@@ -811,10 +872,12 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                     return 0
                 job_queue.mark_failed(qid, f"timeout:{detail}", release_to_pending=False, env=env)
                 send_telegram_alert(f"[LOCAL v15] Timeout ({int(JOB_TIMEOUT_SEC // 60)}m) on #{qid} ({topic}). conv={conv_id}.", env=env)
+                send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
                 return 1
 
             job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
             send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
+            send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
             return 1
         except Exception as exc:
             tb_txt = traceback.format_exc()
@@ -826,6 +889,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                 pass
             try:
                 send_telegram_alert(f"[LOCAL v15] Worker crash on #{qid} ({topic}): {reason}. Released cleanly.", env=env)
+                send_call_alert("crash", "Newspaper Exclusive worker crashed. Please check your laptop or Telegram.", env=env)
             except Exception:
                 pass
             return 1

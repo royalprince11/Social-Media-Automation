@@ -6,7 +6,10 @@ Run EVERY check before finalizing `episode_queue` or sending an approval card.
 - Watch extracted `start+5f` and `mid-beat` frames **without audio**: can a viewer instantly tell what the hero object, conflict, and stakes are inside 3 seconds?
 - If a frame looks empty, confusing, cluttered, or has text overlapping faces/subtitles -> fix that beat before shipping.
 
-## 2. Indian Subject Accuracy (Zero Foreign Stock)
+## 2. Indian Subject Accuracy & Real Media Mix (V2.1)
+- **Real media check:** Are at least **~45–50%** of beats real verified photos/clips (not AI-generated)? Are there **no more than 2 consecutive AI stills**?
+- **Contrast & flash check:** Does the video alternate crisp cream newspaper-cutout/flash beats with dark charcoal beats (instead of one dim dark room)?
+- **Public figure check:** Do quoted public figures (CEOs, ministers, cricketers) show **real verified photos** (with subtle credit) instead of plain letter/monogram avatars like `SN`?
 - **STRICT:** Never use random foreign/Western stock photos for Indian people, cricketers, politicians, cities, currency, banks, trains, or events.
 - Visually inspect EVERY photo, `rembg` cutout, and generated `fetch_3d_still.py` PNG via `read_file`.
 - Reject watermarked stock agencies, distorted hands/faces, garbled AI text, or mismatched hardware (e.g., classical server racks for quantum topics).
