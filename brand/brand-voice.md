@@ -27,7 +27,7 @@ Score each hook `1–10` on **curiosity + clarity**. Use ONLY **#1** as Beat 1.
 Pick the mode that matches the topic (NEVER recycle one flat news-bulletin template):
 - **Mode A — Explainer / Science / Tech / History (`Professor of How` + `FactTechz` style):**
   1. Open in the first **2s** with an unexpected visual curiosity hook or counter-intuitive question (NO `"Aaj hum baat karenge..."`, NO `"Kya aap jaante hain..."` spam).
-  2. Insert `"lekin aisa hota kyun hai?"` micro-cliffhangers every **6–8 seconds** to pull the viewer forward.
+  2. **Stop stat-dumping:** Dedicate **at least 50% of total runtime** to step-by-step `"kaise aur kyun?"` causal storytelling, inserting micro-cliffhangers every **6–8 seconds** to pull the viewer forward. Cap rapid-fire stat cards to concise anchor beats.
   3. Explain ONE physical mechanism via **1 crisp everyday analogy** + max 3 verified facts.
 - **Mode B — Deep-Dive Incident / Geopolitics / Finance (`Nitish Rajput` style):**
   1. Sharp hook → concrete verified number/date → tight cause-and-effect chain → twist/real impact on the Indian viewer's wallet/phone/job → crisp takeaway.

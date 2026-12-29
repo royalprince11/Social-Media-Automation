@@ -816,12 +816,10 @@ MANDATORY INSTRUCTIONS:
    - If `BLOCK`, do 1 auto-rewrite; if still `BLOCK`, stop and call `job_queue.py fail {qid} --error "compliance_BLOCK:..."` + send honest Telegram alert.
 4. Re-compile (`npx --no-install tsc --noEmit` -> exit 0), re-render `1080x1920 @ 30fps`, re-mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB`), extract `start+5f` & `mid-beat` JPGs for modified beats, inspect via `read_file`, and run Boss QA (`python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --voice-sec <voice_sec> --sources "boardroom_output/<job_id>/sources_used.txt" --dossier "boardroom_output/<job_id>/chapter_dossier.md" --niche "{niche}" --report-out "boardroom_output/<job_id>/qa_gate_report.json"`). Merge Boss QA fields (`boss_qa_score`, `subscores`, `critical_defects`, `warnings`, `fix_instructions`, `benchmark_refs`, `verdict`) into `compliance.json`.
 5. Run `studio_v14/seo_packager.py` (`extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, `cleanup_old_assets(keep_latest=3)`).
-6. Update `sources_used.txt`, emit telemetry events (`studio_v14/telemetry.py`), sync Supabase (`boardroom_engine/cloud_sync.py`), and generate local `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`). Do NOT manually send `Ready for Review` or duplicate `sendVideo` — Step 8 `--ship-meta` handles both once!
-7. Finalize Supabase queue row FIRST (so `seo_json` & Boss QA `compliance_json` are persisted before sending the approval card):
+6. Update `sources_used.txt`, emit telemetry events (`studio_v14/telemetry.py`), sync Supabase (`boardroom_engine/cloud_sync.py`), and generate local `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`).
+7. Finalize Supabase queue row:
    python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN|QA_FAILED>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
-8. ONLY if Boss QA returned `PASS` (or `retry_attempt={retry_attempt}` >= 2), run:
-   python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
-   (Otherwise stop after Step 7 so `local_hybrid_worker.py` triggers targeted Boss QA self-fix retry!)
+8. **DO NOT** run `--ship-meta`, `send_telegram_video`, or `archive_final_episode_to_vault` manually! Stop cleanly after Step 7 — `local_hybrid_worker.py` (`execute_one_job`) is the **SINGLE authoritative shipper**.
 """
 
     return f"""{retry_banner}AUTONOMOUS HYBRID WORKER EPISODE ASSIGNMENT (queue_id={qid}, job_type=create)
@@ -840,8 +838,8 @@ CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & You
 - Strict Visual Uniqueness: ZERO duplicate photo or cutout reuse across beats — every beat with a photo or cutout MUST use a unique filename/asset.
 - V2.1 BRAIN & AUTHENTIC NEWSPAPER MIX (READ FIRST — overrides dark AI-heavy habits):
   1. Read `brand/brand-voice.md`, `brand/editing-style.md`, `brand/sound-rules.md`, `brand/review-checklist.md`, `memory/learnings.md`, and `memory/learnings_live.md` (if present) FIRST.
-  2. Apply **5-Hooks-Pick-1** (draft 5 hooks for first 1.5s, score 1-10, use only #1) and the **V2.1 Authentic Newspaper Hybrid Mix**: **45-55% real verified editorial photos & video clips** (cream/off-white cutout frames, torn/taped edges, shutter flashes, stamps, real face photos for quoted public figures — never plain initials like `SN`), **20-25% crisp 2D/isometric motion graphics & data cards** (alternate cream newspaper beats with dark charcoal beats), **15-20% MAX AI editorial 3D stills** (`python scripts/fetch_3d_still.py`, abstract metaphors ONLY, never >2 consecutive AI stills, never for real Indian shops/landmarks/people), and **MAX 1-2 beats real Three.js 3D** (`StudioStage.tsx`/`ExplainerKit3D.tsx`/`RealGlobeArc.tsx`).
-  3. Always run `python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>"` on narration audio before muxing (fail-soft keeps original if needed).
+  2. Apply **5-Hooks-Pick-1** (draft 5 hooks for first 1.5s, score 1-10, use only #1). For breaking news/geopolitics/finance: **45-55% real verified editorial photos & video clips** (cream/off-white cutout frames, torn/taped edges, shutter flashes, stamps, real face photos for quoted public figures — never plain initials like `SN`, and NEVER wrong-entity photos like NSE for NPCI/UPI!) + crisp 2D/3D data cards. For explainer/evergreen niches (`tech_ai`, `science_mystery`, `history_untold`, `india_stories`, `evergreen_bank`): **40-50% of total video duration MUST be REAL animated 3D** (see `PRIMITIVE_3D_BAN` below!) + verified real photos/clips (max 2 consecutive AI stills; static AI stills do NOT count as 3D!).
+  3. Always run `python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>" --min-silence 0.35 --keep 0.14` (`120-180ms` natural micro-breaths) on narration audio before muxing.
 - Local Motion-Design Upgrades (LOCAL ONLY — never used in GitHub Cloud 2D): For physics-heavy finance/tech beats (falling coins/chips/blocks), use `engines/remotion_studio/src/studio_kit/DeterministicPhysics.tsx` (`@react-three/rapier` frame-locked via `useCurrentFrame()`).
   Reference `.agents/skills/video-shotcraft/SKILL.md` for extra shot-card motion-graphic polish, and optionally run `python scripts/bgm_beats.py --audio <bgm.mp3> --out <beats.json>` for subtle BGM beat markers (never altering Hindi voiceover pacing).
 - Marketing Skills for Hook/Title/Caption Polish: Reference `.agents/skills/` (`copywriting`, `copy-editing`, `content-strategy`, `social`, `marketing-psychology`) when drafting hooks, titles, captions, and comment-driving CTAs.
@@ -850,13 +848,22 @@ CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & You
   * Always use `StudioStage`: Wrap 3D scenes in `engines/remotion_studio/src/studio_kit/StudioStage.tsx` (`editorial_dark` / `studio_warm` / `vault_gold` / `clean_cyclorama`) instead of hand-coding raw flat lights.
   * ExplainerKit3D + Mute-Test Blueprint: For every 3D beat, pick **1 clear visual metaphor** using `ExplainerKit3D.tsx` (`CutawayReveal3D`, `ExplodedView3D`, `ScaleCompare3D`, `FlowStream3D`, `CalloutPin3D`) + optional `DeterministicPhysics.tsx`. Before each 3D beat in code, write a 1-line comment: `// MUTE-TEST: <Hero> | <Action> | <What viewer understands in 3s with sound off>`.
   * i5 CPU/iGPU speed guard: Keep `dpr={{1}}`, `frames={{1}}` on `<Environment>`/`<ContactShadows>` unless the hero moves across the floor, and keep `enableBloom={{false}}` unless truly needed for 1 short hero beat.
+- PHASE 3.1 `PRIMITIVE_3D_BAN`, REAL 3D DURATION QUOTA, 9:16 FRAMING & TYPOGRAPHY (HARD GATE):
+  * **Real 3D duration quota:** For `tech_ai`, `science_mystery`, `history_untold`, `india_stories` (engineering/explainer), and `evergreen_bank`, **40-50% of total video duration** MUST be **REAL animated 3D** (NOT 15%!). Static/flat AI images (e.g., `VISUAL METAPHOR · 3D`) **NEVER** count toward the 3D quota!
+  * **Hard `PRIMITIVE_3D_BAN`:** NEVER build "toy-box / flat-slab 3D" made solely of bare colored `RoundedBox` plates + floating spheres/dots or empty boxes + torus rings! Every 3D beat MUST use one of these 3 tiers:
+    1. **Blender 5.3 EEVEE** (`resolve_blender_binary()` -> `engines/blender_bin/blender-5.3.1-windows-x64/blender.exe`) rendering **real GLB models** (`scripts/fetch_3d_asset.py` / `v3_studio/glb_asset_fetcher.py`) or rich `v3_studio/blender_diorama_v11.py` / `v3_studio/blender_scene_coder_v11.py` scenes with studio HDRI, PBR materials, contact shadows, and **active camera orbit/dolly/zoom**.
+    2. **Remotion R3F/Three.js** with loaded GLB meshes or `studio_kit` data rigs (`BarChart3D`, `RealGlobeArc`, `VerticalCrossSection`, `WaffleGrid3D`) — NEVER bare flat slabs.
+    3. **High-res 3D isometric/cutaway keyframe + `v3_studio/depth3d_engine.py` parallax** (`models_cache/depth_anything_v2_small`) with animated glowing flow paths, arrows, particles, and callout pins (or `external_kits/claude-animation-skills/skills/zach-d-films/` / `vox/`).
+  * **9:16 Vertical Fill & Live Motion:** 3D subject + lit studio floor/environment MUST fill **>= 65-75% of the `1080x1920` vertical frame** (NO tiny `1080x1100` box with `>30%` dead black void at the bottom!). Every 2D photo card must have live motion (Ken Burns zoom/pan, highlight sweep, or stamp pop — zero frozen stills).
+  * **Mobile Typography & Emoji Fix:** **BAN raw Unicode flag emojis** (like `🇮🇳`, which breaks into `IN` in headless Chrome!) — use inline SVG flags or clean pill badges (`INDIA`). Enforce minimum callout font size **`>= 26px`** at `1080x1920` on 3D beats so labels stay legible on phones.
+  * **Causal Storytelling (No Stat-Dumping):** Spend **>= 50% of runtime** on step-by-step `"kaise aur kyun?"` causal storytelling (*Professor of How* / *FactTechz* style, micro-cliffhangers every 6-8s). Cap rapid-fire stat cards to concise anchors.
 - PHASE 3 SCRIPTWRITING & NATURAL VOICE PACING (ZERO BOT FEEL — read `brand/brand-voice.md` & `.agents/skills/copywriting/references/ai-tells.md`):
   * **Mode A — Explainer / Science / Tech / History (`science_mystery`, `tech_ai`, `history_untold`, `india_stories`, `evergreen_bank` — `Professor of How` + `FactTechz` style):** Open with a punchy, unexpected **question or visual curiosity hook** inside the first 2 seconds. Build step-by-step `"lekin aisa hota kyun hai?"` micro-cliffhangers every 6-8 seconds.
   * **Mode B — Deep-Dive Incident / Geopolitics / Finance (`breaking_news`, `breaking_disaster`, `india_geopolitics`, `finance_business`, `crime_investigation` — `Nitish Rajput` style):** Sharp hook -> concrete number/date -> cause-and-effect chain -> twist/real impact on the viewer -> crisp takeaway.
   * **AI-Tells Hard Ban List:** NEVER use `"Dekhiye"`, `"Namaskar"`, `"Aaj hum baat karenge"`, `"Kya aap jaante hain..."`, `"Toh dosto"`, negative-parallelism reveals (`"Not X. Y."` / `"It's not X, it's Y"`), negation lists (`"No X, no Y, no Z."`), rhetorical labels (`"The result? ..."`, `"The catch? ..."`), colon reveals (`"Here's the secret: ..."`), reflexive threes, flat textbook prose, or exaggerated hype words.
   * **Natural Hinglish Voice Pacing:** Mix crisp 4-word punches with 12-word explanations, natural spoken contractions, and clean punctuation breath cues (`,`, `...`, `—`). Always trim silence with `python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>" --min-silence 0.35 --keep 0.14` (preserves `~120-180ms` natural micro-breaths — never clip tight like a robot!).
-- PHASE 3 REAL 3D EXPLAINER SHARE (LOCAL ONLY):
-  * For `science_mystery`, `tech_ai`, `history_untold`, `india_stories`, and `evergreen_bank`, target **40-50%** clean real 3D/explainer beats using: Blender 5.3.1 EEVEE via shared resolver (`engines/blender_studio/blender_bridge.py:resolve_blender_binary()` + `engines/blender_3d/renderer.py`), `ExplainerKit3D.tsx`, `ThreeStudioRig.tsx`, `R3F3DStage.tsx`, `StudioStage.tsx`, `maplibre-gl`, and `external_kits/claude-animation-skills/skills/zach-d-films/` (plus `vox/`, `kurzgesagt/`, `map-route/`). Keep breaking news, geopolitics, and finance anchored in real verified photos & evidence docs.
+- PHASE 3 REAL 3D EXPLAINER TOOLKIT (LOCAL ONLY):
+  * Use Blender 5.3.1 EEVEE via shared resolver (`engines/blender_studio/blender_bridge.py:resolve_blender_binary()` + `engines/blender_3d/renderer.py`), `ExplainerKit3D.tsx`, `ThreeStudioRig.tsx`, `R3F3DStage.tsx`, `StudioStage.tsx`, `BarChart3D`, `RealGlobeArc`, `VerticalCrossSection`, `WaffleGrid3D`, `v3_studio/depth3d_engine.py`, `maplibre-gl`, and `external_kits/claude-animation-skills/skills/zach-d-films/` (plus `vox/`, `kurzgesagt/`, `map-route/`). Keep breaking news, geopolitics, and finance anchored in real verified entity-matched photos & evidence docs (NEVER NSE for NPCI/UPI!).
 - VIRALITY & RETENTION RULES (STRICT — overrides generic templates):
   * Ban boring openings: NEVER start voiceover with `"Dekhiye"`, `"Namaskar"`, or `"Aaj hum baat karenge"`. First **1.5 seconds** MUST be a sharp question, number shock, or personal-stakes hook.
   * Natural spoken Hinglish/Hindi: Use everyday words (`tariff`, `interim deal` / `antarim deal` — NEVER mistranslate as `aantarik`, `extra`, `tax`). Ban stiff textbook/DD-News words (`shulk`, `shunya atirikt`, `va`, `chinta ka vishay`).
@@ -890,22 +897,20 @@ MANDATORY INSTRUCTIONS:
    - **45-55% Real Verified Editorial Photos & Video Clips** (real people, CEOs, ministers, Indian shops/streets/Parliament/RBI, Media Vault clips) in crisp cream newspaper cutout frames, shutter flashes, bold stamps, and real face photos for quoted figures (never initials like `SN`).
    - **20-25% Crisp 2D/Isometric Motion Graphics & Data Cards** (alternate light cream newspaper beats with dark charcoal beats for punchy contrast).
    - **15-20% MAX AI Editorial 3D Stills** (`scripts/fetch_3d_still.py`) — abstract/unphotographable metaphors ONLY, never >2 consecutive AI stills, never for real places/people.
-   - **MAX 1-2 beats Real Three.js 3D** (`RealGlobeArc`, `StudioStage.tsx`, `ExplainerKit3D.tsx`, real `.glb` via `fetch_3d_asset.py`) ONLY when genuine 3D clarity adds value. NO boxy raw primitives or repeated spinning-cylinder bar charts.
+   - **Real 3D Quota (Explainer/Evergreen) vs Real Photo Mix (News):** For explainer/evergreen niches (`tech_ai`, `science_mystery`, `history_untold`, `india_stories`, `evergreen_bank`), **40-50% of video duration MUST be REAL animated 3D** (Blender GLB/diorama, R3F GLB/data rigs, or `depth3d_engine.py` parallax — static AI stills do NOT count, `PRIMITIVE_3D_BAN` strictly enforced!). For news/finance/geopolitics, anchor in **45-55% entity-verified editorial photos & clips** (never wrong-entity buildings like NSE for NPCI/UPI, never initials like `SN`).
    - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat (max 2.5-3.0s per static camera/slide), concise CTA card (`<= 3.5s`, rotating backdrop style), AND ALWAYS mount `<LiveEditionBrand showOutro={{true}} outroDurationSec={{2.2}} />` (`2.0-2.5s` animated Newspaper Exclusive outro, cannot be omitted).
    - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`, `LiveEditionBrand`, `DiegeticMasthead`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
 9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps`, mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB` to protect Supabase/Telegram quota).
 10. Boss QA Gate (`scripts/qa_gate.py`) + Top-30 Visual Benchmarking + dual-frame inspection:
-    Run `python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --voice-sec <voice_sec> --sources "boardroom_output/<job_id>/sources_used.txt" --dossier "boardroom_output/<job_id>/chapter_dossier.md" --audit "boardroom_output/<job_id>/audit_bundle.json" --niche "{niche}" --report-out "boardroom_output/<job_id>/qa_gate_report.json"` AND inspect extracted `start+5f`, `mid-beat`, and final `2.5s` JPGs via `read_file`.
+    Run `python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --voice-sec <voice_sec> --sources "boardroom_output/<job_id>/sources_used.txt" --dossier "boardroom_output/<job_id>/chapter_dossier.md" --audit "boardroom_output/<job_id>/audit_bundle.json" --niche "{niche}" {"--evergreen " if "[EVERGREEN_BANK]" in edit_instructions.upper() else ""}--report-out "boardroom_output/<job_id>/qa_gate_report.json"` AND inspect extracted `start+5f`, `mid-beat`, and final `2.5s` JPGs via `read_file`.
     Merge the Boss QA summary (`qa_status`, `verdict`, `boss_qa_score`, `boss_qa_min_score`, `subscores`, `critical_defects`, `warnings`, `fix_instructions`, `benchmark_refs`) directly into `compliance.json`!
-    If Boss QA fails (`compliance_status != "PASS"` or `boss_qa_score < boss_qa_min_score` or `critical_defects` non-empty), fix obvious issues in-place once before finalizing; otherwise finalize cleanly with the honest `WARN`/`QA_FAILED` compliance status so `local_hybrid_worker.py` can orchestrate up to 2 targeted self-fix retries (NEVER fake `PASS` or skip `qa_gate.py`!).
+    If Boss QA flags ANY fatal code (`WRONG_ENTITY_PHOTO`, `PRIMITIVE_3D_REJECT`, `DEAD_BLACK_VOID`, `LOW_REAL_3D_RATIO`, `BROKEN_EMOJI_OR_TINY_TEXT`) or `boss_qa_score < boss_qa_min_score`, fix cleanly before finalizing or finalize honestly as `WARN`/`QA_FAILED` so `local_hybrid_worker.py` triggers targeted self-fix retries (NEVER fake `PASS`!).
 11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.
 12. Write `sources_used.txt`, save `compliance.json` (with Boss QA fields!), prepend entry to `studio_v14/recent_styles.json` (max 5), sync Supabase (`boardroom_engine/cloud_sync.py`).
-13. Generate local `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`). Do NOT manually send `Ready for Review` or duplicate `sendVideo` — Step 15 `--ship-meta` delivers the playable video, Vault `#FINAL_VIDEO` archive, and single approval card!
-14. Finalize Supabase queue row FIRST (so `seo_json` & Boss QA `compliance_json` are saved before the approval card is built):
+13. Generate local `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`).
+14. Finalize Supabase queue row:
     python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN|QA_FAILED>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
-15. ONLY if Boss QA returned `PASS` (`boss_qa_score >= boss_qa_min_score` & `0` critical defects) OR `retry_attempt={retry_attempt}` >= 2, upload MP4 to Supabase `rendered-videos`, archive `#FINAL_VIDEO` (or `#EVERGREEN_BANK` only on PASS) to Vault channel, send playable video to bot chat, AND send the unified idempotent approval card:
-    python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
-    (If Boss QA failed on attempt `0` or `1`, SKIP Step 15 so `local_hybrid_worker.py` triggers targeted self-fix retry cleanly without spamming Telegram!)
+15. **DO NOT** run `--ship-meta`, `send_telegram_video`, or `archive_final_episode_to_vault` manually! Stop cleanly after Step 14 — `local_hybrid_worker.py` (`execute_one_job`) is the **SINGLE authoritative shipper** (prevents duplicate Telegram Vault uploads and handles Boss QA retries + final card delivery once!).
 """
 
 
@@ -1471,12 +1476,12 @@ EVERGREEN_TOPIC_POOL: list[Tuple[str, str]] = [
     ("How India's UPI handles 500 million transactions a day in 2 seconds", "tech_ai"),
     ("Inside the engineering of India's Chenab Rail Bridge (world's highest)", "india_stories"),
     ("Why submarine internet cables never break under ocean pressure", "tech_ai"),
-    ("The untold 1971 operation behind INS Vikrant in the Bay of Bengal", "history_culture"),
-    ("How ISRO slingshots spacecraft to Mars using almost zero fuel", "tech_ai"),
+    ("The untold 1971 operation behind INS Vikrant in the Bay of Bengal", "history_untold"),
+    ("How ISRO slingshots spacecraft to Mars using almost zero fuel", "science_mystery"),
     ("Why the Strait of Hormuz controls India's petrol price", "india_geopolitics"),
-    ("How a single bug in 1996 destroyed the $500M Ariane 5 rocket", "history_culture"),
+    ("How a single bug in 1996 destroyed the $500M Ariane 5 rocket", "history_untold"),
     ("How India's Aadhaar biometric deduplication checks 1.4 billion records", "tech_ai"),
-    ("Why airplanes fly in curved arcs instead of straight lines on maps", "tech_ai"),
+    ("Why airplanes fly in curved arcs instead of straight lines on maps", "science_mystery"),
     ("The hidden psychology behind how UPI QR scams trick educated users", "finance_business"),
     ("How gold bars stay locked in RBI's high-security vaults", "finance_business"),
     ("Why Japan's bullet trains almost never derail during earthquakes", "tech_ai"),
@@ -1484,19 +1489,19 @@ EVERGREEN_TOPIC_POOL: list[Tuple[str, str]] = [
     ("The secret engineering behind Delhi Metro's underground tunneling", "india_stories"),
     ("How GPS satellites measure your exact location to within 3 meters", "tech_ai"),
     ("Why containers transformed world trade more than airplanes", "finance_business"),
-    ("The 2004 Indian Ocean tsunami: how pressure sensors now save lives", "history_culture"),
+    ("The 2004 Indian Ocean tsunami: how pressure sensors now save lives", "history_untold"),
     ("How modern ATM cash cassettes foil theft with ink bombs", "finance_business"),
-    ("Why lithium batteries suddenly catch fire (thermal runaway explained)", "tech_ai"),
+    ("Why lithium batteries suddenly catch fire (thermal runaway explained)", "science_mystery"),
     ("How India built its nuclear-powered submarine INS Arihant", "india_geopolitics"),
-    ("Why ancient stepwells in Rajasthan stay 10 degrees cooler in summer", "history_culture"),
+    ("Why ancient stepwells in Rajasthan stay 10 degrees cooler in summer", "history_untold"),
     ("How semiconductor lithography prints transistors smaller than a virus", "tech_ai"),
     ("Why the Rupee-Dollar exchange rate moves every second", "finance_business"),
     ("How Konkan Railway carved 91 tunnels through the Western Ghats", "india_stories"),
-    ("The Bermuda Triangle myth vs real oceanic methane and weather science", "history_culture"),
-    ("How satellite radar detects illegal oil spills across entire oceans", "tech_ai"),
+    ("The Bermuda Triangle myth vs real oceanic methane and weather science", "science_mystery"),
+    ("How satellite radar detects illegal oil spills across entire oceans", "science_mystery"),
     ("Why airports paint runways with exact magnetic compass numbers", "tech_ai"),
     ("How India's FASTag lane scans moving cars at 60 km/h", "india_stories"),
-    ("Why skyscraper tuned mass dampers stop towers from swaying", "tech_ai"),
+    ("Why skyscraper tuned mass dampers stop towers from swaying", "science_mystery"),
     ("How central banks fight inflation without crashing jobs", "finance_business"),
 ]
 
@@ -1576,11 +1581,23 @@ def _maybe_enqueue_evergreen_or_night_batch(env: Dict[str, str]) -> Optional[Dic
     pending_bk = any("[EVERGREEN_BANK]" in str(r.get("edit_instructions") or "").upper() and r.get("status") == "pending" for r in bk_list)
     if pending_bk:
         return None
-    ok_all, _, hist_rows, _ = job_queue._rest_request("GET", job_queue.TABLE, "select=topic&order=id.desc&limit=150", env=env)
-    seen_topics = [str(x.get("topic") or "") for x in (hist_rows or []) if isinstance(x, dict)]
-    for cand_topic, cand_niche in EVERGREEN_TOPIC_POOL:
-        if any(job_queue.is_duplicate_topic(cand_topic, prev) for prev in seen_topics):
-            continue
+    ok_all, _, hist_rows, _ = job_queue._rest_request("GET", job_queue.TABLE, "select=id,topic,niche,status&order=id.desc&limit=150", env=env)
+    hist_list = [x for x in (hist_rows or []) if isinstance(x, dict)]
+    seen_topics = [str(x.get("topic") or "") for x in hist_list]
+    recent_15 = [
+        x for x in hist_list
+        if str(x.get("status") or "").strip().lower() in ("published", "scheduled", "awaiting_approval", "claimed_local")
+    ][:15]
+    from scripts.topic_selector import pick_diverse_evergreen_topic
+    picked = pick_diverse_evergreen_topic(
+        EVERGREEN_TOPIC_POOL,
+        recent_15,
+        cooldown_window=10,
+        seen_topics=seen_topics,
+        dup_checker=job_queue.is_duplicate_topic,
+    )
+    if picked:
+        cand_topic, cand_niche = picked
         enq = job_queue.enqueue_job(
             cand_topic,
             niche=cand_niche,
@@ -1592,7 +1609,7 @@ def _maybe_enqueue_evergreen_or_night_batch(env: Dict[str, str]) -> Optional[Dic
             env=env,
         )
         if enq.get("ok") and not enq.get("deduped"):
-            print(f"[LOCAL-WORKER] Evergreen Bank ({bank_count + 1}/{bank_cap}) queued: {cand_topic}", flush=True)
+            print(f"[LOCAL-WORKER] Evergreen Bank ({bank_count + 1}/{bank_cap}) queued [{cand_niche}]: {cand_topic}", flush=True)
             return enq.get("job")
     return None
 

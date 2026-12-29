@@ -12,6 +12,7 @@ import re
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -206,6 +207,56 @@ def archive_rendered_video(
     return entry
 
 
+def _sb_read_queue_seo(queue_id: int) -> Tuple[bool, Dict[str, Any]]:
+    sb_url, sb_key = _sb_cfg()
+    if not (sb_url and sb_key and queue_id):
+        return False, {}
+    try:
+        r = httpx.get(
+            f"{sb_url}/rest/v1/episode_queue?id=eq.{int(queue_id)}&select=seo_json&limit=1",
+            headers={"apikey": sb_key, "Authorization": f"Bearer {sb_key}"},
+            timeout=10.0,
+        )
+        if r.status_code == 200:
+            rows = r.json()
+            if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                sj = rows[0].get("seo_json")
+                return True, dict(sj) if isinstance(sj, dict) else {}
+    except Exception:
+        pass
+    return False, {}
+
+
+def _sb_write_queue_seo(queue_id: int, seo_obj: Dict[str, Any]) -> bool:
+    sb_url, sb_key = _sb_cfg()
+    if not (sb_url and sb_key and queue_id):
+        return False
+    try:
+        r = httpx.patch(
+            f"{sb_url}/rest/v1/episode_queue?id=eq.{int(queue_id)}",
+            headers={"apikey": sb_key, "Authorization": f"Bearer {sb_key}", "Content-Type": "application/json"},
+            json={"seo_json": seo_obj},
+            timeout=10.0,
+        )
+        return 200 <= r.status_code < 300
+    except Exception:
+        return False
+
+
+def _is_recent_iso(raw_iso: Any, max_age_sec: float = 300.0) -> bool:
+    s = str(raw_iso or "").strip()
+    if not s:
+        return False
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - dt.astimezone(timezone.utc)).total_seconds()
+        return 0.0 <= age < float(max_age_sec)
+    except Exception:
+        return False
+
+
 def archive_final_episode_to_vault(
     *,
     local_mp4: Path,
@@ -218,38 +269,73 @@ def archive_final_episode_to_vault(
     existing_seo: Optional[Dict[str, Any]] = None,
     env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Archive a completed, QA-passed final episode MP4 to TELEGRAM_VAULT_CHANNEL_ID with strict dedup."""
+    """Archive a completed final MP4 to TELEGRAM_VAULT_CHANNEL_ID with atomic DB lock + strict dedup."""
     e = env or {}
-    seo_d = existing_seo if isinstance(existing_seo, dict) else {}
-    if seo_d.get("vault_video_file_id") and seo_d.get("vault_video_msg_id"):
-        return {
-            "ok": True,
-            "skipped": "already_archived_in_seo",
-            "vault_video_file_id": str(seo_d["vault_video_file_id"]),
-            "vault_video_msg_id": int(seo_d["vault_video_msg_id"]),
-            "vault_channel_id": str(seo_d.get("vault_channel_id") or ""),
-        }
     vp = Path(local_mp4)
     if not vp.is_file():
         return {"ok": False, "error": "video_file_missing"}
-    if queue_id:
-        for arc in load_master_archive():
-            if int(arc.get("draft_id") or 0) == int(queue_id) and arc.get("tg_file_id") and arc.get("tg_message_id"):
-                return {
-                    "ok": True,
-                    "skipped": "already_archived_in_master",
-                    "vault_video_file_id": str(arc["tg_file_id"]),
-                    "vault_video_msg_id": int(arc["tg_message_id"]),
-                    "vault_channel_id": str(arc.get("tg_channel_id") or ""),
-                }
 
     # Temporarily hydrate os.environ if caller passed env dict (never logs secrets)
-    prev_env = {}
+    prev_env: Dict[str, Optional[str]] = {}
     for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_VAULT_CHANNEL_ID", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_KEY"):
         if e.get(k) and not os.getenv(k):
             prev_env[k] = None
             os.environ[k] = str(e[k]).strip()
+
+    lock_owned = False
+    upload_nonce = ""
     try:
+        # 1. Re-fetch latest episode_queue.seo_json right before uploading (never trust stale caller copy!)
+        seo_ok, latest_seo = _sb_read_queue_seo(queue_id) if queue_id else (False, {})
+        if not seo_ok and isinstance(existing_seo, dict):
+            latest_seo = dict(existing_seo)
+        if latest_seo.get("vault_video_msg_id") or latest_seo.get("vault_video_file_id"):
+            return {
+                "ok": True,
+                "skipped": "already_archived_in_seo",
+                "vault_video_file_id": str(latest_seo.get("vault_video_file_id") or ""),
+                "vault_video_msg_id": int(latest_seo.get("vault_video_msg_id") or 0),
+                "vault_channel_id": str(latest_seo.get("vault_channel_id") or ""),
+            }
+        if _is_recent_iso(latest_seo.get("vault_upload_started_at"), max_age_sec=300.0):
+            return {"ok": True, "skipped": "vault_upload_in_progress"}
+
+        # 2. Check master archive index as secondary belt-and-suspenders dedup
+        if queue_id:
+            for arc in load_master_archive():
+                if int(arc.get("draft_id") or 0) == int(queue_id) and arc.get("tg_file_id") and arc.get("tg_message_id"):
+                    return {
+                        "ok": True,
+                        "skipped": "already_archived_in_master",
+                        "vault_video_file_id": str(arc["tg_file_id"]),
+                        "vault_video_msg_id": int(arc["tg_message_id"]),
+                        "vault_channel_id": str(arc.get("tg_channel_id") or ""),
+                    }
+
+        # 3. Acquire atomic claim lock via nonce + verify ownership on re-read before sendVideo
+        if queue_id and seo_ok:
+            upload_nonce = uuid.uuid4().hex
+            now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            claimed_seo = {**latest_seo, "vault_upload_started_at": now_iso, "vault_upload_nonce": upload_nonce}
+            if not _sb_write_queue_seo(queue_id, claimed_seo):
+                return {"ok": False, "error": "vault_lock_write_failed"}
+            time.sleep(0.15)
+            ver_ok, ver_seo = _sb_read_queue_seo(queue_id)
+            if not ver_ok:
+                return {"ok": False, "error": "vault_lock_verify_failed"}
+            if ver_seo.get("vault_video_msg_id") or ver_seo.get("vault_video_file_id"):
+                return {
+                    "ok": True,
+                    "skipped": "already_archived_race_won_by_other",
+                    "vault_video_file_id": str(ver_seo.get("vault_video_file_id") or ""),
+                    "vault_video_msg_id": int(ver_seo.get("vault_video_msg_id") or 0),
+                    "vault_channel_id": str(ver_seo.get("vault_channel_id") or ""),
+                }
+            if str(ver_seo.get("vault_upload_nonce") or "") != upload_nonce:
+                return {"ok": True, "skipped": "vault_lock_lost_to_other"}
+            lock_owned = True
+            latest_seo = ver_seo
+
         tok, vault_cid, vault_title = resolve_media_vault_target()
         dur_str = f"{float(duration_sec or 0.0):.1f}s" if duration_sec else "n/a"
         cap_tag = str(tag or "#FINAL_VIDEO").strip() or "#FINAL_VIDEO"
@@ -272,6 +358,20 @@ def archive_final_episode_to_vault(
         mid = int(res.get("message_id") or 0)
         if not fid:
             return {"ok": False, "error": "missing_file_id"}
+
+        uploaded_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if queue_id and lock_owned:
+            _, cur_seo = _sb_read_queue_seo(queue_id)
+            done_seo = dict(cur_seo or latest_seo)
+            done_seo.pop("vault_upload_started_at", None)
+            done_seo.pop("vault_upload_nonce", None)
+            done_seo["vault_video_file_id"] = fid
+            done_seo["vault_video_msg_id"] = mid
+            done_seo["vault_channel_id"] = vault_cid
+            done_seo["vault_uploaded_at"] = uploaded_iso
+            _sb_write_queue_seo(queue_id, done_seo)
+            lock_owned = False  # Completed cleanly; do not clear in finally
+
         cur = load_master_archive()
         fname = f"{job_id}_{vp.name}" if job_id else vp.name
         cur = [x for x in cur if x.get("filename") != fname and int(x.get("draft_id") or -1) != int(queue_id or -2)]
@@ -301,6 +401,16 @@ def archive_final_episode_to_vault(
     except Exception as exc:
         return {"ok": False, "error": f"{type(exc).__name__}:{str(exc)[:140]}"}
     finally:
+        # On failure/early exception, release lock ONLY if our nonce still owns it so retries succeed cleanly
+        if lock_owned and queue_id and upload_nonce:
+            try:
+                ok_c, cur_seo = _sb_read_queue_seo(queue_id)
+                if ok_c and str(cur_seo.get("vault_upload_nonce") or "") == upload_nonce:
+                    cur_seo.pop("vault_upload_started_at", None)
+                    cur_seo.pop("vault_upload_nonce", None)
+                    _sb_write_queue_seo(queue_id, cur_seo)
+            except Exception:
+                pass
         for k, v in prev_env.items():
             if v is None:
                 os.environ.pop(k, None)

@@ -59,13 +59,18 @@ RUBRIC_PROMPT = (
     "{\n"
     '  "has_brand_outro": true/false,\n'
     '  "real_media_pct": 0-100,\n'
+    '  "real_3d_pct": 0-100,\n'
     '  "max_consecutive_ai": 0-10,\n'
     '  "real_faces_for_quotes": true/false,\n'
     '  "no_empty_podium_slop": true/false,\n'
     '  "mobile_text_readable": true/false,\n'
     '  "no_long_frozen_tail": true/false,\n'
+    '  "entity_photos_match": true/false,\n'
+    '  "no_primitive_3d": true/false,\n'
+    '  "no_dead_black_void": true/false,\n'
+    '  "no_broken_emoji_or_tiny_text": true/false,\n'
     '  "subscores": {"technical": 0-20, "facts": 0-20, "visuals": 0-25, "benchmark": 0-20, "script": 0-15},\n'
-    '  "critical_defects": ["fatal defect needing re-render"],\n'
+    '  "critical_defects": ["fatal defect code + short reason"],\n'
     '  "warnings": ["minor polish note"],\n'
     '  "fix_instructions": ["exact beat-level surgical fix"],\n'
     '  "defects": ["short specific defect"],\n'
@@ -73,12 +78,18 @@ RUBRIC_PROMPT = (
     "}\n"
     "Rules:\n"
     "- has_brand_outro MUST be true ONLY if the Newspaper Exclusive end banner/stamp appears in the final 2.5s.\n"
-    "- real_media_pct estimates % of beats using real verified photos/video clips (target >= 45% for news/finance; clean 3D/explainer counts positively for science/tech/history).\n"
+    "- real_3d_pct estimates % of total video DURATION using REAL animated 3D (Blender GLB/diorama, R3F GLB/data rigs, or depth-parallax cutaway). Static AI images (like 'VISUAL METAPHOR · 3D') MUST NOT count toward real_3d_pct!\n"
+    "- entity_photos_match is false (flag WRONG_ENTITY_PHOTO in critical_defects) if ANY photo/building/logo does not match the beat's actual entity (e.g., NSE stock exchange building shown for an NPCI/UPI beat).\n"
+    "- no_primitive_3d is false (flag PRIMITIVE_3D_REJECT in critical_defects) if ANY 3D beat is just bare flat colored RoundedBox plates/slabs + floating spheres/dots or empty box + torus rings without real GLB/cutaway detail.\n"
+    "- no_dead_black_void is false (flag DEAD_BLACK_VOID in critical_defects) if > 30% of the vertical 9:16 frame on a 3D beat is empty solid black/unlit void.\n"
+    "- no_broken_emoji_or_tiny_text is false (flag BROKEN_EMOJI_OR_TINY_TEXT in critical_defects) if you see raw 2-letter codes like IN/US from broken flag emojis, unreadable microscopic 3D labels, overlapping/cutoff captions, or watermarks.\n"
+    "- For tech_ai / science_mystery / history_untold / india_stories / evergreen_bank explainer videos, if real_3d_pct < 40, flag LOW_REAL_3D_RATIO in critical_defects.\n"
+    "- real_media_pct estimates % of beats using real verified photos/video clips.\n"
     "- max_consecutive_ai is max back-to-back AI-generated stills (must be <= 2).\n"
     "- real_faces_for_quotes is false if any named public figure quote shows plain initials/monogram instead of a face photo.\n"
     "- no_empty_podium_slop is false if you see empty glowing arches/podiums/doors with no clear subject.\n"
     "- mobile_text_readable is false if 3D labels are tiny/unreadable or text is clipped/overlapping.\n"
-    "- no_long_frozen_tail is false if the closing frames look static/frozen for > 3.5s.\n"
+    "- no_long_frozen_tail is false if the closing frames look static/frozen for > 2.5s.\n"
     "- Penalize garbled AI text, robotic filler captions, dark muddy flat lighting, or mismatched visuals harshly.\n"
     "- Keep scores realistic (90+ ONLY for crisp, broadcast-grade, scroll-stopping episodes)."
 )
@@ -119,6 +130,60 @@ def _parse_fps(raw: str) -> float:
         return float(s)
     except Exception:
         return 0.0
+
+
+_RAW_FLAG_EMOJI_RE = re.compile(r"[\U0001F1E6-\U0001F1FF]{2}")
+EXPLAINER_3D_NICHES = {"tech_ai", "science_mystery", "history_untold", "history_culture", "india_stories", "evergreen_bank"}
+FATAL_DEFECT_CODES = ("WRONG_ENTITY_PHOTO", "PRIMITIVE_3D_REJECT", "DEAD_BLACK_VOID", "LOW_REAL_3D_RATIO", "BROKEN_EMOJI_OR_TINY_TEXT")
+
+
+def _check_source_broken_flag_emojis(source_files: Sequence[Path]) -> List[str]:
+    hits: List[str] = []
+    for fp in source_files:
+        p = Path(fp)
+        if not p.is_file() or p.suffix.lower() not in (".tsx", ".ts", ".jsx", ".js"):
+            continue
+        try:
+            txt = p.read_text(encoding="utf-8", errors="ignore")
+            m = _RAW_FLAG_EMOJI_RE.search(txt)
+            if m:
+                hits.append(f"BROKEN_EMOJI_OR_TINY_TEXT:raw_flag_emoji_in:{p.name}")
+        except Exception:
+            pass
+    return hits
+
+
+def _check_bottom_black_void(mp4_path: Path, duration_sec: float) -> List[str]:
+    """Fail-soft Pillow check flagging frames where the bottom 35% is pure dead unlit black void."""
+    if duration_sec < 4.0:
+        return []
+    hits: List[str] = []
+    for frac in (0.35, 0.55, 0.72):
+        ts = duration_sec * frac
+        tmp_path: Optional[Path] = None
+        try:
+            from PIL import Image, ImageStat
+
+            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+                tmp_path = Path(tf.name)
+            r = subprocess.run(
+                [_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error", "-ss", f"{ts:.2f}", "-i", str(mp4_path), "-frames:v", "1", "-vf", "scale=72:128", str(tmp_path)],
+                capture_output=True, text=True, timeout=15,
+            )
+            if r.returncode != 0 or not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+                continue
+            with Image.open(tmp_path) as img:
+                gray = img.convert("L")
+                bottom = gray.crop((0, int(128 * 0.65), 72, 128))
+                st = ImageStat.Stat(bottom)
+                if float(st.mean[0]) < 5.5 and float(st.stddev[0]) < 4.0:
+                    hits.append(f"DEAD_BLACK_VOID@{ts:.1f}s(mean={st.mean[0]:.1f})")
+        except Exception:
+            continue
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+    return hits[:2]
 
 
 def _check_source_mounts_outro(source_files: Sequence[Path]) -> Tuple[bool, str]:
@@ -204,7 +269,7 @@ def _probe_audio_quality(mp4_path: Path, duration_sec: float) -> Dict[str, Any]:
                     start_t = cur_start if cur_start is not None else max(0.0, end_t - dur_t)
                     cur_start = None
                     # Ignore opening 0.5s or final 2.6s outro silence tail
-                    if dur_t >= 2.0 and start_t >= 0.5 and (duration_sec <= 0 or start_t < duration_sec - 2.6):
+                    if dur_t >= 1.8 and start_t >= 0.5 and (duration_sec <= 0 or start_t < duration_sec - 2.6):
                         out["dead_silences"].append({"start": round(start_t, 2), "duration": round(dur_t, 2)})
     except Exception:
         pass
@@ -335,6 +400,9 @@ def run_deterministic_qa(
         metrics["source_outro_check"] = src_info
         if not src_ok:
             failed.append(src_info)
+        flag_hits = _check_source_broken_flag_emojis(source_files)
+        checks["no_raw_flag_emojis"] = len(flag_hits) == 0
+        failed.extend(flag_hits)
 
     if checks.get("has_audio"):
         aq = _probe_audio_quality(p, dur)
@@ -365,6 +433,11 @@ def run_deterministic_qa(
         checks["no_mid_black_frames"] = len(black_segs) == 0
         if black_segs:
             failed.append(f"mid_black_frame({black_segs[0]['duration']:.1f}s@{black_segs[0]['start']:.1f}s)")
+        void_hits = _check_bottom_black_void(p, dur)
+        checks["no_dead_black_void_det"] = len(void_hits) == 0
+        if void_hits:
+            metrics["dead_black_void_frames"] = void_hits
+            failed.extend(void_hits)
 
         end_stats = _extract_frame_stats(p, max(0.2, dur - 0.7))
         if end_stats is not None:
@@ -465,6 +538,25 @@ def cross_check_facts_against_sources(
                 extracted = _extract_claim_text_from_tsx(raw)
                 if extracted:
                     claim_chunks.append(extracted)
+                sib_timings = p.parent / "timings.json"
+                if sib_timings.is_file():
+                    t_raw = sib_timings.read_text(encoding="utf-8", errors="ignore")[:120_000]
+                    try:
+                        t_obj = json.loads(t_raw)
+                        t_texts: List[str] = []
+                        if isinstance(t_obj, dict):
+                            for b in (t_obj.get("beats") or []):
+                                if isinstance(b, dict):
+                                    for fk in ("headline", "caption_text", "narration", "text"):
+                                        if b.get(fk):
+                                            t_texts.append(str(b[fk]))
+                            for c in (t_obj.get("captions") or []):
+                                if isinstance(c, dict) and c.get("text"):
+                                    t_texts.append(str(c["text"]))
+                        if t_texts:
+                            claim_chunks.append("\n".join(t_texts))
+                    except Exception:
+                        pass
             else:
                 claim_chunks.append(raw)
         except Exception:
@@ -659,6 +751,8 @@ def evaluate_qa_gate_result(
     fact_check: Optional[Dict[str, Any]] = None,
     benchmark_refs: Optional[Sequence[Dict[str, Any]]] = None,
     min_score: int = DEFAULT_BOSS_QA_MIN_SCORE,
+    niche: str = "",
+    is_evergreen_bank: bool = False,
 ) -> Dict[str, Any]:
     """Combine objective FFmpeg/FFprobe, fact cross-check, and visual rubric into Boss QA verdict."""
     det_failed = list(det_result.get("failed_checks") or [])
@@ -695,11 +789,16 @@ def evaluate_qa_gate_result(
     else:
         has_outro = visual_qa_json.get("has_brand_outro") is True
         real_media_pct = float(visual_qa_json.get("real_media_pct") or 0.0) if visual_qa_json.get("real_media_pct") is not None else -1.0
+        real_3d_pct = float(visual_qa_json.get("real_3d_pct")) if visual_qa_json.get("real_3d_pct") is not None else -1.0
         max_ai = int(visual_qa_json.get("max_consecutive_ai") if visual_qa_json.get("max_consecutive_ai") is not None else 99)
         real_faces = visual_qa_json.get("real_faces_for_quotes")
         no_slop = visual_qa_json.get("no_empty_podium_slop")
         readable = visual_qa_json.get("mobile_text_readable")
         no_frozen = visual_qa_json.get("no_long_frozen_tail")
+        entity_ok = visual_qa_json.get("entity_photos_match")
+        no_prim_3d = visual_qa_json.get("no_primitive_3d")
+        no_void = visual_qa_json.get("no_dead_black_void")
+        emoji_text_ok = visual_qa_json.get("no_broken_emoji_or_tiny_text")
         fix_instruction = str(visual_qa_json.get("fix_instruction") or "").strip()
 
         raw_sub = visual_qa_json.get("subscores") if isinstance(visual_qa_json.get("subscores"), dict) else {}
@@ -727,17 +826,38 @@ def evaluate_qa_gate_result(
         rubric = {
             "has_brand_outro": has_outro,
             "real_media_pct": real_media_pct,
+            "real_3d_pct": real_3d_pct,
             "max_consecutive_ai": max_ai,
             "real_faces_for_quotes": real_faces,
             "no_empty_podium_slop": no_slop,
             "mobile_text_readable": readable,
             "no_long_frozen_tail": no_frozen,
+            "entity_photos_match": entity_ok,
+            "no_primitive_3d": no_prim_3d,
+            "no_dead_black_void": no_void,
+            "no_broken_emoji_or_tiny_text": emoji_text_ok,
             "defects": [str(d) for d in (visual_qa_json.get("defects") or [])[:6]],
         }
 
         if not has_outro:
             critical_defects.append("has_brand_outro=false")
             fix_instructions.append("Mount <LiveEditionBrand showOutro={true} outroDurationSec={2.2} /> cleanly at end.")
+        if entity_ok is False:
+            critical_defects.append("WRONG_ENTITY_PHOTO")
+            fix_instructions.append("Replace mismatched photo/building/logo with verified photo matching the beat's exact entity.")
+        if no_prim_3d is False:
+            critical_defects.append("PRIMITIVE_3D_REJECT")
+            fix_instructions.append("Replace bare flat RoundedBox slabs/spheres with Blender 5.3 GLB/diorama, R3F GLB/data rig, or depth3d_engine cutaway.")
+        if no_void is False:
+            critical_defects.append("DEAD_BLACK_VOID")
+            fix_instructions.append("Fill >= 65-75% of 1080x1920 vertical frame with 3D hero + lit studio floor (no >30% dead black bottom void).")
+        if emoji_text_ok is False:
+            critical_defects.append("BROKEN_EMOJI_OR_TINY_TEXT")
+            fix_instructions.append("Replace raw Unicode flag emojis with inline SVG/badge text and enforce callouts >= 26px.")
+        requires_3d_quota = bool(is_evergreen_bank) or (str(niche or "").strip().lower() in EXPLAINER_3D_NICHES)
+        if requires_3d_quota and 0 <= real_3d_pct < 40.0:
+            critical_defects.append(f"LOW_REAL_3D_RATIO({real_3d_pct:.0f}%<40%)")
+            fix_instructions.append("Increase REAL animated 3D duration to 40-50% (Blender GLB/diorama, R3F GLB/rig, or depth3d_engine); static AI stills do NOT count.")
         if no_slop is False:
             critical_defects.append("no_empty_podium_slop=false")
             fix_instructions.append("Replace empty glowing arches/podiums with real editorial subject or fetched 3D hero prop.")
@@ -932,6 +1052,7 @@ def main() -> int:
     ap.add_argument("--dossier", default="")
     ap.add_argument("--audit", default="")
     ap.add_argument("--niche", default="")
+    ap.add_argument("--evergreen", action="store_true")
     ap.add_argument("--creator", default="")
     ap.add_argument("--min-score", type=int, default=None)
     ap.add_argument("--report-out", default="")
@@ -1003,6 +1124,8 @@ def main() -> int:
         fact_check=fact_check,
         benchmark_refs=bench.get("refs") or [],
         min_score=min_score,
+        niche=args.niche,
+        is_evergreen_bank=bool(args.evergreen),
     )
     _write_report_file(report, report_path)
     print(json.dumps(report, ensure_ascii=False, indent=2))

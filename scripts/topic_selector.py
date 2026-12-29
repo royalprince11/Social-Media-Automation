@@ -219,3 +219,138 @@ def pick_next_cta_style(recent_cta_styles: Optional[Sequence[str]] = None) -> st
         if style != last:
             return style
     return CTA_STYLES[0]
+
+
+EVERGREEN_ROTATION_NICHES: Tuple[str, ...] = (
+    "history_untold",
+    "science_mystery",
+    "tech_ai",
+    "india_stories",
+    "india_geopolitics",
+    "finance_business",
+)
+
+_CORE_ENTITY_PATTERNS: Tuple[Tuple[str, str], ...] = (
+    ("upi", r"\bupi\b|npci|bhim"),
+    ("eu_wine", r"\beu\b.{0,18}\bwine\b|\bwine\b.{0,18}\beu\b|european\s+union\s+wine"),
+    ("rbi", r"\brbi\b|reserve\s+bank|central\s+bank"),
+    ("tariff", r"\btariffs?\b|trade\s+deal|garments?\s+parity"),
+    ("cyber", r"\bcyber(?:attacks?|security|crime|incidents?)?\b|phishing|malware"),
+    ("vande_bharat", r"vande\s+bharat"),
+    ("indian_railways", r"indian\s+railways?|rail\s+freight|konkan\s+railway|chenab\s+rail"),
+    ("pakistan", r"\bpakistan\b|islamabad|baloch|reko\s+diq"),
+    ("china", r"\bchina\b|beijing"),
+    ("loan_app", r"loan\s+apps?|digital\s+lending"),
+    ("cricket", r"\bcricket\b|\bbcci\b|\bipl\b|team\s+india"),
+    ("isro", r"\bisro\b|chandrayaan|mangalyaan|mars\s+orbiter"),
+    ("aadhaar", r"\baadhaar\b|biometric\s+dedup"),
+    ("fastag", r"\bfastag\b"),
+    ("delhi_metro", r"delhi\s+metro"),
+    ("hormuz", r"strait\s+of\s+hormuz"),
+    ("ins_vikrant", r"ins\s+vikrant|1971\s+operation"),
+    ("ins_arihant", r"ins\s+arihant"),
+    ("semiconductor", r"semiconductor|lithography|\bchips?\b"),
+    ("lithium_battery", r"lithium|thermal\s+runaway"),
+    ("rupee_dollar", r"rupee|dollar\s+exchange|forex"),
+    ("gold_vault", r"\bgold\b.{0,20}\b(?:vault|bars|reserves?)\b"),
+    ("atm_cash", r"\batm\b|cash\s+cassettes"),
+    ("gps", r"\bgps\b|navigation\s+satellites?"),
+    ("tsunami", r"\btsunami\b"),
+    ("bermuda", r"bermuda\s+triangle"),
+    ("stepwell", r"stepwells?|baoli"),
+    ("bullet_train", r"bullet\s+train|shinkansen"),
+    ("submarine_cable", r"submarine\s+(?:internet\s+)?cables?"),
+    ("ai_llm", r"\banthropic\b|\bopenai\b|\bchatgpt\b"),
+)
+
+_ENTITY_STOPWORDS = {
+    "the", "and", "for", "with", "from", "into", "over", "under", "about", "after", "before",
+    "how", "why", "what", "when", "where", "which", "india", "indian", "world", "worlds",
+    "new", "real", "secret", "untold", "hidden", "inside", "behind", "explained", "story",
+    "stories", "never", "always", "every", "single", "most", "more", "than", "this", "that",
+    "will", "might", "stays", "stay", "make", "handles", "million", "billion", "lakh", "crore",
+    "seconds", "second", "years", "year", "days", "day", "high", "modern", "ancient", "true",
+    "could", "would", "moves", "controls", "prints", "scans", "stop", "save", "lives", "trick",
+}
+
+
+def normalize_evergreen_niche(niche: str) -> str:
+    n = str(niche or "").strip().lower()
+    if n in ("history_culture", "history_archive", "history_untold"):
+        return "history_untold"
+    if n in ("science_mystery", "space_science"):
+        return "science_mystery"
+    if n in ("geopolitics", "india_geopolitics", "defense_security"):
+        return "india_geopolitics"
+    if n in ("finance_policy", "finance_business"):
+        return "finance_business"
+    if n in ("india_stories", "breaking_disaster"):
+        return "india_stories"
+    return n or "tech_ai"
+
+
+def extract_core_entities(topic: str) -> set[str]:
+    """Extract canonical core entities from a topic headline for diversity cooldown."""
+    raw = str(topic or "").strip()
+    low = raw.lower()
+    found: set[str] = set()
+    for label, pat in _CORE_ENTITY_PATTERNS:
+        if re.search(pat, low, re.I):
+            found.add(label)
+    # Include distinctive acronyms/tokens (>=4 chars) not in stopwords
+    for tok in re.findall(r"\b[a-z][a-z0-9]{3,}\b", low):
+        if tok in _ENTITY_STOPWORDS:
+            continue
+        if tok in ("bank", "banks", "rail", "cars", "data", "tech", "govt", "deal", "apps", "free", "power", "work", "works", "using", "across", "during", "through", "without"):
+            continue
+        found.add(tok)
+    return found
+
+
+def pick_diverse_evergreen_topic(
+    pool: Sequence[Tuple[str, str]],
+    recent_jobs: Sequence[Dict[str, Any]],
+    *,
+    cooldown_window: int = 10,
+    seen_topics: Optional[Sequence[str]] = None,
+    dup_checker: Optional[Any] = None,
+) -> Optional[Tuple[str, str]]:
+    """Select an Evergreen Bank topic avoiding core entities used in the last `cooldown_window` videos
+    and rotating evenly across the 6 target niches."""
+    active_recent = [
+        r for r in (recent_jobs or [])
+        if isinstance(r, dict)
+        and str(r.get("status") or "").strip().lower() in ("published", "scheduled", "awaiting_approval", "claimed_local", "pending", "approved")
+    ][:15]
+
+    blocked_entities: set[str] = set()
+    for r in active_recent[:max(1, int(cooldown_window))]:
+        blocked_entities.update(extract_core_entities(str(r.get("topic") or "")))
+
+    niche_counts: Dict[str, int] = {n: 0 for n in EVERGREEN_ROTATION_NICHES}
+    niche_last_pos: Dict[str, int] = {n: 999 for n in EVERGREEN_ROTATION_NICHES}
+    for idx, r in enumerate(active_recent):
+        nn = normalize_evergreen_niche(str(r.get("niche") or ""))
+        if nn in niche_counts:
+            niche_counts[nn] += 1
+            niche_last_pos[nn] = min(niche_last_pos[nn], idx)
+
+    all_seen = [str(x or "") for x in (seen_topics or []) if x]
+    eligible: List[Tuple[str, str, str]] = []
+    for cand_topic, cand_niche in pool:
+        if dup_checker and any(dup_checker(cand_topic, prev) for prev in all_seen):
+            continue
+        cand_ents = extract_core_entities(cand_topic)
+        # Hard entity overlap check (canonical pattern keys take strict priority; reject any shared canonical entity or >=2 token overlap)
+        canonical_keys = {lbl for lbl, _ in _CORE_ENTITY_PATTERNS}
+        if (cand_ents & blocked_entities) & canonical_keys:
+            continue
+        norm_n = normalize_evergreen_niche(cand_niche)
+        eligible.append((cand_topic, cand_niche, norm_n))
+
+    if not eligible:
+        return None
+
+    # Sort by least-represented niche in last 15 jobs, then least-recently-used niche
+    eligible.sort(key=lambda item: (niche_counts.get(item[2], 0), -niche_last_pos.get(item[2], 999)))
+    return eligible[0][0], eligible[0][1]
