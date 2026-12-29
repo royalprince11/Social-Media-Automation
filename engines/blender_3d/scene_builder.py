@@ -46,21 +46,33 @@ def make_mat(name, color, metallic=0.25, roughness=0.25, emission=None, emission
     return mat
 
 
-def setup_studio(frames_dir, width=540, height=960, num_frames=54, fps=30):
+def setup_studio(frames_dir, width=540, height=960, num_frames=54, fps=30, spec=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
+    cfg = spec if isinstance(spec, dict) else {}
 
     avail = [it.identifier for it in scene.render.bl_rna.properties["engine"].enum_items]
-    chosen = next((c for c in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE", "CYCLES") if c in avail), avail[0])
+    pref_order = [
+        str(cfg.get("engine") or "").strip(),
+        str(cfg.get("fallback_engine") or "").strip(),
+        "BLENDER_EEVEE",
+        "BLENDER_EEVEE_NEXT",
+        "CYCLES",
+    ]
+    chosen = next((c for c in pref_order if c and c in avail), avail[0])
     scene.render.engine = chosen
 
+    try:
+        samples = max(4, min(64, int(cfg.get("eevee_samples") or 12)))
+    except Exception:
+        samples = 12
     if hasattr(scene, "eevee"):
         if hasattr(scene.eevee, "taa_render_samples"):
-            scene.eevee.taa_render_samples = 10
+            scene.eevee.taa_render_samples = samples
         if hasattr(scene.eevee, "use_raytracing"):
             scene.eevee.use_raytracing = False
     if chosen == "CYCLES" and hasattr(scene, "cycles"):
-        scene.cycles.samples = 10
+        scene.cycles.samples = samples
         if hasattr(scene.cycles, "use_denoising"):
             scene.cycles.use_denoising = True
 
@@ -87,10 +99,20 @@ def setup_studio(frames_dir, width=540, height=960, num_frames=54, fps=30):
         except Exception:
             pass
     if getattr(world, "node_tree", None):
-        bg = world.node_tree.nodes.get("Background")
+        nt_w = world.node_tree
+        bg = nt_w.nodes.get("Background")
         if bg:
             bg.inputs[0].default_value = (0.014, 0.024, 0.052, 1.0)
             bg.inputs[1].default_value = 1.0
+            hdri_path = str(cfg.get("hdri_path") or "").strip()
+            if hdri_path and os.path.isfile(hdri_path):
+                try:
+                    env_tex = nt_w.nodes.new("ShaderNodeTexEnvironment")
+                    env_tex.image = bpy.data.images.load(hdri_path)
+                    nt_w.links.new(env_tex.outputs["Color"], bg.inputs["Color"])
+                    bg.inputs[1].default_value = float(cfg.get("hdri_strength") or 0.55)
+                except Exception:
+                    pass
 
     def add_area(name, loc, rot_deg, energy, size, color):
         ld = bpy.data.lights.new(name=name, type="AREA")
@@ -522,7 +544,7 @@ def main():
     h = int(spec.get("height") or 960)
     tmpl = str(spec.get("template") or "3d_glass_monolith").strip().lower()
 
-    scene, cam, target = setup_studio(frames_dir, width=w, height=h, num_frames=num_frames, fps=30)
+    scene, cam, target = setup_studio(frames_dir, width=w, height=h, num_frames=num_frames, fps=30, spec=spec)
     if tmpl in ("3d_nasa_globe", "3d_relief_globe"):
         build_nasa_globe(spec, cam, target, num_frames)
     elif tmpl in ("3d_silicon_chip", "3d_tech_chip"):
@@ -534,8 +556,15 @@ def main():
     else:
         build_glass_monolith(spec, cam, target, num_frames)
 
-    bpy.ops.render.render(animation=True)
-    print(f"[Blender3D V27.1 DONE] template={tmpl} frames={num_frames}")
+    if spec.get("log_frame_progress", True):
+        for f in range(1, num_frames + 1):
+            scene.frame_set(f)
+            scene.render.filepath = os.path.join(frames_dir, f"frame_{f:04d}")
+            bpy.ops.render.render(write_still=True)
+            print(f"[Blender3D FRAME {f}/{num_frames}] template={tmpl} engine={scene.render.engine}", flush=True)
+    else:
+        bpy.ops.render.render(animation=True)
+    print(f"[Blender3D V27.1 DONE] template={tmpl} frames={num_frames} engine={scene.render.engine}", flush=True)
 
 
 if __name__ == "__main__":

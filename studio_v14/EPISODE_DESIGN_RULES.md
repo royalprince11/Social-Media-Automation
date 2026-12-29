@@ -12,9 +12,11 @@ Applies to **every** bespoke episode inside `engines/remotion_studio/src/episode
 - **Zero blank opening frames:** Every beat opens **already alive and mid-motion** on frame `0–5` (verify both `start+5f` AND `mid-beat` JPGs via `read_file`).
 - **No fake `VERIFIED` stamps** on unverified images. Use honest source stamps (`LIVEMINT REPORT`, `PIB INDIA`, `FRAMEWORK ONLY`).
 
-## 2. True 3D (`Three.js`) & Map Mandate
+## 2. True 3D (`Blender 5.3 EEVEE` + `Three.js`) & Map Mandate
+- **Explainer 3D Share (Phase 3):** For `science_mystery`, `tech_ai`, `history_untold`, `india_stories` (engineering/explainer), and `evergreen_bank`, **40–50%+ of beats** must use real 3D / cutaway / animated explainer rigs (Blender 5.3 EEVEE via `resolve_blender_binary()`, `ExplainerKit3D.tsx`, `ThreeStudioRig.tsx`, `R3F3DStage.tsx`, `maplibre-gl` 3D maps, or `zach-d-films` / `vox` animations) — NEVER lazy back-to-back flat text slides.
+- For `breaking_news`, `india_geopolitics`, and `finance_business`, keep real verified photos/newspaper evidence paired with 3D data charts/maps where helpful.
 - Use `src/components/RealGlobeArc.tsx` (4K physical Earth + `src/data/india_official_outline.json` Survey of India outline — intact J&K & Ladakh). **NEVER** use raw `world-atlas/countries-110m.json` flat outlines for India.
-- Use `src/components/ThreeEditorialScenes.tsx` (`ThreePaymentCard3D`, `ThreeExtrudedBars3D`, `ThreeBullionStack3D`) or build new topic-specific Three.js objects where 3D elevates the beat.
+- Use `src/components/ThreeEditorialScenes.tsx` (`ThreePaymentCard3D`, `ThreeExtrudedBars3D`, `ThreeBullionStack3D`) or build new topic-specific Three.js/Blender 5.3 objects where 3D elevates the beat.
 - **Factual chart ratios only:** Never color an arbitrary subset of a chart/grid without a verified real percentage.
 
 ## 3. TTS vs. Bottom Caption Parity (Acronyms + Digits!)

@@ -1,23 +1,30 @@
-"""Two-layer Hard QA Gate for Newspaper Exclusive 9:16 renders.
+"""Boss QA Gate & Top-30 Visual Benchmarking for Newspaper Exclusive 9:16 renders.
 
-Layer 1 — Deterministic checks (code + ffprobe + ffmpeg):
-  - Valid 1080x1920 video & audio streams, size >= 500 KB, duration >= 10s
+Layer 1 — Objective FFmpeg/FFprobe & source checks:
+  - Valid 1080x1920 video & audio streams, FPS (24-60), size >= 500 KB, duration >= 10s
+  - No dead silence (>= 2.0s inside body), no hard audio clipping / near-silent track
+  - No mid-video black frames (>= 1.2s)
   - Composition/source mounts mandatory `LiveEditionBrand` outro (`showOutro` not false)
-  - Total duration includes the mandatory outro tail (when voice_duration_sec provided)
-  - Final frame is NOT pure black/blank
-  - Final 3.5s is NOT a long static frozen frame
+  - Total duration includes mandatory outro tail (when voice_duration_sec provided)
+  - Final frame is NOT pure black/blank; final 3.5s is NOT a long static frozen frame
 
-Layer 2 — Strict Visual QA rubric (sampling key frames incl. final 2 seconds):
-  - has_brand_outro (HARD GATE — Newspaper Exclusive banner visible in last 2.5s)
-  - real_media_pct (target >= 45%)
-  - max_consecutive_ai (must be <= 2)
-  - real_faces_for_quotes (no monogram initials for named public figures)
-  - no_empty_podium_slop (no empty glowing arches/podiums with no subject)
-  - mobile_text_readable (no tiny unreadable 3D labels or clipped/overlapping text)
-  - no_long_frozen_tail (no > 3.5s static unmoving frame at end)
+Layer 2 — Fact & Data Cross-Check:
+  - Compares numbers, currency ($/₹), percentages, and 20xx years extracted from episode
+    script/caption/TSX claim fields against `sources_used.txt`, `chapter_dossier.md`, and
+    `audit_bundle.json`. Unsupported claims become `critical_defects`.
+
+Layer 3 — Strict Multimodal Vision Rubric + Top-30 Creator Visual Benchmark:
+  - Samples key frames (incl. final 2.5s) + up to 2-3 cached creator `media:thumbnail` refs
+    from `system_settings.watchlist_intel_feed` (fails gracefully when offline).
+  - Outputs standardized Boss QA JSON + writes `qa_gate_report.json`:
+      boss_qa_score (0-100), subscores, critical_defects, warnings, fix_instructions,
+      benchmark_refs, verdict (PASS | WARN | FAIL), compliance_status (PASS | WARN | QA_FAILED).
 
 CLI:
-  python scripts/qa_gate.py --mp4 <path> [--tsx <file> ...] [--voice-sec <float>] [--sheet <jpg> ...] [--skip-vision]
+  python scripts/qa_gate.py --mp4 <path> [--tsx <file> ...] [--voice-sec <float>]
+    [--sheet <jpg> ...] [--sources <file>] [--dossier <file>] [--audit <file>]
+    [--niche <niche>] [--creator <handle>] [--min-score <int>] [--report-out <json>]
+    [--skip-vision]
 
 Fail-closed; NEVER prints or logs API keys, tokens, or secrets.
 """
@@ -40,9 +47,14 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+DEFAULT_BOSS_QA_MIN_SCORE = 85
+
 RUBRIC_PROMPT = (
-    "You are the strict QA Gate reviewer for Newspaper Exclusive 9:16 Shorts.\n"
-    "Inspect ALL supplied frames carefully — including the FINAL 2.5 seconds.\n"
+    "You are the ruthless Boss QA reviewer for Newspaper Exclusive 9:16 Hindi/Hinglish Shorts.\n"
+    "Compare ALL supplied episode frames (including the FINAL 2.5 seconds) against high-retention "
+    "Top-30 Indian/global explainer standards (Professor of How, FactTechz, Nitish Rajput, Zack D. Films). "
+    "If reference creator benchmark thumbnails are attached after the episode frames, grade visual clarity, "
+    "contrast, focal subject framing, and scroll-stop power against them.\n"
     "Return STRICT JSON ONLY with these exact keys:\n"
     "{\n"
     '  "has_brand_outro": true/false,\n'
@@ -52,18 +64,36 @@ RUBRIC_PROMPT = (
     '  "no_empty_podium_slop": true/false,\n'
     '  "mobile_text_readable": true/false,\n'
     '  "no_long_frozen_tail": true/false,\n'
+    '  "subscores": {"technical": 0-20, "facts": 0-20, "visuals": 0-25, "benchmark": 0-20, "script": 0-15},\n'
+    '  "critical_defects": ["fatal defect needing re-render"],\n'
+    '  "warnings": ["minor polish note"],\n'
+    '  "fix_instructions": ["exact beat-level surgical fix"],\n'
     '  "defects": ["short specific defect"],\n'
     '  "fix_instruction": "exact surgical fix if any check fails"\n'
     "}\n"
     "Rules:\n"
     "- has_brand_outro MUST be true ONLY if the Newspaper Exclusive end banner/stamp appears in the final 2.5s.\n"
-    "- real_media_pct estimates % of beats using real verified photos/video clips (target >= 45%).\n"
+    "- real_media_pct estimates % of beats using real verified photos/video clips (target >= 45% for news/finance; clean 3D/explainer counts positively for science/tech/history).\n"
     "- max_consecutive_ai is max back-to-back AI-generated stills (must be <= 2).\n"
     "- real_faces_for_quotes is false if any named public figure quote shows plain initials/monogram instead of a face photo.\n"
     "- no_empty_podium_slop is false if you see empty glowing arches/podiums/doors with no clear subject.\n"
     "- mobile_text_readable is false if 3D labels are tiny/unreadable or text is clipped/overlapping.\n"
-    "- no_long_frozen_tail is false if the closing frames look static/frozen for > 3.5s."
+    "- no_long_frozen_tail is false if the closing frames look static/frozen for > 3.5s.\n"
+    "- Penalize garbled AI text, robotic filler captions, dark muddy flat lighting, or mismatched visuals harshly.\n"
+    "- Keep scores realistic (90+ ONLY for crisp, broadcast-grade, scroll-stopping episodes)."
 )
+
+_TSX_CLAIM_PROP_RE = re.compile(
+    r"""(?:caption_text|tts_devanagari|headline|subheadline|subtitle|title|stat|bigStat|metric|valueText|quote|callout|label|narration|text)\s*[:=]\s*(?:\{\s*)?(["'`])([^"'`\n]{3,280})\1""",
+    re.I,
+)
+_CLAIM_STAT_RE = re.compile(
+    r"""(?:\$|₹|Rs\.?\s*)\s*\d[\d,]*(?:\.\d+)?\s*(?:crore|cr|lakh|lk|billion|bn|million|mn|trillion|k|m|b)?|\b\d[\d,]*(?:\.\d+)?\s*(?:%|percent|crore|lakh|billion|million|trillion)\b""",
+    re.I,
+)
+_YEAR_RE = re.compile(r"\b(20[12]\d)\b")
+_IGNORE_SMALL_PCT_RE = re.compile(r"^(?:0|100)(?:\.0+)?\s*%$")
+_NORM_NUM_RE = re.compile(r"[^\d.]")
 
 
 def _ffprobe() -> str:
@@ -72,6 +102,23 @@ def _ffprobe() -> str:
 
 def _ffmpeg() -> str:
     return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def _parse_fps(raw: str) -> float:
+    s = str(raw or "").strip()
+    if not s or s == "0/0":
+        return 0.0
+    if "/" in s:
+        a, b = s.split("/", 1)
+        try:
+            den = float(b)
+            return float(a) / den if den > 0 else 0.0
+        except Exception:
+            return 0.0
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
 
 
 def _check_source_mounts_outro(source_files: Sequence[Path]) -> Tuple[bool, str]:
@@ -130,6 +177,83 @@ def _extract_frame_stats(mp4_path: Path, timestamp_sec: float) -> Optional[Tuple
             tmp_path.unlink(missing_ok=True)
 
 
+def _probe_audio_quality(mp4_path: Path, duration_sec: float) -> Dict[str, Any]:
+    """Run ffmpeg silencedetect & volumedetect (fail-soft if ffmpeg unavailable)."""
+    out: Dict[str, Any] = {"checked": False, "dead_silences": [], "max_volume_db": None, "mean_volume_db": None}
+    try:
+        rs = subprocess.run(
+            [
+                _ffmpeg(), "-hide_banner", "-i", str(mp4_path),
+                "-af", "silencedetect=noise=-40dB:d=1.8",
+                "-vn", "-f", "null", "-",
+            ],
+            capture_output=True, text=True, timeout=25,
+        )
+        if rs.returncode == 0 or "silence_" in (rs.stderr or ""):
+            out["checked"] = True
+            cur_start: Optional[float] = None
+            for ln in (rs.stderr or "").splitlines():
+                ms = re.search(r"silence_start:\s*([0-9.]+)", ln)
+                if ms:
+                    cur_start = float(ms.group(1))
+                    continue
+                me = re.search(r"silence_end:\s*([0-9.]+)\s*\|\s*silence_duration:\s*([0-9.]+)", ln)
+                if me:
+                    end_t = float(me.group(1))
+                    dur_t = float(me.group(2))
+                    start_t = cur_start if cur_start is not None else max(0.0, end_t - dur_t)
+                    cur_start = None
+                    # Ignore opening 0.5s or final 2.6s outro silence tail
+                    if dur_t >= 2.0 and start_t >= 0.5 and (duration_sec <= 0 or start_t < duration_sec - 2.6):
+                        out["dead_silences"].append({"start": round(start_t, 2), "duration": round(dur_t, 2)})
+    except Exception:
+        pass
+
+    try:
+        rv = subprocess.run(
+            [
+                _ffmpeg(), "-hide_banner", "-i", str(mp4_path),
+                "-af", "volumedetect",
+                "-vn", "-f", "null", "-",
+            ],
+            capture_output=True, text=True, timeout=25,
+        )
+        err = rv.stderr or ""
+        mm = re.search(r"max_volume:\s*(-?[0-9.]+)\s*dB", err)
+        mn = re.search(r"mean_volume:\s*(-?[0-9.]+)\s*dB", err)
+        if mm:
+            out["max_volume_db"] = float(mm.group(1))
+            out["checked"] = True
+        if mn:
+            out["mean_volume_db"] = float(mn.group(1))
+    except Exception:
+        pass
+    return out
+
+
+def _probe_black_frames(mp4_path: Path, duration_sec: float) -> List[Dict[str, float]]:
+    """Detect mid-video black segments >= 1.2s."""
+    hits: List[Dict[str, float]] = []
+    try:
+        r = subprocess.run(
+            [
+                _ffmpeg(), "-hide_banner", "-i", str(mp4_path),
+                "-vf", "blackdetect=d=1.0:pix_th=0.06",
+                "-an", "-f", "null", "-",
+            ],
+            capture_output=True, text=True, timeout=25,
+        )
+        for ln in (r.stderr or "").splitlines():
+            m = re.search(r"black_start:([0-9.]+)\s+black_end:([0-9.]+)\s+black_duration:([0-9.]+)", ln)
+            if m:
+                st, en, bd = float(m.group(1)), float(m.group(2)), float(m.group(3))
+                if bd >= 1.2 and (duration_sec <= 0 or st < duration_sec - 0.5):
+                    hits.append({"start": round(st, 2), "end": round(en, 2), "duration": round(bd, 2)})
+    except Exception:
+        pass
+    return hits
+
+
 def run_deterministic_qa(
     mp4_path: Path,
     *,
@@ -137,14 +261,15 @@ def run_deterministic_qa(
     voice_duration_sec: Optional[float] = None,
     expected_outro_sec: float = 2.0,
 ) -> Dict[str, Any]:
-    """Layer 1 deterministic checks (file, ffprobe streams/size/duration, outro mount, non-black end, frozen tail)."""
+    """Layer 1 objective checks (file, ffprobe streams/size/duration/fps, audio quality, black/frozen frames, outro mount)."""
     checks: Dict[str, bool] = {}
     failed: List[str] = []
+    det_warnings: List[str] = []
     metrics: Dict[str, Any] = {}
 
     p = Path(mp4_path)
     if not p.is_file():
-        return {"ok": False, "checks": {"file_exists": False}, "failed_checks": ["mp4_missing"], "metrics": metrics}
+        return {"ok": False, "checks": {"file_exists": False}, "failed_checks": ["mp4_missing"], "warnings": [], "metrics": metrics}
     size_bytes = p.stat().st_size
     metrics["size_kb"] = round(size_bytes / 1024.0, 1)
     checks["size_ok"] = size_bytes >= 500 * 1024
@@ -156,7 +281,7 @@ def run_deterministic_qa(
         r = subprocess.run(
             [
                 _ffprobe(), "-v", "error",
-                "-show_entries", "stream=codec_type,width,height:format=duration",
+                "-show_entries", "stream=codec_type,width,height,r_frame_rate,avg_frame_rate:format=duration",
                 "-of", "json", str(p),
             ],
             capture_output=True, text=True, timeout=30,
@@ -182,6 +307,12 @@ def run_deterministic_qa(
                 checks["dimensions_ok"] = (w, h) == (1080, 1920)
                 if not checks["dimensions_ok"]:
                     failed.append(f"invalid_dimensions_{w}x{h}")
+                fps = _parse_fps(str(v_streams[0].get("avg_frame_rate") or v_streams[0].get("r_frame_rate") or ""))
+                if fps > 0:
+                    metrics["fps"] = round(fps, 2)
+                    checks["fps_ok"] = 24.0 <= fps <= 60.5
+                    if not checks["fps_ok"]:
+                        failed.append(f"invalid_fps_{fps:.1f}")
             dur = float((info.get("format") or {}).get("duration") or 0.0)
             metrics["duration_sec"] = round(dur, 2)
             checks["duration_ok"] = dur >= 10.0
@@ -205,7 +336,36 @@ def run_deterministic_qa(
         if not src_ok:
             failed.append(src_info)
 
+    if checks.get("has_audio"):
+        aq = _probe_audio_quality(p, dur)
+        if aq.get("checked"):
+            if aq.get("max_volume_db") is not None:
+                metrics["max_volume_db"] = aq["max_volume_db"]
+            if aq.get("mean_volume_db") is not None:
+                metrics["mean_volume_db"] = aq["mean_volume_db"]
+            dead_s = aq.get("dead_silences") or []
+            metrics["dead_silences"] = dead_s
+            checks["no_dead_silence"] = len(dead_s) == 0
+            if dead_s:
+                failed.append(f"dead_silence_detected({dead_s[0]['duration']:.1f}s@{dead_s[0]['start']:.1f}s)")
+            max_db = aq.get("max_volume_db")
+            mean_db = aq.get("mean_volume_db")
+            if max_db is not None and max_db < -35.0:
+                checks["no_audio_clipping"] = False
+                failed.append(f"audio_near_silent(max={max_db:.1f}dB)")
+            elif max_db is not None and mean_db is not None and max_db > -0.1 and mean_db > -8.0:
+                checks["no_audio_clipping"] = True
+                det_warnings.append(f"audio_hot_master(max={max_db:.1f}dB,mean={mean_db:.1f}dB)")
+            else:
+                checks["no_audio_clipping"] = True
+
     if dur >= 2.0 and checks.get("has_video"):
+        black_segs = _probe_black_frames(p, dur)
+        metrics["black_segments"] = black_segs
+        checks["no_mid_black_frames"] = len(black_segs) == 0
+        if black_segs:
+            failed.append(f"mid_black_frame({black_segs[0]['duration']:.1f}s@{black_segs[0]['start']:.1f}s)")
+
         end_stats = _extract_frame_stats(p, max(0.2, dur - 0.7))
         if end_stats is not None:
             mean_v, std_v, end_px = end_stats
@@ -226,7 +386,224 @@ def run_deterministic_qa(
                     if not checks["no_long_frozen_tail_det"]:
                         failed.append(f"frozen_tail_detected(mad={mad:.2f})")
 
-    return {"ok": len(failed) == 0, "checks": checks, "failed_checks": failed, "metrics": metrics}
+    return {
+        "ok": len(failed) == 0,
+        "checks": checks,
+        "failed_checks": failed,
+        "warnings": det_warnings,
+        "metrics": metrics,
+    }
+
+
+def _extract_claim_text_from_tsx(tsx_text: str) -> str:
+    hits: List[str] = []
+    for m in _TSX_CLAIM_PROP_RE.finditer(tsx_text or ""):
+        val = m.group(2).strip()
+        if val and not re.match(r"^(?:https?://|#|rgb|rgba|hsl|var\(|calc\()", val, re.I):
+            hits.append(val)
+    return "\n".join(hits)
+
+
+def _normalize_number_token(raw: str) -> str:
+    m = re.search(r"\d[\d,]*(?:\.\d+)?", str(raw or ""))
+    if not m:
+        return ""
+    return m.group(0).replace(",", "").lstrip("0") or "0"
+
+
+def cross_check_facts_against_sources(
+    source_paths: Optional[Sequence[Path]] = None,
+    *,
+    script_paths: Optional[Sequence[Path]] = None,
+    audit_path: Optional[Path] = None,
+    source_text_override: str = "",
+    script_text_override: str = "",
+) -> Dict[str, Any]:
+    """Cross-check stats, currency ($/₹), percentages, and 20xx years against verified source docs."""
+    src_chunks: List[str] = []
+    src_names: List[str] = []
+    if source_text_override.strip():
+        src_chunks.append(source_text_override.strip())
+        src_names.append("inline_sources")
+    for sp in (source_paths or []):
+        p = Path(sp)
+        if p.is_file():
+            try:
+                src_chunks.append(p.read_text(encoding="utf-8", errors="ignore")[:120_000])
+                src_names.append(p.name)
+            except Exception:
+                pass
+    if audit_path is not None and Path(audit_path).is_file():
+        try:
+            audit_raw = Path(audit_path).read_text(encoding="utf-8", errors="ignore")[:120_000]
+            src_chunks.append(audit_raw)
+            src_names.append(Path(audit_path).name)
+        except Exception:
+            pass
+
+    source_blob = "\n".join(src_chunks)
+    if len(source_blob.strip()) < 60:
+        return {
+            "checked": False,
+            "sources_loaded": src_names,
+            "supported_count": 0,
+            "unsupported_claims": [],
+            "facts_score": 16,
+            "note": "fact_sources_not_supplied",
+        }
+
+    claim_chunks: List[str] = []
+    if script_text_override.strip():
+        claim_chunks.append(script_text_override.strip())
+    for cp in (script_paths or []):
+        p = Path(cp)
+        if not p.is_file():
+            continue
+        try:
+            raw = p.read_text(encoding="utf-8", errors="ignore")[:120_000]
+            if p.suffix.lower() in (".tsx", ".ts", ".jsx", ".js"):
+                extracted = _extract_claim_text_from_tsx(raw)
+                if extracted:
+                    claim_chunks.append(extracted)
+            else:
+                claim_chunks.append(raw)
+        except Exception:
+            pass
+
+    claim_blob = "\n".join(claim_chunks).strip()
+    if not claim_blob:
+        return {
+            "checked": True,
+            "sources_loaded": src_names,
+            "supported_count": 0,
+            "unsupported_claims": [],
+            "facts_score": 18,
+            "note": "no_claim_text_to_compare",
+        }
+
+    norm_src = re.sub(r",", "", source_blob.lower())
+    src_nums = set(re.findall(r"\d+(?:\.\d+)?", norm_src))
+
+    claims: List[str] = []
+    seen_c: set = set()
+    for m in _CLAIM_STAT_RE.finditer(claim_blob):
+        tok = re.sub(r"\s+", " ", m.group(0)).strip()
+        if _IGNORE_SMALL_PCT_RE.match(tok):
+            continue
+        lk = tok.lower()
+        if lk not in seen_c:
+            seen_c.add(lk)
+            claims.append(tok)
+
+    unsupported: List[str] = []
+    supported = 0
+    for tok in claims[:30]:
+        num = _normalize_number_token(tok)
+        if not num:
+            continue
+        if num in norm_src or num in src_nums:
+            supported += 1
+        else:
+            unsupported.append(f"ungrounded_stat:{tok}")
+
+    # Check 20xx years mentioned in claims (allow current/last year if missing only if minor? No, flag clearly if missing from sources)
+    src_years = set(_YEAR_RE.findall(source_blob))
+    for yr in sorted(set(_YEAR_RE.findall(claim_blob))):
+        if src_years and yr not in src_years and yr not in ("2026", "2027"):
+            unsupported.append(f"ungrounded_year:{yr}")
+
+    penalty = min(16, len(unsupported) * 5)
+    return {
+        "checked": True,
+        "sources_loaded": src_names,
+        "supported_count": supported,
+        "unsupported_claims": unsupported[:6],
+        "facts_score": max(0, 20 - penalty),
+        "note": "ok" if not unsupported else f"{len(unsupported)}_unsupported_claims",
+    }
+
+
+def fetch_benchmark_thumbnails(
+    niche: str = "",
+    creator: str = "",
+    env: Optional[Dict[str, str]] = None,
+    limit: int = 3,
+) -> Dict[str, Any]:
+    """Fetch up to 2-3 Top-30 creator thumbnails from `system_settings.watchlist_intel_feed` (fail-soft offline)."""
+    empty: Dict[str, Any] = {"refs": [], "images": []}
+    if not env:
+        return empty
+    sb_url = str(env.get("SUPABASE_URL") or "").strip().rstrip("/")
+    sb_key = str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or "").strip()
+    if not (sb_url and sb_key):
+        return empty
+    try:
+        r = httpx.get(
+            f"{sb_url}/rest/v1/system_settings?key=eq.watchlist_intel_feed&select=value_json&limit=1",
+            headers={"apikey": sb_key, "Authorization": f"Bearer {sb_key}"},
+            timeout=8.0,
+        )
+        if r.status_code != 200:
+            return empty
+        rows = r.json()
+        feed = rows[0].get("value_json") if (isinstance(rows, list) and rows and isinstance(rows[0], dict)) else None
+        if not isinstance(feed, list) or not feed:
+            return empty
+    except Exception:
+        return empty
+
+    n_low = str(niche or "").strip().lower()
+    c_low = str(creator or "").strip().lower().lstrip("@")
+
+    def _score_item(it: Dict[str, Any]) -> Tuple[int, str]:
+        sc = 0
+        it_n = str(it.get("niche") or "").strip().lower()
+        it_h = str(it.get("handle") or "").strip().lower().lstrip("@")
+        it_c = str(it.get("creator_name") or "").strip().lower()
+        if c_low and (c_low in it_h or c_low in it_c):
+            sc += 5
+        if n_low and it_n == n_low:
+            sc += 3
+        elif n_low and (n_low.split("_")[0] in it_n):
+            sc += 1
+        return sc, str(it.get("published_at") or "")
+
+    candidates = [
+        it for it in feed
+        if isinstance(it, dict) and str(it.get("thumbnail_url") or "").startswith("https://")
+    ]
+    candidates.sort(key=_score_item, reverse=True)
+
+    refs: List[Dict[str, str]] = []
+    images: List[bytes] = []
+    seen_creators: set = set()
+    for it in candidates:
+        if len(refs) >= max(1, int(limit or 3)):
+            break
+        ckey = str(it.get("handle") or it.get("creator_name") or "").strip().lower()
+        if ckey and ckey in seen_creators and len(candidates) > limit:
+            continue
+        t_url = str(it.get("thumbnail_url") or "").strip()
+        try:
+            tr = httpx.get(t_url, timeout=6.0, follow_redirects=True)
+            if tr.status_code != 200 or not tr.content or len(tr.content) > 350_000:
+                continue
+            ct = str(tr.headers.get("content-type") or "").lower()
+            if "image/" not in ct and not t_url.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                continue
+            images.append(tr.content)
+            refs.append({
+                "creator": str(it.get("creator_name") or "")[:60],
+                "handle": str(it.get("handle") or "")[:40],
+                "title": str(it.get("title") or "")[:100],
+                "niche": str(it.get("niche") or "")[:40],
+                "thumbnail_url": t_url,
+            })
+            if ckey:
+                seen_creators.add(ckey)
+        except Exception:
+            continue
+    return {"refs": refs, "images": images}
 
 
 def extract_key_qa_frames(mp4_path: Path, out_dir: Path) -> List[Path]:
@@ -268,18 +645,53 @@ def extract_key_qa_frames(mp4_path: Path, out_dir: Path) -> List[Path]:
     return out_paths
 
 
+def _clamp_int(val: Any, lo: int, hi: int, fallback: int) -> int:
+    try:
+        return max(lo, min(hi, int(round(float(val)))))
+    except Exception:
+        return fallback
+
+
 def evaluate_qa_gate_result(
     det_result: Dict[str, Any],
     visual_qa_json: Optional[Dict[str, Any]],
+    *,
+    fact_check: Optional[Dict[str, Any]] = None,
+    benchmark_refs: Optional[Sequence[Dict[str, Any]]] = None,
+    min_score: int = DEFAULT_BOSS_QA_MIN_SCORE,
 ) -> Dict[str, Any]:
-    """Combine Layer 1 deterministic checks + Layer 2 strict rubric into a fail-closed verdict."""
-    hard_failed: List[str] = list(det_result.get("failed_checks") or [])
-    warnings: List[str] = []
+    """Combine objective FFmpeg/FFprobe, fact cross-check, and visual rubric into Boss QA verdict."""
+    det_failed = list(det_result.get("failed_checks") or [])
+    det_warns = list(det_result.get("warnings") or [])
+    critical_defects: List[str] = list(det_failed)
+    warnings: List[str] = list(det_warns)
+    fix_instructions: List[str] = []
     rubric: Dict[str, Any] = {}
-    fix_instruction = ""
+    bench_list = [dict(b) for b in (benchmark_refs or []) if isinstance(b, dict)]
 
+    # Fact cross-check integration
+    fc = fact_check if isinstance(fact_check, dict) else {"checked": False, "unsupported_claims": [], "facts_score": 16}
+    unsupported = [str(x) for x in (fc.get("unsupported_claims") or []) if str(x).strip()]
+    for u in unsupported:
+        critical_defects.append(u)
+        fix_instructions.append(f"Verify or remove unsupported claim: {u}")
+    if not fc.get("checked") and fc.get("note") == "fact_sources_not_supplied":
+        warnings.append("fact_sources_not_supplied")
+
+    if not bench_list:
+        warnings.append("benchmark_refs_unavailable_offline_or_empty")
+
+    # Technical deterministic baseline (0-20)
+    tech_score = max(0, 20 - len(det_failed) * 6 - len(det_warns) * 2)
+    facts_score = _clamp_int(fc.get("facts_score"), 0, 20, 16)
+    visuals_score = 8
+    benchmark_score = 8
+    script_score = 8
+
+    fix_instruction = ""
     if not isinstance(visual_qa_json, dict):
-        hard_failed.append("visual_qa_unverified")
+        critical_defects.append("visual_qa_unverified")
+        fix_instructions.append("Re-run qa_gate.py with active GEMINI_API_KEY/GEMINI_API_KEYS to complete multimodal Boss QA.")
     else:
         has_outro = visual_qa_json.get("has_brand_outro") is True
         real_media_pct = float(visual_qa_json.get("real_media_pct") or 0.0) if visual_qa_json.get("real_media_pct") is not None else -1.0
@@ -289,6 +701,28 @@ def evaluate_qa_gate_result(
         readable = visual_qa_json.get("mobile_text_readable")
         no_frozen = visual_qa_json.get("no_long_frozen_tail")
         fix_instruction = str(visual_qa_json.get("fix_instruction") or "").strip()
+
+        raw_sub = visual_qa_json.get("subscores") if isinstance(visual_qa_json.get("subscores"), dict) else {}
+        if raw_sub:
+            tech_score = min(tech_score, _clamp_int(raw_sub.get("technical"), 0, 20, tech_score))
+            facts_score = min(facts_score, _clamp_int(raw_sub.get("facts"), 0, 20, facts_score))
+            visuals_score = _clamp_int(raw_sub.get("visuals"), 0, 25, 20 if (no_slop and readable) else 10)
+            benchmark_score = _clamp_int(raw_sub.get("benchmark"), 0, 20, 16)
+            script_score = _clamp_int(raw_sub.get("script"), 0, 15, 12)
+        else:
+            # Backwards-compat scoring when legacy rubric JSON lacks `subscores`
+            visuals_score = 22
+            if no_slop is False:
+                visuals_score -= 9
+            if readable is False:
+                visuals_score -= 8
+            if real_faces is False:
+                visuals_score -= 6
+            if max_ai > 2:
+                visuals_score -= 5
+            visuals_score = max(0, visuals_score)
+            benchmark_score = 17 if (0 <= real_media_pct >= 45.0 or real_media_pct < 0) else 13
+            script_score = 13 if has_outro and no_frozen is not False else 9
 
         rubric = {
             "has_brand_outro": has_outro,
@@ -302,40 +736,124 @@ def evaluate_qa_gate_result(
         }
 
         if not has_outro:
-            hard_failed.append("has_brand_outro=false")
+            critical_defects.append("has_brand_outro=false")
+            fix_instructions.append("Mount <LiveEditionBrand showOutro={true} outroDurationSec={2.2} /> cleanly at end.")
         if no_slop is False:
-            hard_failed.append("no_empty_podium_slop=false")
+            critical_defects.append("no_empty_podium_slop=false")
+            fix_instructions.append("Replace empty glowing arches/podiums with real editorial subject or fetched 3D hero prop.")
         if readable is False:
-            hard_failed.append("mobile_text_readable=false")
+            critical_defects.append("mobile_text_readable=false")
+            fix_instructions.append("Increase text contrast/font size and remove overlapping/clipped 3D labels.")
         if no_frozen is False:
-            hard_failed.append("no_long_frozen_tail=false")
+            critical_defects.append("no_long_frozen_tail=false")
+            fix_instructions.append("Trim closing CTA to <= 3.5s and add continuous motion before animated outro.")
         if real_faces is False:
-            hard_failed.append("real_faces_for_quotes=false")
+            critical_defects.append("real_faces_for_quotes=false")
+            fix_instructions.append("Replace plain monogram/initial avatar with verified real face photo of the quoted person.")
         if max_ai > 2:
-            hard_failed.append(f"max_consecutive_ai={max_ai}>2")
+            critical_defects.append(f"max_consecutive_ai={max_ai}>2")
+            fix_instructions.append("Break consecutive AI stills with verified editorial photos, VideoClipBeat, or clean 2D/3D explainer.")
         if 0 <= real_media_pct < 45.0:
             warnings.append(f"real_media_pct={real_media_pct:.0f}%<45%")
 
-        if rubric["defects"] and not any(x in hard_failed for x in ("has_brand_outro=false", "no_empty_podium_slop=false", "mobile_text_readable=false", "no_long_frozen_tail=false")):
-            # Respect explicit defects list from the reviewer
-            if visual_qa_json.get("ok") is False:
-                hard_failed.append("visual_defects:" + "; ".join(rubric["defects"][:3]))
+        for cd in (visual_qa_json.get("critical_defects") or [])[:6]:
+            cds = str(cd).strip()
+            if cds and cds not in critical_defects:
+                critical_defects.append(cds)
+        for wn in (visual_qa_json.get("warnings") or [])[:6]:
+            wns = str(wn).strip()
+            if wns and wns not in warnings:
+                warnings.append(wns)
+        for fi in (visual_qa_json.get("fix_instructions") or [])[:6]:
+            fis = str(fi).strip()
+            if fis and fis not in fix_instructions:
+                fix_instructions.append(fis)
 
-    ok = len(hard_failed) == 0
+        if rubric["defects"] and visual_qa_json.get("ok") is False and not any(
+            x in critical_defects for x in ("has_brand_outro=false", "no_empty_podium_slop=false", "mobile_text_readable=false", "no_long_frozen_tail=false")
+        ):
+            critical_defects.append("visual_defects:" + "; ".join(rubric["defects"][:3]))
+
+    if fix_instruction and fix_instruction not in fix_instructions:
+        fix_instructions.insert(0, fix_instruction)
+
+    # Deduplicate cleanly while preserving order
+    critical_defects = list(dict.fromkeys(x for x in critical_defects if x))
+    warnings = list(dict.fromkeys(x for x in warnings if x))
+    fix_instructions = list(dict.fromkeys(x for x in fix_instructions if x))
+
+    subscores = {
+        "technical": tech_score,
+        "facts": facts_score,
+        "visuals": visuals_score,
+        "benchmark": benchmark_score,
+        "script": script_score,
+    }
+    boss_qa_score = max(0, min(100, sum(subscores.values())))
+    # Hard penalty cap whenever fatal defects exist so defective videos never show 90+
+    if critical_defects:
+        boss_qa_score = min(boss_qa_score, 74 if "visual_qa_unverified" in critical_defects else 79)
+
+    min_sc = _clamp_int(min_score, 0, 100, DEFAULT_BOSS_QA_MIN_SCORE)
+    passes_boss = (len(critical_defects) == 0) and (boss_qa_score >= min_sc)
+    if passes_boss:
+        verdict = "PASS"
+        comp_status = "PASS"
+    elif len(critical_defects) == 0 and boss_qa_score >= 65:
+        verdict = "WARN"
+        comp_status = "WARN"
+    else:
+        verdict = "FAIL"
+        comp_status = "QA_FAILED"
+
     return {
-        "ok": ok,
-        "qa_status": "qa_pass" if ok else "qa_failed",
-        "compliance_status": "PASS" if (ok and not warnings) else ("WARN" if ok else "QA_FAILED"),
-        "hard_failed": hard_failed,
+        "ok": passes_boss,
+        "qa_status": "qa_pass" if passes_boss else "qa_failed",
+        "verdict": verdict,
+        "compliance_status": comp_status,
+        "boss_qa_score": boss_qa_score,
+        "boss_qa_min_score": min_sc,
+        "subscores": subscores,
+        "critical_defects": critical_defects,
         "warnings": warnings,
+        "fix_instructions": fix_instructions,
+        "benchmark_refs": bench_list,
+        "hard_failed": critical_defects,
         "rubric": rubric,
         "det": det_result,
-        "fix_instruction": fix_instruction or ("; ".join(hard_failed) if hard_failed else ""),
+        "fact_check": fc,
+        "fix_instruction": fix_instructions[0] if fix_instructions else ("; ".join(critical_defects) if critical_defects else ""),
     }
 
 
-def run_visual_qa_rubric(frame_paths: Sequence[Path], env: Dict[str, str]) -> Optional[Dict[str, Any]]:
-    """Run Layer 2 Gemini Vision rubric across contact sheets or sampled frames (fail-soft -> None)."""
+def build_compact_compliance_summary(report: Dict[str, Any]) -> Dict[str, Any]:
+    """Compact Boss QA payload safe to merge directly into `episode_queue.compliance_json`."""
+    return {
+        "qa_status": report.get("qa_status"),
+        "verdict": report.get("verdict"),
+        "boss_qa_score": int(report.get("boss_qa_score") or 0),
+        "boss_qa_min_score": int(report.get("boss_qa_min_score") or DEFAULT_BOSS_QA_MIN_SCORE),
+        "subscores": report.get("subscores") or {},
+        "critical_defects": list(report.get("critical_defects") or [])[:6],
+        "warnings": list(report.get("warnings") or [])[:6],
+        "fix_instructions": list(report.get("fix_instructions") or [])[:6],
+        "benchmark_refs": [
+            {"creator": r.get("creator"), "handle": r.get("handle"), "title": r.get("title")}
+            for r in (report.get("benchmark_refs") or [])[:3]
+        ],
+    }
+
+
+def run_visual_qa_rubric(
+    frame_paths: Sequence[Path],
+    env: Dict[str, str],
+    *,
+    benchmark_images: Optional[Sequence[bytes]] = None,
+    benchmark_refs: Optional[Sequence[Dict[str, Any]]] = None,
+    source_excerpt: str = "",
+    niche: str = "",
+) -> Optional[Dict[str, Any]]:
+    """Run Layer 3 Gemini Vision rubric across sampled frames + optional Top-30 benchmark refs (fail-soft -> None)."""
     valid_paths = [Path(fp) for fp in frame_paths if Path(fp).is_file()][:8]
     if not valid_paths:
         return None
@@ -346,18 +864,30 @@ def run_visual_qa_rubric(frame_paths: Sequence[Path], env: Dict[str, str]) -> Op
     if not raw_keys:
         return None
 
-    parts: List[Dict[str, Any]] = [{"text": RUBRIC_PROMPT}]
+    prompt_parts = [RUBRIC_PROMPT]
+    if niche:
+        prompt_parts.append(f"\nEpisode niche: {niche}")
+    if benchmark_refs:
+        ref_lines = [f"- {r.get('creator') or r.get('handle')}: {r.get('title')}" for r in benchmark_refs[:3]]
+        prompt_parts.append("\nAttached Top-30 creator benchmark thumbnails (compare scroll-stop polish & framing):\n" + "\n".join(ref_lines))
+    if source_excerpt.strip():
+        prompt_parts.append("\nVerified source excerpt (cross-check visible claims/headlines):\n" + source_excerpt.strip()[:1200])
+
+    parts: List[Dict[str, Any]] = [{"text": "\n".join(prompt_parts)}]
     for fp in valid_paths:
         parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(fp.read_bytes()).decode("ascii")}})
+    for img_b in (benchmark_images or [])[:3]:
+        if img_b:
+            parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(img_b).decode("ascii")}})
 
-    for model in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
+    for model in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"):
         for key in raw_keys[:3]:
             try:
                 r = httpx.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}",
                     json={
                         "contents": [{"parts": parts}],
-                        "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json", "maxOutputTokens": 700},
+                        "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json", "maxOutputTokens": 900},
                     },
                     timeout=35.0,
                 )
@@ -372,34 +902,109 @@ def run_visual_qa_rubric(frame_paths: Sequence[Path], env: Dict[str, str]) -> Op
     return None
 
 
+def _resolve_min_score(cli_val: Optional[int], env: Dict[str, str]) -> int:
+    if cli_val is not None:
+        return _clamp_int(cli_val, 0, 100, DEFAULT_BOSS_QA_MIN_SCORE)
+    try:
+        from studio_v14 import job_queue
+
+        raw = job_queue.get_setting("boss_qa_min_score", DEFAULT_BOSS_QA_MIN_SCORE, env=env)
+        return _clamp_int(raw, 0, 100, DEFAULT_BOSS_QA_MIN_SCORE)
+    except Exception:
+        return DEFAULT_BOSS_QA_MIN_SCORE
+
+
+def _write_report_file(report: Dict[str, Any], out_path: Path) -> None:
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Two-layer Hard QA Gate for Newspaper Exclusive episodes")
+    ap = argparse.ArgumentParser(description="Boss QA Gate & Visual Benchmarking for Newspaper Exclusive episodes")
     ap.add_argument("--mp4", required=True)
     ap.add_argument("--tsx", action="append", default=[])
     ap.add_argument("--voice-sec", type=float, default=None)
     ap.add_argument("--sheet", action="append", default=[])
+    ap.add_argument("--sources", action="append", default=[])
+    ap.add_argument("--dossier", default="")
+    ap.add_argument("--audit", default="")
+    ap.add_argument("--niche", default="")
+    ap.add_argument("--creator", default="")
+    ap.add_argument("--min-score", type=int, default=None)
+    ap.add_argument("--report-out", default="")
     ap.add_argument("--skip-vision", action="store_true")
     args = ap.parse_args()
 
     from boardroom_engine.brains import load_env
 
+    mp4_p = Path(args.mp4)
+    src_paths: List[Path] = [Path(x) for x in args.sources if x]
+    if args.dossier:
+        src_paths.append(Path(args.dossier))
+    audit_p = Path(args.audit) if args.audit else None
+    tsx_paths = [Path(x) for x in args.tsx if x]
+
     det = run_deterministic_qa(
-        Path(args.mp4),
-        source_files=[Path(x) for x in args.tsx],
+        mp4_p,
+        source_files=tsx_paths,
         voice_duration_sec=args.voice_sec,
     )
+    fact_check = cross_check_facts_against_sources(
+        src_paths,
+        script_paths=tsx_paths,
+        audit_path=audit_p,
+    )
+
+    report_path = Path(args.report_out) if args.report_out else (mp4_p.parent / "qa_gate_report.json")
     if args.skip_vision:
-        out = {"ok": det["ok"], "qa_status": "qa_pass" if det["ok"] else "qa_failed", "hard_failed": det["failed_checks"], "det": det}
+        out = {
+            "ok": det["ok"] and not fact_check.get("unsupported_claims"),
+            "qa_status": "qa_pass" if (det["ok"] and not fact_check.get("unsupported_claims")) else "qa_failed",
+            "verdict": "PASS" if (det["ok"] and not fact_check.get("unsupported_claims")) else "FAIL",
+            "hard_failed": list(det["failed_checks"]) + list(fact_check.get("unsupported_claims") or []),
+            "critical_defects": list(det["failed_checks"]) + list(fact_check.get("unsupported_claims") or []),
+            "det": det,
+            "fact_check": fact_check,
+        }
+        _write_report_file(out, report_path)
         print(json.dumps(out, ensure_ascii=False, indent=2))
-        return 0 if det["ok"] else 2
+        return 0 if out["ok"] else 2
 
     env = load_env()
+    min_score = _resolve_min_score(args.min_score, env)
+    bench = fetch_benchmark_thumbnails(niche=args.niche, creator=args.creator, env=env, limit=3)
+
+    src_excerpt = ""
+    for sp in src_paths:
+        if sp.is_file():
+            try:
+                src_excerpt += "\n" + sp.read_text(encoding="utf-8", errors="ignore")[:800]
+            except Exception:
+                pass
+
     with tempfile.TemporaryDirectory() as td:
         frames = [Path(x) for x in args.sheet if Path(x).is_file()]
         if not frames:
-            frames = extract_key_qa_frames(Path(args.mp4), Path(td))
-        vqa = run_visual_qa_rubric(frames, env)
-    report = evaluate_qa_gate_result(det, vqa)
+            frames = extract_key_qa_frames(mp4_p, Path(td))
+        vqa = run_visual_qa_rubric(
+            frames,
+            env,
+            benchmark_images=bench.get("images") or [],
+            benchmark_refs=bench.get("refs") or [],
+            source_excerpt=src_excerpt,
+            niche=args.niche,
+        )
+    report = evaluate_qa_gate_result(
+        det,
+        vqa,
+        fact_check=fact_check,
+        benchmark_refs=bench.get("refs") or [],
+        min_score=min_score,
+    )
+    _write_report_file(report, report_path)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["ok"] else 2
 

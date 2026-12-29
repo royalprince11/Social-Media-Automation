@@ -34,6 +34,15 @@ from studio_v14 import job_queue  # noqa: E402
 
 DEFAULT_TIMEOUT_MIN = 60
 DEFAULT_CAP = 2
+DEFAULT_BOSS_QA_MIN_SCORE = 85
+
+
+def _get_boss_qa_min_score(env: Dict[str, str]) -> int:
+    raw = job_queue.get_setting("boss_qa_min_score", DEFAULT_BOSS_QA_MIN_SCORE, env=env)
+    try:
+        return max(0, min(100, int(raw)))
+    except Exception:
+        return DEFAULT_BOSS_QA_MIN_SCORE
 
 
 def _get_timeout_minutes(env: Dict[str, str]) -> int:
@@ -47,25 +56,74 @@ def _get_timeout_minutes(env: Dict[str, str]) -> int:
         return DEFAULT_TIMEOUT_MIN
 
 
-def _is_strict_qa_pass(row: Dict[str, Any]) -> bool:
+def _extract_boss_qa_fields(comp_json: Any) -> Dict[str, Any]:
+    """Read normalized Boss QA fields from `compliance_json` (supports top-level or nested `boss_qa`/`qa_gate`)."""
+    out: Dict[str, Any] = {"score": None, "critical_defects": [], "verdict": ""}
+    if not isinstance(comp_json, dict):
+        return out
+    for src in (comp_json, comp_json.get("boss_qa"), comp_json.get("qa_gate")):
+        if not isinstance(src, dict):
+            continue
+        if out["score"] is None and src.get("boss_qa_score") is not None:
+            try:
+                out["score"] = int(round(float(src["boss_qa_score"])))
+            except Exception:
+                pass
+        if not out["verdict"] and src.get("verdict"):
+            out["verdict"] = str(src["verdict"]).strip().upper()
+        cdef = src.get("critical_defects")
+        if isinstance(cdef, list) and cdef:
+            for item in cdef:
+                s = str(item).strip()
+                if s and s not in out["critical_defects"]:
+                    out["critical_defects"].append(s)
+    return out
+
+
+def is_boss_qa_auto_approve_eligible(row: Dict[str, Any], min_score: int = DEFAULT_BOSS_QA_MIN_SCORE) -> tuple[bool, str]:
+    """Strict Opt-Out gate: PASS + boss_qa_score >= min_score + 0 critical defects + playable video + not bank."""
     if str(row.get("status") or "").strip().lower() in ("qa_failed", "failed", "rejected"):
-        return False
+        return False, f"blocked_status:{row.get('status')}"
     st = str(row.get("compliance_status") or "").strip().upper()
     if st != "PASS":
-        return False
+        return False, f"compliance_not_pass:{st or 'missing'}"
     comp_json = row.get("compliance_json")
     if isinstance(comp_json, dict):
         if comp_json.get("vision_qa_downgrade"):
-            return False
+            return False, "vision_qa_downgrade"
         if str(comp_json.get("qa_status") or "").strip().lower() == "qa_failed":
-            return False
+            return False, "qa_status_failed"
         qa_gate = comp_json.get("qa_gate")
         if isinstance(qa_gate, dict) and qa_gate.get("ok") is False:
-            return False
+            return False, "qa_gate_not_ok"
         inner_st = str(comp_json.get("status") or "").strip().upper()
         if inner_st and inner_st != "PASS":
-            return False
-    return True
+            return False, f"inner_compliance_not_pass:{inner_st}"
+    bqa = _extract_boss_qa_fields(comp_json)
+    if bqa["verdict"] and bqa["verdict"] != "PASS":
+        return False, f"boss_qa_verdict:{bqa['verdict']}"
+    if bqa["critical_defects"]:
+        return False, f"critical_defects:{len(bqa['critical_defects'])}"
+    if bqa["score"] is None:
+        return False, "missing_boss_qa_score"
+    if bqa["score"] < int(min_score):
+        return False, f"boss_qa_below_threshold:{bqa['score']}<{int(min_score)}"
+
+    seo_obj = row.get("seo_json") if isinstance(row.get("seo_json"), dict) else {}
+    einst_s = str(row.get("edit_instructions") or "").upper()
+    if bool(seo_obj.get("is_evergreen_bank")) or "[EVERGREEN_BANK]" in einst_s:
+        return False, "evergreen_bank_hold"
+
+    has_video = bool(seo_obj.get("tg_video_file_id") or seo_obj.get("tg_video_msg_id"))
+    if not has_video:
+        return False, "missing_playable_video"
+
+    return True, f"boss_qa_pass:{bqa['score']}"
+
+
+def _is_strict_qa_pass(row: Dict[str, Any], min_score: int = DEFAULT_BOSS_QA_MIN_SCORE) -> bool:
+    ok, _ = is_boss_qa_auto_approve_eligible(row, min_score=min_score)
+    return ok
 
 
 EDIT_LOCK_STATUSES = ("pending", "claimed_local", "claimed_gh", "awaiting_approval", "failed", "scheduled")
@@ -159,6 +217,7 @@ def run_auto_approve(
     policy = _get_posting_policy(e, default_cap=DEFAULT_CAP)
     rem_slots = int(policy.get("remaining_uploads") or 0)
     daily_cap = int(policy.get("daily_cap") or DEFAULT_CAP)
+    min_score = _get_boss_qa_min_score(e)
 
     approved: List[Dict[str, Any]] = []
     skipped: List[Dict[str, Any]] = []
@@ -180,15 +239,12 @@ def run_auto_approve(
             skipped.append({"id": qid, "reason": f"age_{round(age_min, 1)}m_lt_{timeout_min}m"})
             continue
 
-        if not _is_strict_qa_pass(row):
-            skipped.append({"id": qid, "reason": f"compliance_not_pass:{row.get('compliance_status')}"})
+        elig_ok, elig_reason = is_boss_qa_auto_approve_eligible(row, min_score=min_score)
+        if not elig_ok:
+            skipped.append({"id": qid, "reason": elig_reason})
             continue
 
-        _seo_obj = row.get("seo_json") if isinstance(row.get("seo_json"), dict) else {}
-        _einst_s = str(row.get("edit_instructions") or "").upper()
-        if bool(_seo_obj.get("is_evergreen_bank")) or "[EVERGREEN_BANK]" in _einst_s:
-            skipped.append({"id": qid, "reason": "evergreen_bank_hold"})
-            continue
+        bqa_score = _extract_boss_qa_fields(row.get("compliance_json")).get("score")
 
         blocking_edit = find_blocking_edit_job(row, edit_rows)
         if blocking_edit:
@@ -202,7 +258,7 @@ def run_auto_approve(
         slot_iso, slot_lbl = _compute_smart_slot_ist(e, exclude_qid=qid, urgent=is_urgent)
 
         if dry_run:
-            approved.append({"id": qid, "scheduled_for": slot_iso, "slot_lbl": slot_lbl, "dry_run": True})
+            approved.append({"id": qid, "scheduled_for": slot_iso, "slot_lbl": slot_lbl, "boss_qa_score": bqa_score, "dry_run": True})
             rem_slots -= 1
             continue
 
@@ -217,9 +273,9 @@ def run_auto_approve(
             topic_clean = str(row.get("topic") or f"Queue #{qid}").strip()[:110]
             _send_tg_note(
                 e,
-                f"✅ Auto-approved #{qid} after {timeout_min}m (QA PASS) → scheduled for {slot_lbl}\n📌 {topic_clean}",
+                f"✅ Auto-approved #{qid} after {timeout_min}m (Boss QA {bqa_score}/100 PASS) → scheduled for {slot_lbl}\n📌 {topic_clean}",
             )
-            approved.append({"id": qid, "scheduled_for": slot_iso, "slot_lbl": slot_lbl})
+            approved.append({"id": qid, "scheduled_for": slot_iso, "slot_lbl": slot_lbl, "boss_qa_score": bqa_score})
             rem_slots -= 1
         else:
             skipped.append({"id": qid, "reason": f"patch_skipped:{err_p or 'status_changed'}"})
@@ -227,6 +283,7 @@ def run_auto_approve(
     return {
         "ok": True,
         "timeout_min": timeout_min,
+        "boss_qa_min_score": min_score,
         "daily_cap": daily_cap,
         "approved": approved,
         "skipped": skipped,

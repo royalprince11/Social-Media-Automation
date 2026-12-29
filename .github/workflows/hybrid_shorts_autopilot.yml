@@ -34,6 +34,8 @@ on:
     - cron: "0 9 * * *"
     # 18:30 IST = 13:00 UTC — Evening News Pulse
     - cron: "0 13 * * *"
+    # Every 15 min during 05:30-11:29 IST (00:00-05:59 UTC) so morning [CALL] re-ring alarms fire on time
+    - cron: "*/15 0-5 * * *"
     # Every 30 min — lightweight laptop-offline / stale-claim takeover check (exits in ~10s when idle)
     - cron: "*/30 * * * *"
 
@@ -92,7 +94,7 @@ jobs:
           fi
 
   evening_fallback_render:
-    if: (github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *') || (github.event_name == 'workflow_dispatch' && !(github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true))
+    if: (github.event_name == 'schedule' && (github.event.schedule == '*/30 * * * *' || github.event.schedule == '*/15 0-5 * * *')) || (github.event_name == 'workflow_dispatch' && !(github.event.inputs.queue_id == '' && github.event.inputs.topic == '' && github.event.inputs.force_run != 'true' && github.event.inputs.force_run != true))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -138,7 +140,7 @@ jobs:
         run: python scripts/auto_approve_pending.py
 
       - name: Morning Briefing [CALL] alarm & Evergreen Bank auto-fill (06:00-11:00 IST, fail-soft)
-        if: github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *'
+        if: github.event_name == 'schedule' && (github.event.schedule == '*/30 * * * *' || github.event.schedule == '*/15 0-5 * * *')
         continue-on-error: true
         run: |
           UTC_H=$(date -u +%-H)

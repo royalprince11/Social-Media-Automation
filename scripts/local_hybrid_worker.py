@@ -435,6 +435,45 @@ class WorkerHeartbeatDaemon:
             self.beat_once()
 
 
+def should_archive_evergreen_bank(
+    comp_status: str,
+    comp_json: Any,
+    min_score: int = 85,
+) -> Tuple[bool, str]:
+    """Allow #EVERGREEN_BANK Vault archiving strictly iff Boss QA PASS + score >= min_score + 0 critical defects."""
+    st = str(comp_status or "").strip().upper()
+    if st != "PASS":
+        return False, f"compliance_status:{st or 'missing'}"
+    cj = comp_json if isinstance(comp_json, dict) else {}
+    if cj.get("vision_qa_downgrade") or str(cj.get("qa_status") or "").strip().lower() == "qa_failed":
+        return False, "qa_failed"
+    score = cj.get("boss_qa_score")
+    verdict = str(cj.get("verdict") or "").strip().upper()
+    cdef = cj.get("critical_defects") if isinstance(cj.get("critical_defects"), list) else []
+    for nested_k in ("boss_qa", "qa_gate"):
+        sub = cj.get(nested_k)
+        if isinstance(sub, dict):
+            if score is None and sub.get("boss_qa_score") is not None:
+                score = sub.get("boss_qa_score")
+            if not verdict and sub.get("verdict"):
+                verdict = str(sub.get("verdict") or "").strip().upper()
+            if not cdef and isinstance(sub.get("critical_defects"), list):
+                cdef = sub["critical_defects"]
+    if verdict and verdict != "PASS":
+        return False, f"verdict:{verdict}"
+    if cdef:
+        return False, f"critical_defects:{len(cdef)}"
+    if score is None:
+        return False, "missing_boss_qa_score"
+    try:
+        sc_i = int(round(float(score)))
+    except Exception:
+        return False, "invalid_boss_qa_score"
+    if sc_i < int(min_score):
+        return False, f"boss_qa_below_threshold:{sc_i}<{int(min_score)}"
+    return True, f"boss_qa_pass:{sc_i}"
+
+
 def ship_temp_video_and_buttons(
     queue_id: int,
     job_id: str,
@@ -570,12 +609,18 @@ def ship_temp_video_and_buttons(
     from scripts.social_sync import build_approval_card_payload, persist_review_metadata
     meta_patch: Dict[str, Any] = {}
 
-    # Background Evergreen Bank renders: archive to Vault with #EVERGREEN_BANK & skip main-chat review spam!
+    # Background Evergreen Bank renders: archive to Vault with #EVERGREEN_BANK ONLY if Boss QA passed!
     if is_evergreen_bank:
+        try:
+            bqa_min = int(job_queue.get_setting("boss_qa_min_score", 85, env=env) or 85)
+        except Exception:
+            bqa_min = 85
+        bank_ok, bank_reason = should_archive_evergreen_bank(row_comp_status, row_comp, min_score=bqa_min)
         meta_patch["is_evergreen_bank"] = True
         meta_patch["origin"] = "evergreen_bank"
-        meta_patch["bank_ready"] = row_comp_status not in ("QA_FAILED", "BLOCK")
-        if resolved_mp4.is_file() and row_comp_status not in ("QA_FAILED", "BLOCK"):
+        meta_patch["bank_ready"] = bank_ok
+        meta_patch["bank_gate_reason"] = bank_reason
+        if resolved_mp4.is_file() and bank_ok:
             try:
                 from brain.video_archive import archive_final_episode_to_vault
                 v_res = archive_final_episode_to_vault(
@@ -599,11 +644,15 @@ def ship_temp_video_and_buttons(
                     meta_patch["vault_channel_id"] = v_res["vault_channel_id"]
             except Exception as v_exc:
                 out["vault_info"] = f"skipped:{type(v_exc).__name__}"
+        else:
+            out["vault_ok"] = False
+            out["vault_info"] = f"skipped_boss_qa_gate:{bank_reason}"
+            print(f"[LOCAL-WORKER] Skipping #EVERGREEN_BANK archive for #{queue_id} — {bank_reason}", flush=True)
         meta_patch["review_notified_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         persist_review_metadata(queue_id, meta_patch, env=env)
-        out["skipped"] = "evergreen_bank_silent_archive"
+        out["skipped"] = "evergreen_bank_silent_archive" if bank_ok else "evergreen_bank_qa_blocked"
         out["buttons_ok"] = True
-        print(f"[LOCAL-WORKER] Evergreen Bank #{queue_id} archived silently to Vault (ok={out['vault_ok']}).", flush=True)
+        print(f"[LOCAL-WORKER] Evergreen Bank #{queue_id} handled (bank_ok={bank_ok}, vault_ok={out['vault_ok']}).", flush=True)
         return out
 
     # 3. Require playable video delivery to bot chat BEFORE sending Approve buttons
@@ -613,7 +662,9 @@ def ship_temp_video_and_buttons(
         out["video_info"] = "already_sent_in_bot_chat"
     elif resolved_mp4.is_file():
         mb = resolved_mp4.stat().st_size / (1024 * 1024)
-        vcap = f"[LOCAL v15] #{queue_id} | {str(title or row_topic)[:180]}\n{row_dur:.1f}s | {mb:.1f} MB | QA: {row_comp_status or 'REVIEW'}"
+        _bqa_sc = row_comp.get("boss_qa_score")
+        _qa_lbl = f"{int(round(float(_bqa_sc)))}/100 {row_comp_status or 'REVIEW'}" if _bqa_sc is not None else (row_comp_status or "REVIEW")
+        vcap = f"[LOCAL v15] #{queue_id} | {str(title or row_topic)[:170]}\n{row_dur:.1f}s | {mb:.1f} MB | Boss QA: {_qa_lbl}"
         ok_vid, vid_info, vid_meta = send_telegram_video_meta(
             resolved_mp4, caption=vcap, env=env, width=1080, height=1920, duration=int(round(row_dur)),
         )
@@ -706,7 +757,13 @@ def ship_temp_video_and_buttons(
     return out
 
 
-def build_episode_prompt(job: Dict[str, Any], approval_mode: str = "approve_first") -> str:
+def build_episode_prompt(
+    job: Dict[str, Any],
+    approval_mode: str = "approve_first",
+    *,
+    qa_fix_instructions: Optional[list[str]] = None,
+    retry_attempt: int = 0,
+) -> str:
     qid = job.get("id", 0)
     jtype = str(job.get("job_type") or "create").strip().lower()
     topic = str(job.get("topic") or "").strip()
@@ -718,8 +775,17 @@ def build_episode_prompt(job: Dict[str, Any], approval_mode: str = "approve_firs
     cur_date_ist = ist_now.strftime("%Y-%m-%d")
     cur_year = ist_now.year
 
+    retry_banner = ""
+    if retry_attempt > 0 and qa_fix_instructions:
+        fix_lines = "\n".join(f"  - {str(fx).strip()}" for fx in qa_fix_instructions[:8] if str(fx).strip())
+        retry_banner = (
+            f"🎯 TARGETED BOSS QA SELF-FIX RETRY ({retry_attempt}/2) — FIX ONLY THESE EXACT FAILED ITEMS:\n"
+            f"{fix_lines}\n"
+            f"Preserve all already-passing beats, re-run scripts/qa_gate.py, update compliance.json + qa_gate_report.json, and re-complete queue #{qid}.\n\n"
+        )
+
     if jtype == "edit_episode":
-        return f"""AUTONOMOUS HYBRID WORKER EDIT ASSIGNMENT (queue_id={qid}, job_type=edit_episode)
+        return f"""{retry_banner}AUTONOMOUS HYBRID WORKER EDIT ASSIGNMENT (queue_id={qid}, job_type=edit_episode)
 
 Workspace: {ROOT_DIR}
 Target Job ID: {target_job_id}
@@ -743,21 +809,22 @@ MANDATORY INSTRUCTIONS:
 0. V2 BRAIN & VISUAL PIVOT (READ FIRST):
    - Read `brand/brand-voice.md`, `brand/editing-style.md`, `brand/sound-rules.md`, `brand/review-checklist.md`, `memory/learnings.md`, and `memory/learnings_live.md` (if present) FIRST.
    - Read the parent episode folder & inspect extracted frames of the parent video FIRST, list the exact faulty beat(s), fix ONLY the flagged issue(s) surgically, and preserve existing approved scenes/quality.
-   - If regenerating voiceover, run `python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>"`. If replacing weak visuals, prefer `scripts/fetch_3d_still.py` (2.5D Flux stills) or verified India-accurate photos (ZERO foreign stock).
+   - If regenerating voiceover, preserve varied 4-word/12-word rhythm & banned AI-tells rules (`.agents/skills/copywriting/references/ai-tells.md`), and run `python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>" --min-silence 0.35 --keep 0.14` (`~120-180ms` natural micro-breaths). If replacing weak visuals, prefer `scripts/fetch_3d_still.py`, Blender 5.3.1 EEVEE (`engines/blender_studio/blender_bridge.py:resolve_blender_binary`), or verified India-accurate photos (ZERO foreign stock).
 1. Locate existing episode files under `boardroom_output/{target_job_id}/` and `engines/remotion_studio/src/episodes/` (do NOT recreate unrelated beats or change working scenes!).
 2. Apply ONLY the exact edits requested above while keeping `studio_v14/EPISODE_DESIGN_RULES.md` intact (zero SaaS cards, zero dev/QA text, pure Devanagari `tts_devanagari` if audio changes, `1.00x` Puck, never send `systemInstruction` or English style prompts).
 3. Run `studio_v14/compliance_agent.py` (`evaluate_compliance(...)`) on the updated script + sources.
    - If `BLOCK`, do 1 auto-rewrite; if still `BLOCK`, stop and call `job_queue.py fail {qid} --error "compliance_BLOCK:..."` + send honest Telegram alert.
-4. Re-compile (`npx --no-install tsc --noEmit` -> exit 0), re-render `1080x1920 @ 30fps`, re-mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB`), extract `start+5f` & `mid-beat` JPGs for modified beats, and inspect via `read_file`.
+4. Re-compile (`npx --no-install tsc --noEmit` -> exit 0), re-render `1080x1920 @ 30fps`, re-mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB`), extract `start+5f` & `mid-beat` JPGs for modified beats, inspect via `read_file`, and run Boss QA (`python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --voice-sec <voice_sec> --sources "boardroom_output/<job_id>/sources_used.txt" --dossier "boardroom_output/<job_id>/chapter_dossier.md" --niche "{niche}" --report-out "boardroom_output/<job_id>/qa_gate_report.json"`). Merge Boss QA fields (`boss_qa_score`, `subscores`, `critical_defects`, `warnings`, `fix_instructions`, `benchmark_refs`, `verdict`) into `compliance.json`.
 5. Run `studio_v14/seo_packager.py` (`extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, `cleanup_old_assets(keep_latest=3)`).
 6. Update `sources_used.txt`, emit telemetry events (`studio_v14/telemetry.py`), sync Supabase (`boardroom_engine/cloud_sync.py`), and generate local `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`). Do NOT manually send `Ready for Review` or duplicate `sendVideo` — Step 8 `--ship-meta` handles both once!
-7. Finalize Supabase queue row FIRST (so `seo_json` is persisted before sending the approval card):
-   python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
-8. Upload temp MP4 to Supabase `rendered-videos`, archive `#FINAL_VIDEO` to Vault channel, deliver playable video to bot chat, & send unified idempotent approval card:
+7. Finalize Supabase queue row FIRST (so `seo_json` & Boss QA `compliance_json` are persisted before sending the approval card):
+   python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN|QA_FAILED>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
+8. ONLY if Boss QA returned `PASS` (or `retry_attempt={retry_attempt}` >= 2), run:
    python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
+   (Otherwise stop after Step 7 so `local_hybrid_worker.py` triggers targeted Boss QA self-fix retry!)
 """
 
-    return f"""AUTONOMOUS HYBRID WORKER EPISODE ASSIGNMENT (queue_id={qid}, job_type=create)
+    return f"""{retry_banner}AUTONOMOUS HYBRID WORKER EPISODE ASSIGNMENT (queue_id={qid}, job_type=create)
 
 Workspace: {ROOT_DIR}
 Topic: {topic}
@@ -783,6 +850,13 @@ CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & You
   * Always use `StudioStage`: Wrap 3D scenes in `engines/remotion_studio/src/studio_kit/StudioStage.tsx` (`editorial_dark` / `studio_warm` / `vault_gold` / `clean_cyclorama`) instead of hand-coding raw flat lights.
   * ExplainerKit3D + Mute-Test Blueprint: For every 3D beat, pick **1 clear visual metaphor** using `ExplainerKit3D.tsx` (`CutawayReveal3D`, `ExplodedView3D`, `ScaleCompare3D`, `FlowStream3D`, `CalloutPin3D`) + optional `DeterministicPhysics.tsx`. Before each 3D beat in code, write a 1-line comment: `// MUTE-TEST: <Hero> | <Action> | <What viewer understands in 3s with sound off>`.
   * i5 CPU/iGPU speed guard: Keep `dpr={{1}}`, `frames={{1}}` on `<Environment>`/`<ContactShadows>` unless the hero moves across the floor, and keep `enableBloom={{false}}` unless truly needed for 1 short hero beat.
+- PHASE 3 SCRIPTWRITING & NATURAL VOICE PACING (ZERO BOT FEEL — read `brand/brand-voice.md` & `.agents/skills/copywriting/references/ai-tells.md`):
+  * **Mode A — Explainer / Science / Tech / History (`science_mystery`, `tech_ai`, `history_untold`, `india_stories`, `evergreen_bank` — `Professor of How` + `FactTechz` style):** Open with a punchy, unexpected **question or visual curiosity hook** inside the first 2 seconds. Build step-by-step `"lekin aisa hota kyun hai?"` micro-cliffhangers every 6-8 seconds.
+  * **Mode B — Deep-Dive Incident / Geopolitics / Finance (`breaking_news`, `breaking_disaster`, `india_geopolitics`, `finance_business`, `crime_investigation` — `Nitish Rajput` style):** Sharp hook -> concrete number/date -> cause-and-effect chain -> twist/real impact on the viewer -> crisp takeaway.
+  * **AI-Tells Hard Ban List:** NEVER use `"Dekhiye"`, `"Namaskar"`, `"Aaj hum baat karenge"`, `"Kya aap jaante hain..."`, `"Toh dosto"`, negative-parallelism reveals (`"Not X. Y."` / `"It's not X, it's Y"`), negation lists (`"No X, no Y, no Z."`), rhetorical labels (`"The result? ..."`, `"The catch? ..."`), colon reveals (`"Here's the secret: ..."`), reflexive threes, flat textbook prose, or exaggerated hype words.
+  * **Natural Hinglish Voice Pacing:** Mix crisp 4-word punches with 12-word explanations, natural spoken contractions, and clean punctuation breath cues (`,`, `...`, `—`). Always trim silence with `python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>" --min-silence 0.35 --keep 0.14` (preserves `~120-180ms` natural micro-breaths — never clip tight like a robot!).
+- PHASE 3 REAL 3D EXPLAINER SHARE (LOCAL ONLY):
+  * For `science_mystery`, `tech_ai`, `history_untold`, `india_stories`, and `evergreen_bank`, target **40-50%** clean real 3D/explainer beats using: Blender 5.3.1 EEVEE via shared resolver (`engines/blender_studio/blender_bridge.py:resolve_blender_binary()` + `engines/blender_3d/renderer.py`), `ExplainerKit3D.tsx`, `ThreeStudioRig.tsx`, `R3F3DStage.tsx`, `StudioStage.tsx`, `maplibre-gl`, and `external_kits/claude-animation-skills/skills/zach-d-films/` (plus `vox/`, `kurzgesagt/`, `map-route/`). Keep breaking news, geopolitics, and finance anchored in real verified photos & evidence docs.
 - VIRALITY & RETENTION RULES (STRICT — overrides generic templates):
   * Ban boring openings: NEVER start voiceover with `"Dekhiye"`, `"Namaskar"`, or `"Aaj hum baat karenge"`. First **1.5 seconds** MUST be a sharp question, number shock, or personal-stakes hook.
   * Natural spoken Hinglish/Hindi: Use everyday words (`tariff`, `interim deal` / `antarim deal` — NEVER mistranslate as `aantarik`, `extra`, `tax`). Ban stiff textbook/DD-News words (`shulk`, `shunya atirikt`, `va`, `chinta ka vishay`).
@@ -820,14 +894,18 @@ MANDATORY INSTRUCTIONS:
    - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat (max 2.5-3.0s per static camera/slide), concise CTA card (`<= 3.5s`, rotating backdrop style), AND ALWAYS mount `<LiveEditionBrand showOutro={{true}} outroDurationSec={{2.2}} />` (`2.0-2.5s` animated Newspaper Exclusive outro, cannot be omitted).
    - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`, `LiveEditionBrand`, `DiegeticMasthead`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
 9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps`, mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB` to protect Supabase/Telegram quota).
-10. Hard QA Gate (`scripts/qa_gate.py`) + dual-frame inspection: run `python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --voice-sec <voice_sec>` AND inspect extracted `start+5f`, `mid-beat`, and final `2.5s` JPGs via `read_file`. If ANY hard gate fails (especially `has_brand_outro=false`), run **at most 1** surgical fix/re-render pass; if it still fails, DO NOT mark `awaiting_approval` — call `job_queue.py fail {qid} --error "qa_failed:<exact failed checks>"` and notify Telegram.
+10. Boss QA Gate (`scripts/qa_gate.py`) + Top-30 Visual Benchmarking + dual-frame inspection:
+    Run `python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --voice-sec <voice_sec> --sources "boardroom_output/<job_id>/sources_used.txt" --dossier "boardroom_output/<job_id>/chapter_dossier.md" --audit "boardroom_output/<job_id>/audit_bundle.json" --niche "{niche}" --report-out "boardroom_output/<job_id>/qa_gate_report.json"` AND inspect extracted `start+5f`, `mid-beat`, and final `2.5s` JPGs via `read_file`.
+    Merge the Boss QA summary (`qa_status`, `verdict`, `boss_qa_score`, `boss_qa_min_score`, `subscores`, `critical_defects`, `warnings`, `fix_instructions`, `benchmark_refs`) directly into `compliance.json`!
+    If Boss QA fails (`compliance_status != "PASS"` or `boss_qa_score < boss_qa_min_score` or `critical_defects` non-empty), fix obvious issues in-place once before finalizing; otherwise finalize cleanly with the honest `WARN`/`QA_FAILED` compliance status so `local_hybrid_worker.py` can orchestrate up to 2 targeted self-fix retries (NEVER fake `PASS` or skip `qa_gate.py`!).
 11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.
-12. Write `sources_used.txt`, save `compliance.json`, prepend entry to `studio_v14/recent_styles.json` (max 5), sync Supabase (`boardroom_engine/cloud_sync.py`).
+12. Write `sources_used.txt`, save `compliance.json` (with Boss QA fields!), prepend entry to `studio_v14/recent_styles.json` (max 5), sync Supabase (`boardroom_engine/cloud_sync.py`).
 13. Generate local `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`). Do NOT manually send `Ready for Review` or duplicate `sendVideo` — Step 15 `--ship-meta` delivers the playable video, Vault `#FINAL_VIDEO` archive, and single approval card!
-14. Finalize Supabase queue row FIRST (so `seo_json` is saved before the approval card is built):
-    python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
-15. Upload MP4 to Supabase `rendered-videos`, archive `#FINAL_VIDEO` to Vault channel, send playable video to bot chat, AND send the unified idempotent approval card:
+14. Finalize Supabase queue row FIRST (so `seo_json` & Boss QA `compliance_json` are saved before the approval card is built):
+    python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN|QA_FAILED>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
+15. ONLY if Boss QA returned `PASS` (`boss_qa_score >= boss_qa_min_score` & `0` critical defects) OR `retry_attempt={retry_attempt}` >= 2, upload MP4 to Supabase `rendered-videos`, archive `#FINAL_VIDEO` (or `#EVERGREEN_BANK` only on PASS) to Vault channel, send playable video to bot chat, AND send the unified idempotent approval card:
     python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
+    (If Boss QA failed on attempt `0` or `1`, SKIP Step 15 so `local_hybrid_worker.py` triggers targeted self-fix retry cleanly without spamming Telegram!)
 """
 
 
@@ -1055,6 +1133,69 @@ class _KeepSystemAwake:
             self._active = False
 
 
+def _inspect_boss_qa_after_complete(queue_id: int, env: Dict[str, str]) -> Dict[str, Any]:
+    """Read Boss QA status, score, retry count, and fix instructions after an Antigravity render completes."""
+    res: Dict[str, Any] = {
+        "passed": True,
+        "retry_count": 0,
+        "fix_instructions": [],
+        "reason": "ok",
+        "job_id": "",
+        "topic": "",
+        "already_notified": False,
+        "score": None,
+    }
+    try:
+        bqa_min = int(job_queue.get_setting("boss_qa_min_score", 85, env=env) or 85)
+    except Exception:
+        bqa_min = 85
+    try:
+        ok_r, _, rows, _ = job_queue._rest_request(
+            "GET",
+            job_queue.TABLE,
+            f"id=eq.{int(queue_id)}&select=job_id,topic,compliance_status,compliance_json,seo_json&limit=1",
+            env=env,
+        )
+        if not (ok_r and isinstance(rows, list) and rows):
+            return res
+        row0 = rows[0]
+        comp_st = str(row0.get("compliance_status") or "").strip().upper()
+        comp_j = row0.get("compliance_json") if isinstance(row0.get("compliance_json"), dict) else {}
+        seo_j = row0.get("seo_json") if isinstance(row0.get("seo_json"), dict) else {}
+        res["job_id"] = str(row0.get("job_id") or "").strip()
+        res["topic"] = str(row0.get("topic") or "").strip()
+        res["retry_count"] = int(seo_j.get("boss_qa_retry_count") or 0)
+        res["already_notified"] = bool(seo_j.get("review_notified_at") or seo_j.get("tg_review_msg_id"))
+        res["score"] = comp_j.get("boss_qa_score")
+
+        passed, reason = should_archive_evergreen_bank(comp_st, comp_j, min_score=bqa_min)
+        # Do not force retry loops on legacy jobs lacking Boss QA score unless explicitly marked QA_FAILED / defects
+        if not passed and reason == "missing_boss_qa_score" and comp_st == "PASS":
+            res["passed"] = True
+            res["reason"] = "legacy_pass_no_score"
+            return res
+        res["passed"] = passed
+        res["reason"] = reason
+        fixes: list[str] = []
+        for src in (comp_j, comp_j.get("boss_qa"), comp_j.get("qa_gate")):
+            if isinstance(src, dict):
+                for fx in (src.get("fix_instructions") or []):
+                    s = str(fx).strip()
+                    if s and s not in fixes:
+                        fixes.append(s)
+                if not fixes:
+                    for df in (src.get("critical_defects") or []):
+                        s = str(df).strip()
+                        if s and s not in fixes:
+                            fixes.append(f"Fix defect: {s}")
+        if not fixes and not passed:
+            fixes.append(f"Fix Boss QA failure ({reason}) and re-run scripts/qa_gate.py.")
+        res["fix_instructions"] = fixes[:8]
+    except Exception as exc:
+        print(f"[LOCAL-WORKER WARN] Boss QA inspect skipped: {type(exc).__name__}", flush=True)
+    return res
+
+
 def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
     qid = int(job["id"])
     jtype = str(job.get("job_type") or "create")
@@ -1093,66 +1234,106 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
             except Exception as sync_exc:
                 print(f"[LOCAL-WORKER WARN] learnings_live sync skipped: {type(sync_exc).__name__}", flush=True)
 
-            prompt_file = _write_prompt_file(qid, build_episode_prompt(job, approval_mode=approval_mode))
-            cmd = _build_launch_cmd(qid, prompt_file, topic, job_type=jtype)
-            send_telegram_alert(
-                f"[LOCAL v15] Started queue #{qid} ({jtype})\nTopic: {topic}\nNiche: {niche}\nApproval: {approval_mode}",
-                env=env,
-            )
+            max_boss_qa_retries = 2
+            qa_fix_instructions: Optional[list[str]] = None
+            retry_attempt = 0
 
-            try:
-                proc = subprocess.run(cmd, cwd=str(ROOT_DIR), env=child_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, creationflags=_NO_WIN)
-            except Exception as exc:
-                reason = f"agentapi_launch_exception:{type(exc).__name__}:{str(exc)[:180]}"
-                job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-                send_telegram_alert(f"[LOCAL v15] Desktop app unreachable for #{qid}: {reason}. Re-queued.", env=env)
-                return 1
+            while True:
+                prompt_file = _write_prompt_file(
+                    qid,
+                    build_episode_prompt(
+                        job,
+                        approval_mode=approval_mode,
+                        qa_fix_instructions=qa_fix_instructions,
+                        retry_attempt=retry_attempt,
+                    ),
+                )
+                cmd = _build_launch_cmd(qid, prompt_file, topic, job_type=jtype)
+                if retry_attempt == 0:
+                    send_telegram_alert(
+                        f"[LOCAL v15] Started queue #{qid} ({jtype})\nTopic: {topic}\nNiche: {niche}\nApproval: {approval_mode}",
+                        env=env,
+                    )
+                else:
+                    send_telegram_alert(
+                        f"[LOCAL v15] Boss QA self-fix retry {retry_attempt}/{max_boss_qa_retries} for #{qid}\nFixes: {'; '.join((qa_fix_instructions or [])[:3])[:260]}",
+                        env=env,
+                    )
 
-            combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-            if proc.returncode != 0:
-                reason = f"agentapi_rc_{proc.returncode}:{combined[:240]}"
-                job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-                send_telegram_alert(f"[LOCAL v15] Launch failed for #{qid}: {reason}. Re-queued.", env=env)
-                return 1
+                try:
+                    proc = subprocess.run(cmd, cwd=str(ROOT_DIR), env=child_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, creationflags=_NO_WIN)
+                except Exception as exc:
+                    reason = f"agentapi_launch_exception:{type(exc).__name__}:{str(exc)[:180]}"
+                    job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+                    send_telegram_alert(f"[LOCAL v15] Desktop app unreachable for #{qid}: {reason}. Re-queued.", env=env)
+                    return 1
 
-            conv_id = _extract_conversation_id(combined)
-            if not conv_id:
-                reason = f"no_conversation_id_parsed:{combined[:220]}"
-                job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-                send_telegram_alert(f"[LOCAL v15] Could not parse conversation_id for #{qid}: {reason}", env=env)
-                return 1
+                combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+                if proc.returncode != 0:
+                    reason = f"agentapi_rc_{proc.returncode}:{combined[:240]}"
+                    job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+                    send_telegram_alert(f"[LOCAL v15] Launch failed for #{qid}: {reason}. Re-queued.", env=env)
+                    return 1
 
-            emit_event(qid, "coding_tsx", 12, f"Launched Antigravity Pro conv={conv_id}", env=env)
-            outcome, detail = _poll_agent_until_done(conv_id, qid, child_env=child_env, timeout_sec=JOB_TIMEOUT_SEC)
-            print(f"[LOCAL-WORKER] Finished queue_id={qid} outcome={outcome} detail={detail}", flush=True)
+                conv_id = _extract_conversation_id(combined)
+                if not conv_id:
+                    reason = f"no_conversation_id_parsed:{combined[:220]}"
+                    job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
+                    send_telegram_alert(f"[LOCAL v15] Could not parse conversation_id for #{qid}: {reason}", env=env)
+                    return 1
 
-            if outcome == "completed":
+                emit_event(qid, "coding_tsx", 12, f"Launched Antigravity Pro conv={conv_id} (attempt={retry_attempt})", env=env)
+                outcome, detail = _poll_agent_until_done(conv_id, qid, child_env=child_env, timeout_sec=JOB_TIMEOUT_SEC)
+                print(f"[LOCAL-WORKER] Finished queue_id={qid} attempt={retry_attempt} outcome={outcome} detail={detail}", flush=True)
+
+                if outcome == "timeout":
+                    _cur_st = ""
+                    try:
+                        _u = str(env.get("SUPABASE_URL") or "").strip().rstrip("/")
+                        _k = str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or "").strip()
+                        if _u and _k:
+                            _cr = httpx.get(f"{_u}/rest/v1/episode_queue?id=eq.{qid}&select=status&limit=1", headers={"apikey": _k, "Authorization": f"Bearer {_k}"}, timeout=10.0)
+                            if _cr.status_code == 200 and _cr.json():
+                                _cur_st = str(_cr.json()[0].get("status") or "")
+                    except Exception:
+                        pass
+                    if _cur_st in TERMINAL_OK_STATUSES:
+                        outcome = "completed"
+                    else:
+                        job_queue.mark_failed(qid, f"timeout:{detail}", release_to_pending=False, env=env)
+                        send_telegram_alert(f"[LOCAL v15] Timeout ({int(JOB_TIMEOUT_SEC // 60)}m) on #{qid} ({topic}). conv={conv_id}.", env=env)
+                        send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
+                        return 1
+
+                if outcome != "completed":
+                    job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
+                    send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
+                    send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
+                    return 1
+
+                qa_chk = _inspect_boss_qa_after_complete(qid, env)
+                if (not qa_chk["passed"]) and (not qa_chk["already_notified"]) and max(retry_attempt, qa_chk["retry_count"]) < max_boss_qa_retries:
+                    retry_attempt = max(retry_attempt, qa_chk["retry_count"]) + 1
+                    qa_fix_instructions = qa_chk["fix_instructions"]
+                    try:
+                        from scripts.social_sync import persist_review_metadata
+                        persist_review_metadata(qid, {"boss_qa_retry_count": retry_attempt}, env=env)
+                    except Exception:
+                        pass
+                    job_queue._rest_request(
+                        "PATCH",
+                        job_queue.TABLE,
+                        f"id=eq.{qid}",
+                        body={"status": "claimed_local", "heartbeat_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                        env=env,
+                    )
+                    print(f"[LOCAL-WORKER] Boss QA failed ({qa_chk['reason']}) — triggering targeted self-fix retry {retry_attempt}/{max_boss_qa_retries}", flush=True)
+                    continue
+
+                if not qa_chk["already_notified"]:
+                    ship_temp_video_and_buttons(qid, qa_chk["job_id"], Path(""), qa_chk["topic"] or topic, env)
                 seo_packager.cleanup_old_assets(keep_latest=3)
                 return 0
-            if outcome == "timeout":
-                # [PATCH] timeout_terminal_guard — avoid false alarm if Antigravity just finalized
-                _cur_st = ""
-                try:
-                    _u = str(env.get("SUPABASE_URL") or "").strip().rstrip("/")
-                    _k = str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_KEY") or "").strip()
-                    if _u and _k:
-                        _cr = httpx.get(f"{_u}/rest/v1/episode_queue?id=eq.{qid}&select=status&limit=1", headers={"apikey": _k, "Authorization": f"Bearer {_k}"}, timeout=10.0)
-                        if _cr.status_code == 200 and _cr.json():
-                            _cur_st = str(_cr.json()[0].get("status") or "")
-                except Exception:
-                    pass
-                if _cur_st in TERMINAL_OK_STATUSES:
-                    seo_packager.cleanup_old_assets(keep_latest=3)
-                    return 0
-                job_queue.mark_failed(qid, f"timeout:{detail}", release_to_pending=False, env=env)
-                send_telegram_alert(f"[LOCAL v15] Timeout ({int(JOB_TIMEOUT_SEC // 60)}m) on #{qid} ({topic}). conv={conv_id}.", env=env)
-                send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
-                return 1
-
-            job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
-            send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
-            send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
-            return 1
         except Exception as exc:
             tb_txt = traceback.format_exc()
             print(f"[LOCAL-WORKER CRASH] queue_id={qid}\n{tb_txt}", flush=True)

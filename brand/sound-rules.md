@@ -7,7 +7,8 @@ Goal: Clean, punchy mobile-speaker audio that keeps retention high from 0.0s to 
   ```
   python scripts/trim_voice_pauses.py --in "<voice.mp3>" --out "<voice_tight.mp3>" --min-silence 0.35 --keep 0.14 --threshold -38dB
   ```
-- Trims long dead air while preserving natural breaths and consonant tails.
+- Trims long dead air while preserving natural micro-breaths (`~120–180ms`, default `--keep 0.14` = `140ms`) and consonant tails — NEVER clip below `120ms` or speech sounds robotic.
+- **Natural Hinglish Voice Pacing:** Write with varied sentence lengths (mix sharp 4-word punches with 12-word explanations), natural spoken contractions, and clean punctuation (`,`, `...`, `—`) so Gemini TTS breathes like a real narrator.
 - If the script returns `{"ok": false, "fallback": "kept_original"}`, keep the original track intact — never ship clipped speech.
 
 ## 2. Mix Hierarchy

@@ -156,9 +156,11 @@ def evaluate_stuck_render(
     claimed_row: Optional[Dict[str, Any]] = None,
     now_unix: Optional[float] = None,
     stuck_min: float = STUCK_RENDER_MIN,
+    blender_idle_min: float = 30.0,
+    blender_max_runtime_min: float = 120.0,
     stale_claim_min: float = STALE_CLAIM_MIN,
 ) -> Dict[str, Any]:
-    """Pure decision helper identifying hung render processes or stale claimed_local heartbeats."""
+    """Pure decision helper: blender kills ONLY on >30m zero-progress OR >120m total runtime; ffmpeg/chrome at 60m."""
     now = float(now_unix if now_unix is not None else time.time())
     hung_pids: List[int] = []
     target_names = {"ffmpeg.exe", "chrome-headless-shell.exe", "blender.exe"}
@@ -170,7 +172,10 @@ def evaluate_stuck_render(
             continue
         created = float(p.get("CreatedUnix") or 0.0)
         age_min = (now - created) / 60.0 if created > 0 else 0.0
-        if age_min >= stuck_min and idle_output_min >= stuck_min:
+        if nm == "blender.exe":
+            if idle_output_min >= blender_idle_min or age_min >= blender_max_runtime_min:
+                hung_pids.append(int(p.get("ProcessId") or 0))
+        elif age_min >= stuck_min and idle_output_min >= stuck_min:
             hung_pids.append(int(p.get("ProcessId") or 0))
 
     stale_qid = 0
@@ -241,15 +246,29 @@ def plan_disk_cleanup(
 
 def _newest_output_mtime() -> float:
     newest = WORKER_LOG.stat().st_mtime if WORKER_LOG.is_file() else 0.0
-    for base_name in ("boardroom_output", "v3_output", "v2_output"):
+    for base_name in ("boardroom_output", "v3_output", "v2_output", "engines/blender_3d"):
         bp = ROOT_DIR / base_name
         if not bp.is_dir():
             continue
         try:
-            for item in bp.iterdir():
-                mt = item.stat().st_mtime
-                if mt > newest:
-                    newest = mt
+            base_depth = len(bp.parts)
+            for cur_root, dirs, files in os.walk(bp):
+                cp = Path(cur_root)
+                if len(cp.parts) - base_depth >= 3:
+                    dirs[:] = []
+                try:
+                    mt_d = cp.stat().st_mtime
+                    if mt_d > newest:
+                        newest = mt_d
+                except OSError:
+                    pass
+                for fn in files:
+                    try:
+                        mt_f = (cp / fn).stat().st_mtime
+                        if mt_f > newest:
+                            newest = mt_f
+                    except OSError:
+                        pass
         except OSError:
             pass
     return newest

@@ -23,11 +23,20 @@ Before writing the script, draft **5 distinct opening hooks** for the first **1.
 
 Score each hook `1–10` on **curiosity + clarity**. Use ONLY **#1** as Beat 1.
 
-## Narrative Arc (<= 58s)
-- **0–3s (Hook):** #1 hook lands immediately on frame 0–5 (alive visually, zero fade-in dead air).
-- **3–12s (Stakes):** Why an Indian viewer should care RIGHT NOW.
-- **12–38s (Core Mechanism):** **1 clear everyday analogy + max 3 verified facts.** No jargon dumps.
+## Narrative Arc (<= 58s) — Two Distinct Modes
+Pick the mode that matches the topic (NEVER recycle one flat news-bulletin template):
+- **Mode A — Explainer / Science / Tech / History (`Professor of How` + `FactTechz` style):**
+  1. Open in the first **2s** with an unexpected visual curiosity hook or counter-intuitive question (NO `"Aaj hum baat karenge..."`, NO `"Kya aap jaante hain..."` spam).
+  2. Insert `"lekin aisa hota kyun hai?"` micro-cliffhangers every **6–8 seconds** to pull the viewer forward.
+  3. Explain ONE physical mechanism via **1 crisp everyday analogy** + max 3 verified facts.
+- **Mode B — Deep-Dive Incident / Geopolitics / Finance (`Nitish Rajput` style):**
+  1. Sharp hook → concrete verified number/date → tight cause-and-effect chain → twist/real impact on the Indian viewer's wallet/phone/job → crisp takeaway.
 - **CTA beat (`<= 3.5s`) + Mandatory Brand Outro (`2.0–2.5s`):** End narration on 1 sharp, opinion-splitting comment question (rotating CTA styles: cream poll slip, editorial verdict card, split headline card, or 2-door visual — never repeating 2 glowing doors every video), followed immediately by the animated **`Newspaper Exclusive` outro** (`<LiveEditionBrand showOutro={true} outroDurationSec={2.2} />`, cannot be omitted).
+
+## Anti-Bot / AI-Tells Blacklist (from `ai-tells.md`)
+- **Banned structures:** `"Not X. Y."` / `"It's not X, it's Y."`, negation lists (`"No X, no Y, no Z"`), colon reveals (`"The best part: ..."`), rhetorical self-labels (`"The result?"`, `"The catch?"`, `"Here's why this matters"`), uniform 12–18 word robotic rhythm.
+- **Banned phrases:** `"Toh dosto"`, `"Kya aap jaante hain"`, `"Aaj hum baat karenge"`, `"Let's dive in"`, `"It's worth noting"`, `"Moreover"`, `"In conclusion"`, `"Ultimately"`, `"game-changer"`, `"ever-evolving landscape"`, `"experts agree"`, `"studies show"`, hype exclamation spam (`?!`).
+- **Natural Hinglish voice pacing:** Vary sentence lengths deliberately (mix **4-word punches** with **12-word explanations**), use natural spoken contractions, clean TTS breath marks (`,`, `...`, `—`), and preserve `~120–180ms` natural micro-breaths (`trim_voice_pauses.py --keep 0.14`).
 
 ## Fact & Brand Integrity
 - Always lock newspaper mastheads to **`NEWSPAPER EXCLUSIVE`**. Never invent fake publications or fake tweets.

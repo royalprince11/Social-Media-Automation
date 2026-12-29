@@ -18,7 +18,77 @@ from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
 
 BLENDER_STUDIO_DIR = Path(__file__).resolve().parent
+REPO_ROOT = BLENDER_STUDIO_DIR.parents[1]
 BLENDER_MCP_PORT = 9876
+DEFAULT_HDRI_CANDIDATES = (
+    REPO_ROOT / "assets" / "3d_library" / "hdri" / "studio.hdr",
+    REPO_ROOT / "v3_output" / "hdri_cache" / "studio_small_09_1k.hdr",
+)
+
+
+def resolve_blender_binary() -> Optional[Path]:
+    """Shared Blender binary resolver (checks BLENDER_BIN -> repo blender-5.3.1 -> Program Files 5.3 -> PATH)."""
+    for env_key in ("BLENDER_BIN", "BLENDER_EXE"):
+        raw = str(os.getenv(env_key) or "").strip().strip('"')
+        if raw and Path(raw).is_file():
+            return Path(raw)
+
+    repo_local = REPO_ROOT / "engines" / "blender_bin" / "blender-5.3.1-windows-x64" / "blender.exe"
+    if repo_local.is_file():
+        return repo_local
+
+    prog_53 = Path(r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe")
+    if prog_53.is_file():
+        return prog_53
+
+    which_bin = shutil.which("blender")
+    if which_bin:
+        return Path(which_bin)
+
+    blender_bin_dir = REPO_ROOT / "engines" / "blender_bin"
+    if blender_bin_dir.is_dir():
+        for exe in sorted(blender_bin_dir.rglob("blender.exe"), reverse=True):
+            if exe.is_file():
+                return exe
+
+    for bp in (
+        Path("C:/Program Files/Blender Foundation"),
+        Path("C:/Program Files (x86)/Blender Foundation"),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Blender Foundation",
+    ):
+        if bp.exists():
+            for sub in sorted(bp.iterdir(), reverse=True):
+                exe = sub / "blender.exe"
+                if exe.is_file():
+                    return exe
+    for posix_bin in ("/usr/bin/blender", "/usr/local/bin/blender"):
+        if Path(posix_bin).is_file():
+            return Path(posix_bin)
+    return None
+
+
+def resolve_studio_hdri() -> Optional[Path]:
+    for cand in DEFAULT_HDRI_CANDIDATES:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def get_eevee_render_config() -> Dict[str, Any]:
+    """i5 13th Gen friendly headless Blender 5.3 EEVEE defaults (no accidental CPU Cycles)."""
+    hdri = resolve_studio_hdri()
+    return {
+        "engine": "BLENDER_EEVEE",
+        "fallback_engine": "BLENDER_EEVEE_NEXT",
+        "eevee_samples": 16,
+        "resolution": (1080, 1920),
+        "fps": 30,
+        "hdri_path": str(hdri) if hdri else "",
+        "hdri_strength": 1.15,
+        "smooth_camera": True,
+        "callout_lighting": True,
+        "log_frame_progress": True,
+    }
 
 
 class BlenderStudioBridge:
@@ -26,24 +96,8 @@ class BlenderStudioBridge:
 
     @classmethod
     def find_blender_binary(cls) -> Optional[Path]:
-        """Locates Blender executable on Windows or Linux."""
-        which_bin = shutil.which("blender")
-        if which_bin:
-            return Path(which_bin)
-
-        # Standard Windows installation paths
-        base_paths = [
-            Path("C:/Program Files/Blender Foundation"),
-            Path("C:/Program Files (x86)/Blender Foundation"),
-            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Blender Foundation",
-        ]
-        for bp in base_paths:
-            if bp.exists():
-                for sub in sorted(bp.iterdir(), reverse=True):
-                    exe = sub / "blender.exe"
-                    if exe.exists():
-                        return exe
-        return None
+        """Locates Blender executable via the single shared resolver."""
+        return resolve_blender_binary()
 
     @classmethod
     def check_mcp_socket(cls, host: str = "127.0.0.1", port: int = BLENDER_MCP_PORT, timeout: float = 1.0) -> bool:

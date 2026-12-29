@@ -816,12 +816,14 @@ def build_approval_card_payload(
     runner_lbl = str(runner or "").strip()
     jid = str(job_id or "").strip()
     niche = ""
+    comp_status = ""
+    comp_obj: Dict[str, Any] = {}
 
     if queue_id:
         try:
             ok_q, _, rows, _ = _sb_rest(
                 "GET",
-                f"episode_queue?id=eq.{int(queue_id)}&select=seo_json,topic,runner_used,job_id,niche&limit=1",
+                f"episode_queue?id=eq.{int(queue_id)}&select=seo_json,topic,runner_used,job_id,niche,compliance_status,compliance_json&limit=1",
                 env=e,
             )
             if ok_q and isinstance(rows, list) and rows:
@@ -837,6 +839,9 @@ def build_approval_card_payload(
                 if not jid:
                     jid = str(row0.get("job_id") or "").strip()
                 niche = str(row0.get("niche") or "").strip().lower()
+                comp_status = str(row0.get("compliance_status") or "").strip().upper()
+                if isinstance(row0.get("compliance_json"), dict):
+                    comp_obj = dict(row0["compliance_json"])
         except Exception:
             pass
 
@@ -898,10 +903,34 @@ def build_approval_card_payload(
     ig_block = ig_caption[:950] + ("..." if len(ig_caption) > 950 else "")
     fc_line = f"💬 First Comment:\n{first_comment[:240]}" if first_comment else "💬 First Comment: (none)"
 
+    # Boss QA summary line (score + top defects/warnings so user sees why it held or passed)
+    bqa_score = comp_obj.get("boss_qa_score")
+    bqa_verdict = str(comp_obj.get("verdict") or comp_status or "").strip().upper()
+    if bqa_score is None and isinstance(comp_obj.get("boss_qa"), dict):
+        bqa_score = comp_obj["boss_qa"].get("boss_qa_score")
+        bqa_verdict = str(comp_obj["boss_qa"].get("verdict") or bqa_verdict).strip().upper()
+    bqa_defects = [str(x).strip() for x in (comp_obj.get("critical_defects") or []) if str(x).strip()][:3]
+    bqa_warns = [str(x).strip() for x in (comp_obj.get("warnings") or []) if str(x).strip()][:2]
+    bqa_lines: List[str] = []
+    if bqa_score is not None:
+        bqa_lines.append(f"🧠 Boss QA: {int(round(float(bqa_score)))}/100 ({bqa_verdict or 'REVIEW'})")
+    elif comp_status:
+        bqa_lines.append(f"🧠 QA Status: {comp_status}")
+    for _df in bqa_defects:
+        bqa_lines.append(f"  • Defect: {_df[:120]}")
+    if not bqa_defects:
+        for _wn in bqa_warns:
+            bqa_lines.append(f"  • Note: {_wn[:110]}")
+    bqa_block = "\n".join(bqa_lines)
+
     def _assemble(desc_limit: int) -> str:
         d_txt = (desc[:desc_limit].rstrip() + "...") if len(desc) > desc_limit else (desc or "(description pending)")
         parts = [
             f"📋 Queue #{queue_id} — Ready for Review [{runner_badge}]",
+        ]
+        if bqa_block:
+            parts.append(bqa_block)
+        parts.extend([
             "",
             f"▶️ YouTube Title: {yt_title}",
             f"📝 YT Description:\n{d_txt}",
@@ -916,7 +945,7 @@ def build_approval_card_payload(
             "• ⚡ Post Now → Turant upload override",
             yt_priv_line,
             ig_status_line,
-        ]
+        ])
         return "\n".join(parts)
 
     text = _assemble(900)

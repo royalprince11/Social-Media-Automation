@@ -31,6 +31,8 @@ Self-contained end-to-end checklist for any fresh agent building a bespoke 9:16 
 ## Step 5 — Bespoke Mixed-Media + Real 3D TSX Episode
 1. Create `engines/remotion_studio/src/episodes/<slug>/` (`theme.ts`, `BeatsPart1.tsx`, `BeatsPart2.tsx`, `Episode.tsx`) and register `<Composition id="..." />` in `src/Root.tsx`.
 2. Enforce rules from `EPISODE_DESIGN_RULES.md`:
+   - **3D Explainer Share (Phase 3):** For `science_mystery`, `tech_ai`, `history_untold`, `india_stories` (engineering/explainer), and `evergreen_bank` topics, at least **40–50% of beats** MUST use real **3D / cutaway / animated explainer rigs** — headless **Blender 5.3 EEVEE** (`resolve_blender_binary()`, studio HDRI `assets/3d_library/hdri/studio.hdr` fallback `v3_output/hdri_cache/studio_small_09_1k.hdr`, per-frame progress log), Three.js/R3F (`ExplainerKit3D.tsx`, `ThreeStudioRig.tsx`, `R3F3DStage.tsx`), `maplibre-gl` 3D maps, or `zach-d-films` / `vox` style animated explainers. Reject lazy back-to-back flat text-only slides!
+   - For `breaking_news`, `india_geopolitics`, and `finance_business`, keep real verified photos/newspaper evidence paired with 3D data charts/maps where they add clarity.
    - Zero SaaS boxes, zero dev/QA text on screen, scrim behind small text over bright photos.
    - Reuse `EditorialDeskKit.tsx`, `EditorialTextures.tsx` (narrow-band grain), `RealGlobeArc.tsx` (Survey of India outline), and `ThreeEditorialScenes.tsx` (or new topic-specific 3D objects).
    - Strict safe bands: Top `0–160px`, Stage `176–1496px`, Captions `1520–1780px`.
