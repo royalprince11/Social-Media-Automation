@@ -649,8 +649,9 @@ def harvest_story_packs_for_niche(niche: str, max_packs: int = 1, dry_run: bool 
     from brain.vault_client import upsert_vault_pack
 
     nk = clean_niche(niche)
-    vcid = get_vault_channel_id()
-    if not dry_run and not vcid:
+    post_to_tg = str(os.getenv("VAULT_POST_RESEARCH_TO_TG", "false")).strip().lower() in ("1", "true", "yes")
+    vcid = get_vault_channel_id() if post_to_tg else ""
+    if not dry_run and post_to_tg and not vcid:
         return {"niche": nk, "packs_created": 0, "assets_uploaded": 0, "reason": "no_vault"}
 
     hour_ist = datetime.now(IST).hour
@@ -690,9 +691,9 @@ def harvest_story_packs_for_niche(niche: str, max_packs: int = 1, dry_run: bool 
         vault_photos: List[Dict[str, Any]] = []
         header_msg_id: Optional[int] = None
 
-        # Post 1 Structured Header Card (#PACK_XXX) to Telegram Vault
+        # Post 1 Structured Header Card (#PACK_XXX) to Telegram Vault ONLY when opted in
         tok = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
-        if tok and vcid:
+        if post_to_tg and tok and vcid:
             facts_bullets = "\n".join(f"- {str(f)[:140]}" for f in (win.get("verified_facts") or [])[:5])
             header_txt = (
                 f"{pack_code} | #{nk}\n"
@@ -716,59 +717,60 @@ def harvest_story_packs_for_niche(niche: str, max_packs: int = 1, dry_run: bool 
         with tempfile.TemporaryDirectory(prefix=f"pack_{nk}_") as tmp_s:
             tmp_dir = Path(tmp_s)
 
-            # 1. Harvest up to 3 Vision-Verified short copyright-safe HD clips
-            for ci in range(3):
-                clip_p = tmp_dir / f"{pack_id}_clip_{ci+1}.mp4"
-                src_clip = _harvest_cloud_safe_clip(nk, topic if ci == 0 else f"{topic} {ci+1}", clip_p, ff)
-                if src_clip and clip_p.is_file():
-                    up_c = upload_asset_to_vault(
-                        file_path=clip_p, niche=nk, media_type="video",
-                        topic=f"[{pack_code}] {topic}", tags=tags + ["hd_clip"],
-                        source_creator=src_clip, verified_facts=fact_summary, quality_score=90,
-                    )
-                    if up_c:
-                        vault_clips.append({
-                            "file_id": up_c["file_id"],
-                            "message_id": up_c.get("message_id"),
-                            "duration": 5.0,
-                            "source": src_clip,
-                        })
-                        assets_uploaded += 1
-                if ci >= 0 and not src_clip:
-                    break
+            if post_to_tg:
+                # 1. Harvest up to 3 Vision-Verified short copyright-safe HD clips
+                for ci in range(3):
+                    clip_p = tmp_dir / f"{pack_id}_clip_{ci+1}.mp4"
+                    src_clip = _harvest_cloud_safe_clip(nk, topic if ci == 0 else f"{topic} {ci+1}", clip_p, ff)
+                    if src_clip and clip_p.is_file():
+                        up_c = upload_asset_to_vault(
+                            file_path=clip_p, niche=nk, media_type="video",
+                            topic=f"[{pack_code}] {topic}", tags=tags + ["hd_clip"],
+                            source_creator=src_clip, verified_facts=fact_summary, quality_score=90,
+                        )
+                        if up_c:
+                            vault_clips.append({
+                                "file_id": up_c["file_id"],
+                                "message_id": up_c.get("message_id"),
+                                "duration": 5.0,
+                                "source": src_clip,
+                            })
+                            assets_uploaded += 1
+                    if ci >= 0 and not src_clip:
+                        break
 
-            # 2. Harvest up to 8 STRICT Vision-Verified Real Photos (deduped)
-            photo_cands: List[Tuple[str, str]] = [(u, "Article") for u in (win.get("image_urls") or [])[:8]]
-            photo_q = " ".join(re.sub(r"[^A-Za-z0-9\s]", " ", topic).split()[:6]) + " photo"
-            photo_cands.extend(_search_bing_photo_urls(photo_q, limit=18))
-            seen_urls_p: Set[str] = set()
+                # 2. Harvest up to 8 STRICT Vision-Verified Real Photos (deduped)
+                photo_cands: List[Tuple[str, str]] = [(u, "Article") for u in (win.get("image_urls") or [])[:8]]
+                photo_q = " ".join(re.sub(r"[^A-Za-z0-9\s]", " ", topic).split()[:6]) + " photo"
+                photo_cands.extend(_search_bing_photo_urls(photo_q, limit=18))
+                seen_urls_p: Set[str] = set()
 
-            for idx_p, (pu, _pdesc) in enumerate(photo_cands):
-                if len(vault_photos) >= 8:
-                    break
-                if pu in seen_urls_p:
-                    continue
-                seen_urls_p.add(pu)
-                pdom = _domain_of(pu)
-                p_file = tmp_dir / f"{pack_id}_photo_{idx_p}.jpg"
-                ok_p, _p_sc, _why = _download_vision_verified_photo(pu, p_file, topic)
-                if ok_p:
-                    up_p = upload_asset_to_vault(
-                        file_path=p_file, niche=nk, media_type="photo",
-                        topic=f"[{pack_code}] {topic}", tags=tags + ["verified_photo"],
-                        source_creator=pdom or "NEWS", verified_facts=fact_summary, quality_score=88,
-                    )
-                    if up_p:
-                        vault_photos.append({
-                            "file_id": up_p["file_id"],
-                            "message_id": up_p.get("message_id"),
-                            "caption": topic[:100],
-                            "source": pdom or "NEWS",
-                            "score": 8,
-                        })
-                        assets_uploaded += 1
+                for idx_p, (pu, _pdesc) in enumerate(photo_cands):
+                    if len(vault_photos) >= 8:
+                        break
+                    if pu in seen_urls_p:
+                        continue
+                    seen_urls_p.add(pu)
+                    pdom = _domain_of(pu)
+                    p_file = tmp_dir / f"{pack_id}_photo_{idx_p}.jpg"
+                    ok_p, _p_sc, _why = _download_vision_verified_photo(pu, p_file, topic)
+                    if ok_p:
+                        up_p = upload_asset_to_vault(
+                            file_path=p_file, niche=nk, media_type="photo",
+                            topic=f"[{pack_code}] {topic}", tags=tags + ["verified_photo"],
+                            source_creator=pdom or "NEWS", verified_facts=fact_summary, quality_score=88,
+                        )
+                        if up_p:
+                            vault_photos.append({
+                                "file_id": up_p["file_id"],
+                                "message_id": up_p.get("message_id"),
+                                "caption": topic[:100],
+                                "source": pdom or "NEWS",
+                                "score": 8,
+                            })
+                            assets_uploaded += 1
 
-        if not (vault_clips or vault_photos):
+        if post_to_tg and not (vault_clips or vault_photos):
             print(f"[Newsroom:{nk}] Vision Gate rejected all media for '{topic[:55]}' -> zero junk saved.")
             continue
 

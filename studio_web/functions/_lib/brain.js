@@ -402,6 +402,367 @@ function _istParts(msUtc) {
 function _istToUtcMs(y, m, d, hh, mm) {
   return Date.UTC(y, m - 1, d, hh, mm, 0) - _IST_OFFSET_MS;
 }
+
+const _MONTH_MAP = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3,
+  apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7,
+  aug: 8, august: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10,
+  nov: 11, november: 11, dec: 12, december: 12,
+};
+
+export function buildScheduledCardMarkup(queueId) {
+  const qid = Number(queueId) || 0;
+  return {
+    inline_keyboard: [
+      [
+        { text: "📅 Reschedule", callback_data: `eq_resched_menu:${qid}` },
+        { text: "⚡ Post Now", callback_data: `eq_post_now:${qid}` },
+      ],
+      [
+        { text: "⏸️ Unapprove (Hold)", callback_data: `eq_unapprove:${qid}` },
+      ],
+    ],
+  };
+}
+
+export function buildRescheduleMenuPayload(queueId, nowMs = Date.now()) {
+  const qid = Number(queueId) || 0;
+  const pad = (n) => String(n).padStart(2, "0");
+  const fmtKey = (offsetDays) => {
+    const p = _istParts(nowMs + offsetDays * 86400000);
+    return { compact: `${p.y}${pad(p.m)}${pad(p.d)}`, pretty: `${pad(p.d)}/${pad(p.m)}` };
+  };
+  const d0 = fmtKey(0);
+  const d1 = fmtKey(1);
+  const d2 = fmtKey(2);
+  return {
+    text: `📅 Queue #${qid} — Kab schedule karna hai?\n(Button tap karo ya custom date/time reply karo jaise: "30 Dec 7:30 pm" ya "2026-12-31 19:00")`,
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: `Today (${d0.pretty})`, callback_data: `eq_rset:${qid}:${d0.compact}:1930` },
+          { text: `Tomorrow (${d1.pretty})`, callback_data: `eq_rset:${qid}:${d1.compact}:1930` },
+          { text: `+2 Days (${d2.pretty})`, callback_data: `eq_rset:${qid}:${d2.compact}:1930` },
+        ],
+        [
+          { text: "✍️ Custom Date/Time", callback_data: `eq_rcustom:${qid}` },
+          { text: "❌ Cancel", callback_data: `eq_rcan:${qid}` },
+        ],
+      ],
+    },
+  };
+}
+
+export function parseScheduleDateIst(text, nowMs = Date.now()) {
+  const raw = String(text || "").trim();
+  if (!raw) return { ok: false };
+  const low = raw.toLowerCase();
+  const base = _istParts(nowMs);
+  const pad = (n) => String(n).padStart(2, "0");
+  let y = 0, m = 0, d = 0;
+
+  const isoM = low.match(/\b(20\d{2})-(\d{1,2})-(\d{1,2})\b/);
+  if (isoM) {
+    y = Number(isoM[1]); m = Number(isoM[2]); d = Number(isoM[3]);
+  } else {
+    const dm1 = low.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?:\s+(20\d{2}))?\b/);
+    const dm2 = low.match(/\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(20\d{2}))?\b/);
+    if (dm1) {
+      d = Number(dm1[1]); m = _MONTH_MAP[dm1[2]]; y = dm1[3] ? Number(dm1[3]) : base.y;
+    } else if (dm2) {
+      m = _MONTH_MAP[dm2[1]]; d = Number(dm2[2]); y = dm2[3] ? Number(dm2[3]) : base.y;
+    } else if (/\b(?:parso|day\s+after\s+tomorrow)\b/.test(low)) {
+      const p = _istParts(nowMs + 2 * 86400000); y = p.y; m = p.m; d = p.d;
+    } else if (/\b(?:tomorrow|kal)\b/.test(low)) {
+      const p = _istParts(nowMs + 86400000); y = p.y; m = p.m; d = p.d;
+    } else if (/\b(?:today|aaj)\b/.test(low)) {
+      y = base.y; m = base.m; d = base.d;
+    }
+  }
+  if (!(y && m >= 1 && m <= 12 && d >= 1 && d <= 31)) return { ok: false };
+  // If explicit day/month without year is > 1 day in the past, roll to next year
+  if (!isoM && !/\b20\d{2}\b/.test(low)) {
+    const testUtc = _istToUtcMs(y, m, d, 23, 59);
+    if (testUtc < nowMs - 86400000) y += 1;
+  }
+
+  let hh = 19, mm = 30, hasExplicitTime = false;
+  const t12 = low.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/);
+  const t24 = low.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (t12) {
+    let h = Number(t12[1]);
+    const min = Number(t12[2] || 0);
+    if (t12[3] === "pm" && h < 12) h += 12;
+    if (t12[3] === "am" && h === 12) h = 0;
+    if (h >= 0 && h <= 23 && min >= 0 && min <= 59) { hh = h; mm = min; hasExplicitTime = true; }
+  } else if (t24) {
+    hh = Number(t24[1]); mm = Number(t24[2]); hasExplicitTime = true;
+  } else if (/\b(?:morning|subah)\b/.test(low)) {
+    hh = 8; mm = 30; hasExplicitTime = true;
+  } else if (/\b(?:afternoon|dopahar)\b/.test(low)) {
+    hh = 13; mm = 30; hasExplicitTime = true;
+  } else if (/\b(?:evening|shaam|sham)\b/.test(low)) {
+    hh = 19; mm = 30; hasExplicitTime = true;
+  } else if (/\b(?:night|raat)\b/.test(low)) {
+    hh = 21; mm = 15; hasExplicitTime = true;
+  }
+  const msUtc = _istToUtcMs(y, m, d, hh, mm);
+  const dateKey = `${y}-${pad(m)}-${pad(d)}`;
+  return {
+    ok: true,
+    y, m, d, hh, mm,
+    dateKey,
+    compactDate: `${y}${pad(m)}${pad(d)}`,
+    compactTime: `${pad(hh)}${pad(mm)}`,
+    hasExplicitTime,
+    iso: new Date(msUtc).toISOString(),
+    istLabel: `${dateKey} ${pad(hh)}:${pad(mm)} IST`,
+  };
+}
+
+export function extractTargetQueueId(text = "", replyTo = null, candidateRows = []) {
+  const s = String(text || "");
+  const mText = s.match(/(?:queue\s*#|#)(\d{1,6})\b/i);
+  if (mText) return Number(mText[1]);
+  const rTxt = String(replyTo?.text || "");
+  const mReply = rTxt.match(/(?:queue\s*#|#)(\d{1,6})\b/i);
+  if (mReply) return Number(mReply[1]);
+  const rMid = Number(replyTo?.message_id || 0);
+  if (rMid > 0 && Array.isArray(candidateRows)) {
+    for (const row of candidateRows) {
+      const seo = row?.seo_json && typeof row.seo_json === "object" ? row.seo_json : {};
+      if (Number(seo.tg_review_msg_id || 0) === rMid || Number(seo.tg_video_msg_id || 0) === rMid || Number(seo.tg_sched_msg_id || 0) === rMid) {
+        return Number(row.id);
+      }
+    }
+  }
+  return 0;
+}
+
+export async function getDailyPostCap(env, rest) {
+  let dailyCap = 2;
+  try {
+    const capR = await rest(env, "system_settings?key=eq.daily_post_cap&select=value_json&limit=1");
+    const rawCap = capR.ok && Array.isArray(capR.data) && capR.data[0] != null ? capR.data[0].value_json : null;
+    if (typeof rawCap === "string" && rawCap.trim().toLowerCase() === "auto") {
+      return 6;
+    }
+    const n = Number(rawCap);
+    if (Number.isFinite(n) && n >= 1 && n <= 10) dailyCap = Math.floor(n);
+  } catch {}
+  return dailyCap;
+}
+
+export async function checkDateCapAndConflicts(env, rest, dateKey, excludeQid = 0) {
+  const dailyCap = await getDailyPostCap(env, rest);
+  const [eqR, pvR] = await Promise.all([
+    rest(env, "episode_queue?status=in.(scheduled,approved,published)&select=id,topic,status,scheduled_for,completed_at,created_at&order=scheduled_for.asc&limit=80"),
+    rest(env, "published_videos?select=queue_id,title,published_at&limit=50"),
+  ]);
+  const seen = new Map();
+  const addOcc = (id, topic, status, msUtc, iso) => {
+    if (!Number.isFinite(msUtc)) return;
+    if (excludeQid && Number(id) === Number(excludeQid)) return;
+    const p = _istParts(msUtc);
+    if (p.dateKey !== dateKey) return;
+    const k = String(id);
+    if (!seen.has(k)) {
+      const pad = (n) => String(n).padStart(2, "0");
+      seen.set(k, {
+        id: Number(id),
+        topic: String(topic || `Queue #${id}`).slice(0, 60),
+        status: String(status || ""),
+        istTime: `${pad(p.hh)}:${pad(p.mm)} IST`,
+        iso: iso || new Date(msUtc).toISOString(),
+        msUtc,
+      });
+    }
+  };
+  if (eqR.ok && Array.isArray(eqR.data)) {
+    for (const r of eqR.data) {
+      const ref = r.status === "scheduled" ? r.scheduled_for : (r.completed_at || r.scheduled_for || r.created_at);
+      addOcc(r.id, r.topic, r.status, ref ? Date.parse(ref) : NaN, ref);
+    }
+  }
+  if (pvR.ok && Array.isArray(pvR.data)) {
+    for (const v of pvR.data) {
+      if (!v.queue_id) continue;
+      addOcc(v.queue_id, v.title, "published", v.published_at ? Date.parse(v.published_at) : NaN, v.published_at);
+    }
+  }
+  const occupied = [...seen.values()].sort((a, b) => a.msUtc - b.msUtc);
+  return { dateKey, dailyCap, occupiedJobs: occupied, isFull: occupied.length >= dailyCap };
+}
+
+export async function findNextFreeDateIst(env, rest, startDateKey, excludeQid = 0, hh = 19, mm = 30) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const [sy, sm, sd] = String(startDateKey || "").split("-").map(Number);
+  const startUtc = (sy && sm && sd) ? _istToUtcMs(sy, sm, sd, hh, mm) : Date.now();
+  for (let off = 1; off <= 14; off++) {
+    const p = _istParts(startUtc + off * 86400000);
+    const chk = await checkDateCapAndConflicts(env, rest, p.dateKey, excludeQid);
+    if (!chk.isFull) {
+      const candMs = _istToUtcMs(p.y, p.m, p.d, hh, mm);
+      return {
+        dateKey: p.dateKey,
+        compactDate: `${p.y}${pad(p.m)}${pad(p.d)}`,
+        compactTime: `${pad(hh)}${pad(mm)}`,
+        iso: new Date(candMs).toISOString(),
+        istLabel: `${p.dateKey} ${pad(hh)}:${pad(mm)} IST`,
+      };
+    }
+  }
+  const fb = _istParts(startUtc + 15 * 86400000);
+  return {
+    dateKey: fb.dateKey,
+    compactDate: `${fb.y}${pad(fb.m)}${pad(fb.d)}`,
+    compactTime: `${pad(hh)}${pad(mm)}`,
+    iso: new Date(_istToUtcMs(fb.y, fb.m, fb.d, hh, mm)).toISOString(),
+    istLabel: `${fb.dateKey} ${pad(hh)}:${pad(mm)} IST`,
+  };
+}
+
+export async function performRescheduleWithCapCheck(env, rest, { queueId, dateKey, hh = 19, mm = 30, overrideCap = false }) {
+  const qid = Number(queueId) || 0;
+  const pad = (n) => String(n).padStart(2, "0");
+  const rRes = await rest(env, `episode_queue?id=eq.${qid}&select=id,status,topic,niche,scheduled_for&limit=1`);
+  const row = (rRes.ok && Array.isArray(rRes.data) && rRes.data[0]) ? rRes.data[0] : null;
+  if (!row) return { ok: false, summary: `❌ Queue #${qid} nahi mila.` };
+  if (row.status === "published") return { ok: false, summary: `⚠️ Queue #${qid} already published hai.` };
+  if (row.status === "awaiting_approval") {
+    return {
+      ok: false,
+      blocked_reason: "needs_approval_first",
+      summary: `🔒 Queue #${qid} abhi awaiting_approval (unapproved) hai. Reschedule se pehle Approve dabao.`,
+      reply_markup: {
+        inline_keyboard: [[
+          { text: `✅ Approve #${qid}`, callback_data: `eq_approve:${qid}` },
+          { text: "❌ Cancel", callback_data: `eq_rcan:${qid}` },
+        ]],
+      },
+    };
+  }
+  if (!["scheduled", "approved"].includes(String(row.status || ""))) {
+    return { ok: false, summary: `⚠️ Queue #${qid} status '${row.status}' hai — sirf scheduled/approved video reschedule hota hai.` };
+  }
+  const [y, m, d] = String(dateKey || "").split("-").map(Number);
+  if (!(y && m && d)) return { ok: false, summary: "❌ Invalid date format." };
+  const targetMs = _istToUtcMs(y, m, d, hh, mm);
+  const targetIso = new Date(targetMs).toISOString();
+  const targetLbl = `${dateKey} ${pad(hh)}:${pad(mm)} IST`;
+  const compactDate = `${y}${pad(m)}${pad(d)}`;
+  const compactTime = `${pad(hh)}${pad(mm)}`;
+
+  if (!overrideCap) {
+    const chk = await checkDateCapAndConflicts(env, rest, dateKey, qid);
+    if (chk.isFull) {
+      const nextFree = await findNextFreeDateIst(env, rest, dateKey, qid, hh, mm);
+      const listLines = chk.occupiedJobs.map((j) => `• #${j.id} (${j.istTime} · ${j.status}): ${j.topic}`);
+      const kbRows = [
+        [{ text: `⚠️ Force ${dateKey} (Override Cap)`, callback_data: `eq_rforce:${qid}:${compactDate}:${compactTime}` }],
+      ];
+      for (const j of chk.occupiedJobs.filter((x) => x.status === "scheduled" || x.status === "approved").slice(0, 3)) {
+        kbRows.push([{ text: `🔄 Swap with #${j.id} (${j.istTime})`, callback_data: `eq_rswap:${qid}:${j.id}` }]);
+      }
+      kbRows.push([{ text: `➡️ Next Free Slot (${nextFree.dateKey})`, callback_data: `eq_rset:${qid}:${nextFree.compactDate}:${nextFree.compactTime}` }]);
+      kbRows.push([{ text: "❌ Cancel", callback_data: `eq_rcan:${qid}` }]);
+      return {
+        ok: false,
+        conflict: true,
+        dateKey,
+        dailyCap: chk.dailyCap,
+        occupiedJobs: chk.occupiedJobs,
+        nextFree,
+        summary: [
+          `⚠️ ${dateKey} FULL hai (${chk.occupiedJobs.length}/${chk.dailyCap} daily cap):`,
+          ...listLines,
+          "",
+          `Queue #${qid} ke liye kya karna hai? (Chupchap Jan mein nahi bhej raha!)`,
+        ].join("\n"),
+        reply_markup: { inline_keyboard: kbRows },
+      };
+    }
+  }
+
+  const upd = await rest(env, `episode_queue?id=eq.${qid}&status=in.(scheduled,approved)`, {
+    method: "PATCH",
+    prefer: "return=representation",
+    body: { status: "scheduled", scheduled_for: targetIso },
+  });
+  if (!upd.ok || !(Array.isArray(upd.data) && upd.data.length)) {
+    return { ok: false, summary: `❌ Reschedule update fail hua (#${qid}): ${upd.error || "status changed"}` };
+  }
+  const ovTag = overrideCap ? " (Cap override)" : "";
+  return {
+    ok: true,
+    queue_id: qid,
+    new_status: "scheduled",
+    scheduled_for: targetIso,
+    summary: `🔄 Queue #${qid} Rescheduled → ${targetLbl}${ovTag}\n📌 ${String(row.topic || "").slice(0, 100)}`,
+    reply_markup: buildScheduledCardMarkup(qid),
+  };
+}
+
+export async function performUnapproveHold(env, rest, queueId) {
+  const qid = Number(queueId) || 0;
+  const pvR = await rest(env, `published_videos?queue_id=eq.${qid}&select=id&limit=1`);
+  if (pvR.ok && Array.isArray(pvR.data) && pvR.data.length) {
+    return { ok: false, summary: `⚠️ Queue #${qid} already YouTube par uploaded hai — unapprove nahi ho sakta.` };
+  }
+  const upd = await rest(env, `episode_queue?id=eq.${qid}&status=in.(scheduled,approved)`, {
+    method: "PATCH",
+    prefer: "return=representation",
+    body: { status: "awaiting_approval", scheduled_for: null },
+  });
+  if (!upd.ok) return { ok: false, summary: `❌ Unapprove fail hua (#${qid}): ${upd.error}` };
+  const row = Array.isArray(upd.data) ? upd.data[0] : null;
+  if (!row) return { ok: false, summary: `⚠️ Queue #${qid} scheduled/approved state mein nahi hai.` };
+  return {
+    ok: true,
+    queue_id: qid,
+    new_status: "awaiting_approval",
+    scheduled_for: null,
+    summary: `⏸️ Queue #${qid} Unapproved (Hold) — wapas awaiting_approval mein hai, scheduled_for cleared, video file safe hai.`,
+    reply_markup: {
+      inline_keyboard: [
+        [
+          { text: "✅ Approve & Auto-Post", callback_data: `eq_approve:${qid}` },
+          { text: "⚡ Post Now", callback_data: `eq_post_now:${qid}` },
+        ],
+        [
+          { text: "❌ Reject", callback_data: `eq_reject:${qid}` },
+        ],
+      ],
+    },
+  };
+}
+
+export async function performSwapSchedule(env, rest, qidA, qidB) {
+  const a = Number(qidA) || 0;
+  const b = Number(qidB) || 0;
+  if (!a || !b || a === b) return { ok: false, summary: "❌ Invalid swap IDs." };
+  const r = await rest(env, `episode_queue?id=in.(${a},${b})&select=id,status,scheduled_for,topic`);
+  const rows = r.ok && Array.isArray(r.data) ? r.data : [];
+  const rowA = rows.find((x) => Number(x.id) === a);
+  const rowB = rows.find((x) => Number(x.id) === b);
+  if (!rowA || !rowB) return { ok: false, summary: "❌ Dono jobs swap ke liye nahi mile." };
+  if (!["scheduled", "approved"].includes(rowA.status) || !["scheduled", "approved"].includes(rowB.status)) {
+    return { ok: false, summary: "⚠️ Sirf scheduled/approved jobs swap ho sakte hain." };
+  }
+  const slotA = rowA.scheduled_for;
+  const slotB = rowB.scheduled_for;
+  if (!slotA || !slotB) return { ok: false, summary: "⚠️ Dono jobs ke paas scheduled_for slot hona chahiye." };
+  const uA = await rest(env, `episode_queue?id=eq.${a}`, { method: "PATCH", body: { status: "scheduled", scheduled_for: slotB } });
+  const uB = await rest(env, `episode_queue?id=eq.${b}`, { method: "PATCH", body: { status: "scheduled", scheduled_for: slotA } });
+  if (!uA.ok || !uB.ok) return { ok: false, summary: "❌ Swap update fail hua." };
+  const lblB = _istParts(Date.parse(slotB)).label;
+  const lblA = _istParts(Date.parse(slotA)).label;
+  return {
+    ok: true,
+    summary: `🔄 Swapped!\n• #${a} → ${lblB}\n• #${b} → ${lblA}`,
+    reply_markup: buildScheduledCardMarkup(a),
+  };
+}
 async function computeSmartSlotIst(env, rest, { urgent = false, excludeQid = 0 } = {}) {
   const nowMs = Date.now();
   const minLeadMs = 20 * 60 * 1000;
@@ -614,13 +975,13 @@ export const TOOL_DECLARATIONS = [
   },
   {
     name: "approve_schedule_or_reject",
-    description: "Approve & auto-schedule ('approve' or 'schedule' — both auto-pick immediate if urgent or next optimal IST slot with 2h spacing), force immediate publish ('post_now'), reject, or request an edit on an episode_queue row.",
+    description: "Manage an episode_queue row ONLY when user explicitly gives a #ID (NEVER guess or silently approve): 'approve' (ONLY via explicit 'approve #ID'), 'schedule' / 'reschedule' (already scheduled/approved row ONLY), 'unapprove' (hold back to awaiting_approval), 'post_now', 'reject', or 'request_edit'.",
     parameters: {
       type: "OBJECT",
       properties: {
-        queue_id: { type: "INTEGER", description: "episode_queue.id (0 = latest awaiting_approval)" },
-        action: { type: "STRING", enum: ["approve", "schedule", "post_now", "reject", "request_edit"] },
-        scheduled_for: { type: "STRING", description: "Optional ISO-8601 timestamp override if action=schedule" },
+        queue_id: { type: "INTEGER", description: "Explicit episode_queue.id required (never pass 0 for approve/schedule/post_now)" },
+        action: { type: "STRING", enum: ["approve", "schedule", "reschedule", "unapprove", "post_now", "reject", "request_edit"] },
+        scheduled_for: { type: "STRING", description: "Optional ISO-8601 timestamp or date string override if action=schedule/reschedule" },
       },
       required: ["action"],
     },
@@ -1020,18 +1381,23 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
   }
 
   if (name === "get_live_status") {
-    const [eq, ev, pausedRes, modeRes, rpRes, workerStatus] = await Promise.all([
-      rest(env, "episode_queue?select=id,topic,niche,status,runner_preference,runner_used,compliance_status,created_at&order=created_at.desc&limit=15"),
+    const [activeRes, eq, ev, pausedRes, modeRes, rpRes, workerStatus] = await Promise.all([
+      rest(env, "episode_queue?status=in.(claimed_local,claimed_gh,pending,awaiting_approval)&select=id,topic,niche,status,runner_preference,runner_used,compliance_status,scheduled_for,created_at&order=id.asc&limit=50"),
+      rest(env, "episode_queue?select=id,topic,niche,status,runner_preference,runner_used,compliance_status,created_at&order=created_at.desc&limit=50"),
       rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=6"),
       rest(env, "system_settings?key=eq.automation_paused&select=value_json&limit=1"),
       rest(env, "system_settings?key=eq.approval_mode&select=value_json&limit=1"),
       rest(env, "system_settings?key=eq.render_policy&select=value_json&limit=1"),
       getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest),
     ]);
+    const openRows = activeRes.ok && Array.isArray(activeRes.data) ? activeRes.data : [];
     const rows = eq.ok && Array.isArray(eq.data) ? eq.data : [];
     const counts = {};
     for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1;
-    const active = rows.find((r) => r.status === "claimed_local" || r.status === "claimed_gh") || null;
+    const claimed = openRows.filter((r) => r.status === "claimed_local" || r.status === "claimed_gh");
+    const pendingRows = openRows.filter((r) => r.status === "pending");
+    const awaitingRows = openRows.filter((r) => r.status === "awaiting_approval");
+    const active = claimed[0] || null;
     const paused = pausedRes.ok && pausedRes.data?.[0] ? Boolean(pausedRes.data[0].value_json) : false;
     const mode = modeRes.ok && modeRes.data?.[0] ? String(modeRes.data[0].value_json) : "approve_first";
     const renderPolicy = rpRes.ok && rpRes.data?.[0]?.value_json === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
@@ -1043,6 +1409,9 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       render_policy: renderPolicy,
       local_worker: workerStatus,
       active_job: active,
+      claimed_jobs: claimed,
+      pending_jobs: pendingRows,
+      awaiting_jobs: awaitingRows,
       counts,
       latest_events: ev.ok && Array.isArray(ev.data) ? ev.data : [],
       recent_jobs: rows.slice(0, 5),
@@ -1064,12 +1433,19 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
 
   if (name === "approve_schedule_or_reject") {
     const act = String(args.action || "").trim().toLowerCase();
-    let qid = Number(args.queue_id || 0);
+    const qid = Number(args.queue_id || 0);
+    // STRICT: Never guess latest awaiting_approval for approve / schedule / post_now / reject / unapprove!
     if (!qid) {
-      const latest = await rest(env, "episode_queue?status=eq.awaiting_approval&select=id,topic,niche&order=created_at.desc&limit=1");
-      if (latest.ok && Array.isArray(latest.data) && latest.data[0]) qid = Number(latest.data[0].id);
+      return {
+        ok: false,
+        blocked_reason: "explicit_queue_id_required",
+        summary: "Kaunsa video? Explicit #ID do ya inline button tap karo (bina #ID ke main kisi video ko approve/schedule nahi karunga).",
+      };
     }
-    if (!qid) return { ok: false, error: "No matching queue_id (or awaiting_approval video) found." };
+
+    if (act === "unapprove") {
+      return performUnapproveHold(env, rest, qid);
+    }
 
     if (act === "request_edit") {
       return {
@@ -1080,21 +1456,67 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
       };
     }
 
+    const explicitTextApprove = new RegExp(`\\bapprove\\s*#?${qid}\\b`, "i").test(String(ctx.rawUserText || ""));
+    if (["approve", "post_now"].includes(act) && !ctx.explicitApproveConfirmed && !explicitTextApprove) {
+      return {
+        ok: false,
+        blocked_reason: "explicit_approval_required",
+        summary: `Approval sirf Approve button ya explicit 'approve #${qid}' se hi hota hai — generic text se auto-approve nahi karunga.`,
+      };
+    }
+
+    const metaR = await rest(env, `episode_queue?id=eq.${qid}&select=id,status,niche,topic,scheduled_for&limit=1`);
+    const curRow = metaR.ok && Array.isArray(metaR.data) && metaR.data[0] ? metaR.data[0] : null;
+    if (!curRow) return { ok: false, error: `Queue #${qid} not found.` };
+    const wasAlreadyApproved = ["scheduled", "approved"].includes(String(curRow.status || ""));
+    if (act === "approve" && wasAlreadyApproved) {
+      const slotLbl = curRow.scheduled_for ? _istParts(Date.parse(curRow.scheduled_for)).label : "immediate";
+      return {
+        ok: true,
+        deduped: true,
+        queue_id: qid,
+        new_status: curRow.status,
+        scheduled_for: curRow.scheduled_for || null,
+        summary: `ℹ️ Queue #${qid} already '${curRow.status}' hai (${slotLbl}) — duplicate Approve tap ignored.`,
+        reply_markup: buildScheduledCardMarkup(qid),
+      };
+    }
+
+    if (act === "reschedule" || (act === "schedule" && wasAlreadyApproved)) {
+      if (args.scheduled_for) {
+        const parsed = parseScheduleDateIst(String(args.scheduled_for));
+        if (parsed.ok) {
+          return performRescheduleWithCapCheck(env, rest, { queueId: qid, dateKey: parsed.dateKey, hh: parsed.hh, mm: parsed.mm, overrideCap: false });
+        }
+      }
+      return { ok: true, queue_id: qid, ...buildRescheduleMenuPayload(qid) };
+    }
+
+    if (act === "schedule" && String(curRow.status || "") === "awaiting_approval" && !ctx.explicitApproveConfirmed && !explicitTextApprove) {
+      return {
+        ok: false,
+        blocked_reason: "needs_approval_first",
+        summary: `🔒 Queue #${qid} abhi unapproved (awaiting_approval) hai. Reschedule/schedule se pehle Approve dabao.`,
+        reply_markup: {
+          inline_keyboard: [[
+            { text: `✅ Approve #${qid}`, callback_data: `eq_approve:${qid}` },
+            { text: "❌ Cancel", callback_data: `eq_rcan:${qid}` },
+          ]],
+        },
+      };
+    }
+
     let patchBody = { status: "rejected" };
     let schedNote = "";
     let shouldDispatchNow = false;
+    let outMarkup = null;
 
     if (act === "post_now") {
       patchBody = { status: "approved" };
       shouldDispatchNow = true;
     } else if (act === "approve" || act === "schedule") {
-      // Unified smart auto-schedule for BOTH eq_approve and legacy eq_schedule
-      let isUrgent = false;
-      try {
-        const metaR = await rest(env, `episode_queue?id=eq.${qid}&select=niche,topic&limit=1`);
-        const niche = String(metaR.ok && metaR.data?.[0]?.niche ? metaR.data[0].niche : "").toLowerCase();
-        isUrgent = niche === "breaking_news" || niche === "breaking_disaster";
-      } catch {}
+      const niche = String(curRow.niche || "").toLowerCase();
+      const isUrgent = niche === "breaking_news" || niche === "breaking_disaster";
 
       if (act === "schedule" && args.scheduled_for) {
         const ms = Date.parse(String(args.scheduled_for));
@@ -1112,14 +1534,19 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
           schedNote = `${smart.istLabel} (${smart.reason})`;
         }
       }
+      outMarkup = buildScheduledCardMarkup(qid);
     }
 
-    const upd = await rest(env, `episode_queue?id=eq.${qid}`, {
+    const guardFilter = act === "reject" ? "" : `&status=in.(awaiting_approval,scheduled,approved)`;
+    const upd = await rest(env, `episode_queue?id=eq.${qid}${guardFilter}`, {
       method: "PATCH",
       prefer: "return=representation",
       body: patchBody,
     });
     if (!upd.ok) return { ok: false, error: upd.error };
+    if (act !== "reject" && !(Array.isArray(upd.data) && upd.data.length)) {
+      return { ok: false, error: `Queue #${qid} status changed (currently '${curRow.status}'). Double-tap ignored.` };
+    }
     if (shouldDispatchNow) await dispatchSocialSync(env, "publish").catch(() => {});
     if (act === "reject") {  // [PATCH] cleanup_storage_on_reject
       const rejRow = Array.isArray(upd.data) ? upd.data[0] : upd.data;
@@ -1135,16 +1562,20 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         ]);
       }
     }
+    const leadText = wasAlreadyApproved && (act === "approve" || act === "schedule")
+      ? `🔄 Queue #${qid} Rescheduled → ${schedNote}`
+      : (act === "approve" || act === "schedule")
+        ? `✅ Queue #${qid} Approved & Scheduled → ${schedNote}`
+        : act === "post_now"
+          ? `⚡ Queue #${qid} Post Now — approved & uploading immediately (~1-2 min).`
+          : `Queue #${qid} updated to ${patchBody.status}.`;
     return {
       ok: true,
       queue_id: qid,
       new_status: patchBody.status,
       scheduled_for: patchBody.scheduled_for || null,
-      summary: act === "post_now"
-        ? `⚡ Queue #${qid} Post Now — approved & uploading immediately (~1-2 min).`
-        : (act === "approve" || act === "schedule")
-          ? `✅ Queue #${qid} Approved & Auto-Scheduled → ${schedNote}`
-          : `Queue #${qid} updated to ${patchBody.status}.`,
+      summary: leadText,
+      reply_markup: outMarkup,
     };
   }
 
@@ -1325,12 +1756,13 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
 // ---------------------------------------------------------------------------
 // Inline Callback Button Handler (Telegram)
 // ---------------------------------------------------------------------------
-export async function handleEpisodeCallbackAction({ env, queueId, action }) {
+export async function handleEpisodeCallbackAction({ env, queueId, action, sbRestFn = null }) {
   const act = String(action || "").trim().toLowerCase();
-  const cbCtx = { env, source: "telegram", explicitDestructiveConfirmed: true };
+  const cbCtx = { env, source: "telegram", explicitDestructiveConfirmed: true, explicitApproveConfirmed: true, sbRestFn: sbRestFn || sbRest };
   if (act === "approve" || act === "schedule") {
-    return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "approve" }, cbCtx);
+    return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: act }, cbCtx);
   }
+  if (act === "unapprove") return performUnapproveHold(env, cbCtx.sbRestFn, queueId);
   if (act === "post_now") {
     return executeBrainTool("approve_schedule_or_reject", { queue_id: queueId, action: "post_now" }, cbCtx);
   }
@@ -1462,19 +1894,26 @@ function summarizeToolResultForUser(toolName, res) {
   if (res.summary) return res.summary;
   if (!res.ok) return `Action failed: ${res.error || "unknown error"}`;
   if (toolName === "get_live_status") {
-    const act = res.active_job ? `#${res.active_job.id} [${res.active_job.status}] ${res.active_job.topic}` : "None";
+    const claimed = Array.isArray(res.claimed_jobs) ? res.claimed_jobs : (res.active_job ? [res.active_job] : []);
+    const pendingRows = Array.isArray(res.pending_jobs) ? res.pending_jobs : [];
+    const awaitingRows = Array.isArray(res.awaiting_jobs) ? res.awaiting_jobs : [];
     const ev = (res.latest_events || [])[0];
     const cnt = Object.entries(res.counts || {}).map(([k, v]) => `${k}:${v}`).join(", ") || "empty";
-    const wHint = res.local_worker && !res.local_worker.online ? `\nWorker Help: ${LOCAL_WORKER_OFFLINE_HELP}` : "";
-    const policyNote = (res.render_policy || "local_only_default") === "local_only_default"
-      ? " (30-min offline alerts + automatic GitHub Cloud 2D fallback 1h before target slot if no reply)"
-      : "";
-    return [
-      `Status (${res.time_ist}) | Paused: ${res.automation_paused} | Mode: ${res.approval_mode} | Policy: ${res.render_policy || "local_only_default"}${policyNote}`,
-      `Active Job: ${act}`,
+    // NEVER falsely print OFFLINE/sleep help when a claimed_local render is actively running!
+    const isRendering = claimed.some((r) => r.status === "claimed_local" || r.status === "claimed_gh");
+    const wLine = isRendering
+      ? `Worker: RENDERING (${claimed.map((r) => `#${r.id}`).join(", ")})`
+      : (res.local_worker?.online ? `Worker: ONLINE (${res.local_worker.age_sec}s ago)` : `Worker: ${res.local_worker?.hibernating ? "SLEEP WINDOW" : "OFFLINE"}\n${LOCAL_WORKER_OFFLINE_HELP}`);
+    const lines = [
+      `Status (${res.time_ist}) | Paused: ${res.automation_paused} | Policy: ${res.render_policy || "local_only_default"}`,
+      wLine,
+      claimed.length ? `🎬 Rendering (${claimed.length}):\n${claimed.map((r) => `  • #${r.id} [${r.status}] ${String(r.topic || "").slice(0, 62)}`).join("\n")}` : `🎬 Rendering: None`,
+      pendingRows.length ? `⏳ Pending (${pendingRows.length}):\n${pendingRows.map((r) => `  • #${r.id} [${r.runner_preference || "auto"}] ${String(r.topic || "").slice(0, 62)}`).join("\n")}` : `⏳ Pending: 0`,
+      awaitingRows.length ? `👀 Awaiting Approval (${awaitingRows.length}):\n${awaitingRows.map((r) => `  • #${r.id} [${r.compliance_status || "REVIEW"}] ${String(r.topic || "").slice(0, 62)}`).join("\n")}` : `👀 Awaiting Approval: 0`,
       ev ? `Latest Event: #${ev.queue_id || "-"} ${ev.stage} (${ev.progress_pct}%) — ${ev.message}` : "Latest Event: (none)",
-      `Queue: ${cnt}${wHint}`,
-    ].join("\n");
+      `Totals: ${cnt}`,
+    ];
+    return lines.join("\n");
   }
   if (toolName === "get_channel_analytics") {
     if (!res.count) return `No published videos synced yet for ${res.platform}.`;
@@ -1574,6 +2013,94 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     await appendChatHistory(env, src, "user", promptText, rest);
     await appendChatHistory(env, src, "assistant", reply, rest);
     return { ok: true, reply, tool_used: "get_live_status", tool_result: res, provider: "shortcut" };
+  }
+  // Explicit 'approve #ID' text shortcut (strictly requires explicit ID)
+  const expApproveMatch = msg.match(/^approve\s*#?(\d{1,6})[.!\s]*$/i);
+  if (expApproveMatch) {
+    ctx.explicitApproveConfirmed = true;
+    const res = await executeBrainTool("approve_schedule_or_reject", { queue_id: Number(expApproveMatch[1]), action: "approve" }, ctx);
+    const reply = summarizeToolResultForUser("approve_schedule_or_reject", res);
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", reply, rest);
+    return { ok: true, reply, reply_markup: res.reply_markup || null, tool_used: "approve_schedule_or_reject", tool_result: res, provider: "explicit_approve" };
+  }
+  // Deterministic generic-start guard: NEVER create a blank/new job when pending/rendering exists
+  const GENERIC_START_RE = /^(?:please\s+)?(?:start(?:\s+(?:kro|karo|krdo|kardo))?(?:\s+video\s+b(?:a)?nana)?|video\s+b(?:a)?nao|b(?:a)?nao|chalu\s+karo|shuru\s+karo)[!.?\s]*$/i;
+  if (GENERIC_START_RE.test(msg)) {
+    const qRes = await rest(env, "episode_queue?status=in.(claimed_local,claimed_gh,pending,awaiting_approval)&select=id,status,topic,runner_preference&order=id.asc&limit=20");
+    const open = qRes.ok && Array.isArray(qRes.data) ? qRes.data : [];
+    const rendering = open.filter((r) => r.status === "claimed_local" || r.status === "claimed_gh");
+    const pend = open.filter((r) => r.status === "pending");
+    let reply = "";
+    if (rendering.length || pend.length) {
+      const parts = ["Naya job nahi banaya — queue mein pehle se active/pending kaam hai:"];
+      if (rendering.length) parts.push("🎬 Rendering:\n" + rendering.map((r) => `  • #${r.id} [${r.status}] ${String(r.topic || "").slice(0, 62)}`).join("\n"));
+      if (pend.length) parts.push("⏳ Pending:\n" + pend.map((r) => `  • #${r.id} [${r.runner_preference || "auto"}] ${String(r.topic || "").slice(0, 62)}`).join("\n"));
+      reply = parts.join("\n");
+    } else {
+      reply = "Abhi koi claimed/pending video nahi hai. Kaunsa topic par video banana hai? Topic ya YouTube/IG link bhejo (ya /trend dabao).";
+    }
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", reply, rest);
+    return { ok: true, reply, tool_used: "generic_start_guard", provider: "guard" };
+  }
+  // Deterministic status query guard (lists ALL claimed/pending/awaiting_approval; never says offline while rendering)
+  const STATUS_QUERY_RE = /^(?:hua\s+nhi|hua\s+nahi|kya\s+hua|avi\s+tak|abhi\s+tak|status|update|progress|kitna\s+hua|video\s+hua)\b|\b(?:hua\s+nhi\s+kya|hua\s+nahi\s+kya|avi\s+tak\s+nhi|abhi\s+tak\s+nahi)\b/i;
+  if (STATUS_QUERY_RE.test(msg) && !/\b(?:reschedule|approve|cancel|reject|post\s+now)\b/i.test(msg)) {
+    const res = await executeBrainTool("get_live_status", {}, ctx);
+    const reply = summarizeToolResultForUser("get_live_status", res);
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", reply, rest);
+    return { ok: true, reply, tool_used: "get_live_status", tool_result: res, provider: "status_guard" };
+  }
+  // Deterministic reschedule / date-slot guard (NEVER silently approves an awaiting_approval row!)
+  const RESCHED_TEXT_RE = /\b(?:reschedule|re-?schedule|postpone|shift\s+slot|move\s+slot|tomorrow|kal|parso|aaj\s+raat|schedule\s+(?:it|this|kar|kro|for|on))\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
+  if (RESCHED_TEXT_RE.test(msg) && !/^\s*(?:\/make|\/trend|\/force_gh|make\s+video|video\s+banao)\b/i.test(msg)) {
+    const qAll = await rest(env, "episode_queue?status=in.(scheduled,approved,awaiting_approval)&select=id,status,topic,scheduled_for,seo_json&order=id.desc&limit=40");
+    const rows = qAll.ok && Array.isArray(qAll.data) ? qAll.data : [];
+    const targetId = extractTargetQueueId(msg, replyTo, rows);
+    if (!targetId) {
+      const schedRows = rows.filter((r) => r.status === "scheduled" || r.status === "approved").slice(0, 6);
+      const waitRows = rows.filter((r) => r.status === "awaiting_approval").slice(0, 4);
+      const kbRows = [];
+      for (const r of schedRows) {
+        const dtLbl = r.scheduled_for ? _istParts(Date.parse(r.scheduled_for)).dateKey.slice(5) : "";
+        kbRows.push([{ text: `📅 #${r.id} (${dtLbl}) ${String(r.topic || "").slice(0, 28)}`, callback_data: `eq_resched_menu:${r.id}` }]);
+      }
+      for (const r of waitRows) {
+        kbRows.push([{ text: `🔒 #${r.id} [Unapproved] ${String(r.topic || "").slice(0, 24)}`, callback_data: `eq_need_approve:${r.id}` }]);
+      }
+      const reply = [
+        "Kaunsa video reschedule karna hai? (Chupchap kisi video ko approve/schedule nahi kar raha.)",
+        schedRows.length ? `Scheduled: ${schedRows.map((r) => `#${r.id}`).join(", ")}` : "Scheduled: (none)",
+        waitRows.length ? `Unapproved (pehle Approve dabana hoga): ${waitRows.map((r) => `#${r.id}`).join(", ")}` : "",
+      ].filter(Boolean).join("\n");
+      await appendChatHistory(env, src, "user", promptText, rest);
+      await appendChatHistory(env, src, "assistant", reply, rest);
+      return { ok: true, reply, reply_markup: kbRows.length ? { inline_keyboard: kbRows } : null, tool_used: "reschedule_disambiguate", provider: "reschedule_guard" };
+    }
+    const parsedDt = parseScheduleDateIst(msg);
+    let out;
+    if (parsedDt.ok) {
+      out = await performRescheduleWithCapCheck(env, rest, { queueId: targetId, dateKey: parsedDt.dateKey, hh: parsedDt.hh, mm: parsedDt.mm, overrideCap: false });
+    } else {
+      const targetRow = rows.find((r) => Number(r.id) === targetId);
+      if (targetRow && targetRow.status === "awaiting_approval") {
+        out = {
+          ok: false,
+          blocked_reason: "needs_approval_first",
+          summary: `🔒 Queue #${targetId} abhi awaiting_approval (unapproved) hai. Reschedule se pehle Approve dabao.`,
+          reply_markup: { inline_keyboard: [[{ text: `✅ Approve #${targetId}`, callback_data: `eq_approve:${targetId}` }, { text: "❌ Cancel", callback_data: `eq_rcan:${targetId}` }]] },
+        };
+      } else {
+        const menu = buildRescheduleMenuPayload(targetId);
+        out = { ok: true, summary: menu.text, reply_markup: menu.reply_markup };
+      }
+    }
+    const reply = out.summary || "Done.";
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", reply, rest);
+    return { ok: true, reply, reply_markup: out.reply_markup || null, tool_used: "reschedule_guard", tool_result: out, provider: "reschedule_guard" };
   }
   if (low === "/pause") {
     ctx.explicitDestructiveConfirmed = true;
@@ -1724,6 +2251,7 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
   return {
     ok: true,
     reply: finalReply,
+    reply_markup: toolResult?.reply_markup || null,
     tool_used: toolUsed,
     tool_result: toolResult,
     provider: llm.provider,

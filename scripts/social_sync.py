@@ -780,6 +780,26 @@ def format_instagram_caption(seo: Dict[str, Any], topic: str = "") -> str:
     return out[:2100]
 
 
+# [PATCH] DB-backed idempotency metadata merge for episode_queue.seo_json
+def persist_review_metadata(queue_id: int, fields: Dict[str, Any], env: Optional[Dict[str, str]] = None) -> bool:
+    if not queue_id or not isinstance(fields, dict) or not fields:
+        return False
+    e = env if env is not None else load_env()
+    try:
+        ok_g, _, rows, _ = _sb_rest("GET", f"episode_queue?id=eq.{int(queue_id)}&select=seo_json&limit=1", env=e)
+        base = rows[0].get("seo_json") if (ok_g and isinstance(rows, list) and rows and isinstance(rows[0].get("seo_json"), dict)) else {}
+        merged = {**base, **{k: v for k, v in fields.items() if v is not None}}
+        ok_p, _, _, _ = _sb_rest(
+            "PATCH",
+            f"episode_queue?id=eq.{int(queue_id)}",
+            body={"seo_json": merged},
+            env=e,
+        )
+        return bool(ok_p)
+    except Exception:
+        return False
+
+
 # [PATCH] V2 Core: Unified Telegram approval card with separate YT/IG copy, First Comment & auto-schedule preview
 def build_approval_card_payload(
     queue_id: int,

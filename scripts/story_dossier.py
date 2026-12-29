@@ -263,8 +263,10 @@ def _split_telegram_chunks(text: str, max_len: int = 3900) -> List[str]:
 
 
 def publish_dossier_to_vault(dossier_text: str, env: Optional[Dict[str, str]] = None) -> Tuple[bool, str]:
-    """Send Story Chapter Dossier to TELEGRAM_VAULT_CHANNEL_ID (fail-soft, splits cleanly > 3,900 chars)."""
+    """Send Story Chapter Dossier to TELEGRAM_VAULT_CHANNEL_ID (gated off by default; VAULT_POST_DOSSIERS=true to enable)."""
     e = env if env is not None else load_env()
+    if str(e.get("VAULT_POST_DOSSIERS") or os.environ.get("VAULT_POST_DOSSIERS") or "false").strip().lower() not in ("1", "true", "yes"):
+        return False, "vault_dossier_posting_disabled"
     tok = str(e.get("TELEGRAM_BOT_TOKEN") or "").strip()
     vcid = str(e.get("TELEGRAM_VAULT_CHANNEL_ID") or os.environ.get("TELEGRAM_VAULT_CHANNEL_ID") or "").strip()
     if not vcid:  # [PATCH] vault_id_supabase_fallback

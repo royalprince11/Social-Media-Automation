@@ -66,11 +66,12 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from boardroom_engine.brains import load_env  # noqa: E402
-from boardroom_engine.commander import send_telegram_alert  # noqa: E402
+from boardroom_engine.commander import send_telegram_alert, send_telegram_video_meta  # noqa: E402
 from studio_v14 import job_queue, seo_packager  # noqa: E402
 from studio_v14.telemetry import emit_event  # noqa: E402
 
 AGENTAPI_BAT = Path(r"C:\Users\Prince\.gemini\antigravity\bin\agentapi.bat")
+DAEMON_HUB_DIR = Path(r"C:\Users\Prince\.gemini\antigravity\daemon")
 LOCK_FILE = ROOT_DIR / "data" / "local_hybrid_worker.lock"
 WORKER_LOG_FILE = ROOT_DIR / "data" / "local_worker.log"
 AGENT_ENV_FILE = ROOT_DIR / "_state" / "agent_env.local"
@@ -240,20 +241,61 @@ def _read_agent_env_local() -> Dict[str, str]:
 
 
 def _persist_agent_env_local(addr: str, csrf: str, proj: str = "") -> None:
-    """Silently refresh gitignored _state/agent_env.local when env vars are live."""
+    """Atomically refresh gitignored _state/agent_env.local (UTF-8 no BOM, preserving project id)."""
     if not addr or not csrf:
         return
     try:
+        import tempfile as _tf
+        existing = _read_agent_env_local()
+        eff_proj = str(proj or existing.get("ANTIGRAVITY_PROJECT_ID") or "outside-of-project").strip()
         AGENT_ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
         payload: Dict[str, str] = {
-            "ANTIGRAVITY_LS_ADDRESS": addr,
-            "ANTIGRAVITY_CSRF_TOKEN": csrf,
+            **existing,
+            "ANTIGRAVITY_LS_ADDRESS": str(addr).strip(),
+            "ANTIGRAVITY_CSRF_TOKEN": str(csrf).strip(),
+            "ANTIGRAVITY_PROJECT_ID": eff_proj,
         }
-        if proj:
-            payload["ANTIGRAVITY_PROJECT_ID"] = proj
-        AGENT_ENV_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        with _tf.NamedTemporaryFile(
+            "w", dir=str(AGENT_ENV_FILE.parent), prefix=".agent_env.", suffix=".tmp",
+            delete=False, encoding="utf-8",
+        ) as fh:
+            fh.write(json.dumps(payload, indent=2))
+            tmp_path = Path(fh.name)
+        os.replace(tmp_path, AGENT_ENV_FILE)
     except Exception:
         pass
+
+
+def _discover_live_hub(timeout: float = 1.5) -> Optional[Tuple[str, str]]:
+    """Scan daemon/hub_*.json newest-first for a TCP-reachable Antigravity hub. Never logs tokens."""
+    if not DAEMON_HUB_DIR.is_dir():
+        return None
+    try:
+        hub_files = sorted(DAEMON_HUB_DIR.glob("hub_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return None
+    for hp in hub_files:
+        try:
+            obj = json.loads(hp.read_text(encoding="utf-8", errors="ignore"))
+            if not isinstance(obj, dict):
+                continue
+            csrf = str(obj.get("csrfToken") or "").strip()
+            if not csrf:
+                continue
+            # Match agent_env.local convention: httpPort first, then httpsPort if httpPort absent.
+            for port_key in ("httpPort", "httpsPort"):
+                raw_port = obj.get(port_key)
+                if raw_port is None or str(raw_port).strip() == "":
+                    continue
+                port = int(raw_port)
+                if not (1 <= port <= 65535):
+                    continue
+                addr = f"localhost:{port}"
+                if _is_ls_reachable(addr, timeout=timeout):
+                    return addr, csrf
+        except Exception:
+            continue
+    return None
 
 
 def _worker_id() -> str:
@@ -399,40 +441,104 @@ def ship_temp_video_and_buttons(
     mp4_path: Path,
     title: str,
     env: Dict[str, str],
+    *,
+    force_resend: bool = False,
 ) -> Dict[str, Any]:
-    """Upload MP4 to Supabase `rendered-videos` (non-fatal) & send inline approval buttons to Telegram."""
-    out: Dict[str, Any] = {"bucket_ok": False, "bucket_info": "skipped", "buttons_ok": False}
-    try:
-        from scripts.social_sync import upload_temp_video_for_publish
-        ok_tmp, tmp_info = upload_temp_video_for_publish(mp4_path, job_id, env=env)
-        out["bucket_ok"] = bool(ok_tmp)
-        out["bucket_info"] = str(tmp_info)[:120]
-        print(f"[LOCAL-WORKER] rendered-videos upload ok={ok_tmp} info={out['bucket_info']}", flush=True)
-    except Exception as exc:
-        out["bucket_info"] = f"skipped:{type(exc).__name__}"
-        print(f"[LOCAL-WORKER WARN] rendered-videos upload skipped: {out['bucket_info']}", flush=True)
+    """Deliver playable video (required), archive #FINAL_VIDEO to Vault (deduped), & send idempotent approval card."""
+    out: Dict[str, Any] = {
+        "bucket_ok": False,
+        "bucket_info": "skipped",
+        "video_ok": False,
+        "buttons_ok": False,
+        "vault_ok": False,
+        "skipped": "",
+    }
+    row_seo: Dict[str, Any] = {}
+    row_comp: Dict[str, Any] = {}
+    row_comp_status = ""
+    row_niche = "breaking_news"
+    row_topic = str(title or "").strip()
+    row_dur = 0.0
+    row_status = ""
 
-    tok = str(env.get("TELEGRAM_BOT_TOKEN") or "").strip()
-    cid = str(env.get("TELEGRAM_CHAT_ID") or "").strip()
-    seo_fallback: Dict[str, Any] = {}
+    if queue_id:
+        try:
+            ok_r, _, rows, _ = job_queue._rest_request(
+                "GET",
+                job_queue.TABLE,
+                f"id=eq.{int(queue_id)}&select=id,status,job_id,topic,niche,duration_sec,compliance_status,compliance_json,seo_json&limit=1",
+                env=env,
+            )
+            if ok_r and isinstance(rows, list) and rows:
+                r0 = rows[0]
+                row_status = str(r0.get("status") or "")
+                row_niche = str(r0.get("niche") or row_niche)
+                row_topic = str(r0.get("topic") or row_topic)
+                row_dur = float(r0.get("duration_sec") or 0.0)
+                row_comp_status = str(r0.get("compliance_status") or "").strip().upper()
+                if isinstance(r0.get("seo_json"), dict):
+                    row_seo = dict(r0["seo_json"])
+                if isinstance(r0.get("compliance_json"), dict):
+                    row_comp = dict(r0["compliance_json"])
+                if not job_id and r0.get("job_id"):
+                    job_id = str(r0["job_id"]).strip()
+        except Exception as exc:
+            print(f"[LOCAL-WORKER WARN] ship_meta row read failed: {type(exc).__name__}", flush=True)
+
+    # DB-backed idempotency guard: strictly send Ready for Review once per queue_id
+    already_notified = bool(
+        row_seo.get("review_notified_at")
+        or row_seo.get("tg_review_msg_id")
+        or row_comp.get("review_notified_at")
+    )
+    if already_notified and not force_resend:
+        out["skipped"] = "already_review_notified"
+        out["buttons_ok"] = True
+        out["video_ok"] = bool(row_seo.get("tg_video_file_id") or row_seo.get("tg_video_msg_id"))
+        print(f"[LOCAL-WORKER] Skipping duplicate Ready for Review for #{queue_id} (already notified).", flush=True)
+        return out
+
+    # Resolve valid final MP4 path (fallback to boardroom_output/<job_id>/*final*.mp4 if caller passed stale/missing path)
+    resolved_mp4 = Path(mp4_path) if mp4_path else Path("")
     job_dir_hit: Optional[Path] = None
     if job_id:
         for _base in ("boardroom_output", "boardroom_out"):
             _cand_dir = ROOT_DIR / _base / str(job_id).strip()
             if _cand_dir.is_dir():
                 job_dir_hit = _cand_dir
-                for _sf in ("seo_package.json", "seo_pkg.json"):
-                    _sp = _cand_dir / _sf
-                    if _sp.is_file():
-                        try:
-                            _d = json.loads(_sp.read_text(encoding="utf-8"))
-                            if isinstance(_d, dict) and (_d.get("yt_title") or _d.get("description")):
-                                seo_fallback = _d
-                                break
-                        except Exception:
-                            pass
                 break
+    if (not resolved_mp4.is_file()) and job_dir_hit is not None:
+        mp4_cands = [p for p in sorted(job_dir_hit.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True) if "raw" not in p.name.lower()]
+        if mp4_cands:
+            resolved_mp4 = mp4_cands[0]
 
+    # 1. Temp bucket upload for scheduled YouTube publishing
+    if resolved_mp4.is_file():
+        try:
+            from scripts.social_sync import upload_temp_video_for_publish
+            ok_tmp, tmp_info = upload_temp_video_for_publish(resolved_mp4, job_id, env=env)
+            out["bucket_ok"] = bool(ok_tmp)
+            out["bucket_info"] = str(tmp_info)[:120]
+            print(f"[LOCAL-WORKER] rendered-videos upload ok={ok_tmp} info={out['bucket_info']}", flush=True)
+        except Exception as exc:
+            out["bucket_info"] = f"skipped:{type(exc).__name__}"
+            print(f"[LOCAL-WORKER WARN] rendered-videos upload skipped: {out['bucket_info']}", flush=True)
+
+    seo_fallback: Dict[str, Any] = {}
+    if job_dir_hit is not None:
+        for _sf in ("seo_package.json", "seo_pkg.json"):
+            _sp = job_dir_hit / _sf
+            if _sp.is_file():
+                try:
+                    _d = json.loads(_sp.read_text(encoding="utf-8"))
+                    if isinstance(_d, dict) and (_d.get("yt_title") or _d.get("description")):
+                        seo_fallback = _d
+                        break
+                except Exception:
+                    pass
+
+    # 2. Gate chapter_dossier Vault posting OFF by default (stops Vault spam)
+    post_dossiers = str(env.get("VAULT_POST_DOSSIERS") or os.environ.get("VAULT_POST_DOSSIERS") or "false").strip().lower() in ("1", "true", "yes")
     if job_dir_hit is not None:
         try:
             from scripts.story_dossier import build_dossier_from_job_dir, publish_dossier_to_vault
@@ -441,48 +547,122 @@ def ship_temp_video_and_buttons(
                 _dos_txt = _dos_fp.read_text(encoding="utf-8")
             else:
                 _dos_fp, _dos_txt = build_dossier_from_job_dir(job_dir_hit, queue_id=queue_id, runner="antigravity_local", env=env)
-            ok_v, info_v = publish_dossier_to_vault(_dos_txt, env=env)
             out["dossier_path"] = str(_dos_fp)
-            out["dossier_vault_ok"] = bool(ok_v)
-            out["dossier_vault_info"] = info_v
-            print(f"[LOCAL-WORKER] chapter_dossier vault ok={ok_v} info={info_v}", flush=True)
+            if post_dossiers:
+                ok_v, info_v = publish_dossier_to_vault(_dos_txt, env=env)
+                out["dossier_vault_ok"] = bool(ok_v)
+                out["dossier_vault_info"] = info_v
+            else:
+                out["dossier_vault_ok"] = False
+                out["dossier_vault_info"] = "disabled_by_default"
         except Exception as dos_exc:
             out["dossier_vault_info"] = f"skipped:{type(dos_exc).__name__}"
-            print(f"[LOCAL-WORKER WARN] chapter_dossier skipped: {out['dossier_vault_info']}", flush=True)
 
-    if queue_id and tok and cid:
+    tok = str(env.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    cid = str(env.get("TELEGRAM_CHAT_ID") or "").strip()
+    if not (queue_id and tok and cid):
+        return out
+
+    from scripts.social_sync import build_approval_card_payload, persist_review_metadata
+    meta_patch: Dict[str, Any] = {}
+
+    # 3. Require playable video delivery to bot chat BEFORE sending Approve buttons
+    has_prior_video = bool(row_seo.get("tg_video_file_id") and row_seo.get("tg_video_msg_id"))
+    if has_prior_video and not force_resend:
+        out["video_ok"] = True
+        out["video_info"] = "already_sent_in_bot_chat"
+    elif resolved_mp4.is_file():
+        mb = resolved_mp4.stat().st_size / (1024 * 1024)
+        vcap = f"[LOCAL v15] #{queue_id} | {str(title or row_topic)[:180]}\n{row_dur:.1f}s | {mb:.1f} MB | QA: {row_comp_status or 'REVIEW'}"
+        ok_vid, vid_info, vid_meta = send_telegram_video_meta(
+            resolved_mp4, caption=vcap, env=env, width=1080, height=1920, duration=int(round(row_dur)),
+        )
+        out["video_ok"] = bool(ok_vid)
+        out["video_info"] = vid_info
+        if ok_vid and vid_meta:
+            if vid_meta.get("file_id"):
+                meta_patch["tg_video_file_id"] = vid_meta["file_id"]
+            if vid_meta.get("message_id"):
+                meta_patch["tg_video_msg_id"] = int(vid_meta["message_id"])
+            persist_review_metadata(queue_id, meta_patch, env=env)
+        else:
+            err_txt = f"video_send_failed:{vid_info}"
+            out["error"] = err_txt
+            print(f"[LOCAL-WORKER ERROR] Refusing to send Approve buttons for #{queue_id}: {err_txt}", flush=True)
+            emit_event(queue_id, "error", 95, f"Blocked Approve buttons — {err_txt}", job_id=job_id, env=env)
+            send_telegram_alert(f"⚠️ Queue #{queue_id}: video upload fail hua ({err_txt}) — Approve buttons rok diye gaye hain.", env=env)
+            return out
+    else:
+        err_txt = f"video_file_missing:{resolved_mp4}"
+        out["error"] = err_txt
+        print(f"[LOCAL-WORKER ERROR] Refusing to send Approve buttons for #{queue_id}: {err_txt}", flush=True)
+        emit_event(queue_id, "error", 95, f"Blocked Approve buttons — {err_txt}", job_id=job_id, env=env)
+        send_telegram_alert(f"⚠️ Queue #{queue_id}: final MP4 nahi mila — Approve buttons rok diye gaye hain.", env=env)
+        return out
+
+    # 4. Archive final QA-passed MP4 to TELEGRAM_VAULT_CHANNEL_ID (deduped)
+    if resolved_mp4.is_file() and row_comp_status not in ("QA_FAILED", "BLOCK"):
         try:
-            from scripts.social_sync import build_approval_card_payload
-            _card = build_approval_card_payload(
-                queue_id,
-                title=str(title or ""),
-                seo=seo_fallback or None,
-                runner="antigravity_local",
+            from brain.video_archive import archive_final_episode_to_vault
+            v_res = archive_final_episode_to_vault(
+                local_mp4=resolved_mp4,
+                queue_id=queue_id,
+                niche=row_niche,
+                topic=row_topic,
+                duration_sec=row_dur,
                 job_id=job_id,
+                existing_seo={**row_seo, **meta_patch},
                 env=env,
             )
-            if isinstance(_card, dict) and isinstance(_card.get("text"), str):
-                try:
-                    from scripts.viral_brain import sanitize_public_caption
-                    _card = {**_card, "text": sanitize_public_caption(_card["text"])}
-                except Exception:
-                    pass
-            r = httpx.post(
-                f"https://api.telegram.org/bot{tok}/sendMessage",
-                json={"chat_id": cid, "disable_web_page_preview": True, **_card},
-                timeout=15.0,
-            )
-            out["buttons_ok"] = bool(r.status_code == 200 and r.json().get("ok"))
-            if out["buttons_ok"]:
-                _st = _check_queue_row_status(queue_id)
-                if not _st or _st == "awaiting_approval":
-                    send_call_alert(
-                        "ready",
-                        f"Queue {queue_id} is ready for review. Please open Telegram to approve or reject.",
-                        env=env,
-                    )
-        except Exception as exc:
-            out["buttons_error"] = type(exc).__name__
+            out["vault_ok"] = bool(v_res.get("ok"))
+            out["vault_info"] = v_res.get("skipped") or v_res.get("error") or "archived"
+            if v_res.get("vault_video_file_id"):
+                meta_patch["vault_video_file_id"] = v_res["vault_video_file_id"]
+            if v_res.get("vault_video_msg_id"):
+                meta_patch["vault_video_msg_id"] = int(v_res["vault_video_msg_id"])
+            if v_res.get("vault_channel_id"):
+                meta_patch["vault_channel_id"] = v_res["vault_channel_id"]
+        except Exception as v_exc:
+            out["vault_info"] = f"skipped:{type(v_exc).__name__}"
+            print(f"[LOCAL-WORKER WARN] Vault final archive skipped: {out['vault_info']}", flush=True)
+
+    # 5. Send unified Ready for Review card strictly once & stamp review_notified_at
+    try:
+        _card = build_approval_card_payload(
+            queue_id,
+            title=str(title or row_topic),
+            seo=seo_fallback or None,
+            runner="antigravity_local",
+            job_id=job_id,
+            env=env,
+        )
+        if isinstance(_card, dict) and isinstance(_card.get("text"), str):
+            try:
+                from scripts.viral_brain import sanitize_public_caption
+                _card = {**_card, "text": sanitize_public_caption(_card["text"])}
+            except Exception:
+                pass
+        r = httpx.post(
+            f"https://api.telegram.org/bot{tok}/sendMessage",
+            json={"chat_id": cid, "disable_web_page_preview": True, **_card},
+            timeout=15.0,
+        )
+        rj = r.json() if r.status_code == 200 else {}
+        out["buttons_ok"] = bool(r.status_code == 200 and rj.get("ok"))
+        if out["buttons_ok"]:
+            msg_id = int(((rj.get("result") or {}).get("message_id") or 0))
+            meta_patch["review_notified_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if msg_id:
+                meta_patch["tg_review_msg_id"] = msg_id
+            persist_review_metadata(queue_id, meta_patch, env=env)
+            if not row_status or row_status == "awaiting_approval":
+                send_call_alert(
+                    "ready",
+                    f"Queue {queue_id} is ready for review. Please open Telegram to approve or reject.",
+                    env=env,
+                )
+    except Exception as exc:
+        out["buttons_error"] = type(exc).__name__
     return out
 
 
@@ -530,10 +710,10 @@ MANDATORY INSTRUCTIONS:
    - If `BLOCK`, do 1 auto-rewrite; if still `BLOCK`, stop and call `job_queue.py fail {qid} --error "compliance_BLOCK:..."` + send honest Telegram alert.
 4. Re-compile (`npx --no-install tsc --noEmit` -> exit 0), re-render `1080x1920 @ 30fps`, re-mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB`), extract `start+5f` & `mid-beat` JPGs for modified beats, and inspect via `read_file`.
 5. Run `studio_v14/seo_packager.py` (`extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, `cleanup_old_assets(keep_latest=3)`).
-6. Update `sources_used.txt`, emit telemetry events (`studio_v14/telemetry.py`), sync Supabase (`boardroom_engine/cloud_sync.py`), generate `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`), and upload MP4 to Telegram prefixed EXACTLY with `[LOCAL v15]`.
+6. Update `sources_used.txt`, emit telemetry events (`studio_v14/telemetry.py`), sync Supabase (`boardroom_engine/cloud_sync.py`), and generate local `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`). Do NOT manually send `Ready for Review` or duplicate `sendVideo` — Step 8 `--ship-meta` handles both once!
 7. Finalize Supabase queue row FIRST (so `seo_json` is persisted before sending the approval card):
    python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
-8. Upload temp MP4 to Supabase `rendered-videos` (non-fatal), publish `chapter_dossier.md` to Vault channel, & send unified approval card (`Approve & Auto-Post` / `Post Now` / `Edit Caption` / `Request Edit` / `Reject`):
+8. Upload temp MP4 to Supabase `rendered-videos`, archive `#FINAL_VIDEO` to Vault channel, deliver playable video to bot chat, & send unified idempotent approval card:
    python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
 """
 
@@ -603,10 +783,10 @@ MANDATORY INSTRUCTIONS:
 10. Hard QA Gate (`scripts/qa_gate.py`) + dual-frame inspection: run `python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --voice-sec <voice_sec>` AND inspect extracted `start+5f`, `mid-beat`, and final `2.5s` JPGs via `read_file`. If ANY hard gate fails (especially `has_brand_outro=false`), run **at most 1** surgical fix/re-render pass; if it still fails, DO NOT mark `awaiting_approval` — call `job_queue.py fail {qid} --error "qa_failed:<exact failed checks>"` and notify Telegram.
 11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.
 12. Write `sources_used.txt`, save `compliance.json`, prepend entry to `studio_v14/recent_styles.json` (max 5), sync Supabase (`boardroom_engine/cloud_sync.py`).
-13. Generate `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`) and upload final MP4 to Telegram via `send_telegram_video` with caption prefixed EXACTLY with `[LOCAL v15]`.
+13. Generate local `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`). Do NOT manually send `Ready for Review` or duplicate `sendVideo` — Step 15 `--ship-meta` delivers the playable video, Vault `#FINAL_VIDEO` archive, and single approval card!
 14. Finalize Supabase queue row FIRST (so `seo_json` is saved before the approval card is built):
     python studio_v14/job_queue.py complete {qid} --status {final_status} --runner antigravity_local --job-id <job_id> --mb <size_mb> --sec <duration_sec> --cover-url "<url>" --compliance-status "<PASS|WARN>" --seo-file "<seo_package.json>" --compliance-file "<compliance.json>"
-15. Upload MP4 to Supabase `rendered-videos` bucket (non-fatal if missing; auto-deleted after publish), publish `chapter_dossier.md` to Vault channel, AND send the unified approval card (`Approve & Auto-Post` / `Post Now` / `Edit Caption` / `Request Edit` / `Reject`):
+15. Upload MP4 to Supabase `rendered-videos`, archive `#FINAL_VIDEO` to Vault channel, send playable video to bot chat, AND send the unified idempotent approval card:
     python scripts/local_hybrid_worker.py --ship-meta {qid} --job-id <job_id> --mp4 "<final_mp4_path>" --title "<yt_title>"
 """
 
@@ -654,41 +834,95 @@ def _check_queue_row_status(queue_id: int) -> str:
     return ""
 
 
+def _parse_ls_host_port(addr: str) -> Optional[Tuple[str, int]]:
+    """Parse ANTIGRAVITY_LS_ADDRESS ('host:port', '[::1]:port', or URL) into (host, port)."""
+    raw = str(addr or "").strip()
+    if not raw:
+        return None
+    if "://" in raw:
+        raw = raw.split("://", 1)[1]
+    raw = raw.split("/", 1)[0].strip()
+    if raw.startswith("["):
+        end_br = raw.find("]")
+        if end_br == -1 or end_br + 1 >= len(raw) or raw[end_br + 1] != ":":
+            return None
+        host = raw[1:end_br].strip()
+        port_s = raw[end_br + 2 :].strip()
+    elif ":" in raw:
+        host, port_s = raw.rsplit(":", 1)
+        host = host.strip()
+        port_s = port_s.strip()
+    else:
+        return None
+    if not host or not port_s.isdigit():
+        return None
+    port = int(port_s)
+    if not (1 <= port <= 65535):
+        return None
+    return host, port
+
+
+def _is_ls_reachable(addr: str, timeout: float = 1.5) -> bool:
+    """Quick TCP reachability check so stale ports never claim jobs or burn retries."""
+    hp = _parse_ls_host_port(addr)
+    if hp is None:
+        return False
+    host, port = hp
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def _resolve_agent_runtime_env(env: Dict[str, str]) -> Tuple[bool, Dict[str, str], str]:
-    """Resolve documented Antigravity env vars safely.
+    """Resolve Antigravity env vars with TCP reachability check and hub_*.json auto-discovery.
 
     Order:
-      1. Live process os.environ (auto-refreshes gitignored _state/agent_env.local silently)
-      2. Gitignored _state/agent_env.local (JSON or KEY=VALUE)
+      1. Live process os.environ (persists atomically to _state/agent_env.local only if reachable)
+      2. Gitignored _state/agent_env.local (re-read fresh from disk on every call)
       3. .env (load_env())
-    Never prints secrets or probes undocumented local services.
+      4. Newest TCP-reachable daemon/hub_*.json (updates _state/agent_env.local atomically)
+    Never prints or logs tokens/secrets.
     """
     child_env = os.environ.copy()
     live_addr = str(child_env.get("ANTIGRAVITY_LS_ADDRESS") or "").strip()
     live_csrf = str(child_env.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
     live_proj = str(child_env.get("ANTIGRAVITY_PROJECT_ID") or "").strip()
-    if live_addr and live_csrf:
+    if live_addr and live_csrf and _is_ls_reachable(live_addr, timeout=1.5):
         _persist_agent_env_local(live_addr, live_csrf, live_proj)
-    else:
-        cached = _read_agent_env_local()
-        for key in ("ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID"):
-            if not str(child_env.get(key) or "").strip() and cached.get(key):
-                child_env[key] = cached[key]
-
-    for key in ("ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID"):
-        if not str(child_env.get(key) or "").strip() and str(env.get(key) or "").strip():
-            child_env[key] = str(env[key]).strip()
-
-    has_addr = bool(str(child_env.get("ANTIGRAVITY_LS_ADDRESS") or "").strip())
-    has_csrf = bool(str(child_env.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip())
-    if has_addr and has_csrf:
         return True, child_env, "antigravity_env_ready"
-    missing = [
-        name
-        for name, ok in (("ANTIGRAVITY_LS_ADDRESS", has_addr), ("ANTIGRAVITY_CSRF_TOKEN", has_csrf))
-        if not ok
-    ]
-    return False, child_env, f"missing:{','.join(missing)}"
+
+    cached = _read_agent_env_local()
+    cand_addr = str(cached.get("ANTIGRAVITY_LS_ADDRESS") or env.get("ANTIGRAVITY_LS_ADDRESS") or "").strip()
+    cand_csrf = str(cached.get("ANTIGRAVITY_CSRF_TOKEN") or env.get("ANTIGRAVITY_CSRF_TOKEN") or "").strip()
+    cand_proj = str(cached.get("ANTIGRAVITY_PROJECT_ID") or env.get("ANTIGRAVITY_PROJECT_ID") or "").strip()
+    if cand_addr and cand_csrf and _is_ls_reachable(cand_addr, timeout=1.5):
+        child_env["ANTIGRAVITY_LS_ADDRESS"] = cand_addr
+        child_env["ANTIGRAVITY_CSRF_TOKEN"] = cand_csrf
+        if cand_proj:
+            child_env["ANTIGRAVITY_PROJECT_ID"] = cand_proj
+        return True, child_env, "antigravity_env_ready"
+
+    hub_hit = _discover_live_hub(timeout=1.5)
+    if hub_hit is not None:
+        hub_addr, hub_csrf = hub_hit
+        _persist_agent_env_local(hub_addr, hub_csrf, cand_proj or live_proj)
+        child_env["ANTIGRAVITY_LS_ADDRESS"] = hub_addr
+        child_env["ANTIGRAVITY_CSRF_TOKEN"] = hub_csrf
+        eff_proj = cand_proj or live_proj or str(cached.get("ANTIGRAVITY_PROJECT_ID") or "")
+        if eff_proj:
+            child_env["ANTIGRAVITY_PROJECT_ID"] = eff_proj
+        return True, child_env, f"hub_discovered:{hub_addr}"
+
+    if not (cand_addr or live_addr) or not (cand_csrf or live_csrf):
+        missing = [
+            name
+            for name, ok in (("ANTIGRAVITY_LS_ADDRESS", bool(cand_addr or live_addr)), ("ANTIGRAVITY_CSRF_TOKEN", bool(cand_csrf or live_csrf)))
+            if not ok
+        ]
+        return False, child_env, f"missing:{','.join(missing)}"
+    return False, child_env, f"unreachable:{cand_addr or live_addr or 'no_hub_reachable'}"
 
 
 def _actionable_missing_env_msg(reason: str) -> str:

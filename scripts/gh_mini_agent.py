@@ -48,7 +48,7 @@ if str(ROOT_DIR) not in sys.path:
 from boardroom_engine.boardroom import run_boardroom_session  # noqa: E402
 from boardroom_engine.brains import call_agent_json, load_env  # noqa: E402
 from boardroom_engine.cloud_sync import sync_audit_bundle  # noqa: E402
-from boardroom_engine.commander import send_telegram_alert, send_telegram_video  # noqa: E402
+from boardroom_engine.commander import send_telegram_alert, send_telegram_video, send_telegram_video_meta  # noqa: E402
 from studio_v14 import compliance_agent, job_queue, seo_packager  # noqa: E402
 from studio_v14.telemetry import emit_event  # noqa: E402
 from v2_studio.voice_engine import synthesize_v2_audio  # noqa: E402
@@ -2830,26 +2830,54 @@ def _try_surgical_studio_kit_edit(
         emit_event(queue_id, "uploading", 95, f"Uploading surgical edit (Beat(s) {beat_lbl}) to Telegram", job_id=new_job_id, env=env)
         mb = round(out_mp4.stat().st_size / (1024 * 1024), 2)
         caption = f"[GH SURGICAL EDIT · Beat {beat_lbl}] {seo_pkg.get('yt_title') or topic}\nPolicy: {comp_res.get('status','WARN')} ({comp_res.get('score',0)}) | {total_sec:.1f}s | {mb:.1f} MB"
-        ok_tg, tg_info = send_telegram_video(out_mp4, caption=caption, env=env, width=1080, height=1920, duration=int(round(total_sec)))
+        ok_tg, tg_info, tg_meta = send_telegram_video_meta(out_mp4, caption=caption, env=env, width=1080, height=1920, duration=int(round(total_sec)))
         if not ok_tg:
             raise RuntimeError(f"telegram_upload_failed:{tg_info}")
+        if tg_meta.get("file_id"):
+            seo_pkg["tg_video_file_id"] = tg_meta["file_id"]
+        if tg_meta.get("message_id"):
+            seo_pkg["tg_video_msg_id"] = int(tg_meta["message_id"])
+
+        if queue_id and str(comp_res.get("status") or "").upper() not in ("QA_FAILED", "BLOCK"):
+            try:
+                from brain.video_archive import archive_final_episode_to_vault
+                _v_res = archive_final_episode_to_vault(
+                    local_mp4=out_mp4, queue_id=queue_id, niche=niche, topic=topic,
+                    duration_sec=total_sec, job_id=new_job_id, existing_seo=seo_pkg, env=env,
+                )
+                if _v_res.get("vault_video_file_id"):
+                    seo_pkg["vault_video_file_id"] = _v_res["vault_video_file_id"]
+                if _v_res.get("vault_video_msg_id"):
+                    seo_pkg["vault_video_msg_id"] = int(_v_res["vault_video_msg_id"])
+                if _v_res.get("vault_channel_id"):
+                    seo_pkg["vault_channel_id"] = _v_res["vault_channel_id"]
+            except Exception:
+                pass
 
         if queue_id and env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID"):
             try:
                 import httpx as _hx
-                _card = build_approval_card_payload(
-                    queue_id,
-                    title=str(seo_pkg.get("yt_title") or ""),
-                    seo=seo_pkg,
-                    runner="github_mini_agent",
-                    job_id=new_job_id,
-                    env=env,
-                )
-                _hx.post(
-                    f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN'].strip()}/sendMessage",
-                    json={"chat_id": env["TELEGRAM_CHAT_ID"].strip(), "disable_web_page_preview": True, **_card},
-                    timeout=15.0,
-                )
+                _row_now = job_queue.get_job_row(queue_id, env=env) or {}
+                _seo_now = _row_now.get("seo_json") if isinstance(_row_now.get("seo_json"), dict) else {}
+                if not (_seo_now.get("review_notified_at") or _seo_now.get("tg_review_msg_id")):
+                    _card = build_approval_card_payload(
+                        queue_id,
+                        title=str(seo_pkg.get("yt_title") or ""),
+                        seo=seo_pkg,
+                        runner="github_mini_agent",
+                        job_id=new_job_id,
+                        env=env,
+                    )
+                    _cr = _hx.post(
+                        f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN'].strip()}/sendMessage",
+                        json={"chat_id": env["TELEGRAM_CHAT_ID"].strip(), "disable_web_page_preview": True, **_card},
+                        timeout=15.0,
+                    )
+                    if _cr.status_code == 200 and (_cr.json() or {}).get("ok"):
+                        seo_pkg["review_notified_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        _mid = int(((_cr.json().get("result") or {}).get("message_id") or 0))
+                        if _mid:
+                            seo_pkg["tg_review_msg_id"] = _mid
             except Exception:
                 pass
 
@@ -4093,29 +4121,57 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
         qa_badge = "Vision QA PASS" if str(vision_status).startswith("VISION_QA_PASS") else str(vision_status)
         self_check_line = f"✅ Self-Check: 1080x1920 · Audio OK · {qa_badge}"
         caption = f"[GH FALLBACK] {seo_pkg['yt_title']}\nPolicy: {comp_res['status']} ({comp_res['score']}) | {total_sec:.1f}s | {mb:.1f} MB\n{self_check_line}"
-        ok_tg, tg_info = send_telegram_video(out_mp4, caption=caption, env=env, width=1080, height=1920, duration=int(round(total_sec)))
+        ok_tg, tg_info, tg_meta = send_telegram_video_meta(out_mp4, caption=caption, env=env, width=1080, height=1920, duration=int(round(total_sec)))
         if not ok_tg:
             raise RuntimeError(f"telegram_upload_failed:{tg_info}")
+        if tg_meta.get("file_id"):
+            seo_pkg["tg_video_file_id"] = tg_meta["file_id"]
+        if tg_meta.get("message_id"):
+            seo_pkg["tg_video_msg_id"] = int(tg_meta["message_id"])
 
-        # Attach Phase 3B inline action buttons when tied to an episode_queue row
+        if queue_id and str(comp_res.get("status") or "").upper() not in ("QA_FAILED", "BLOCK"):
+            try:
+                from brain.video_archive import archive_final_episode_to_vault
+                _v_res = archive_final_episode_to_vault(
+                    local_mp4=out_mp4, queue_id=queue_id, niche=niche, topic=topic,
+                    duration_sec=total_sec, job_id=job_id, existing_seo=seo_pkg, env=env,
+                )
+                if _v_res.get("vault_video_file_id"):
+                    seo_pkg["vault_video_file_id"] = _v_res["vault_video_file_id"]
+                if _v_res.get("vault_video_msg_id"):
+                    seo_pkg["vault_video_msg_id"] = int(_v_res["vault_video_msg_id"])
+                if _v_res.get("vault_channel_id"):
+                    seo_pkg["vault_channel_id"] = _v_res["vault_channel_id"]
+            except Exception:
+                pass
+
+        # Attach Phase 3B inline action buttons strictly once when tied to an episode_queue row
         if queue_id and env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID"):
             try:
                 from scripts.social_sync import build_approval_card_payload
-                _card = build_approval_card_payload(
-                    queue_id,
-                    title=str(seo_pkg.get("yt_title") or ""),
-                    seo=seo_pkg,
-                    runner="github_mini_agent",
-                    job_id=job_id,
-                    env=env,
-                )
-                if isinstance(_card, dict) and isinstance(_card.get("text"), str) and "Self-Check:" not in _card["text"]:
-                    _card = {**_card, "text": f"{_card['text'].rstrip()}\n{self_check_line}"}
-                httpx.post(
-                    f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN'].strip()}/sendMessage",
-                    json={"chat_id": env["TELEGRAM_CHAT_ID"].strip(), "disable_web_page_preview": True, **_card},
-                    timeout=15.0,
-                )
+                _row_now = job_queue.get_job_row(queue_id, env=env) or {}
+                _seo_now = _row_now.get("seo_json") if isinstance(_row_now.get("seo_json"), dict) else {}
+                if not (_seo_now.get("review_notified_at") or _seo_now.get("tg_review_msg_id")):
+                    _card = build_approval_card_payload(
+                        queue_id,
+                        title=str(seo_pkg.get("yt_title") or ""),
+                        seo=seo_pkg,
+                        runner="github_mini_agent",
+                        job_id=job_id,
+                        env=env,
+                    )
+                    if isinstance(_card, dict) and isinstance(_card.get("text"), str) and "Self-Check:" not in _card["text"]:
+                        _card = {**_card, "text": f"{_card['text'].rstrip()}\n{self_check_line}"}
+                    _cr = httpx.post(
+                        f"https://api.telegram.org/bot{env['TELEGRAM_BOT_TOKEN'].strip()}/sendMessage",
+                        json={"chat_id": env["TELEGRAM_CHAT_ID"].strip(), "disable_web_page_preview": True, **_card},
+                        timeout=15.0,
+                    )
+                    if _cr.status_code == 200 and (_cr.json() or {}).get("ok"):
+                        seo_pkg["review_notified_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                        _mid = int(((_cr.json().get("result") or {}).get("message_id") or 0))
+                        if _mid:
+                            seo_pkg["tg_review_msg_id"] = _mid
             except Exception:
                 pass
 

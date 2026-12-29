@@ -206,6 +206,104 @@ def archive_rendered_video(
     return entry
 
 
+def archive_final_episode_to_vault(
+    *,
+    local_mp4: Path,
+    queue_id: int,
+    niche: str,
+    topic: str,
+    duration_sec: float = 0.0,
+    job_id: str = "",
+    existing_seo: Optional[Dict[str, Any]] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Archive a completed, QA-passed final episode MP4 to TELEGRAM_VAULT_CHANNEL_ID with strict dedup."""
+    e = env or {}
+    seo_d = existing_seo if isinstance(existing_seo, dict) else {}
+    if seo_d.get("vault_video_file_id") and seo_d.get("vault_video_msg_id"):
+        return {
+            "ok": True,
+            "skipped": "already_archived_in_seo",
+            "vault_video_file_id": str(seo_d["vault_video_file_id"]),
+            "vault_video_msg_id": int(seo_d["vault_video_msg_id"]),
+            "vault_channel_id": str(seo_d.get("vault_channel_id") or ""),
+        }
+    vp = Path(local_mp4)
+    if not vp.is_file():
+        return {"ok": False, "error": "video_file_missing"}
+    if queue_id:
+        for arc in load_master_archive():
+            if int(arc.get("draft_id") or 0) == int(queue_id) and arc.get("tg_file_id") and arc.get("tg_message_id"):
+                return {
+                    "ok": True,
+                    "skipped": "already_archived_in_master",
+                    "vault_video_file_id": str(arc["tg_file_id"]),
+                    "vault_video_msg_id": int(arc["tg_message_id"]),
+                    "vault_channel_id": str(arc.get("tg_channel_id") or ""),
+                }
+
+    # Temporarily hydrate os.environ if caller passed env dict (never logs secrets)
+    prev_env = {}
+    for k in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "TELEGRAM_VAULT_CHANNEL_ID", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_KEY"):
+        if e.get(k) and not os.getenv(k):
+            prev_env[k] = None
+            os.environ[k] = str(e[k]).strip()
+    try:
+        tok, vault_cid, vault_title = resolve_media_vault_target()
+        dur_str = f"{float(duration_sec or 0.0):.1f}s" if duration_sec else "n/a"
+        cap = f"#FINAL_VIDEO | #{int(queue_id)} | {str(niche or 'general').strip()} | {str(topic or vp.name).strip()[:140]} | {dur_str}"
+        data: Dict[str, str] = {"chat_id": vault_cid, "caption": cap[:950], "supports_streaming": "true"}
+        if duration_sec and int(round(duration_sec)) > 0:
+            data["duration"] = str(int(round(duration_sec)))
+        with httpx.Client(timeout=120.0) as client:
+            with vp.open("rb") as fh:
+                r = client.post(
+                    f"https://api.telegram.org/bot{tok}/sendVideo",
+                    data=data,
+                    files={"video": (vp.name, fh, "video/mp4")},
+                )
+        if r.status_code != 200 or not (r.json() or {}).get("ok"):
+            return {"ok": False, "error": f"HTTP_{r.status_code}:{r.text[:140]}"}
+        res = r.json().get("result") or {}
+        vid_obj = res.get("video") or res.get("document") or {}
+        fid = str(vid_obj.get("file_id") or "")
+        mid = int(res.get("message_id") or 0)
+        if not fid:
+            return {"ok": False, "error": "missing_file_id"}
+        cur = load_master_archive()
+        fname = f"{job_id}_{vp.name}" if job_id else vp.name
+        cur = [x for x in cur if x.get("filename") != fname and int(x.get("draft_id") or -1) != int(queue_id or -2)]
+        cur.insert(0, {
+            "id": f"arc_q{queue_id}_{vp.name}" if queue_id else f"arc_{fname}",
+            "filename": fname,
+            "topic": str(topic or vp.name)[:180],
+            "niche": str(niche or "general"),
+            "draft_id": int(queue_id or 0),
+            "duration_sec": round(float(duration_sec or 0.0), 2),
+            "status": "tg_archived",
+            "created_at": datetime.now(IST).isoformat(timespec="seconds"),
+            "tg_file_id": fid,
+            "tg_message_id": mid,
+            "tg_channel_id": vault_cid,
+            "tg_channel_title": vault_title,
+        })
+        save_master_archive(cur)
+        return {
+            "ok": True,
+            "skipped": "",
+            "vault_video_file_id": fid,
+            "vault_video_msg_id": mid,
+            "vault_channel_id": vault_cid,
+            "vault_channel_title": vault_title,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}:{str(exc)[:140]}"}
+    finally:
+        for k, v in prev_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+
+
 def _parse_filename_meta(name: str) -> Tuple[str, str]:
     m = re.match(r"(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})_(?:r\d+_)?(.+)\.mp4$", name)
     if m:

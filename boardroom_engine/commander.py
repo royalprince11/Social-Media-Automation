@@ -53,27 +53,28 @@ def send_telegram_alert(text: str, env: Optional[Dict[str, str]] = None) -> Tupl
         return False, type(exc).__name__
 
 
-def send_telegram_video(
+def send_telegram_video_meta(
     video_path: Any,
     caption: str = "",
     env: Optional[Dict[str, str]] = None,
     width: int = 1080,
     height: int = 1920,
     duration: int = 0,
-) -> Tuple[bool, str]:
-    """Upload a rendered MP4 directly to Telegram via Bot API sendVideo (<= 50 MB limit)."""
+    chat_id_override: str = "",
+) -> Tuple[bool, str, Dict[str, Any]]:
+    """Upload a rendered MP4 to Telegram via sendVideo (<= 50 MB) and return (ok, info, {file_id, message_id})."""
     from pathlib import Path as _P
     env = env or load_env()
     tok = env.get("TELEGRAM_BOT_TOKEN", "").strip()
-    cid = env.get("TELEGRAM_CHAT_ID", "").strip()
+    cid = str(chat_id_override or env.get("TELEGRAM_CHAT_ID", "")).strip()
     if not tok or not cid:
-        return False, "telegram_not_configured"
+        return False, "telegram_not_configured", {}
     vp = _P(video_path)
     if not vp.is_file():
-        return False, "video_file_missing"
+        return False, "video_file_missing", {}
     mb = vp.stat().st_size / (1024 * 1024)
     if mb > 49.5:
-        return False, f"file_too_large_{mb:.1f}MB_limit_50MB"
+        return False, f"file_too_large_{mb:.1f}MB_limit_50MB", {}
     data = {
         "chat_id": cid,
         "caption": str(caption or "")[:1020],
@@ -92,10 +93,32 @@ def send_telegram_video(
                 timeout=httpx.Timeout(120.0, connect=15.0, write=120.0, read=60.0),
             )
         if r.status_code == 200 and r.json().get("ok"):
-            return True, f"sent_{mb:.1f}MB"
-        return False, f"HTTP_{r.status_code}:{r.text[:140]}"
+            res = r.json().get("result") or {}
+            vid_obj = res.get("video") or res.get("document") or {}
+            meta = {
+                "file_id": str(vid_obj.get("file_id") or ""),
+                "message_id": int(res.get("message_id") or 0),
+                "chat_id": cid,
+            }
+            return True, f"sent_{mb:.1f}MB", meta
+        return False, f"HTTP_{r.status_code}:{r.text[:140]}", {}
     except Exception as exc:
-        return False, type(exc).__name__
+        return False, type(exc).__name__, {}
+
+
+def send_telegram_video(
+    video_path: Any,
+    caption: str = "",
+    env: Optional[Dict[str, str]] = None,
+    width: int = 1080,
+    height: int = 1920,
+    duration: int = 0,
+) -> Tuple[bool, str]:
+    """Upload a rendered MP4 directly to Telegram via Bot API sendVideo (<= 50 MB limit)."""
+    ok, info, _meta = send_telegram_video_meta(
+        video_path, caption=caption, env=env, width=width, height=height, duration=duration
+    )
+    return ok, info
 
 
 def run_full_health_check(env: Optional[Dict[str, str]] = None) -> Dict[str, Any]:

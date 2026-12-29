@@ -19,7 +19,22 @@ import {
   sendTelegram as _cmdSendTg,
 } from "./commander.js";
 import { dispatchEditorialWorkflow as _dispatchEditorial } from "./boardroom.js";
-import { runSharedBrain, handleEpisodeCallbackAction, executeBrainTool, getRenderPolicy, isAdOrSponsoredCopy, scoreIndiaRelevance, resolveRunnerOverride, LOCAL_WORKER_OFFLINE_HELP } from "../_lib/brain.js";
+import {
+  buildRescheduleMenuPayload,
+  executeBrainTool,
+  getDailyPostCap,
+  getRenderPolicy,
+  handleEpisodeCallbackAction,
+  isAdOrSponsoredCopy,
+  LOCAL_WORKER_OFFLINE_HELP,
+  parseScheduleDateIst,
+  performRescheduleWithCapCheck,
+  performSwapSchedule,
+  performUnapproveHold,
+  resolveRunnerOverride,
+  runSharedBrain,
+  scoreIndiaRelevance,
+} from "../_lib/brain.js";
 import { addWatchlistCreator, isInstagramConnected, loadWatchlist, removeWatchlistCreator } from "./watchlist.js";
 
 const INPUT_MAP = {"action": "action", "niche": "niche", "topic": "topic", "style": "style", "cfg": "run_config_json", "cat": "custom_category"};
@@ -1050,22 +1065,50 @@ async function processTelegramUpdate(update, env, origin = "") {
       const _cArg = _cText.slice(_cParts[0].length).trim();
       if (_cCmd === "/health" || _cCmd === "/status") {
         const [_h, _q, _w] = await Promise.all([_cmdHealth(env), getEpisodeQueueSummary(env), getLocalWorkerHeartbeat(env, 240)]);
+        const _activeCnt = (_q.counts?.claimed_local || 0) + (_q.counts?.claimed_gh || 0);
+        const _wLine = _activeCnt > 0
+          ? `[LAPTOP WORKER] RENDERING (${_activeCnt} active job(s))`
+          : `[LAPTOP WORKER] ${_w.online ? `ONLINE (${_w.age_sec}s ago, Antigravity ready)` : `OFFLINE (${_w.reason}${_w.age_sec !== null ? `, ${_w.age_sec}s ago` : ""})\n${LOCAL_WORKER_OFFLINE_HELP}`}`;
         const _lines = [`[COMMANDER CLOUD · ${_h.score}]`];
         for (const [_k, _v] of Object.entries(_h.checks)) {
           _lines.push(`• ${_k}: ${_v.ok ? "OK" : "FAIL"} (${_v.detail})`);
         }
-        _lines.push(
-          "",
-          `[LAPTOP WORKER] ${_w.online ? `ONLINE (${_w.age_sec}s ago, Antigravity ready)` : `OFFLINE (${_w.reason}${_w.age_sec !== null ? `, ${_w.age_sec}s ago` : ""})\n${LOCAL_WORKER_OFFLINE_HELP}`}`,
-          "[HYBRID EPISODE QUEUE]"
-        );
+        _lines.push("", _wLine, "[HYBRID EPISODE QUEUE]");
         if (_q.ok) {
-          _lines.push(`• Pending: ${_q.counts.pending || 0} | Local Active: ${_q.counts.claimed_local || 0} | GH Active: ${_q.counts.claimed_gh || 0}`);
-          _lines.push(`• Completed Today (IST): ${_q.completedToday} | Failed: ${_q.counts.failed || 0}`);
+          _lines.push(`• Rendering: ${_activeCnt} | Pending: ${_q.counts.pending || 0} | Awaiting: ${_q.counts.awaiting_approval || 0}`);
+          _lines.push(`• Scheduled: ${_q.counts.scheduled || 0} | Done Today (IST): ${_q.completedToday} | Failed: ${_q.counts.failed || 0}`);
         } else {
           _lines.push(`• Queue unavailable: ${_q.missingTable ? "run studio_v14/episode_queue.sql" : _q.error}`);
         }
         await _cmdSendTg(env, _lines.join("\n"), _cChatId);
+        return;
+      }
+      if (_cCmd === "/schedule") {
+        const [_sRes, _cap] = await Promise.all([
+          sbRest(env, "episode_queue?status=in.(scheduled,approved)&select=id,topic,niche,status,scheduled_for&order=scheduled_for.asc&limit=12"),
+          getDailyPostCap(env, sbRest),
+        ]);
+        const _rows = _sRes.ok && Array.isArray(_sRes.data) ? _sRes.data : [];
+        if (!_rows.length) {
+          await _cmdSendTg(env, `📅 Schedule khaali hai (Daily cap: ${_cap}/day).`, _cChatId);
+          return;
+        }
+        const _istFmt = (iso) => {
+          if (!iso) return "immediate";
+          const d = new Date(Date.parse(iso) + 330 * 60000);
+          const p = (n) => String(n).padStart(2, "0");
+          return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} IST`;
+        };
+        const _sl = [`📅 Upcoming Schedule (${_rows.length} · cap ${_cap}/day):`, ""];
+        const _kb = [];
+        for (const _r of _rows.slice(0, 8)) {
+          _sl.push(`• #${_r.id} [${_istFmt(_r.scheduled_for)}] ${String(_r.topic || "").slice(0, 56)}`);
+          _kb.push([
+            { text: `📅 Resched #${_r.id}`, callback_data: `eq_resched_menu:${_r.id}` },
+            { text: `⏸️ Hold #${_r.id}`, callback_data: `eq_unapprove:${_r.id}` },
+          ]);
+        }
+        await tgApi(tg.token, "sendMessage", { chat_id: _cChatId, text: _sl.join("\n"), reply_markup: { inline_keyboard: _kb } });
         return;
       }
       if (_cCmd === "/queue") {
@@ -1616,16 +1659,100 @@ async function processTelegramUpdate(update, env, origin = "") {
         });
         return;
       }
+      if (cmd === "eq_resched_menu") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Reschedule #${draftId}` });
+        const menu = buildRescheduleMenuPayload(draftId);
+        await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: menu.text, reply_markup: menu.reply_markup });
+        return;
+      }
+      if (cmd === "eq_rcustom") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Send date/time" });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: `[RESCHEDULE #${draftId}]\nNayi date aur IST time reply karke bhejo (e.g. "30 Dec 7:30 pm" ya "2026-12-31 19:00"):`,
+          reply_markup: { force_reply: true, selective: true },
+        });
+        return;
+      }
+      if (cmd === "eq_rcan") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Cancelled" });
+        if (cq.message?.message_id) {
+          await tgApi(tg.token, "editMessageText", { chat_id: chatId, message_id: cq.message.message_id, text: `❌ Reschedule cancelled for #${draftId}.` });
+        }
+        return;
+      }
+      if (cmd === "eq_need_approve") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Pehle Approve dabao (#${draftId})!`, show_alert: true });
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: `🔒 Queue #${draftId} abhi awaiting_approval (unapproved) hai. Reschedule karne se pehle Approve dabao.`,
+          reply_markup: { inline_keyboard: [[{ text: `✅ Approve #${draftId}`, callback_data: `eq_approve:${draftId}` }, { text: "❌ Cancel", callback_data: `eq_rcan:${draftId}` }]] },
+        });
+        return;
+      }
+      if (cmd === "eq_rset" || cmd === "eq_rforce") {
+        const isForce = cmd === "eq_rforce";
+        const parts = String(cq.data || "").split(":");
+        const ds = String(parts[2] || "");
+        const ts = String(parts[3] || "1930");
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: isForce ? "Forcing slot..." : "Checking cap..." });
+        if (!/^\d{8}$/.test(ds)) {
+          await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Invalid date for #${draftId}.` });
+          return;
+        }
+        const dateKey = `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)}`;
+        const hh = /^\d{4}$/.test(ts) ? Number(ts.slice(0, 2)) : 19;
+        const mm = /^\d{4}$/.test(ts) ? Number(ts.slice(2, 4)) : 30;
+        const rRes = await performRescheduleWithCapCheck(env, sbRest, { queueId: draftId, dateKey, hh, mm, overrideCap: isForce });
+        if (rRes.ok && cq.message?.message_id) {
+          await tgApi(tg.token, "editMessageReplyMarkup", { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        }
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: rRes.summary || "Done.",
+          ...(rRes.reply_markup ? { reply_markup: rRes.reply_markup } : {}),
+        });
+        return;
+      }
+      if (cmd === "eq_rswap") {
+        const otherId = Number(extraArg || 0);
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Swapping #${draftId} ⇄ #${otherId}...` });
+        const sRes = await performSwapSchedule(env, sbRest, draftId, otherId);
+        if (sRes.ok && cq.message?.message_id) {
+          await tgApi(tg.token, "editMessageReplyMarkup", { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        }
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: sRes.summary || "Done.",
+          ...(sRes.reply_markup ? { reply_markup: sRes.reply_markup } : {}),
+        });
+        return;
+      }
+      if (cmd === "eq_unapprove") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Holding #${draftId}...` });
+        const uRes = await performUnapproveHold(env, sbRest, draftId);
+        if (uRes.ok && cq.message?.message_id) {
+          await tgApi(tg.token, "editMessageReplyMarkup", { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        }
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: uRes.summary || "Done.",
+          ...(uRes.reply_markup ? { reply_markup: uRes.reply_markup } : {}),
+        });
+        return;
+      }
       if (["eq_approve", "eq_schedule", "eq_post_now", "eq_reject"].includes(cmd)) {
         const eqAct = cmd.replace(/^eq_/, "");
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: `Processing ${eqAct.toUpperCase()} #${draftId}...` });
         const cbRes = await handleEpisodeCallbackAction({ env, queueId: draftId, action: eqAct });
-        await tgApi(tg.token, "answerCallbackQuery", {
-          callback_query_id: cq.id,
-          text: cbRes.ok ? `${eqAct.toUpperCase()} #${draftId}` : "Failed",
-        });
+        if (cbRes.ok && cq.message?.message_id) {
+          // Double-tap guard: clear stale inline buttons on the tapped card
+          await tgApi(tg.token, "editMessageReplyMarkup", { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        }
         await tgApi(tg.token, "sendMessage", {
           chat_id: chatId,
           text: cbRes.summary || (cbRes.ok ? `Queue #${draftId}: ${eqAct} done.` : `Failed: ${cbRes.error}`),
+          ...(cbRes.reply_markup ? { reply_markup: cbRes.reply_markup } : {}),
         });
         return;
       }
@@ -1876,6 +2003,19 @@ async function processTelegramUpdate(update, env, origin = "") {
       });
       return;
     }
+    // [PATCH] Direct handler for custom Reschedule force_reply (bypasses LLM)
+    const _reschedReplyMatch = replyText.match(/\[RESCHEDULE\s+#(\d+)\]/i);
+    if (_reschedReplyMatch && userText) {
+      const rqId = Number(_reschedReplyMatch[1]);
+      const parsedDt = parseScheduleDateIst(userText);
+      if (!parsedDt.ok) {
+        await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `❌ Date samajh nahi aayi for #${rqId}. Example: "30 Dec 7:30 pm" ya "2026-12-31 19:00".` });
+        return;
+      }
+      const rOut = await performRescheduleWithCapCheck(env, sbRest, { queueId: rqId, dateKey: parsedDt.dateKey, hh: parsedDt.hh, mm: parsedDt.mm, overrideCap: false });
+      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: rOut.summary || "Done.", ...(rOut.reply_markup ? { reply_markup: rOut.reply_markup } : {}) });
+      return;
+    }
     // [PATCH] Patch 5B: Direct handler for Morning Digest Add Topic reply
     const _mdAddMatch = replyText.match(/\[MORNING_ADD_TOPIC\s*\|\s*DATE=([0-9-]+)\]/i);
     if (_mdAddMatch && userText) {
@@ -1911,7 +2051,11 @@ async function processTelegramUpdate(update, env, origin = "") {
           }
         : null;
       const brainOut = await runSharedBrain({ env, source: "telegram", userText, replyTo, origin });
-      await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: brainOut.reply });
+      await tgApi(tg.token, "sendMessage", {
+        chat_id: chatId,
+        text: brainOut.reply,
+        ...(brainOut.reply_markup ? { reply_markup: brainOut.reply_markup } : {}),
+      });
       return;
     }
 

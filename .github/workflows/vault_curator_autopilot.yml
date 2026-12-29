@@ -34,6 +34,8 @@ env:
   TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
   TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
   TELEGRAM_VAULT_CHANNEL_ID: ${{ secrets.TELEGRAM_VAULT_CHANNEL_ID }}
+  # Keep Telegram Vault clean for #FINAL_VIDEO archives (Supabase vault_packs indexing still runs)
+  VAULT_POST_RESEARCH_TO_TG: "false"
 
 jobs:
   curate_vault_pack:
