@@ -139,8 +139,8 @@ def run_auto_approve(
     ok, _, rows, err = _sb_rest(
         "GET",
         "episode_queue?status=eq.awaiting_approval"
-        "&select=id,job_id,topic,topic_slug,niche,status,compliance_status,compliance_json,completed_at,created_at"
-        "&order=completed_at.asc&limit=20",
+        "&select=id,job_id,topic,topic_slug,niche,status,compliance_status,compliance_json,seo_json,edit_instructions,completed_at,created_at"
+        "&order=completed_at.asc&limit=40",
         env=e,
     )
     if not ok or not isinstance(rows, list):
@@ -182,6 +182,12 @@ def run_auto_approve(
 
         if not _is_strict_qa_pass(row):
             skipped.append({"id": qid, "reason": f"compliance_not_pass:{row.get('compliance_status')}"})
+            continue
+
+        _seo_obj = row.get("seo_json") if isinstance(row.get("seo_json"), dict) else {}
+        _einst_s = str(row.get("edit_instructions") or "").upper()
+        if bool(_seo_obj.get("is_evergreen_bank")) or "[EVERGREEN_BANK]" in _einst_s:
+            skipped.append({"id": qid, "reason": "evergreen_bank_hold"})
             continue
 
         blocking_edit = find_blocking_edit_job(row, edit_rows)

@@ -1088,6 +1088,24 @@ def enqueue_job(
     return {"ok": True, "deduped": False, "job": row}
 
 
+def get_job_priority_rank(row: Dict[str, Any]) -> int:
+    """Strict claim priority: 0=breaking/urgent, 1=manual, 2=night_batch, 3=evergreen_bank."""
+    niche = str(row.get("niche") or "").strip().lower()
+    src = str(row.get("source") or "").strip().lower()
+    jtype = str(row.get("job_type") or "create").strip().lower()
+    einst = str(row.get("edit_instructions") or "").upper()
+    seo = row.get("seo_json") if isinstance(row.get("seo_json"), dict) else {}
+    if "[EVERGREEN_BANK]" in einst or bool(seo.get("is_evergreen_bank")):
+        return 3
+    if "[PRIORITY:BREAKING]" in einst or niche in ("breaking_news", "breaking_disaster"):
+        return 0
+    if "[PRIORITY:MANUAL]" in einst or jtype == "edit_episode" or src in ("telegram", "web_ui"):
+        return 1
+    if "[NIGHT_BATCH]" in einst or src == "github_cron":
+        return 2
+    return 1
+
+
 def claim_next_job(
     runner_type: str,
     worker_id: str,
@@ -1098,7 +1116,7 @@ def claim_next_job(
     allow_local_override: bool = False,
     env: Optional[Dict[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Atomically claim one pending job matching runner_preference & dead-letter cap."""
+    """Atomically claim one pending job matching runner_preference, priority rank & dead-letter cap."""
     if respect_pause and is_automation_paused(env=env):
         print("[JOB_QUEUE] automation_paused=true — refusing claim.", flush=True)
         return None
@@ -1126,7 +1144,7 @@ def claim_next_job(
             f"&runner_preference={allowed_prefs}&retry_count=lte.{MAX_RETRY_COUNT}&limit=1"
         )
     else:
-        query = f"status=eq.pending&runner_preference={allowed_prefs}&retry_count=lte.{MAX_RETRY_COUNT}&order={order}&limit=12"
+        query = f"status=eq.pending&runner_preference={allowed_prefs}&retry_count=lte.{MAX_RETRY_COUNT}&order={order}&limit=30"
 
     ok, _, candidates, err = _rest_request("GET", TABLE, query, env=env)
     if not ok:
@@ -1134,6 +1152,12 @@ def claim_next_job(
         return None
     if not isinstance(candidates, list) or not candidates:
         return None
+
+    if target_queue_id is None:
+        candidates = sorted(
+            candidates,
+            key=lambda c: (get_job_priority_rank(c), str(c.get("created_at") or ""), int(c.get("id") or 0)),
+        )
 
     now_iso = _utc_iso()
     for cand in candidates:

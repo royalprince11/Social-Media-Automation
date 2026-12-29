@@ -137,6 +137,25 @@ jobs:
         if: github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *'
         run: python scripts/auto_approve_pending.py
 
+      - name: Morning Briefing [CALL] alarm & Evergreen Bank auto-fill (06:00-11:00 IST, fail-soft)
+        if: github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *'
+        continue-on-error: true
+        run: |
+          UTC_H=$(date -u +%-H)
+          if [ "$UTC_H" -ge 0 ] && [ "$UTC_H" -le 5 ]; then
+            python scripts/morning_digest.py --mode briefing
+          else
+            echo "[BRIEFING] Skipping outside morning window (${UTC_H} UTC)."
+          fi
+
+      - name: Unattended Health Alarms (YT OAuth refresh & 6h stale heartbeat, fail-soft)
+        if: github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *'
+        continue-on-error: true
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+        run: python scripts/morning_digest.py --mode health-alarms
+
       - name: Run Watchlist RSS Scanner (every 2h, fail-soft)
         if: github.event_name == 'schedule' && github.event.schedule == '*/30 * * * *'
         continue-on-error: true

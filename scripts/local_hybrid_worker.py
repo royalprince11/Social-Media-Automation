@@ -460,13 +460,14 @@ def ship_temp_video_and_buttons(
     row_topic = str(title or "").strip()
     row_dur = 0.0
     row_status = ""
+    row_einst = ""
 
     if queue_id:
         try:
             ok_r, _, rows, _ = job_queue._rest_request(
                 "GET",
                 job_queue.TABLE,
-                f"id=eq.{int(queue_id)}&select=id,status,job_id,topic,niche,duration_sec,compliance_status,compliance_json,seo_json&limit=1",
+                f"id=eq.{int(queue_id)}&select=id,status,job_id,topic,niche,duration_sec,compliance_status,compliance_json,seo_json,edit_instructions&limit=1",
                 env=env,
             )
             if ok_r and isinstance(rows, list) and rows:
@@ -476,6 +477,7 @@ def ship_temp_video_and_buttons(
                 row_topic = str(r0.get("topic") or row_topic)
                 row_dur = float(r0.get("duration_sec") or 0.0)
                 row_comp_status = str(r0.get("compliance_status") or "").strip().upper()
+                row_einst = str(r0.get("edit_instructions") or "")
                 if isinstance(r0.get("seo_json"), dict):
                     row_seo = dict(r0["seo_json"])
                 if isinstance(r0.get("compliance_json"), dict):
@@ -484,6 +486,8 @@ def ship_temp_video_and_buttons(
                     job_id = str(r0["job_id"]).strip()
         except Exception as exc:
             print(f"[LOCAL-WORKER WARN] ship_meta row read failed: {type(exc).__name__}", flush=True)
+
+    is_evergreen_bank = bool(row_seo.get("is_evergreen_bank")) or ("[EVERGREEN_BANK]" in row_einst.upper())
 
     # DB-backed idempotency guard: strictly send Ready for Review once per queue_id
     already_notified = bool(
@@ -565,6 +569,42 @@ def ship_temp_video_and_buttons(
 
     from scripts.social_sync import build_approval_card_payload, persist_review_metadata
     meta_patch: Dict[str, Any] = {}
+
+    # Background Evergreen Bank renders: archive to Vault with #EVERGREEN_BANK & skip main-chat review spam!
+    if is_evergreen_bank:
+        meta_patch["is_evergreen_bank"] = True
+        meta_patch["origin"] = "evergreen_bank"
+        meta_patch["bank_ready"] = row_comp_status not in ("QA_FAILED", "BLOCK")
+        if resolved_mp4.is_file() and row_comp_status not in ("QA_FAILED", "BLOCK"):
+            try:
+                from brain.video_archive import archive_final_episode_to_vault
+                v_res = archive_final_episode_to_vault(
+                    local_mp4=resolved_mp4,
+                    queue_id=queue_id,
+                    niche=row_niche,
+                    topic=row_topic,
+                    duration_sec=row_dur,
+                    job_id=job_id,
+                    tag="#EVERGREEN_BANK",
+                    existing_seo={**row_seo, **meta_patch},
+                    env=env,
+                )
+                out["vault_ok"] = bool(v_res.get("ok"))
+                out["vault_info"] = v_res.get("skipped") or v_res.get("error") or "archived"
+                if v_res.get("vault_video_file_id"):
+                    meta_patch["vault_video_file_id"] = v_res["vault_video_file_id"]
+                if v_res.get("vault_video_msg_id"):
+                    meta_patch["vault_video_msg_id"] = int(v_res["vault_video_msg_id"])
+                if v_res.get("vault_channel_id"):
+                    meta_patch["vault_channel_id"] = v_res["vault_channel_id"]
+            except Exception as v_exc:
+                out["vault_info"] = f"skipped:{type(v_exc).__name__}"
+        meta_patch["review_notified_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        persist_review_metadata(queue_id, meta_patch, env=env)
+        out["skipped"] = "evergreen_bank_silent_archive"
+        out["buttons_ok"] = True
+        print(f"[LOCAL-WORKER] Evergreen Bank #{queue_id} archived silently to Vault (ok={out['vault_ok']}).", flush=True)
+        return out
 
     # 3. Require playable video delivery to bot chat BEFORE sending Approve buttons
     has_prior_video = bool(row_seo.get("tg_video_file_id") and row_seo.get("tg_video_msg_id"))
@@ -1183,6 +1223,199 @@ def run_dry_run(env: Dict[str, str]) -> int:
     return 0 if (bat_ok and lock_ok) else 1
 
 
+def circuit_breaker_backoff_sec(consecutive_failures: int) -> int:
+    """Exponential backoff after 3+ consecutive API/Supabase/network errors (5m -> 15m -> 30m)."""
+    n = int(consecutive_failures or 0)
+    if n < 3:
+        return 0
+    if n == 3:
+        return 300
+    if n == 4:
+        return 900
+    return 1800
+
+
+def _get_idle_seconds() -> float:
+    if os.name != "nt":
+        return 0.0
+    try:
+        class _LASTINPUTINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+        lii = _LASTINPUTINFO()
+        lii.cbSize = ctypes.sizeof(_LASTINPUTINFO)
+        if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
+            ms = (ctypes.windll.kernel32.GetTickCount() - lii.dwTime) & 0xFFFFFFFF
+            return float(ms) / 1000.0
+    except Exception:
+        pass
+    return 0.0
+
+
+def is_within_night_batch_ist(now_dt: Optional[datetime] = None, window_cfg: Optional[Dict[str, str]] = None) -> bool:
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    now_ist = (now_dt or datetime.now(timezone.utc)).astimezone(ist_tz)
+    cfg = window_cfg if isinstance(window_cfg, dict) else {"start": "22:00", "end": "06:00"}
+    def _hm(s: Any, fb: int) -> int:
+        m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(s or ""))
+        return (int(m.group(1)) * 60 + int(m.group(2))) if m else fb
+    start_m = _hm(cfg.get("start"), 22 * 60)
+    end_m = _hm(cfg.get("end"), 6 * 60)
+    cur_m = now_ist.hour * 60 + now_ist.minute
+    if start_m > end_m:
+        return cur_m >= start_m or cur_m < end_m
+    return start_m <= cur_m < end_m
+
+
+def should_trigger_evergreen_bank(
+    *,
+    on_ac: bool,
+    paused: bool,
+    higher_priority_pending: int,
+    idle_sec: float,
+    bank_count: int,
+    bank_cap: int = 30,
+    idle_minutes: float = 10.0,
+) -> bool:
+    """Strictly allow Evergreen Bank render ONLY on AC + unpaused + idle>=10m + empty higher priorities + count<cap."""
+    return (
+        bool(on_ac)
+        and (not bool(paused))
+        and int(higher_priority_pending or 0) == 0
+        and float(idle_sec or 0.0) >= float(idle_minutes) * 60.0
+        and int(bank_count or 0) < int(bank_cap or 30)
+    )
+
+
+EVERGREEN_TOPIC_POOL: list[Tuple[str, str]] = [
+    ("How India's UPI handles 500 million transactions a day in 2 seconds", "tech_ai"),
+    ("Inside the engineering of India's Chenab Rail Bridge (world's highest)", "india_stories"),
+    ("Why submarine internet cables never break under ocean pressure", "tech_ai"),
+    ("The untold 1971 operation behind INS Vikrant in the Bay of Bengal", "history_culture"),
+    ("How ISRO slingshots spacecraft to Mars using almost zero fuel", "tech_ai"),
+    ("Why the Strait of Hormuz controls India's petrol price", "india_geopolitics"),
+    ("How a single bug in 1996 destroyed the $500M Ariane 5 rocket", "history_culture"),
+    ("How India's Aadhaar biometric deduplication checks 1.4 billion records", "tech_ai"),
+    ("Why airplanes fly in curved arcs instead of straight lines on maps", "tech_ai"),
+    ("The hidden psychology behind how UPI QR scams trick educated users", "finance_business"),
+    ("How gold bars stay locked in RBI's high-security vaults", "finance_business"),
+    ("Why Japan's bullet trains almost never derail during earthquakes", "tech_ai"),
+    ("How deep-sea oil rigs survive 100-foot cyclone waves", "india_stories"),
+    ("The secret engineering behind Delhi Metro's underground tunneling", "india_stories"),
+    ("How GPS satellites measure your exact location to within 3 meters", "tech_ai"),
+    ("Why containers transformed world trade more than airplanes", "finance_business"),
+    ("The 2004 Indian Ocean tsunami: how pressure sensors now save lives", "history_culture"),
+    ("How modern ATM cash cassettes foil theft with ink bombs", "finance_business"),
+    ("Why lithium batteries suddenly catch fire (thermal runaway explained)", "tech_ai"),
+    ("How India built its nuclear-powered submarine INS Arihant", "india_geopolitics"),
+    ("Why ancient stepwells in Rajasthan stay 10 degrees cooler in summer", "history_culture"),
+    ("How semiconductor lithography prints transistors smaller than a virus", "tech_ai"),
+    ("Why the Rupee-Dollar exchange rate moves every second", "finance_business"),
+    ("How Konkan Railway carved 91 tunnels through the Western Ghats", "india_stories"),
+    ("The Bermuda Triangle myth vs real oceanic methane and weather science", "history_culture"),
+    ("How satellite radar detects illegal oil spills across entire oceans", "tech_ai"),
+    ("Why airports paint runways with exact magnetic compass numbers", "tech_ai"),
+    ("How India's FASTag lane scans moving cars at 60 km/h", "india_stories"),
+    ("Why skyscraper tuned mass dampers stop towers from swaying", "tech_ai"),
+    ("How central banks fight inflation without crashing jobs", "finance_business"),
+]
+
+
+def _maybe_enqueue_evergreen_or_night_batch(env: Dict[str, str]) -> Optional[Dict[str, Any]]:
+    """Run Night Batch scan (22:00-06:00 IST) or enqueue 1 Evergreen Bank topic when strictly idle on AC."""
+    _pct, on_ac = _get_battery_status()
+    if not on_ac:
+        return None
+    if job_queue.is_automation_paused(env=env):
+        return None
+    ok_open, _, open_rows, _ = job_queue._rest_request(
+        "GET", job_queue.TABLE,
+        "status=in.(pending,claimed_local,claimed_gh)&select=id,status,source,niche,edit_instructions,seo_json&limit=50",
+        env=env,
+    )
+    if not ok_open:
+        return None
+    rows = open_rows if isinstance(open_rows, list) else []
+    higher_cnt = sum(1 for r in rows if job_queue.get_job_priority_rank(r) < 3)
+    if higher_cnt > 0:
+        return None
+
+    # Night batch window check (triggers watchlist_scanner once every 2h if next 2 days aren't full)
+    nb_win = job_queue.get_setting("night_batch_window_ist", {"start": "22:00", "end": "06:00"}, env=env)
+    if is_within_night_batch_ist(window_cfg=nb_win if isinstance(nb_win, dict) else None):
+        last_nb = str(job_queue.get_setting("last_night_batch_utc", "", env=env) or "")
+        should_nb = True
+        if last_nb:
+            try:
+                dt_nb = datetime.fromisoformat(last_nb.replace("Z", "+00:00"))
+                if dt_nb.tzinfo is None:
+                    dt_nb = dt_nb.replace(tzinfo=timezone.utc)
+                should_nb = (datetime.now(timezone.utc) - dt_nb).total_seconds() >= 7200
+            except Exception:
+                pass
+        if should_nb:
+            try:
+                job_queue.set_setting("last_night_batch_utc", datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), env=env)
+                from scripts import watchlist_scanner
+                watchlist_scanner.run_scan(env, dry_run=False)
+                print("[LOCAL-WORKER] Night Batch RSS scan complete.", flush=True)
+            except Exception as nb_exc:
+                print(f"[LOCAL-WORKER WARN] Night Batch skipped: {type(nb_exc).__name__}", flush=True)
+
+    # Anytime Evergreen Bank check (AC + unpaused + idle>=10m + count<30)
+    try:
+        bank_cap = int(job_queue.get_setting("evergreen_bank_cap", 30, env=env) or 30)
+    except Exception:
+        bank_cap = 30
+    try:
+        idle_min = float(job_queue.get_setting("evergreen_idle_minutes", 10, env=env) or 10)
+    except Exception:
+        idle_min = 10.0
+
+    ok_bk, _, bk_rows, _ = job_queue._rest_request(
+        "GET", job_queue.TABLE,
+        "status=in.(pending,claimed_local,awaiting_approval)&select=id,topic,seo_json,edit_instructions&limit=100",
+        env=env,
+    )
+    if not ok_bk:
+        return None
+    bk_list = bk_rows if isinstance(bk_rows, list) else []
+    bank_count = sum(
+        1 for r in bk_list
+        if (isinstance(r.get("seo_json"), dict) and r["seo_json"].get("is_evergreen_bank"))
+        or "[EVERGREEN_BANK]" in str(r.get("edit_instructions") or "").upper()
+    )
+    idle_sec = _get_idle_seconds()
+    if not should_trigger_evergreen_bank(
+        on_ac=on_ac, paused=False, higher_priority_pending=higher_cnt,
+        idle_sec=idle_sec, bank_count=bank_count, bank_cap=bank_cap, idle_minutes=idle_min,
+    ):
+        return None
+
+    # Already has a pending evergreen_bank job? Claim it directly instead of enqueueing another!
+    pending_bk = any("[EVERGREEN_BANK]" in str(r.get("edit_instructions") or "").upper() and r.get("status") == "pending" for r in bk_list)
+    if pending_bk:
+        return None
+    ok_all, _, hist_rows, _ = job_queue._rest_request("GET", job_queue.TABLE, "select=topic&order=id.desc&limit=150", env=env)
+    seen_topics = [str(x.get("topic") or "") for x in (hist_rows or []) if isinstance(x, dict)]
+    for cand_topic, cand_niche in EVERGREEN_TOPIC_POOL:
+        if any(job_queue.is_duplicate_topic(cand_topic, prev) for prev in seen_topics):
+            continue
+        enq = job_queue.enqueue_job(
+            cand_topic,
+            niche=cand_niche,
+            source="local_cli",
+            job_type="create",
+            edit_instructions="[EVERGREEN_BANK] Timeless explainer for backup Vault bank (Professor of How 3D / FactTechz style).",
+            runner_preference="local",
+            allow_duplicate=False,
+            env=env,
+        )
+        if enq.get("ok") and not enq.get("deduped"):
+            print(f"[LOCAL-WORKER] Evergreen Bank ({bank_count + 1}/{bank_cap}) queued: {cand_topic}", flush=True)
+            return enq.get("job")
+    return None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Local Antigravity Hybrid Worker (Heartbeat Laptop-First)")
     ap.add_argument("--once", action="store_true")
@@ -1220,6 +1453,7 @@ def main() -> int:
     else:
         whb.start()
 
+    consecutive_failures = 0
     try:
         while True:
             lock = SingleJobLock()
@@ -1252,6 +1486,10 @@ def main() -> int:
                         job = None
                     else:
                         job = job_queue.claim_next_job("local", wid, env=env)
+                        if not job and not args.once:
+                            _maybe_enqueue_evergreen_or_night_batch(env)
+                            job = job_queue.claim_next_job("local", wid, env=env)
+                    consecutive_failures = 0
                     if not job:
                         print("[LOCAL-WORKER] No claimable pending jobs (or automation_paused=true).", flush=True)
                         if args.once:
@@ -1261,17 +1499,20 @@ def main() -> int:
                         if args.once:
                             return rc
             except (httpx.HTTPError, OSError, socket.gaierror) as net_exc:
-                # Sleep/resume Wi-Fi reconnect grace: NEVER crash on transient DNS/socket drops!
-                print(f"[LOCAL-WORKER WARN] Transient network drop ({type(net_exc).__name__}: {str(net_exc)[:120]}) — retrying in {SLEEP_BACKOFF_SEC}s.", flush=True)
+                consecutive_failures += 1
+                backoff = circuit_breaker_backoff_sec(consecutive_failures) or SLEEP_BACKOFF_SEC
+                print(f"[LOCAL-WORKER WARN] Transient network drop #{consecutive_failures} ({type(net_exc).__name__}: {str(net_exc)[:120]}) — retrying in {backoff}s.", flush=True)
                 if args.once:
                     return 1
-                time.sleep(SLEEP_BACKOFF_SEC)
+                time.sleep(backoff)
                 continue
             except Exception as loop_exc:
-                print(f"[LOCAL-WORKER WARN] Poll loop exception ({type(loop_exc).__name__})\n{traceback.format_exc()}", flush=True)
+                consecutive_failures += 1
+                backoff = circuit_breaker_backoff_sec(consecutive_failures) or SLEEP_BACKOFF_SEC
+                print(f"[LOCAL-WORKER WARN] Poll loop exception #{consecutive_failures} ({type(loop_exc).__name__}) — backoff {backoff}s\n{traceback.format_exc()}", flush=True)
                 if args.once:
                     return 1
-                time.sleep(SLEEP_BACKOFF_SEC)
+                time.sleep(backoff)
                 continue
             finally:
                 lock.release()

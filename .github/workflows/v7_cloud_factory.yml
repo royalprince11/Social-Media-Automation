@@ -15,8 +15,9 @@ on:
         description: "Trend rank (1..6)"
         required: false
         default: "1"
-  schedule:
-    - cron: "30 3,9,15 * * *"
+  # Phase 2: Scheduled cron disabled to prevent clashes with local_hybrid_worker / duplicate cloud renders.
+  # schedule:
+  #   - cron: "30 3,9,15 * * *"
 
 jobs:
   produce_v7_short:

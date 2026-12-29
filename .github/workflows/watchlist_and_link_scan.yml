@@ -50,7 +50,25 @@ jobs:
           python -m pip install --upgrade pip
           pip install httpx youtube-transcript-api yt-dlp
 
+      - name: Check automation_paused guard (allows manual inspect_link)
+        id: guard
+        env:
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+          INSPECT_URL: ${{ github.event.inputs.inspect_url }}
+        run: |
+          python -c "
+          import os
+          from studio_v14 import job_queue
+          is_inspect = (os.environ.get('INPUT_MODE') == 'inspect_link') or bool(os.environ.get('INSPECT_URL'))
+          paused = job_queue.is_automation_paused()
+          run = is_inspect or (not paused)
+          print('[WATCHLIST] paused=', paused, 'is_inspect=', is_inspect, 'run=', run)
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
+              fh.write(f'run={str(run).lower()}\n')
+          "
+
       - name: Run Watchlist Scanner or Link Inspector
+        if: steps.guard.outputs.run == 'true'
         env:
           INPUT_MODE: ${{ github.event.inputs.mode }}
           INSPECT_URL: ${{ github.event.inputs.inspect_url }}

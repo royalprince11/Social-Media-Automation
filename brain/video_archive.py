@@ -214,6 +214,7 @@ def archive_final_episode_to_vault(
     topic: str,
     duration_sec: float = 0.0,
     job_id: str = "",
+    tag: str = "#FINAL_VIDEO",
     existing_seo: Optional[Dict[str, Any]] = None,
     env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
@@ -251,7 +252,8 @@ def archive_final_episode_to_vault(
     try:
         tok, vault_cid, vault_title = resolve_media_vault_target()
         dur_str = f"{float(duration_sec or 0.0):.1f}s" if duration_sec else "n/a"
-        cap = f"#FINAL_VIDEO | #{int(queue_id)} | {str(niche or 'general').strip()} | {str(topic or vp.name).strip()[:140]} | {dur_str}"
+        cap_tag = str(tag or "#FINAL_VIDEO").strip() or "#FINAL_VIDEO"
+        cap = f"{cap_tag} | #{int(queue_id)} | {str(niche or 'general').strip()} | {str(topic or vp.name).strip()[:140]} | {dur_str}"
         data: Dict[str, str] = {"chat_id": vault_cid, "caption": cap[:950], "supports_streaming": "true"}
         if duration_sec and int(round(duration_sec)) > 0:
             data["duration"] = str(int(round(duration_sec)))

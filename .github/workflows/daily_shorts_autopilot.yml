@@ -1,15 +1,13 @@
 name: Shorts Empire V2 - 24x7 Autonomous Studio
 
 on:
-  schedule:
-    # Daily 8:00 AM IST (02:30 UTC) -> Full 7-Niche Radar Scan + Playbook Self-Training
-    - cron: '30 2 * * *'
-    # Daily 10:00 AM IST (04:30 UTC) -> Autonomous Short Render Slot #1 (Auto-Rotating Niche)
-    - cron: '30 4 * * *'
-    # Daily 4:00 PM IST (10:30 UTC) -> Autonomous Short Render Slot #2 (Auto-Rotating Niche)
-    - cron: '30 10 * * *'
-    # Daily 8:30 PM IST (15:00 UTC) -> Autonomous Short Render Slot #3 (Auto-Rotating Niche)
-    - cron: '0 15 * * *'
+  # Phase 2: Scheduled crons disabled to prevent clashes with local_hybrid_worker / duplicate renders.
+  # Keep workflow_dispatch for manual runs only.
+  # schedule:
+  #   - cron: '30 2 * * *'
+  #   - cron: '30 4 * * *'
+  #   - cron: '30 10 * * *'
+  #   - cron: '0 15 * * *'
   workflow_dispatch:
     inputs:
       action:

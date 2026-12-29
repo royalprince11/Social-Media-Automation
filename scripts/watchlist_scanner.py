@@ -236,6 +236,7 @@ def _parse_yt_rss(xml_text: str, *, max_entries: int = 12) -> List[Dict[str, Any
         pub_el = entry.find("atom:published", ATOM_NS)
         link_el = entry.find("atom:link", ATOM_NS)
         desc_el = entry.find("media:group/media:description", ATOM_NS)
+        thumb_el = entry.find("media:group/media:thumbnail", ATOM_NS)
         vid = str(vid_el.text or "").strip() if vid_el is not None else ""
         title = re.sub(r"\s+", " ", str(title_el.text or "")).strip() if title_el is not None else ""
         dt = _parse_iso_utc(pub_el.text if pub_el is not None else "")
@@ -247,11 +248,17 @@ def _parse_yt_rss(xml_text: str, *, max_entries: int = 12) -> List[Dict[str, Any
             else f"https://www.youtube.com/watch?v={vid}"
         )
         desc = re.sub(r"\s+", " ", str(desc_el.text or "")).strip()[:450] if desc_el is not None else ""
+        thumb_url = (
+            str(thumb_el.attrib.get("url") or "").strip()
+            if thumb_el is not None
+            else ""
+        ) or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
         items.append({
             "video_id": vid,
             "title": title,
             "url": url,
             "desc": desc,
+            "thumbnail_url": thumb_url,
             "published_dt": dt.astimezone(timezone.utc),
             "published_at": _utc_iso(dt),
         })
@@ -425,6 +432,8 @@ def run_scan(
     rss_ok_count = 0
     rss_fail_count = 0
     auto_seeded_old = 0
+    intel_feed_items: List[Dict[str, Any]] = []
+    wl_changed = False
 
     for c in creators:
         handle = str(c.get("handle") or c.get("name") or c.get("channel_id")).strip()
@@ -442,6 +451,29 @@ def run_scan(
                 continue
             entries = _parse_yt_rss(r.text, max_entries=10)
             rss_ok_count += 1
+            if entries:
+                top_e = entries[0]
+                norm_n = _norm_niche(c.get("niche"), "india_stories")
+                if norm_n == "ai_tech":
+                    norm_n = "tech_ai"
+                intel_feed_items.append({
+                    "title": top_e["title"][:160],
+                    "video_id": top_e["video_id"],
+                    "published_at": top_e["published_at"],
+                    "creator_name": str(c.get("name") or handle),
+                    "handle": handle,
+                    "niche": norm_n,
+                    "thumbnail_url": top_e.get("thumbnail_url") or "",
+                })
+                if c.get("last_video_id") != top_e["video_id"] or c.get("niche") == "ai_tech":
+                    c["last_video_title"] = top_e["title"][:140]
+                    c["last_video_id"] = top_e["video_id"]
+                    c["last_published_at"] = top_e["published_at"]
+                    c["last_thumbnail_url"] = top_e.get("thumbnail_url") or ""
+                    c["last_checked_at"] = _utc_iso(now)
+                    if c.get("niche") == "ai_tech":
+                        c["niche"] = "tech_ai"
+                    wl_changed = True
         except Exception as exc:
             rss_fail_count += 1
             print(f"[WATCHLIST WARN] {handle}: RSS {type(exc).__name__}", flush=True)
@@ -574,6 +606,14 @@ def run_scan(
 
     if not dry_run and (evaluated or auto_seeded_old > 0 or is_first_run):
         _save_setting(SEEN_KEY, seen_list[-SEEN_MAX:], env)
+    if not dry_run and intel_feed_items:
+        _save_setting("watchlist_intel_feed", intel_feed_items[:60], env)
+    if not dry_run and wl_changed:
+        all_wl = _load_setting(WATCHLIST_KEY, [], env)
+        if isinstance(all_wl, list) and all_wl:
+            by_cid = {str(x.get("channel_id") or ""): x for x in creators if x.get("channel_id")}
+            merged_wl = [by_cid.get(str(x.get("channel_id") or ""), x) for x in all_wl]
+            _save_setting(WATCHLIST_KEY, merged_wl, env)
 
     print(
         f"[WATCHLIST DONE] creators={len(creators)} rss_ok={rss_ok_count} rss_fail={rss_fail_count} "

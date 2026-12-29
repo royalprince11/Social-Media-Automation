@@ -28,7 +28,24 @@ jobs:
       - name: Install lightweight scout deps
         run: pip install httpx python-dotenv pillow yt-dlp
 
+      - name: Check automation_paused & render_policy guard
+        id: guard
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python -c "
+          import os
+          from studio_v14 import job_queue
+          paused = job_queue.is_automation_paused()
+          policy = job_queue.get_render_policy()
+          print('[INTEL-SCOUT] automation_paused=', paused, 'render_policy=', policy)
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as fh:
+              fh.write(f'run={str(not paused).lower()}\n')
+          "
+
       - name: Run Hourly Multi-Source Scout (Indian/Global News, AI/Tech, Space, History, Cricket)
+        if: steps.guard.outputs.run == 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}

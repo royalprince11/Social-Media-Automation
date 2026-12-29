@@ -1101,14 +1101,42 @@ async function processTelegramUpdate(update, env, origin = "") {
         };
         const _sl = [`📅 Upcoming Schedule (${_rows.length} · cap ${_cap}/day):`, ""];
         const _kb = [];
+        const _nowMs = Date.now();
         for (const _r of _rows.slice(0, 8)) {
-          _sl.push(`• #${_r.id} [${_istFmt(_r.scheduled_for)}] ${String(_r.topic || "").slice(0, 56)}`);
+          const _ov = _r.status === "scheduled" && _r.scheduled_for && Date.parse(_r.scheduled_for) < _nowMs - 15 * 60000 ? " ⚠️ OVERDUE" : "";
+          _sl.push(`• #${_r.id} [${_istFmt(_r.scheduled_for)}]${_ov} ${String(_r.topic || "").slice(0, 52)}`);
           _kb.push([
             { text: `📅 Resched #${_r.id}`, callback_data: `eq_resched_menu:${_r.id}` },
             { text: `⏸️ Hold #${_r.id}`, callback_data: `eq_unapprove:${_r.id}` },
           ]);
         }
         await tgApi(tg.token, "sendMessage", { chat_id: _cChatId, text: _sl.join("\n"), reply_markup: { inline_keyboard: _kb } });
+        return;
+      }
+      if (_cCmd === "/bank") {
+        const [_bRes, _capRes] = await Promise.all([
+          sbRest(env, "episode_queue?status=in.(pending,claimed_local,awaiting_approval)&select=id,status,topic,niche,seo_json,edit_instructions,compliance_status&order=id.desc&limit=100"),
+          sbRest(env, "system_settings?key=eq.evergreen_bank_cap&select=value_json&limit=1"),
+        ]);
+        const _capB = Number(_capRes.ok && _capRes.data?.[0]?.value_json) || 30;
+        const _bankRows = (_bRes.ok && Array.isArray(_bRes.data) ? _bRes.data : []).filter((r) => {
+          const seo = r?.seo_json && typeof r.seo_json === "object" ? r.seo_json : {};
+          const ei = String(r?.edit_instructions || "").toUpperCase();
+          return Boolean(seo.is_evergreen_bank) || ei.includes("[EVERGREEN_BANK]");
+        });
+        const _ready = _bankRows.filter((r) => r.status === "awaiting_approval");
+        const _backed = _ready.filter((r) => r?.seo_json?.vault_video_file_id);
+        const _bl = [
+          `🏦 Evergreen Bank: ${_ready.length}/${_capB} ready (${_backed.length} Vault-backed)`,
+          _bankRows.length > _ready.length ? `⏳ In progress: ${_bankRows.length - _ready.length}` : "",
+          "",
+          _ready.length ? "Latest 5 banked topics:" : "(Bank abhi khaali hai — laptop AC + 10m idle pe auto-fill hoga.)",
+        ].filter(Boolean);
+        for (const _br of _ready.slice(0, 5)) {
+          const _vMark = _br?.seo_json?.vault_video_file_id ? "Vault✅" : "Local";
+          _bl.push(`• #${_br.id} [${_vMark} · ${_br.compliance_status || "QA"}] ${String(_br.topic || "").slice(0, 52)}`);
+        }
+        await _cmdSendTg(env, _bl.join("\n"), _cChatId);
         return;
       }
       if (_cCmd === "/queue") {
@@ -1558,6 +1586,40 @@ async function processTelegramUpdate(update, env, origin = "") {
           text: `[MORNING_ADD_TOPIC | DATE=${dateKey}]\nApna custom topic is message par reply karke bhejo:`,
           reply_markup: { force_reply: true, selective: true },
         });
+        return;
+      }
+      if (cmd === "md_alarm_seen") {
+        const dk = String(idStr || _mdIstNow().dateKey);
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Alarm stopped ✅" });
+        const st = (await _mdLoadState(env)) || {};
+        st.alarm_date_ist = dk;
+        st.alarm_seen = true;
+        st.alarm_seen_at_utc = new Date().toISOString();
+        await _mdSaveState(env, st);
+        if (cq.message?.message_id) {
+          await tgApi(tg.token, "editMessageReplyMarkup", { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        }
+        await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: `✅ Morning briefing acknowledged (${dk}) — MacroDroid alarm stopped.` });
+        return;
+      }
+      if (cmd === "bn_queue" || cmd === "bn_skip") {
+        const idx = Number(idStr || 0);
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: cmd === "bn_queue" ? "Queueing breaking..." : "Skipped" });
+        if (cq.message?.message_id) {
+          await tgApi(tg.token, "editMessageReplyMarkup", { chat_id: chatId, message_id: cq.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        }
+        if (cmd === "bn_skip") {
+          await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: "⏭️ Urgent breaking alert skipped." });
+          return;
+        }
+        const bSt = (await _mdLoadState(env, "breaking_alarm_state")) || {};
+        const items = Array.isArray(bSt.pending_items) ? bSt.pending_items : [];
+        const picked = items[idx];
+        if (!picked?.title) {
+          await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: "⚠️ Breaking topic expired ya nahi mila." });
+          return;
+        }
+        await enqueueDigestTopic({ env, tg, chatId, title: picked.title, niche: picked.niche || "breaking_news", source: "telegram" });
         return;
       }
       if (cmd === "md_auto") {

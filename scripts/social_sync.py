@@ -1246,9 +1246,12 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
         if not job_id:
             continue
         if str(j.get("status") or "") == "scheduled" and published_today >= daily_cap:
+            sched_dt = _parse_iso_utc(j.get("scheduled_for"))
+            overdue_min = ((_utc_now() - sched_dt).total_seconds() / 60.0) if sched_dt else 0.0
             next_iso, next_lbl = _compute_smart_slot_ist(env, skip_today=True, exclude_qid=qid)
             _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"scheduled_for": next_iso}, env=env)
-            print(f"[SOCIAL SYNC] Daily cap ({published_today}/{daily_cap}, mode={policy['mode']}) reached — rescheduled #{qid} to {next_lbl}.", flush=True)
+            ov_tag = f" [overdue {int(overdue_min)}m]" if overdue_min >= 120 else ""
+            print(f"[SOCIAL SYNC] Daily cap ({published_today}/{daily_cap}, mode={policy['mode']}) reached{ov_tag} — rolled #{qid} to {next_lbl}.", flush=True)
             continue
         if str(j.get("status") or "") == "scheduled" and last_pub_utc and (_utc_now() - last_pub_utc).total_seconds() < spacing_sec:
             nxt_utc = last_pub_utc + timedelta(seconds=spacing_sec)

@@ -194,7 +194,23 @@ def run_send(env: Dict[str, str], dry_run: bool = False) -> int:
     is_auto = policy["mode"] == "auto"
     already = _count_today_or_active_jobs(env, today_dk)
     if (not is_auto and already >= cap) and not dry_run:
-        print(f"[DIGEST] Today already has {already}/{cap} active/created jobs — skipping.", flush=True)
+        # Keep morning_digest_state fresh for today so it never stays stuck on yesterday's date_ist!
+        prev_st = _load_state(env, STATE_KEY)
+        if prev_st.get("date_ist") != today_dk:
+            _save_state(env, {
+                "date_ist": today_dk,
+                "status": "cap_already_met",
+                "daily_cap": cap,
+                "already_active_or_created": already,
+                "candidates": [],
+                "picked_ids": [],
+                "picked_topics": [],
+                "alarm_seen": False,
+                "alarm_count": 0,
+                "last_alarm_utc": None,
+                "updated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            })
+        print(f"[DIGEST] Today already has {already}/{cap} active/created jobs — refreshed date_ist & skipped topic pick.", flush=True)
         return 0
     if is_auto and int(policy["remaining_uploads"]) <= 0 and not dry_run:
         print(f"[DIGEST] Auto mode quota ceiling reached ({policy['yt_quota_used']}/{policy['yt_quota_soft_cap']}) — skipping.", flush=True)
@@ -537,12 +553,314 @@ def run_pulse(env: Dict[str, str], dry_run: bool = False) -> int:
     _save_state(env, pulse_state, key=PULSE_STATE_KEY)
     ok = _tg_send(env, msg, reply_markup={"inline_keyboard": kb})
     print(f"[PULSE] Sent={ok} | fresh={len(top)} | rem_uploads={policy['remaining_uploads']}", flush=True)
+    # Daytime Breaking News MacroDroid [CALL] alert if laptop worker offline > 15m
+    try:
+        top_story = top[0]
+        if float(top_story.get("viewer_score") or 0.0) >= 8.0 or str(top_story.get("niche") or "") in ("breaking_news", "breaking_disaster"):
+            maybe_send_breaking_call_alert(env, top_story, dry_run=dry_run)
+    except Exception as exc:
+        print(f"[PULSE WARN] Breaking call alert skipped: {type(exc).__name__}", flush=True)
+    return 0
+
+
+def _send_macrodroid_call(env: Dict[str, str], event: str, message: str) -> bool:
+    """Reuse commit 961d5a6 [CALL] plain-ASCII TTS format cleanly."""
+    try:
+        from scripts.local_hybrid_worker import send_call_alert
+        res = send_call_alert(event, message, env=env)
+        return bool(res.get("sent"))
+    except Exception:
+        return False
+
+
+def should_ring_morning_alarm(
+    state: Dict[str, Any],
+    today_dk: str,
+    now_utc: datetime,
+    *,
+    first_sched_utc: datetime | None = None,
+    max_retries: int = 3,
+    retry_min: float = 15.0,
+) -> tuple[bool, str]:
+    """Pure decision helper: ring 30m before first scheduled video (or 07:00 IST), max 3x every 15m until Seen."""
+    same_day = state.get("alarm_date_ist") == today_dk
+    if same_day and bool(state.get("alarm_seen")):
+        return False, "already_seen"
+    count = int(state.get("alarm_count") or 0) if same_day else 0
+    if count >= max_retries:
+        return False, "max_retries_reached"
+
+    now_ist = now_utc.astimezone(IST)
+    default_target_ist = now_ist.replace(hour=7, minute=0, second=0, microsecond=0)
+    if first_sched_utc is not None:
+        sched_ist = first_sched_utc.astimezone(IST)
+        if sched_ist.strftime("%Y-%m-%d") == today_dk:
+            cand = sched_ist - timedelta(minutes=30)
+            target_ist = cand if cand < default_target_ist else default_target_ist
+        else:
+            target_ist = default_target_ist
+    else:
+        target_ist = default_target_ist
+
+    if now_ist < target_ist:
+        return False, f"before_target_{target_ist.strftime('%H:%M')}"
+    if count > 0:
+        last_dt = _parse_iso_utc(state.get("last_alarm_utc"))
+        if last_dt is not None:
+            elapsed_m = (now_utc - last_dt.astimezone(timezone.utc)).total_seconds() / 60.0
+            if elapsed_m < retry_min:
+                return False, f"cooldown_{int(retry_min - elapsed_m)}m"
+    return True, f"ring_{count + 1}/{max_retries}"
+
+
+def promote_evergreen_bank_if_needed(env: Dict[str, str], *, dry_run: bool = False) -> List[Dict[str, Any]]:
+    """10-15 day auto-fill: promote highest QA-scored ready Evergreen Bank video into open today/tomorrow slots."""
+    promoted: List[Dict[str, Any]] = []
+    if job_queue.is_automation_paused(env=env):
+        return promoted
+    policy = _get_posting_policy(env, default_cap=2)
+    daily_cap = max(1, int(policy.get("daily_cap") or 2))
+    now_ist = datetime.now(IST)
+    target_days = [now_ist.strftime("%Y-%m-%d"), (now_ist + timedelta(days=1)).strftime("%Y-%m-%d")]
+
+    ok_s, _, s_rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?status=in.(scheduled,approved,published)&select=id,scheduled_for,completed_at&order=scheduled_for.asc&limit=80",
+        env=env,
+    )
+    day_counts: Dict[str, int] = {d: 0 for d in target_days}
+    if ok_s and isinstance(s_rows, list):
+        for r in s_rows:
+            dt = _parse_iso_utc(r.get("scheduled_for") or r.get("completed_at"))
+            if dt:
+                dk = dt.astimezone(IST).strftime("%Y-%m-%d")
+                if dk in day_counts:
+                    day_counts[dk] += 1
+
+    ok_b, _, b_rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?status=eq.awaiting_approval&select=id,topic,niche,compliance_status,compliance_json,seo_json,edit_instructions,created_at&limit=60",
+        env=env,
+    )
+    if not (ok_b and isinstance(b_rows, list)):
+        return promoted
+    bank_ready = []
+    for r in b_rows:
+        seo = r.get("seo_json") if isinstance(r.get("seo_json"), dict) else {}
+        einst = str(r.get("edit_instructions") or "").upper()
+        if not (bool(seo.get("is_evergreen_bank")) or "[EVERGREEN_BANK]" in einst):
+            continue
+        if str(r.get("compliance_status") or "").upper() not in ("PASS", "WARN"):
+            continue
+        comp = r.get("compliance_json") if isinstance(r.get("compliance_json"), dict) else {}
+        score = float(comp.get("score") or (90 if r.get("compliance_status") == "PASS" else 75))
+        bank_ready.append((score, int(r.get("id") or 0), r))
+    bank_ready.sort(key=lambda x: (-x[0], x[1]))
+
+    for dk in target_days:
+        while day_counts.get(dk, 0) < daily_cap and bank_ready:
+            _sc, bid, brow = bank_ready.pop(0)
+            y, m, d = [int(x) for x in dk.split("-")]
+            hh, mm = (19, 30) if day_counts[dk] == 0 else (13, 30)
+            slot_ist = datetime(y, m, d, hh, mm, tzinfo=IST)
+            if slot_ist <= now_ist + timedelta(minutes=20):
+                slot_ist = now_ist + timedelta(minutes=45)
+            slot_iso = slot_ist.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if dry_run:
+                promoted.append({"id": bid, "date": dk, "slot_iso": slot_iso, "dry_run": True})
+                day_counts[dk] += 1
+                continue
+            new_seo = {**(brow.get("seo_json") if isinstance(brow.get("seo_json"), dict) else {}), "promoted_from_bank": True}
+            ok_p, _, patched, _ = _sb_rest(
+                "PATCH",
+                f"episode_queue?id=eq.{bid}&status=eq.awaiting_approval",
+                body={"status": "scheduled", "scheduled_for": slot_iso, "seo_json": new_seo},
+                prefer="return=representation",
+                env=env,
+            )
+            if ok_p and patched:
+                promoted.append({"id": bid, "date": dk, "slot_iso": slot_iso})
+                day_counts[dk] += 1
+    return promoted
+
+
+def run_briefing(env: Dict[str, str], dry_run: bool = False) -> int:
+    """Morning Briefing + MacroDroid [CALL] alarm (30m before first slot or 07:00 IST, 15m x 3 retries)."""
+    if job_queue.is_automation_paused(env=env):
+        print("[BRIEFING] automation_paused=true — skipping.", flush=True)
+        return 0
+    now_utc = datetime.now(timezone.utc)
+    today_dk = now_utc.astimezone(IST).strftime("%Y-%m-%d")
+
+    if not dry_run:
+        promoted = promote_evergreen_bank_if_needed(env, dry_run=False)
+        if promoted:
+            print(f"[BRIEFING] Promoted Evergreen Bank into open slots: {promoted}", flush=True)
+
+    ok_s, _, s_rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?status=in.(scheduled,approved,failed)&select=id,status,topic,niche,scheduled_for,edit_instructions,seo_json&order=scheduled_for.asc&limit=40",
+        env=env,
+    )
+    rows = s_rows if (ok_s and isinstance(s_rows, list)) else []
+    today_sched = []
+    overdue_items = []
+    failed_items = []
+    first_sched_utc = None
+    for r in rows:
+        st = str(r.get("status") or "")
+        if st == "failed":
+            failed_items.append(r)
+            continue
+        dt = _parse_iso_utc(r.get("scheduled_for"))
+        if dt and dt.astimezone(IST).strftime("%Y-%m-%d") == today_dk:
+            today_sched.append((dt, r))
+            if first_sched_utc is None or dt < first_sched_utc:
+                first_sched_utc = dt
+        if st == "scheduled" and dt and dt < now_utc - timedelta(minutes=15):
+            overdue_items.append(r)
+
+    state = _load_state(env, STATE_KEY)
+    should_ring, reason = should_ring_morning_alarm(state, today_dk, now_utc, first_sched_utc=first_sched_utc)
+    if not should_ring and not dry_run:
+        print(f"[BRIEFING] Skip alarm ({reason}).", flush=True)
+        return 0
+
+    ok_bk, _, bk_rows, _ = _sb_rest(
+        "GET", "episode_queue?status=eq.awaiting_approval&select=id,seo_json,edit_instructions&limit=80", env=env,
+    )
+    bank_cnt = sum(
+        1 for r in (bk_rows if (ok_bk and isinstance(bk_rows, list)) else [])
+        if (isinstance(r.get("seo_json"), dict) and r["seo_json"].get("is_evergreen_bank"))
+        or "[EVERGREEN_BANK]" in str(r.get("edit_instructions") or "").upper()
+    )
+    bank_cap = int(job_queue.get_setting("evergreen_bank_cap", 30, env=env) or 30)
+
+    lines = [
+        f"☀️ MORNING BRIEFING ({today_dk})",
+        f"Evergreen Bank: {bank_cnt}/{bank_cap} ready",
+        "",
+        f"📅 Scheduled Today ({len(today_sched)}):",
+    ]
+    if today_sched:
+        for dt, r in today_sched[:5]:
+            t_lbl = dt.astimezone(IST).strftime("%I:%M %p IST")
+            lines.append(f"• #{r['id']} ({t_lbl}) {str(r.get('topic') or '')[:62]}")
+    else:
+        lines.append("• (none scheduled yet today)")
+    if overdue_items or failed_items:
+        lines.append("")
+        lines.append(f"⚠️ Attention: {len(overdue_items)} overdue | {len(failed_items)} failed")
+
+    kb = {"inline_keyboard": [[{"text": "✅ Seen / Stop Alarm", "callback_data": f"md_alarm_seen:{today_dk}"}]]}
+    msg = "\n".join(lines)
+    if dry_run:
+        print("[BRIEFING DRY-RUN]", reason)
+        print(msg)
+        return 0
+
+    ok_tg = _tg_send(env, msg, reply_markup=kb)
+    _send_macrodroid_call(env, "ready", f"Morning briefing ready. {len(today_sched)} videos scheduled today. Bank {bank_cnt} of {bank_cap}.")
+    same_day = state.get("alarm_date_ist") == today_dk
+    new_cnt = (int(state.get("alarm_count") or 0) if same_day else 0) + 1
+    state.update({
+        "date_ist": today_dk,
+        "alarm_date_ist": today_dk,
+        "alarm_seen": False,
+        "alarm_count": new_cnt,
+        "last_alarm_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    })
+    _save_state(env, state, STATE_KEY)
+    print(f"[BRIEFING] Sent={ok_tg} ring={new_cnt}/3 bank={bank_cnt}/{bank_cap}", flush=True)
+    return 0
+
+
+def maybe_send_breaking_call_alert(env: Dict[str, str], story: Dict[str, Any], *, dry_run: bool = False) -> bool:
+    """Alert via MacroDroid [CALL] if urgent breaking story hits while laptop offline > 15m."""
+    wstat = job_queue.get_local_worker_status(max_age_seconds=900, env=env)
+    if wstat.get("online"):
+        return False
+    title = str(story.get("title") or "").strip()[:140]
+    if not title:
+        return False
+    st = _load_state(env, "breaking_alarm_state")
+    sent_titles = set(str(x).lower()[:80] for x in (st.get("sent_titles") or []))
+    if title.lower()[:80] in sent_titles:
+        return False
+    if dry_run:
+        print("[BREAKING ALARM DRY-RUN]", title)
+        return True
+    items = list(st.get("pending_items") or [])
+    items.append({"title": title, "niche": str(story.get("niche") or "breaking_news"), "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    idx = len(items) - 1
+    st["pending_items"] = items[-15:]
+    st["sent_titles"] = (list(st.get("sent_titles") or []) + [title])[-40:]
+    _save_state(env, st, "breaking_alarm_state")
+    _send_macrodroid_call(env, "ready", f"Urgent topic: {title[:90]} laptop ON kar do.")
+    kb = {"inline_keyboard": [[
+        {"text": "✅ On Kar Raha Hoon (Queue)", "callback_data": f"bn_queue:{idx}"},
+        {"text": "❌ Skip", "callback_data": f"bn_skip:{idx}"},
+    ]]}
+    return _tg_send(env, f"🚨 URGENT BREAKING (Laptop offline >15m)\n📌 {title}\nNiche: {story.get('niche', 'breaking_news')}", reply_markup=kb)
+
+
+def run_health_alarms(env: Dict[str, str], *, dry_run: bool = False) -> int:
+    """Lightweight deduped alerts for YouTube OAuth refresh failure (12h) & stale laptop heartbeat >6h (6h)."""
+    now_utc = datetime.now(timezone.utc)
+    st = _load_state(env, "health_alarm_state")
+    dirty = False
+
+    def _can_alert(key: str, cooldown_h: float) -> bool:
+        dt = _parse_iso_utc(st.get(key))
+        return dt is None or (now_utc - dt.astimezone(timezone.utc)).total_seconds() >= cooldown_h * 3600.0
+
+    # 1. Worker heartbeat > 6h stale
+    wstat = job_queue.get_local_worker_status(max_age_seconds=6 * 3600, require_antigravity_ready=False, env=env)
+    age_s = wstat.get("age_sec")
+    if (not wstat.get("online")) and (age_s is None or float(age_s) > 6 * 3600) and _can_alert("last_hb6h_alert_utc", 6.0):
+        hrs = f"{float(age_s)/3600:.1f}h" if age_s is not None else "unknown"
+        msg = f"⚠️ Laptop worker heartbeat {hrs} se stale hai! Unattended check: Start-Studio-Worker.bat / laptop power check karo."
+        if dry_run:
+            print("[HEALTH-ALARM DRY-RUN]", msg)
+        elif _tg_send(env, msg):
+            st["last_hb6h_alert_utc"] = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+            dirty = True
+
+    # 2. YouTube OAuth refresh probe
+    ok_ch, _, chs, _ = _sb_rest("GET", "channels?platform=eq.youtube&select=id,account_name,refresh_token&limit=3", env=env)
+    if ok_ch and isinstance(chs, list) and chs:
+        cid_env = str(env.get("YT_CLIENT_ID") or os.environ.get("YT_CLIENT_ID") or "").strip()
+        csec_env = str(env.get("YT_CLIENT_SECRET") or os.environ.get("YT_CLIENT_SECRET") or "").strip()
+        if cid_env and csec_env:
+            for ch in chs:
+                rt = str(ch.get("refresh_token") or "").strip()
+                if not rt:
+                    continue
+                try:
+                    rr = httpx.post(
+                        "https://oauth2.googleapis.com/token",
+                        data={"client_id": cid_env, "client_secret": csec_env, "refresh_token": rt, "grant_type": "refresh_token"},
+                        timeout=12.0,
+                    )
+                    if rr.status_code != 200 and _can_alert("last_yt_oauth_alert_utc", 12.0):
+                        msg = f"🔐 YouTube OAuth refresh FAIL ({ch.get('account_name') or 'YT'} · HTTP {rr.status_code})! Dashboard Channels se reconnect karo."
+                        if dry_run:
+                            print("[HEALTH-ALARM DRY-RUN]", msg)
+                        elif _tg_send(env, msg):
+                            st["last_yt_oauth_alert_utc"] = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                            dirty = True
+                except Exception:
+                    pass
+
+    if dirty and not dry_run:
+        _save_state(env, st, "health_alarm_state")
+    print(f"[HEALTH-ALARM] Done dirty={dirty} dry_run={dry_run}", flush=True)
     return 0
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Morning Trend Digest, Auto-Pick & Daytime News Pulse")
-    ap.add_argument("--mode", required=True, choices=["send", "auto-pick", "pulse"])
+    ap = argparse.ArgumentParser(description="Morning Trend Digest, Briefing Alarms, Auto-Pick & Daytime News Pulse")
+    ap.add_argument("--mode", required=True, choices=["send", "auto-pick", "pulse", "briefing", "health-alarms"])
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     env = load_env()
@@ -550,6 +868,10 @@ def main() -> int:
         return run_send(env, dry_run=args.dry_run)
     if args.mode == "pulse":
         return run_pulse(env, dry_run=args.dry_run)
+    if args.mode == "briefing":
+        return run_briefing(env, dry_run=args.dry_run)
+    if args.mode == "health-alarms":
+        return run_health_alarms(env, dry_run=args.dry_run)
     return run_auto_pick(env, dry_run=args.dry_run)
 
 
