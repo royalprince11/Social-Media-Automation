@@ -3,6 +3,7 @@ import {
   getGhConfig,
   getSbConfig,
   istNow,
+  isWithinAwakeWindowIst,
   jsonResp,
   normalizeJobType,
   normalizeQueueSource,
@@ -1130,16 +1131,21 @@ async function processTelegramUpdate(update, env, origin = "") {
             _cChatId
           );
         } else if (_rp === "local_only_default") {
-          await tgApi(tg.token, "sendMessage", {
-            chat_id: _cChatId,
-            text: `⏸️ Laptop worker offline hai — #${_j.id} (${_j.topic}) waiting for Antigravity 3D.\nLaptop ON hai toh Desktop par Start-Studio-Worker.bat chalao.`,
-            reply_markup: {
-              inline_keyboard: [[
-                { text: "⚡ Force Cloud 2D", callback_data: `eq_force_gh:${_j.id}` },
-                { text: "⏳ Wait for Laptop", callback_data: `eq_wait_local:${_j.id}` },
-              ]],
-            },
-          });
+          const _aw = isWithinAwakeWindowIst(env);
+          if (!_aw.active) {
+            await _cmdSendTg(env, `😴 Queued #${_j.id} (${_j.topic}) — scheduled sleep window active (next awake: ${_aw.nextLabel}). Awake window mein Local 3D pickup karega.`, _cChatId);
+          } else {
+            await tgApi(tg.token, "sendMessage", {
+              chat_id: _cChatId,
+              text: `⏸️ Laptop worker offline hai — #${_j.id} (${_j.topic}) waiting for Antigravity 3D.\nLaptop ON hai toh Desktop par Start-Studio-Worker.bat chalao.`,
+              reply_markup: {
+                inline_keyboard: [[
+                  { text: "⚡ Force Cloud 2D", callback_data: `eq_force_gh:${_j.id}` },
+                  { text: "⏳ Wait for Laptop", callback_data: `eq_wait_local:${_j.id}` },
+                ]],
+              },
+            });
+          }
         } else {
           const _disp = await dispatchHybridFallback(env, { topic: _j.topic, niche: _j.niche, forceRun: true, queueId: _j.id });
           await _cmdSendTg(
@@ -1178,16 +1184,21 @@ async function processTelegramUpdate(update, env, origin = "") {
         }
         const [_w, _rp] = await Promise.all([getLocalWorkerHeartbeat(env, 240), getRenderPolicy(env)]);
         if (!_w.online && _rp === "local_only_default") {
-          await tgApi(tg.token, "sendMessage", {
-            chat_id: _cChatId,
-            text: `⏸️ Laptop worker offline hai — #${_j.id} (${_j.topic}) waiting for Antigravity 3D.\nLaptop ON hai toh Desktop par Start-Studio-Worker.bat chalao.`,
-            reply_markup: {
-              inline_keyboard: [[
-                { text: "⚡ Force Cloud 2D", callback_data: `eq_force_gh:${_j.id}` },
-                { text: "⏳ Wait for Laptop", callback_data: `eq_wait_local:${_j.id}` },
-              ]],
-            },
-          });
+          const _aw = isWithinAwakeWindowIst(env);
+          if (!_aw.active) {
+            await _cmdSendTg(env, `😴 Queued #${_j.id} (${_j.topic}) — scheduled sleep window active (next awake: ${_aw.nextLabel}). Awake window mein Local 3D pickup karega.`, _cChatId);
+          } else {
+            await tgApi(tg.token, "sendMessage", {
+              chat_id: _cChatId,
+              text: `⏸️ Laptop worker offline hai — #${_j.id} (${_j.topic}) waiting for Antigravity 3D.\nLaptop ON hai toh Desktop par Start-Studio-Worker.bat chalao.`,
+              reply_markup: {
+                inline_keyboard: [[
+                  { text: "⚡ Force Cloud 2D", callback_data: `eq_force_gh:${_j.id}` },
+                  { text: "⏳ Wait for Laptop", callback_data: `eq_wait_local:${_j.id}` },
+                ]],
+              },
+            });
+          }
           return;
         }
         let _routeMsg = `Local laptop worker is ONLINE (${_w.age_sec}s ago) — will pick it up shortly.`;

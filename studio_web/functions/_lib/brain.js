@@ -9,7 +9,7 @@
  * - 100% zero-cost (no paid APIs).
  */
 
-import { findRecentDuplicateJob, getGhConfig, getSbConfig, ghFetch, istNow, normalizeJobType, normalizeQueueSource, normalizeRunnerPreference, sbRest } from "../../_lib/backend.js";
+import { findRecentDuplicateJob, getGhConfig, getSbConfig, ghFetch, istNow, isWithinAwakeWindowIst, normalizeJobType, normalizeQueueSource, normalizeRunnerPreference, sbRest } from "../../_lib/backend.js";
 import { addWatchlistCreator, isInstagramConnected, loadWatchlist, removeWatchlistCreator } from "../api/watchlist.js";
 
 const HYBRID_WORKFLOW = "hybrid_shorts_autopilot.yml";
@@ -328,12 +328,13 @@ async function setSystemSetting(env, key, value) {
 export async function getLocalWorkerStatus(env, maxAgeSeconds = WORKER_ONLINE_MAX_AGE_SEC, sbRestFn = sbRest) {
   const r = await sbRestFn(env, "system_settings?key=eq.local_worker_heartbeat&select=value_json&limit=1");
   const hb = r.ok && Array.isArray(r.data) && r.data[0] ? r.data[0].value_json : null;
+  const awake = isWithinAwakeWindowIst(env);
   if (!hb || typeof hb !== "object" || !hb.last_seen_at_utc) {
-    return { online: false, reason: "no_heartbeat", age_sec: null, antigravity_ready: false, host: "", last_seen_at_utc: "" };
+    return { online: false, hibernating: !awake.active, awake_window_active: awake.active, next_awake_ist: awake.nextLabel, reason: "no_heartbeat", age_sec: null, antigravity_ready: false, host: "", last_seen_at_utc: "" };
   }
   const ts = Date.parse(String(hb.last_seen_at_utc));
   if (!Number.isFinite(ts)) {
-    return { online: false, reason: "invalid_timestamp", age_sec: null, antigravity_ready: false, host: String(hb.host || ""), last_seen_at_utc: String(hb.last_seen_at_utc || "") };
+    return { online: false, hibernating: !awake.active, awake_window_active: awake.active, next_awake_ist: awake.nextLabel, reason: "invalid_timestamp", age_sec: null, antigravity_ready: false, host: String(hb.host || ""), last_seen_at_utc: String(hb.last_seen_at_utc || "") };
   }
   const ageSec = (Date.now() - ts) / 1000;
   const agReady = hb.antigravity_ready === true;
@@ -341,6 +342,9 @@ export async function getLocalWorkerStatus(env, maxAgeSeconds = WORKER_ONLINE_MA
   const online = fresh && agReady;
   return {
     online,
+    hibernating: !online && !awake.active,
+    awake_window_active: awake.active,
+    next_awake_ist: awake.nextLabel,
     reason: online ? "online" : !fresh ? "stale_heartbeat" : "antigravity_not_ready",
     age_sec: Math.round(ageSec),
     antigravity_ready: agReady,
@@ -827,7 +831,9 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
         ? workerStatus?.online
           ? "Local laptop worker is online and will pick it up shortly."
           : renderPolicy === "local_only_default"
-            ? `⏸️ Laptop worker offline hai — #${row?.id} waiting for Antigravity 3D (render_policy=local_only_default: 30-min offline alerts + automatic GitHub Cloud 2D fallback 1h before target slot if no reply).\n${LOCAL_WORKER_OFFLINE_HELP}`
+            ? workerStatus?.hibernating
+              ? `😴 Queued #${row?.id} for Local 3D — laptop scheduled sleep mein hai (next awake: ${workerStatus.next_awake_ist || "next IST window"}). Awake window mein Antigravity khud pickup karega.`
+              : `⏸️ Laptop worker offline hai — #${row?.id} waiting for Antigravity 3D (render_policy=local_only_default: 30-min offline alerts + automatic GitHub Cloud 2D fallback 1h before target slot if no reply).\n${LOCAL_WORKER_OFFLINE_HELP}`
             : dispatched?.ok
               ? `${LOCAL_WORKER_OFFLINE_HELP}\nIsliye GitHub Cloud immediately trigger kar diya (queue_id=${row?.id}, hybrid_auto).`
               : `${LOCAL_WORKER_OFFLINE_HELP}\nImmediate GH dispatch skipped (${dispatched?.error || "GITHUB_PAT missing"}; ${NEXT_GH_FALLBACK_DESC}).`

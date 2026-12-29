@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
 <title>Shorts Empire V14.2 — Autonomous Newsroom War Room</title>
 <style>
   :root {
-    --bg: #07090f; --panel: rgba(255,255,255,0.045); --border: rgba(255,255,255,0.10);
-    --text: #f1f5f9; --muted: #94a3b8; --accent: #38bdf8; --green: #22c55e;
+    --bg: #0A0B0E; --panel: rgba(255,255,255,0.045); --border: rgba(255,255,255,0.10);
+    --text: #f1f5f9; --muted: #94a3b8; --accent: #F5B82E; --green: #22c55e;
     --amber: #f59e0b; --red: #ef4444; --purple: #a855f7;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -15,40 +15,52 @@
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
     background: radial-gradient(circle at 15% 10%, rgba(56,189,248,0.12), transparent 40%),
                 radial-gradient(circle at 85% 20%, rgba(168,85,247,0.10), transparent 45%), var(--bg);
-    color: var(--text); min-height: 100vh; padding: 20px;
+    color: var(--text); min-height: 100vh; padding: 14px 14px calc(24px + env(safe-area-inset-bottom, 0px)); overflow-x: clip;
   }
-  .wrap { max-width: 1260px; margin: 0 auto; }
+  .wrap { max-width: 1260px; margin: 0 auto; min-width: 0; }
   .top {
-    display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; align-items: center;
-    padding: 18px 22px; border-radius: 20px; background: var(--panel); border: 1px solid var(--border);
-    backdrop-filter: blur(18px); margin-bottom: 18px;
+    display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center;
+    padding: 16px 18px; border-radius: 20px; background: var(--panel); border: 1px solid var(--border);
+    backdrop-filter: blur(18px); margin-bottom: 16px; min-width: 0;
   }
-  .brand h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+  .brand { min-width: 0; }
+  .brand h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; overflow-wrap: anywhere; }
   .brand p { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
-  .top-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .pill { font-size: 12px; padding: 6px 12px; border-radius: 999px; background: rgba(56,189,248,0.14); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.28); }
+  .top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pill { font-size: 12px; padding: 6px 12px; border-radius: 999px; background: rgba(245,184,46,0.14); color: #fcd34d; border: 1px solid rgba(245,184,46,0.32); }
   .btn {
     cursor: pointer; border: 1px solid var(--border); background: rgba(255,255,255,0.07); color: var(--text);
-    padding: 8px 14px; border-radius: 12px; font-size: 13px; font-weight: 600; text-decoration: none; transition: 0.15s;
+    padding: 10px 14px; min-height: 44px; border-radius: 12px; font-size: 13px; font-weight: 600; text-decoration: none;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; touch-action: manipulation; transition: 0.15s;
   }
-  .btn:hover { background: rgba(255,255,255,0.14); }
-  .btn-primary { background: linear-gradient(135deg, #0284c7, #6366f1); border-color: transparent; }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn:hover:not(:disabled) { background: rgba(255,255,255,0.14); }
+  .btn-primary { background: linear-gradient(135deg, #d97706, #F5B82E); color: #0A0B0E; border-color: transparent; }
   .btn-danger { background: rgba(239,68,68,0.16); border-color: rgba(239,68,68,0.35); color: #fca5a5; }
   .tabs {
-    display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px;
-    background: var(--panel); padding: 6px; border-radius: 16px; border: 1px solid var(--border);
+    display: flex; gap: 8px; overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 16px;
+    background: var(--panel); padding: 6px; border-radius: 16px; border: 1px solid var(--border); scrollbar-width: none;
   }
+  .tabs::-webkit-scrollbar { display: none; }
   .tab {
-    flex: 1; min-width: 175px; text-align: center; padding: 11px 14px; border-radius: 12px;
-    cursor: pointer; font-weight: 600; font-size: 13.5px; color: var(--muted); border: none; background: transparent; transition: 0.18s;
+    flex: 1 0 auto; min-width: 140px; min-height: 44px; text-align: center; padding: 10px 14px; border-radius: 12px;
+    cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted); border: none; background: transparent;
+    white-space: nowrap; touch-action: manipulation; transition: 0.18s;
   }
-  .tab.active { background: rgba(255,255,255,0.12); color: #fff; box-shadow: 0 4px 16px rgba(0,0,0,0.3); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  .tab.active { background: rgba(245,184,46,0.18); color: #fff; box-shadow: 0 4px 16px rgba(0,0,0,0.3); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; }
   .card {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 18px;
-    padding: 18px; backdrop-filter: blur(16px); display: flex; flex-direction: column; gap: 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 18px; min-width: 0; overflow-wrap: anywhere;
+    padding: 16px; backdrop-filter: blur(16px); display: flex; flex-direction: column; gap: 10px;
   }
-  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  @media (max-width: 639px) {
+    .grid { grid-template-columns: 1fr; }
+    .top { padding: 14px; }
+    .top-actions { width: 100%; }
+    .top-actions .btn { flex: 1 1 auto; }
+  }
   .niche-tag { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; padding: 4px 10px; border-radius: 999px; background: rgba(168,85,247,0.18); color: #d8b4fe; }
   .badge { font-size: 11.5px; font-weight: 700; padding: 4px 9px; border-radius: 999px; }
   .ok { background: rgba(34,197,94,0.16); color: #86efac; }
@@ -120,11 +132,19 @@ function esc(s) {
   return String(s || "").replace(/[&<>"]/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
 }
 
-function handlePackBtn(btn, act) {
+async function handlePackBtn(btn, act) {
   const p = (DATA?.story_packs || []).find(x => x.pack_id === btn.dataset.pid);
-  if (!p) return toast('Pack not found ? Refresh');
-  if (act === 'render') renderPack(p.niche, p.pack_id, p.topic);
-  else dropPack(p.niche, p.pack_id);
+  if (!p) return toast("Pack not found — Refresh");
+  if (btn.disabled) return;
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Working…";
+  try {
+    if (act === "render") await renderPack(p.niche, p.pack_id, p.topic);
+    else await dropPack(p.niche, p.pack_id);
+  } finally {
+    if (btn.isConnected) { btn.disabled = false; btn.textContent = prev; }
+  }
 }
 async function renderPack(niche, packId, topic) {
   toast("🎬 Dispatching Story Pack " + packId + " to GitHub Cloud Runner...");
@@ -139,9 +159,16 @@ async function dropPack(niche, packId) {
   const r = await fetch("/api/newsroom", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "drop_pack", niche, pack_id: packId }),
-  }).then(x => x.json()).catch(() => ({ ok: false }));
-  if (r.ok) { toast("🗑️ Story Pack dropped."); loadAll(); }
+  }).then(x => x.json()).catch(e => ({ ok: false, error: e.message }));
+  if (r.ok) { toast("🗑️ Story Pack dropped."); await loadAll(); }
+  else toast("❌ " + (r.error || "Drop failed"));
 }
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-pack-act]");
+  if (!btn) return;
+  handlePackBtn(btn, btn.dataset.packAct);
+});
 
 function renderWarRoom() {
   const wrap = document.getElementById("nicheGrid");
@@ -191,8 +218,8 @@ function renderStoryPacks() {
         <div class="muted">🕒 Auto-Slot: <b>${esc(p.scheduled_slot_ist || "Auto")}</b> | Status: <b>${esc(p.status)}</b></div>
         <div class="list">${(p.verified_facts || []).slice(0, 2).map(f => `<div>✓ ${esc(f)}</div>`).join("")}</div>
         <div style="display:flex;gap:8px;margin-top:auto;padding-top:6px;">
-          <button class="btn btn-primary" style="flex:1;" data-pid="${esc(p.pack_id)}" onclick="handlePackBtn(this, 'render')">▶ Render Now</button>
-          <button class="btn btn-danger" data-pid="${esc(p.pack_id)}" onclick="handlePackBtn(this, 'drop')">🗑 Drop</button>
+          <button type="button" class="btn btn-primary" style="flex:1;" data-pid="${esc(p.pack_id)}" data-pack-act="render">▶ Render Now</button>
+          <button type="button" class="btn btn-danger" data-pid="${esc(p.pack_id)}" data-pack-act="drop">🗑 Drop</button>
         </div>
       </div>
     `;
@@ -217,10 +244,10 @@ function renderGrowth() {
     </div>
     ${ins.length ? `<div class="list" style="margin-bottom:14px;">${ins.map(x => `<div>${esc(x)}</div>`).join("")}</div>` : `<div class="muted" style="margin-bottom:14px;">YouTube ya Instagram channel connect hote hi Agent 12 yahan live AVD, Views, Saves, Shares aur Auto Part-2 winners dikhayega.</div>`}
     ${lb.length ? `
-      <table>
+      <div class="table-wrap"><table>
         <thead><tr><th>Platform</th><th>Niche</th><th>Title</th><th>Views</th><th>Likes</th><th>Saves/Shares</th><th>Eng %</th></tr></thead>
         <tbody>${lb.map(r => `<tr><td>${esc(r.platform)}</td><td>${esc(r.niche)}</td><td>${esc(r.title)}</td><td><b>${Number(r.views||0).toLocaleString()}</b></td><td>${r.likes||0}</td><td>${r.saves||0}/${r.shares||0}</td><td>${r.engagement_rate||0}%</td></tr>`).join("")}</tbody>
-      </table>
+      </table></div>
     ` : ""}
   `;
 }

@@ -1309,3 +1309,41 @@ export async function getYoutubeOAuthApp(env) {
   }
   return { client_id: "", client_secret: "", source: "none", configured: false };
 }
+
+export const DEFAULT_AWAKE_WINDOWS_IST = "07:15-10:45,13:15-13:50,17:15-17:50,21:15-21:50";
+
+function _fmtIstMin12h(totalMin) {
+  const hh = Math.floor(totalMin / 60) % 24;
+  const mm = totalMin % 60;
+  const suf = hh < 12 ? "AM" : "PM";
+  const h12 = hh % 12 || 12;
+  return `${String(h12).padStart(2, "0")}:${String(mm).padStart(2, "0")} ${suf} IST`;
+}
+
+export function isWithinAwakeWindowIst(env = {}, nowMs = Date.now()) {
+  const raw = String(env?.WORKER_AWAKE_WINDOWS_IST || DEFAULT_AWAKE_WINDOWS_IST).trim();
+  const windows = [];
+  for (const part of raw.split(",")) {
+    const m = part.match(/^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/);
+    if (!m) continue;
+    const sMin = Number(m[1]) * 60 + Number(m[2]);
+    const eMin = Number(m[3]) * 60 + Number(m[4]);
+    if (sMin >= 0 && eMin <= 1440 && sMin < eMin) windows.push([sMin, eMin]);
+  }
+  const activeWins = windows.length
+    ? windows.sort((a, b) => a[0] - b[0])
+    : [[435, 645], [795, 830], [1035, 1070], [1275, 1310]];
+  const ist = new Date(nowMs + 330 * 60 * 1000);
+  const curMin = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  for (const [sMin, eMin] of activeWins) {
+    if (curMin >= sMin && curMin < eMin) {
+      return { active: true, nextLabel: `ends ${_fmtIstMin12h(eMin)}` };
+    }
+  }
+  for (const [sMin] of activeWins) {
+    if (sMin > curMin) {
+      return { active: false, nextLabel: _fmtIstMin12h(sMin) };
+    }
+  }
+  return { active: false, nextLabel: `tomorrow ${_fmtIstMin12h(activeWins[0][0])}` };
+}

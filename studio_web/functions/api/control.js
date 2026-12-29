@@ -4,7 +4,7 @@
  * Protected automatically by `studio_web/functions/_middleware.js`.
  */
 
-import { getGhConfig, getSbConfig, ghFetch, istNow, jsonResp, sbRest } from "../../_lib/backend.js";
+import { getGhConfig, getSbConfig, ghFetch, istNow, isWithinAwakeWindowIst, jsonResp, sbRest } from "../../_lib/backend.js";
 import { executeBrainTool } from "../_lib/brain.js";
 
 const ACTIVE_NICHES = [
@@ -17,7 +17,7 @@ const ACTIVE_NICHES = [
   "crime_noir",
 ];
 
-function parseSettingsRows(rows) {
+function parseSettingsRows(rows, env = {}) {
   const out = {
     automation_paused: false,
     approval_mode: "approve_first",
@@ -50,7 +50,18 @@ function parseSettingsRows(rows) {
     out.daily_post_cap = Number.isFinite(n) && n >= 1 ? Math.floor(n) : 1;
   }
 
-  let localWorker = { online: false, reason: "no_heartbeat", age_sec: null, host: "", antigravity_ready: false, last_seen_at_utc: "" };
+  const awake = isWithinAwakeWindowIst(env);
+  let localWorker = {
+    online: false,
+    hibernating: !awake.active,
+    awake_window_active: awake.active,
+    next_awake_ist: awake.nextLabel,
+    reason: "no_heartbeat",
+    age_sec: null,
+    host: "",
+    antigravity_ready: false,
+    last_seen_at_utc: "",
+  };
   if (hb && hb.last_seen_at_utc) {
     const ts = Date.parse(String(hb.last_seen_at_utc));
     if (Number.isFinite(ts)) {
@@ -60,6 +71,9 @@ function parseSettingsRows(rows) {
       const online = fresh && agReady;
       localWorker = {
         online,
+        hibernating: !online && !awake.active,
+        awake_window_active: awake.active,
+        next_awake_ist: awake.nextLabel,
         reason: online ? "online" : !fresh ? "stale_heartbeat" : "antigravity_not_ready",
         age_sec: ageSec,
         host: String(hb.host || ""),
@@ -90,7 +104,7 @@ export async function onRequestGet({ env }) {
     sbRest(env, "chat_history?select=id,source,role,content,created_at&order=created_at.desc&limit=30"),
   ]);
 
-  const { settings, localWorker } = parseSettingsRows(setRes.ok ? setRes.data : []);
+  const { settings, localWorker } = parseSettingsRows(setRes.ok ? setRes.data : [], env);
   const queue = eqRes.ok && Array.isArray(eqRes.data) ? eqRes.data : [];
   const events = evRes.ok && Array.isArray(evRes.data) ? evRes.data : [];
   const channels = chRes.ok && Array.isArray(chRes.data) ? chRes.data : [];

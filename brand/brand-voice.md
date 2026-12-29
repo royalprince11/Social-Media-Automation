@@ -27,7 +27,7 @@ Score each hook `1–10` on **curiosity + clarity**. Use ONLY **#1** as Beat 1.
 - **0–3s (Hook):** #1 hook lands immediately on frame 0–5 (alive visually, zero fade-in dead air).
 - **3–12s (Stakes):** Why an Indian viewer should care RIGHT NOW.
 - **12–38s (Core Mechanism):** **1 clear everyday analogy + max 3 verified facts.** No jargon dumps.
-- **Final beat (Loop + Comment Question):** NO blank outro card, NO dead `LIVE EDITION` tail. End straight on 1 sharp, opinion-splitting comment question (comments drive ~4x stronger trending signal) with a clean 0.4s audio tail.
+- **CTA beat (`<= 3.5s`) + Mandatory Brand Outro (`2.0–2.5s`):** End narration on 1 sharp, opinion-splitting comment question (rotating CTA styles: cream poll slip, editorial verdict card, split headline card, or 2-door visual — never repeating 2 glowing doors every video), followed immediately by the animated **`Newspaper Exclusive` outro** (`<LiveEditionBrand showOutro={true} outroDurationSec={2.2} />`, cannot be omitted).
 
 ## Fact & Brand Integrity
 - Always lock newspaper mastheads to **`NEWSPAPER EXCLUSIVE`**. Never invent fake publications or fake tweets.

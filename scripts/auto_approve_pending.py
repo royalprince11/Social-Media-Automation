@@ -48,12 +48,19 @@ def _get_timeout_minutes(env: Dict[str, str]) -> int:
 
 
 def _is_strict_qa_pass(row: Dict[str, Any]) -> bool:
+    if str(row.get("status") or "").strip().lower() in ("qa_failed", "failed", "rejected"):
+        return False
     st = str(row.get("compliance_status") or "").strip().upper()
     if st != "PASS":
         return False
     comp_json = row.get("compliance_json")
     if isinstance(comp_json, dict):
         if comp_json.get("vision_qa_downgrade"):
+            return False
+        if str(comp_json.get("qa_status") or "").strip().lower() == "qa_failed":
+            return False
+        qa_gate = comp_json.get("qa_gate")
+        if isinstance(qa_gate, dict) and qa_gate.get("ok") is False:
             return False
         inner_st = str(comp_json.get("status") or "").strip().upper()
         if inner_st and inner_st != "PASS":

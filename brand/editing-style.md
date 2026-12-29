@@ -27,7 +27,12 @@ Target: Authentic **Newspaper Exclusive** real-photo + flash identity (readable 
 - **NO repeated spinning-cylinder bar charts.** Max **1** data-comparison scene per video — prefer crisp animated 2D/isometric bars over fake 3D cylinders.
 - **NO duplicate photo or cutout reuse** across beats inside the same video.
 - **NO blank bottom half** or sparse empty-top cards; anchor focal visuals across the vertical frame with balanced framing and safe subtitle zone.
-- **NO blank 2.5s `LIVE EDITION` outro tail.** Brief gliding brand pill at `0:01–0:04` and 1 mid-video beat only.
+- **NO blank 2.5s unbranded tail.** Always mount the mandatory animated **`Newspaper Exclusive` outro** (`<LiveEditionBrand showOutro={true} outroDurationSec={2.2} />`, `2.0–2.5s`) after the CTA card/voiceover finishes.
+- **CTA variety rotation (`<= 3.5s` max):** Never reuse the same 2-glowing-doors AI backdrop every video! Rotate across:
+  1. `cream_poll_slip` (cream newspaper reader poll slip)
+  2. `editorial_verdict_card` (bold editorial verdict card)
+  3. `split_headline_card` (split headline card)
+  4. `two_door_visual` (only once every 4 videos)
 
 ## Performance Guardrails
 - i5 speed guardrails: `dpr={1}`, `frames={1}` on `<Environment>` and `<ContactShadows>`, and `enableBloom={false}` unless truly needed for 1 short hero beat.

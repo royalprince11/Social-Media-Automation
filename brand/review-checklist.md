@@ -24,6 +24,16 @@ Run EVERY check before finalizing `episode_queue` or sending an approval card.
 - Format sources as a single clean line of publisher names (e.g., `Sources: RBI, PIB, The Indian Express`).
 - Zero duplicate hashtags and zero fake `@GoI_MeitY` tweets or placeholder analyst names.
 
+## 6. Hard QA Gate Rubric (Fail-Closed — `scripts/qa_gate.py`)
+Run `python scripts/qa_gate.py --mp4 "<final.mp4>" --tsx "<episode.tsx>" --voice-sec <sec>` before marking `awaiting_approval`. If ANY hard gate fails, trigger at most 1 targeted fix/re-render; if it still fails, mark `qa_failed` (never `awaiting_approval` / auto-approve):
+- **`has_brand_outro`** (**HARD GATE**): Animated Newspaper Exclusive banner MUST appear in the final `2.5s`.
+- **`real_media_pct`**: Target `>= 45%` real verified photos/clips.
+- **`max_consecutive_ai`**: Must be `<= 2` back-to-back AI stills.
+- **`real_faces_for_quotes`**: No plain monogram initials for named public figures.
+- **`no_empty_podium_slop`**: No empty glowing arches/podiums/doors without a subject.
+- **`mobile_text_readable`**: No tiny unreadable 3D labels or clipped/overlapping text.
+- **`no_long_frozen_tail`**: No `> 3.5s` static unmoving frame at the end.
+
 ## 5. Surgical Edit-Mode Rule (`edit_episode`)
 - Inspect the parent episode folder (`boardroom_output/<target_job_id>/`) and extracted frames of the parent video FIRST.
 - List the exact faulty beat(s) and root cause before editing.

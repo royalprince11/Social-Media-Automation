@@ -40,6 +40,8 @@ export interface LiveEditionBrandProps {
   outroDurationSec?: number;
   pillWindowsSec?: Array<[number, number]>;
   tickerWindowsSec?: Array<[number, number]>;
+  pillTop?: number;
+  tickerTop?: number;
 }
 
 export interface DiegeticMastheadProps {
@@ -103,9 +105,11 @@ export const LiveEditionBrand: React.FC<LiveEditionBrandProps> = ({
   showPill = true,
   showTicker = true,
   showOutro = true,
-  outroDurationSec = 2.0,
+  outroDurationSec = 2.2,
   pillWindowsSec,
   tickerWindowsSec,
+  pillTop = 166,
+  tickerTop = 214,
 }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
@@ -168,10 +172,8 @@ export const LiveEditionBrand: React.FC<LiveEditionBrandProps> = ({
   const showOutroNow = showOutro && outroFrames >= 12 && frame >= outroStart - 4;
   const localOutroF = frame - outroStart;
   const outroBgAlpha = showOutroNow ? interpolate(localOutroF, [-4, 8], [0, 1], CLAMP) : 0;
-  const outroFadeOut =
-    showOutroNow && outroFrames > 18
-      ? interpolate(localOutroF, [outroFrames - 10, outroFrames], [1, 0], CLAMP)
-      : 1;
+  // Keep Newspaper Exclusive brand outro crisp and visible through the final frame (no fade-to-black drop).
+  const outroFadeOut = 1;
   const stampSpring = showOutroNow
     ? spring({
         frame: Math.max(0, localOutroF - 4),
@@ -189,7 +191,7 @@ export const LiveEditionBrand: React.FC<LiveEditionBrandProps> = ({
         <div
           style={{
             position: "absolute",
-            top: 166,
+            top: pillTop,
             left: "50%",
             transform: `translate(-50%, ${pillSlideY}px)`,
             opacity: pillAlpha,
@@ -231,7 +233,7 @@ export const LiveEditionBrand: React.FC<LiveEditionBrandProps> = ({
         <div
           style={{
             position: "absolute",
-            top: 214,
+            top: tickerTop,
             left: 0,
             right: 0,
             opacity: tickerAlpha,

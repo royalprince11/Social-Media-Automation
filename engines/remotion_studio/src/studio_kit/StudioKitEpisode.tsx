@@ -110,8 +110,8 @@ export const STUDIO_KIT_DEFAULT_PROPS: StudioKitProps = {
   niche_world: "finance_business",
   renderMode: "cloud_2d",
   fps: 30,
-  total_frames: 324,
-  outro_tail_frames: 54,
+  total_frames: 336,
+  outro_tail_frames: 66,
   beats: [
     {
       id: 1,
@@ -190,7 +190,7 @@ export const StudioKitEpisode: React.FC<StudioKitProps> = ({
   niche_world = "finance_business",
   renderMode = "cloud_2d",
   total_frames,
-  outro_tail_frames = 54,
+  outro_tail_frames = 66,
   outro_cta = "Aapki kya ray hai? Comments mein batao",
   bgm_src,
   bgm_volume = 0.085,
@@ -203,15 +203,15 @@ export const StudioKitEpisode: React.FC<StudioKitProps> = ({
   const palette = getPalette(niche_world);
   const safeBeats = beats.length > 0 ? beats : STUDIO_KIT_DEFAULT_PROPS.beats;
   const lastBeatEnd = Math.max(...safeBeats.map((b) => b.start_frame + Math.max(12, b.duration_frames)));
-  const tailFrames = Math.max(0, Number.isFinite(Number(outro_tail_frames)) ? Number(outro_tail_frames) : 54);
-  const computedTotal = Math.max(lastBeatEnd, Number(total_frames) || (lastBeatEnd + tailFrames));
+  // Structurally guarantee >= 2.0s (60 frames) animated Newspaper Exclusive outro tail on every render.
+  const tailFrames = Math.max(60, Math.min(75, Number.isFinite(Number(outro_tail_frames)) && Number(outro_tail_frames) > 0 ? Number(outro_tail_frames) : 66));
+  const computedTotal = Math.max(lastBeatEnd + tailFrames, Number(total_frames) || 0);
 
   const inOutroTail = tailFrames > 0 && frame >= lastBeatEnd;
   const outroProg = inOutroTail ? interpolate(frame, [lastBeatEnd, computedTotal], [0, 1], CLAMP) : 0;
-  const captionOpacity = inOutroTail ? interpolate(frame, [lastBeatEnd, lastBeatEnd + 14], [1, 0], CLAMP) : 1;
-  // Smooth 0.6s (18 frames @ 30fps) fade-to-black at very end
-  const fadeBlack =
-    tailFrames > 0 ? interpolate(frame, [Math.max(lastBeatEnd, computedTotal - 18), computedTotal], [0, 1], CLAMP) : 0;
+  const captionOpacity = inOutroTail ? interpolate(frame, [lastBeatEnd, lastBeatEnd + 10], [1, 0], CLAMP) : 1;
+  // Never dip the mandatory Newspaper Exclusive end banner into a pure black frame.
+  const fadeBlack = 0;
   // Gentle continuous zoom-out across the closing tail
   const stageScale = inOutroTail ? interpolate(outroProg, [0, 1], [1.0, 0.96]) : 1.0;
 
@@ -334,9 +334,9 @@ export const StudioKitEpisode: React.FC<StudioKitProps> = ({
         <AdaptiveCaptions segments={joinedCaptions} isLight={isLight} palette={palette} />
       </div>
 
-      {/* Smooth 0.6s fade-to-black at end */}
+      {/* Mandatory animated Newspaper Exclusive outro (2.0-2.5s, cannot be omitted) */}
       <AbsoluteFill style={{ zIndex: 85, pointerEvents: "none" }}>
-        <LiveEditionBrand outroDurationSec={1.8} />
+        <LiveEditionBrand showOutro={true} outroDurationSec={Math.max(2.0, Math.min(2.5, tailFrames / 30))} />
       </AbsoluteFill>
 
       {fadeBlack > 0 && (

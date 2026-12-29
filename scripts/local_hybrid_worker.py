@@ -512,7 +512,7 @@ Requested Edit Instructions:
 Runner Tag: [LOCAL v15]
 Target Final Queue Status: {final_status} (approval_mode={approval_mode})
 
-Channel Brand: @newspaper.exclusive (Professor of How / FactTechz style, 1 Analogy + Max 3 Facts, avoid repeating the last 2 visual themes, NO blank outro card — end on a sharp 1-line comment question).
+Channel Brand: @newspaper.exclusive (Professor of How / FactTechz style, 1 Analogy + Max 3 Facts, avoid repeating the last 2 visual themes, CTA <= 3.5s with rotated backdrop + mandatory animated `LiveEditionBrand` Newspaper Exclusive outro 2.0-2.5s).
 STRICT INTEGRITY LOCKS:
 - Date Lock: Current IST date is {cur_date_ist} ({cur_year}). NEVER output past years (2024, 2025) unless explicitly quoting a historical date from verified scraped articles.
 - Zero Fabricated Tweets/Quotes/Stats: Only use SocialPostCard if a real verified tweet/post URL exists in scraped sources; only use NewspaperQuote with a real named person & quote from scraped articles (ban Rajeev Sharma, Anil Kumar, Amit Verma, Priya Singh, John Doe, Expert Panel, Analysts); never invent fake "100%" stats.
@@ -566,17 +566,17 @@ CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & You
 - VIRALITY & RETENTION RULES (STRICT — overrides generic templates):
   * Ban boring openings: NEVER start voiceover with `"Dekhiye"`, `"Namaskar"`, or `"Aaj hum baat karenge"`. First **1.5 seconds** MUST be a sharp question, number shock, or personal-stakes hook.
   * Natural spoken Hinglish/Hindi: Use everyday words (`tariff`, `interim deal` / `antarim deal` — NEVER mistranslate as `aantarik`, `extra`, `tax`). Ban stiff textbook/DD-News words (`shulk`, `shunya atirikt`, `va`, `chinta ka vishay`).
-  * Fast visual cuts & NO dead outro: Max **3 seconds** per static camera/slide (zero 5-6s frozen frames, zero half-empty bottom screen). **NO blank ~2.5s `LIVE EDITION` outro card** — end immediately on a punchy, opinion-splitting 1-line comment question (comments drive ~4x stronger trending signal) for a tight loop.
+  * Fast visual cuts + mandatory animated outro: Max **2.5-3.0s** per static camera/slide (zero 4-5s frozen frames). Keep the CTA card concise (**<= 3.5s**) and **rotate CTA backdrops** (`cream_poll_slip`, `editorial_verdict_card`, `split_headline_card`, `two_door_visual` — NEVER reuse 2 glowing doors every video). ALWAYS mount `<LiveEditionBrand showOutro={{true}} outroDurationSec={{2.2}} />` (`2.0-2.5s`) after the CTA/voiceover finishes — it CANNOT be omitted!
   * 3D Variety Lock: Max **1** bar-chart / cylinder / turntable 3D scene per video. Do NOT repeat spinning-cylinder + dashed-arc layouts across beats. Mix: real fetched `.glb` prop (`fetch_3d_asset.py`), `CutawayReveal3D` / `ExplodedView3D`, full-bleed verified editorial photo/B-roll, and bold kinetic typography.
 - Tone & Pacing: Professor of How / FactTechz clarity + Shubhankar Mishra (News Book) conversational Hindi storytelling.
 - Spoken Delivery (Human Touch, NO Flat News Bulletin): Write like you are explaining an intense story to a friend over chai - natural, warm, grounded North Indian (subtle UP-Bihar cadence, STRICTLY Hindi, NO Bhojpuri). NEVER start with a dry headline drop or filler opener. After the sharp 1.5s hook, use crisp conversational pivots in Devanagari such as: 'Ab zara sochiye...', 'Kahani mein asli mod yahin se aata hai...', 'Matlab saaf hai...'. Keep sentences short with natural spoken pauses (`...` and `,`) so TTS breathes like a real narrator.
 - 1 Analogy + Max 3 Facts Rule: Explain ONE core mechanism clearly using a relatable everyday analogy (e.g., UPI ID vs ATM PIN). NO jargon dumps or 9-topic headline lists. Explain WHY/HOW it works or matters to an Indian viewer.
 - Fact & Visual Accuracy: Double-check all numbers and chart percentages (peak-to-trough drop must match displayed price). Never show mismatched hardware/visuals (e.g., no classical supercomputers for quantum computing). Double-check tricky Hindi TTS words in `tts_devanagari` for natural pronunciation.
 - Anti-Repetition Theme Rotation: NEVER reuse the same dark-slate/orange-cyan rounded card layout or color palette from the last 2 entries in `studio_v14/recent_styles.json`. Rotate across distinct aesthetics (Editorial Broadsheet Cream & Ink, Obsidian Gold, Midnight Blueprint, Crimson Breaking).
-- Subtle Branding (NO static corner watermark, NO dead outro card):
+- Subtle Branding + Mandatory Animated Outro (NO static corner watermark):
   * Brief gliding pill at 0:01-0:04 & 1 mid-video beat: `LIVE EDITION | @newspaper.exclusive`
   * Subtle diegetic header/footer inside newspaper clippings, dossier cards, or phone mockups
-  * Final beat ends directly on a punchy 1-line opinion-splitting comment question (`@newspaper.exclusive`) — tight seamless loop, zero dead outro pad.
+  * Final beat ends on a punchy 1-line opinion-splitting comment question (`<= 3.5s`, rotating CTA style: cream poll slip / verdict card / split headline / 2-door visual) followed immediately by the mandatory animated **`<LiveEditionBrand showOutro={{true}} outroDurationSec={{2.2}} />`** Newspaper Exclusive outro (`2.0-2.5s`).
 
 MANDATORY INSTRUCTIONS:
 1. Read and follow EVERY step in:
@@ -597,10 +597,10 @@ MANDATORY INSTRUCTIONS:
    - **20-25% Crisp 2D/Isometric Motion Graphics & Data Cards** (alternate light cream newspaper beats with dark charcoal beats for punchy contrast).
    - **15-20% MAX AI Editorial 3D Stills** (`scripts/fetch_3d_still.py`) — abstract/unphotographable metaphors ONLY, never >2 consecutive AI stills, never for real places/people.
    - **MAX 1-2 beats Real Three.js 3D** (`RealGlobeArc`, `StudioStage.tsx`, `ExplainerKit3D.tsx`, real `.glb` via `fetch_3d_asset.py`) ONLY when genuine 3D clarity adds value. NO boxy raw primitives or repeated spinning-cylinder bar charts.
-   - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat (max 2.5-3.0s per static camera/slide), and end straight on a punchy 1-line comment question with smooth 0.4s audio tail (NO dead 2.5s outro card).
+   - Blend cleanly with crisp 2D editorial beats, real `VideoClipBeat`s (4-6s trimmed muted MP4s), `SocialPostCard`s, continuous Ken Burns motion on EVERY photo beat (max 2.5-3.0s per static camera/slide), concise CTA card (`<= 3.5s`, rotating backdrop style), AND ALWAYS mount `<LiveEditionBrand showOutro={{true}} outroDurationSec={{2.2}} />` (`2.0-2.5s` animated Newspaper Exclusive outro, cannot be omitted).
    - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`, `LiveEditionBrand`, `DiegeticMasthead`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
 9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps`, mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB` to protect Supabase/Telegram quota).
-10. Dual-frame visual QA: extract `start+5f` AND `mid-beat` JPGs, inspect ALL via `read_file`, run 1 auto-fix pass if needed.
+10. Hard QA Gate (`scripts/qa_gate.py`) + dual-frame inspection: run `python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --voice-sec <voice_sec>` AND inspect extracted `start+5f`, `mid-beat`, and final `2.5s` JPGs via `read_file`. If ANY hard gate fails (especially `has_brand_outro=false`), run **at most 1** surgical fix/re-render pass; if it still fails, DO NOT mark `awaiting_approval` — call `job_queue.py fail {qid} --error "qa_failed:<exact failed checks>"` and notify Telegram.
 11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.
 12. Write `sources_used.txt`, save `compliance.json`, prepend entry to `studio_v14/recent_styles.json` (max 5), sync Supabase (`boardroom_engine/cloud_sync.py`).
 13. Generate `chapter_dossier.md` (`python scripts/story_dossier.py --job-dir "boardroom_output/<job_id>" --queue-id {qid} --runner antigravity_local --no-vault`) and upload final MP4 to Telegram via `send_telegram_video` with caption prefixed EXACTLY with `[LOCAL v15]`.

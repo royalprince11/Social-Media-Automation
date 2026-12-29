@@ -35,6 +35,7 @@ from scripts.social_sync import (  # noqa: E402
     _parse_iso_utc,
     _sb_rest,
 )
+from scripts import topic_selector  # noqa: E402
 from studio_v14 import job_queue  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -373,26 +374,50 @@ def run_auto_pick(env: Dict[str, str], dry_run: bool = False) -> int:
                 return 0
 
     picked_low = {str(t).strip().lower() for t in (state.get("picked_topics") or [])}
+    # Fetch recent 20 jobs for geopolitics cooldown & load any fresh competitor candidate
+    ok_rj, _, rj_rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?select=id,job_type,topic,niche,status,created_at&order=id.desc&limit=20",
+        env=env,
+    )
+    recent_jobs = rj_rows if (ok_rj and isinstance(rj_rows, list)) else []
+    comp_pool: List[Dict[str, Any]] = []
+    wl_cand_state = _load_state(env, "watchlist_latest_worthy")
+    if isinstance(wl_cand_state, dict) and wl_cand_state.get("title"):
+        w_dt = _parse_iso_utc(wl_cand_state.get("saved_at_utc"))
+        if w_dt and (datetime.now(timezone.utc) - w_dt).total_seconds() <= 24 * 3600:
+            comp_pool.append(wl_cand_state)
+
+    own_pool = [c for c in pool if str(c.get("title") or "").strip() and str(c.get("title") or "").strip().lower() not in picked_low]
     queued_lines: List[str] = []
     new_ids: List[int] = list(state.get("picked_ids") or []) if same_day else []
     new_topics: List[str] = list(state.get("picked_topics") or []) if same_day else []
 
-    for cand in pool:
-        if len(queued_lines) >= needed:
+    for _ in range(needed):
+        sel = topic_selector.select_next_topic(comp_pool, own_pool, recent_jobs=recent_jobs, cooldown_window=3)
+        cand = sel.get("selected")
+        if not cand:
             break
-        title = str(cand.get("title") or "").strip()
-        if not title or title.lower() in picked_low:
-            continue
+        tier = str(sel.get("tier") or "own_research")
+        skip_reasons = [f"{s['title'][:36]}:{s['reason']}" for s in (sel.get("skipped") or [])]
+        tier_tag = topic_selector.format_tier_tag(tier, skip_reasons)
+        title = str(cand.get("original_topic") or cand.get("title") or "").strip()
         niche = str(cand.get("niche") or "breaking_news").strip()
+        if not title:
+            break
+        comp_pool = [c for c in comp_pool if str(c.get("original_topic") or c.get("title") or "").strip().lower() != title.lower()]
+        own_pool = [c for c in own_pool if str(c.get("title") or "").strip().lower() != title.lower()]
         if dry_run:
-            queued_lines.append(f"• [DRY-RUN] ({niche}) {title}")
+            queued_lines.append(f"• [DRY-RUN | {tier}] ({niche}) {title}")
             picked_low.add(title.lower())
+            recent_jobs.insert(0, {"id": 0, "job_type": "create", "topic": title, "niche": niche, "status": "pending"})
             continue
         res = job_queue.enqueue_job(
             title,
             niche=niche,
             source="github_cron",
             job_type="create",
+            edit_instructions=tier_tag,
             runner_preference="auto",
             env=env,
         )
@@ -403,7 +428,9 @@ def run_auto_pick(env: Dict[str, str], dry_run: bool = False) -> int:
                 new_ids.append(jid)
             new_topics.append(title)
             picked_low.add(title.lower())
-            queued_lines.append(f"• #{jid} ({niche}) {title}")
+            recent_jobs.insert(0, {"id": jid, "job_type": "create", "topic": title, "niche": niche, "status": "pending"})
+            skip_note = f" (skipped geo: {skip_reasons[0]})" if skip_reasons else ""
+            queued_lines.append(f"• #{jid} [{tier}] ({niche}) {title}{skip_note}")
 
     if dry_run:
         print("\n".join(queued_lines) or "[AUTO-PICK] Nothing selected.")

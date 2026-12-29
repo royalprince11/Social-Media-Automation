@@ -36,6 +36,7 @@ from boardroom_engine.brains import load_env  # noqa: E402
 from boardroom_engine.commander import send_telegram_alert  # noqa: E402
 from scripts.social_sync import _parse_iso_utc, _sb_rest  # noqa: E402
 from scripts.viral_brain import get_channel_feedback, rerank_topics_for_virality  # noqa: E402
+from scripts import topic_selector  # noqa: E402
 from studio_v14 import job_queue  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -505,23 +506,43 @@ def run_scan(
     ]
 
     caps = _fetch_queue_caps(env)
+    ok_rj, _, rj_rows, _ = _sb_rest(
+        "GET",
+        "episode_queue?select=id,job_type,topic,niche,status,created_at&order=id.desc&limit=20",
+        env=env,
+    )
+    recent_jobs = rj_rows if (ok_rj and isinstance(rj_rows, list)) else []
+    sel = topic_selector.select_next_topic(worthy_hits, [], recent_jobs=recent_jobs, cooldown_window=3)
+    top_pick = sel.get("selected")
+    skip_reasons = [f"{s['title'][:36]}:{s['reason']}" for s in (sel.get("skipped") or [])]
+
     queued_id = 0
     queued_reason = "no_worthy_candidate"
     if not worthy_hits:
         queued_reason = f"no_candidate_ge_{min_score}"
+    elif top_pick is None:
+        queued_reason = f"cooldown_skipped_all({';'.join(skip_reasons)[:120]})"
     elif caps["active_backlog"] >= MAX_ACTIVE_BACKLOG:
+        if not dry_run:
+            _save_setting("watchlist_latest_worthy", {**top_pick, "saved_at_utc": _utc_iso()}, env)
         queued_reason = f"backlog_cap_reached({caps['active_backlog']}>={MAX_ACTIVE_BACKLOG})"
     elif caps["today_total"] >= caps["daily_cap"]:
+        if not dry_run:
+            _save_setting("watchlist_latest_worthy", {**top_pick, "saved_at_utc": _utc_iso()}, env)
         queued_reason = f"daily_post_cap_reached({caps['today_total']}>={caps['daily_cap']})"
     elif caps["today_watchlist"] >= MAX_WATCHLIST_PER_DAY:
+        if not dry_run:
+            _save_setting("watchlist_latest_worthy", {**top_pick, "saved_at_utc": _utc_iso()}, env)
         queued_reason = f"watchlist_daily_cap_reached({caps['today_watchlist']}>={MAX_WATCHLIST_PER_DAY})"
     else:
-        top = worthy_hits[0]
+        top = top_pick
+        tier = str(sel.get("tier") or "competitor")
+        tier_tag = topic_selector.format_tier_tag(tier, skip_reasons)
         if dry_run:
-            queued_reason = f"dry_run_would_queue({top['handle']} score={top['score']}/100)"
+            queued_reason = f"dry_run_would_queue(tier={tier} {top['handle']} score={top['score']}/100)"
         else:
             insp_note = (
-                f"{WATCHLIST_TAG} INSPIRATION ONLY — write 100% original script & verify facts independently. "
+                f"{WATCHLIST_TAG} {tier_tag} INSPIRATION ONLY — write 100% original script & verify facts independently. "
                 f"Do NOT copy title/script/media. Source inspiration: {top['handle']} ({top['url']}). "
                 f"Hook angle: {top['hook_angle']}. Reason: {top['reason']}."
             )
@@ -536,11 +557,12 @@ def run_scan(
             )
             if enq.get("ok") and not enq.get("deduped"):
                 queued_id = int((enq.get("job") or {}).get("id") or 0)
-                queued_reason = f"queued_#{queued_id}"
+                queued_reason = f"queued_#{queued_id}(tier={tier})"
                 short_title = str(top["title"])[:85]
+                skip_line = f"\nSkipped (geo cooldown): {'; '.join(skip_reasons)[:120]}" if skip_reasons else ""
                 msg = (
-                    f"Watchlist Pick: {top['handle']} posted '{short_title}' -> Original angle queued as #{queued_id} (Score {top['score']}/100)\n"
-                    f"Angle: {top['original_topic']}\n"
+                    f"Watchlist Pick [{tier}]: {top['handle']} posted '{short_title}' -> Original angle queued as #{queued_id} (Score {top['score']}/100)\n"
+                    f"Angle: {top['original_topic']}{skip_line}\n"
                     "Render hone par Telegram approval aayega (60m no-reply + QA PASS -> auto-schedule)."
                 )
                 send_telegram_alert(msg, env=env)

@@ -366,12 +366,16 @@
     closeOverlays();
     stopPolling();
     $("appShell").classList.add("hidden");
+    $("mobileNav")?.classList.add("hidden");
     $("authGate").classList.remove("hidden");
+    document.body.classList.add("is-logged-out");
   }
 
   function showApp() {
     $("authGate").classList.add("hidden");
     $("appShell").classList.remove("hidden");
+    $("mobileNav")?.classList.remove("hidden");
+    document.body.classList.remove("is-logged-out");
     startPolling();
   }
 
@@ -665,7 +669,7 @@
     const pill = $("workerStatusPill");
     const txt = $("workerStatusText");
     if (!pill || !txt) return;
-    pill.classList.remove("online", "cloud");
+    pill.classList.remove("online", "cloud", "hibernate");
     const lw = d.local_worker || {};
     const active = d.active_job;
     if (active && active.status === "claimed_local") {
@@ -681,6 +685,11 @@
     if (lw.online) {
       pill.classList.add("online");
       txt.textContent = "Worker Online";
+      return;
+    }
+    if (lw.hibernating) {
+      pill.classList.add("hibernate");
+      txt.textContent = "Hibernating";
       return;
     }
     txt.textContent = lw.reason === "antigravity_not_ready" ? "AG Not Ready" : "Worker Offline";
@@ -720,8 +729,16 @@
     if (!box) return;
     const lw = d.local_worker || {};
     const active = d.active_job;
-    const statusTone = lw.online ? "pill-green" : lw.reason === "antigravity_not_ready" ? "pill-amber" : "pill-rose";
-    const statusText = lw.online ? "Online" : lw.reason === "stale_heartbeat" ? "Stale Heartbeat" : lw.reason === "antigravity_not_ready" ? "Antigravity Not Ready" : "Offline";
+    const statusTone = lw.online ? "pill-green" : lw.hibernating ? "pill-amber" : lw.reason === "antigravity_not_ready" ? "pill-amber" : "pill-rose";
+    const statusText = lw.online
+      ? "Online"
+      : lw.hibernating
+        ? "Hibernating / Scheduled Sleep"
+        : lw.reason === "stale_heartbeat"
+          ? "Stale Heartbeat"
+          : lw.reason === "antigravity_not_ready"
+            ? "Antigravity Not Ready"
+            : "Offline";
     box.innerHTML = `
       <div class="row-gap" style="justify-content:space-between">
         <span class="muted sm">Heartbeat</span>
@@ -733,6 +750,7 @@
         <div class="meta-cell"><small>Host</small><strong>${esc(lw.host || "—")}</strong></div>
         <div class="meta-cell"><small>Active Job</small><strong>${active ? `#${esc(active.id)}` : "None"}</strong></div>
       </div>
+      ${lw.hibernating && lw.next_awake_ist ? `<div class="muted xs mono">Next Awake Window: ${esc(lw.next_awake_ist)}</div>` : ""}
       ${lw.last_seen_at_utc ? `<div class="muted xs mono">UTC: ${esc(lw.last_seen_at_utc)}</div>` : `<div class="muted xs">No heartbeat written yet.</div>`}
     `;
     syncPolicyControls(d.settings?.render_policy || "local_only_default");

@@ -57,6 +57,54 @@ PRE_WAKE_HOLD_START_MIN = 4 * 60       # 04:00 IST
 PRE_WAKE_HOLD_END_MIN = 7 * 60 + 15    # 07:15 IST
 OVERNIGHT_SLOT_MIN_IST = 7 * 60 + 30   # 07:30 IST (lets 07:00 AM wake beat 08:30 AM deadline)
 QUIET_HOURS_END_HOUR_IST = 7           # 00:00-06:59 IST -> disable_notification=True
+DEFAULT_AWAKE_WINDOWS_IST = "07:15-10:45,13:15-13:50,17:15-17:50,21:15-21:50"
+
+
+def _parse_awake_windows_ist(env: Optional[Dict[str, str]] = None) -> List[Tuple[int, int]]:
+    raw = str(
+        (env or {}).get("WORKER_AWAKE_WINDOWS_IST")
+        or os.environ.get("WORKER_AWAKE_WINDOWS_IST")
+        or DEFAULT_AWAKE_WINDOWS_IST
+    ).strip()
+    out: List[Tuple[int, int]] = []
+    for part in raw.split(","):
+        m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$", part)
+        if not m:
+            continue
+        s_min = int(m.group(1)) * 60 + int(m.group(2))
+        e_min = int(m.group(3)) * 60 + int(m.group(4))
+        if 0 <= s_min < e_min <= 24 * 60:
+            out.append((s_min, e_min))
+    if not out:
+        return [(7 * 60 + 15, 10 * 60 + 45), (13 * 60 + 15, 13 * 60 + 50), (17 * 60 + 15, 17 * 60 + 50), (21 * 60 + 15, 21 * 60 + 50)]
+    return sorted(out)
+
+
+def _fmt_hhmm_12h(total_min: int) -> str:
+    hh = (total_min // 60) % 24
+    mm = total_min % 60
+    suf = "AM" if hh < 12 else "PM"
+    h12 = hh % 12 or 12
+    return f"{h12:02d}:{mm:02d} {suf} IST"
+
+
+def is_within_awake_window_ist(
+    now_utc: Optional[datetime] = None,
+    *,
+    env: Optional[Dict[str, str]] = None,
+) -> Tuple[bool, str]:
+    """Return (is_awake_window, next_awake_ist_label) using IST planned laptop awake windows."""
+    now = _parse_utc_dt(now_utc) or _utc_now()
+    ist_now = now.astimezone(_get_tz("Asia/Kolkata"))
+    cur_min = ist_now.hour * 60 + ist_now.minute
+    windows = _parse_awake_windows_ist(env)
+    for s_min, e_min in windows:
+        if s_min <= cur_min < e_min:
+            return True, f"ends {_fmt_hhmm_12h(e_min)}"
+    for s_min, _ in windows:
+        if s_min > cur_min:
+            return False, _fmt_hhmm_12h(s_min)
+    return False, f"tomorrow {_fmt_hhmm_12h(windows[0][0])}"
 VALID_STATUSES = {
     "pending",
     "claimed_local",
@@ -609,6 +657,21 @@ def send_offline_worker_alerts(
     skipped_wait_local = [int(j["id"]) for j in enriched if j.get("user_response") == "wait_local"]
     unacked = [j for j in enriched if j.get("user_response") != "wait_local"]
     disable_notif = _is_quiet_hours_ist(now)
+    in_awake, next_awake_lbl = is_within_awake_window_ist(now, env=e)
+    if not in_awake:
+        if dirty:
+            set_setting(OFFLINE_ALERT_KEY, state, env=e)
+        return {
+            "ok": True,
+            "sent": 0,
+            "sent_ids": [],
+            "skipped_wait_local_ids": skipped_wait_local,
+            "hibernating": True,
+            "next_awake_ist": next_awake_lbl,
+            "disable_notification": disable_notif,
+            "reason": "scheduled_hibernate",
+            "alert_state": state,
+        }
 
     if not unacked:
         if dirty:
@@ -781,11 +844,16 @@ def evaluate_gh_guard(
             set_setting(OFFLINE_ALERT_KEY, state, env=e)
 
         unacked = [j for j in enriched if j.get("user_response") != "wait_local"]
+        in_awake, next_awake_lbl = is_within_awake_window_ist(now, env=e)
+        if not in_awake:
+            return {
+                **base,
+                "should_run": False,
+                "hibernating": True,
+                "next_awake_ist": next_awake_lbl,
+                "reason": f"scheduled_hibernate(next={next_awake_lbl})",
+            }
         if in_pre_wake_hold:
-            if unacked:
-                base["alert_summary"] = send_offline_worker_alerts(
-                    waiting, now_utc=now, alert_state=state, occupied_slots_utc=occupied, env=e,
-                )
             return {**base, "should_run": False, "reason": f"pre_wake_hold({ist_now.strftime('%H:%M')}_IST)"}
 
         urgent_due = next(
@@ -850,8 +918,18 @@ def get_local_worker_status(
 ) -> Dict[str, Any]:
     """Return structured laptop worker liveness check from system_settings.local_worker_heartbeat."""
     hb = get_setting(WORKER_HEARTBEAT_KEY, None, env=env)
+    in_awake, next_awake_lbl = is_within_awake_window_ist(env=env)
     if not isinstance(hb, dict) or not hb.get("last_seen_at_utc"):
-        return {"online": False, "reason": "no_heartbeat", "age_sec": None, "antigravity_ready": False, "heartbeat": None}
+        return {
+            "online": False,
+            "hibernating": not in_awake,
+            "awake_window_active": in_awake,
+            "next_awake_ist": next_awake_lbl,
+            "reason": "no_heartbeat",
+            "age_sec": None,
+            "antigravity_ready": False,
+            "heartbeat": None,
+        }
     raw_ts = str(hb.get("last_seen_at_utc") or "").strip()
     try:
         dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
@@ -859,7 +937,16 @@ def get_local_worker_status(
             dt = dt.replace(tzinfo=timezone.utc)
         age_sec = (_utc_now() - dt.astimezone(timezone.utc)).total_seconds()
     except Exception:
-        return {"online": False, "reason": "invalid_timestamp", "age_sec": None, "antigravity_ready": False, "heartbeat": hb}
+        return {
+            "online": False,
+            "hibernating": not in_awake,
+            "awake_window_active": in_awake,
+            "next_awake_ist": next_awake_lbl,
+            "reason": "invalid_timestamp",
+            "age_sec": None,
+            "antigravity_ready": False,
+            "heartbeat": hb,
+        }
 
     ag_ready = bool(hb.get("antigravity_ready"))
     fresh = (-30.0 <= age_sec <= float(max_age_seconds))
@@ -867,6 +954,9 @@ def get_local_worker_status(
     reason = "online" if online else ("stale_heartbeat" if not fresh else "antigravity_not_ready")
     return {
         "online": online,
+        "hibernating": (not online) and (not in_awake),
+        "awake_window_active": in_awake,
+        "next_awake_ist": next_awake_lbl,
         "reason": reason,
         "age_sec": round(age_sec, 1),
         "antigravity_ready": ag_ready,
@@ -1234,6 +1324,30 @@ def finalize_job(
         return {"ok": False, "error": err}
     emit_event(int(queue_id), "done", 100, f"Finalized status={st} ({mp4_size_mb:.1f} MB, {duration_sec:.1f}s)", job_id=job_id, env=env)
     return {"ok": True, "job": data[0] if isinstance(data, list) and data else data}
+
+
+def mark_qa_failed(
+    queue_id: int,
+    qa_report: Dict[str, Any],
+    *,
+    compliance_json: Optional[Dict[str, Any]] = None,
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Block a QA-failed render from awaiting_approval / auto-approve (schema-safe: status='failed' + QA_FAILED)."""
+    hard_failed = [str(x) for x in (qa_report.get("hard_failed") or [])]
+    err_summary = "qa_failed:" + (", ".join(hard_failed) if hard_failed else "unspecified")
+    merged_comp = dict(compliance_json or {})
+    merged_comp["status"] = "QA_FAILED"
+    merged_comp["qa_status"] = "qa_failed"
+    merged_comp["qa_gate"] = qa_report
+    return mark_failed(
+        queue_id,
+        err_summary[:1800],
+        release_to_pending=False,
+        compliance_status="QA_FAILED",
+        compliance_json=merged_comp,
+        env=env,
+    )
 
 
 def mark_completed(

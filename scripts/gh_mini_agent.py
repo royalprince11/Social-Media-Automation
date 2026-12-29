@@ -367,7 +367,7 @@ STUDIO_KIT_TEMPLATES: Tuple[str, ...] = (
     "VideoClipBeat",
     "SocialPostCard",
 )
-OUTRO_TAIL_FRAMES = 54  # 1.8s @ 30fps
+OUTRO_TAIL_FRAMES = 66  # 2.2s @ 30fps (mandatory Newspaper Exclusive animated outro)
 STUDIO_KIT_DATA_TEMPLATES = {
     "BarChart3D",
     "CounterSkyline",
@@ -2375,6 +2375,14 @@ def _validate_and_repair_studio_kit_props(
     if len(all_used_imgs) != len(set(all_used_imgs)):
         raise ValueError("duplicate_photo_detected_in_storyboard")
 
+    # Keep final CTA card concise (<= 3.5s = 105 frames @ 30fps) so ending stays snappy.
+    if built_beats:
+        last_b = built_beats[-1]
+        if int(last_b.get("duration_frames") or 0) > 105 and str(last_b.get("template") or "") in ("OutroCard", "SocialPostCard", "NewspaperQuote"):
+            saved_f = int(last_b["duration_frames"]) - 105
+            last_b["duration_frames"] = 105
+            total_frames = max(90, int(total_frames) - saved_f)
+
     kicker_clean = _dedupe_repeated_phrases(str(raw_storyboard.get("kicker") or hook_badge or f"INDIA BRIEFING · {cur_year}"))[:36]
     return {
         "title": title,
@@ -3050,7 +3058,7 @@ export const {comp_name}: React.FC = () => {{
       ) : null}}
       <EditorialVignette strength={{0.24}} />
       <AnimatedFilmGrain opacity={{0.05}} isDark={{true}} />
-      <LiveEditionBrand outroDurationSec={{1.8}} />
+      <LiveEditionBrand showOutro={{true}} outroDurationSec={{2.2}} />
     </ArchivalDeskSurface>
   );
 }};
@@ -3907,14 +3915,34 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
             vision_ran, vision_status, fix_inst = _vision_qa_contact_sheet(sheets, env)
             print(f"[GH-FALLBACK QA-RETRY] Retry result: ran={vision_ran} status={vision_status}", flush=True)
 
-        # HARD FAIL-CLOSED VISION QA GATE (blocks defects AND unverified/API-error verdicts!)
+        # HARD FAIL-CLOSED TWO-LAYER QA GATE (scripts/qa_gate.py + Vision QA defects/unverified verdicts!)
+        from scripts import qa_gate as _qa_gate
+
+        src_chk_files = [sk_props_path] if render_mode == "studio_kit" else ([tsx_path] if tsx_path.is_file() else [])
+        det_qa = _qa_gate.run_deterministic_qa(
+            out_mp4,
+            source_files=src_chk_files,
+            voice_duration_sec=max(0.0, (float(total_frames) - float(OUTRO_TAIL_FRAMES)) / 30.0) if "total_frames" in locals() and total_frames else None,
+            expected_outro_sec=2.0,
+        )
+        rubric_frames = _qa_gate.extract_key_qa_frames(out_mp4, qa_dir / "gate_frames")
+        rubric_json = _qa_gate.run_visual_qa_rubric(rubric_frames or sheets, env)
+        if rubric_json is None and vision_ran and str(vision_status).startswith("VISION_QA_PASS"):
+            rubric_json = None  # Fail-closed unless 7-flag rubric explicitly verifies has_brand_outro!
+        qa_report = _qa_gate.evaluate_qa_gate_result(det_qa, rubric_json)
+        print(f"[QA GATE] ok={qa_report['ok']} status={qa_report['qa_status']} hard_failed={qa_report['hard_failed']} warnings={qa_report['warnings']}", flush=True)
+
         block_qa, block_err = _should_block_on_vision_qa(
             vision_ran, vision_status, deadline_fallback=deadline_fallback,
         )
+        if not qa_report["ok"]:
+            block_qa = True
+            block_err = "qa_failed:" + ", ".join(qa_report["hard_failed"])[:360]
+
         if block_qa:
             print(f"[GH-FALLBACK HARD GATE] BLOCKING delivery: {block_err}", flush=True)
             (job_dir / "sources_used.txt").write_text(
-                f"JOB_ID: {job_id}\nRUNNER: github_mini_agent\nTOPIC: {topic}\nVISION_QA: {vision_status}\nMP4_CHECK: {mp4_info}\nDEADLINE_FALLBACK: {deadline_fallback}\nBLOCKED: true\n",
+                f"JOB_ID: {job_id}\nRUNNER: github_mini_agent\nTOPIC: {topic}\nVISION_QA: {vision_status}\nQA_GATE: {qa_report['qa_status']}\nFAILED_CHECKS: {','.join(qa_report['hard_failed'])}\nMP4_CHECK: {mp4_info}\nDEADLINE_FALLBACK: {deadline_fallback}\nBLOCKED: true\n",
                 encoding="utf-8",
             )
             bundle["gh_fallback"] = {
@@ -3924,22 +3952,25 @@ def execute_fallback_job(args: argparse.Namespace, env: Dict[str, str]) -> int:
                 "used_media_count": used_media_count,
                 "mp4_integrity": mp4_info,
                 "vision_qa": vision_status,
+                "qa_gate": qa_report,
                 "deadline_fallback": deadline_fallback,
                 "blocked_by_vision_qa": True,
             }
             (job_dir / "audit_bundle.json").write_text(json.dumps(bundle, indent=2, ensure_ascii=False), encoding="utf-8")
             if queue_id:
-                job_queue.mark_failed(
-                    queue_id, block_err, release_to_pending=False,
-                    compliance_status="WARN", compliance_json=comp_res, env=env,
-                )
+                job_queue.mark_qa_failed(queue_id, qa_report if not qa_report["ok"] else {**qa_report, "hard_failed": [block_err]}, compliance_json=comp_res, env=env)
             headline = (
-                "Vision QA UNVERIFIED (Fail-Closed)"
-                if block_err.startswith("vision_qa_unverified")
-                else "Vision QA FAILED after repair pass"
+                "QA Gate FAILED — Blocked from Approval"
+                if not qa_report["ok"]
+                else (
+                    "Vision QA UNVERIFIED (Fail-Closed)"
+                    if block_err.startswith("vision_qa_unverified")
+                    else "Vision QA FAILED after repair pass"
+                )
             )
+            detail_msg = f"Failed: {', '.join(qa_report['hard_failed']) or vision_status}"
             _send_blocked_video_alert(
-                queue_id, topic, headline, f"Status: {vision_status}", env,
+                queue_id, topic, headline, detail_msg[:400], env,
             )
             return 1
 
