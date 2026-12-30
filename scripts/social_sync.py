@@ -1242,6 +1242,86 @@ def _post_instagram_first_comment(channel: Dict[str, Any], media_id: str, commen
         return False, type(exc).__name__
 
 
+def _send_telegram_ig_publish_kit(
+    qid: Any,
+    topic: str,
+    mp4_bytes: bytes,
+    seo: Dict[str, Any],
+    env: Dict[str, str],
+) -> Dict[str, Any]:
+    """Send playable MP4 + optional Vault link + 1-tap Instagram caption after YouTube publish."""
+    import os as _os
+
+    token = str(env.get("TELEGRAM_BOT_TOKEN") or _os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+    chat_id = str(env.get("TELEGRAM_CHAT_ID") or _os.environ.get("TELEGRAM_CHAT_ID") or "").strip()
+    vault_id = str(env.get("TELEGRAM_VAULT_CHANNEL_ID") or _os.environ.get("TELEGRAM_VAULT_CHANNEL_ID") or "").strip()
+    if not token or not chat_id:
+        return {"ok": False, "reason": "missing_tg_creds"}
+
+    base = f"https://api.telegram.org/bot{token}"
+    seo_d = seo if isinstance(seo, dict) else {}
+    v_msg = seo_d.get("vault_video_msg_id")
+    vault_link = f"https://t.me/c/{vault_id[4:]}/{v_msg}" if (vault_id.startswith("-100") and v_msg) else ""
+    short_topic = str(topic or "").replace("\n", " ").strip()[:180]
+    cap_parts = [f"IG Reel Ready - #{qid}", short_topic]
+    if vault_link:
+        cap_parts.append(f"Vault: {vault_link}")
+    cap_parts.append("Save to Gallery & copy caption below.")
+    vid_cap = "\n".join(p for p in cap_parts if p)[:1000]
+
+    sent_via = ""
+    try:
+        if mp4_bytes and len(mp4_bytes) <= 49 * 1024 * 1024:
+            r = httpx.post(
+                f"{base}/sendVideo",
+                data={"chat_id": chat_id, "caption": vid_cap, "supports_streaming": "true"},
+                files={"video": (f"short_{qid}.mp4", mp4_bytes, "video/mp4")},
+                timeout=120.0,
+            )
+            if r.status_code == 200 and r.json().get("ok"):
+                sent_via = "sendVideo"
+            else:
+                print(f"[SOCIAL SYNC WARN] IG kit sendVideo HTTP {r.status_code}", flush=True)
+
+        if not sent_via and vault_id and v_msg:
+            r = httpx.post(
+                f"{base}/copyMessage",
+                json={"chat_id": chat_id, "from_chat_id": vault_id, "message_id": int(v_msg), "caption": vid_cap},
+                timeout=30.0,
+            )
+            if r.status_code == 200 and r.json().get("ok"):
+                sent_via = "copyMessage"
+
+        try:
+            ig_cap = str(format_instagram_caption(seo_d, short_topic) or "").strip()
+        except Exception:
+            ig_cap = ""
+        if not ig_cap:
+            title = str(seo_d.get("yt_title") or short_topic).strip()
+            desc = str(seo_d.get("description") or "").strip()
+            tags = seo_d.get("ig_hashtags") or ""
+            if isinstance(tags, list):
+                tags = " ".join(str(t) for t in tags if t)
+            ig_cap = "\n\n".join(x for x in (title, desc, str(tags).strip()) if x)
+
+        if ig_cap:
+            httpx.post(
+                f"{base}/sendMessage",
+                json={"chat_id": chat_id, "text": ig_cap[:3900], "disable_web_page_preview": True},
+                timeout=30.0,
+            )
+        elif vault_link and not sent_via:
+            httpx.post(
+                f"{base}/sendMessage",
+                json={"chat_id": chat_id, "text": f"IG Reel #{qid} Vault: {vault_link}", "disable_web_page_preview": True},
+                timeout=30.0,
+            )
+        return {"ok": bool(sent_via or ig_cap), "sent_via": sent_via or "text_only"}
+    except Exception as exc:
+        print(f"[SOCIAL SYNC WARN] IG kit failed for #{qid}: {type(exc).__name__}", flush=True)
+        return {"ok": False, "error": type(exc).__name__}
+
+
 def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
     promoted_ids = _auto_promote_timed_out_approvals(env)
     if promoted_ids:
@@ -1362,6 +1442,8 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
             _priv_warn = "\n⚠️ YouTube Private hai — YT Studio mein flip karo (unverified OAuth app)." if any("YOUTUBE [PRIVATE]" in _x for _x in pub_links) else ""
             _fc_note = "\n💬 First comment posted (YT Studio/IG mein pin aur like kar dena — APIs support nahi karti)" if first_comment_posted else ""
             send_telegram_alert(f"✅ Published queue #{qid}: {str(j.get('topic') or '')[:120]}{_links_txt}{_priv_warn}{_fc_note}" + (f"\nNotes: {'; '.join(errs)}" if errs else ""), env=env)
+            if not any("INSTAGRAM [" in _x for _x in pub_links):
+                _send_telegram_ig_publish_kit(qid, str(j.get("topic") or ""), mp4_bytes, seo, env)
         elif errs:
             _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"error_log": "; ".join(errs)[:600]}, env=env)
     return {"ok": True, "published": pub_count}
