@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Sync mode (all | publish | analytics | comments)"
+        description: "Sync mode (all | publish | publish_due | analytics | comments)"
         required: false
         default: "all"
         type: choice
         options:
           - all
           - publish
+          - publish_due
           - analytics
           - comments
   schedule:

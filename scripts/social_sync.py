@@ -318,20 +318,43 @@ def _refresh_instagram_token_if_due(channel: Dict[str, Any], env: Dict[str, str]
 # Payload Builders (Exported for Dry-Run & Unit Checks)
 # ---------------------------------------------------------------------------
 _PUBLIC_DEBUG_LINE_RE = re.compile(
-    r"^\s*(?:JOB_ID|RUNNER|TOPIC|NICHE_WORLD|COMPLIANCE|RENDER_MODE|TEMPLATES_USED|"
+    r"^\s*(?:JOB_ID|JOB\s+ID|RUNNER|TOPIC|NICHE_WORLD|COMPLIANCE|RENDER_MODE|TEMPLATES_USED|"
     r"USED_MEDIA_COUNT|VISION_QA|DURATION_SEC|RENDER|DEBUG|QUEUE_ID|ERROR_LOG|"
-    r"LOCAL_WORKER|CLIP_CREDIT|SHA256|PHOTO_ASPECT)\s*:",
+    r"LOCAL_WORKER|CLIP_CREDIT|SHA256|PHOTO_ASPECT|VERIFIED\s+SOURCES\s*&\s*ASSET\s+LOG|"
+    r"SOURCES\s+USED|EPISODE|PALETTE\s*/\s*STYLE\s*ROTATION|DATE\s+LOCK|LLM_CHECKED|"
+    r"LOCAL\s+3D)\s*[:=]|"
+    r"^\s*(?:VERIFIED\s+SOURCES\s*&\s*ASSET\s+LOG|SOURCES\s+USED)\s*$",
     re.I,
 )
 _PUBLIC_DEBUG_INLINE_RE = re.compile(
-    r"\b(?:JOB_ID|VISION_QA|RENDER|RENDER_MODE|TEMPLATES_USED|USED_MEDIA_COUNT|DURATION_SEC|QUEUE_ID)\s*:\s*[^|\n]*",
+    r"(?:\b(?:JOB_ID|JOB\s+ID|VISION_QA|RENDER|RENDER_MODE|TEMPLATES_USED|USED_MEDIA_COUNT|"
+    r"DURATION_SEC|QUEUE_ID|LLM_CHECKED)\s*[:=]\s*[^|\n]*|"
+    r"\b(?:VERIFIED\s+SOURCES\s*&\s*ASSET\s+LOG|SOURCES\s+USED|Palette\s*/\s*Style\s*Rotation|"
+    r"Date\s+Lock|LOCAL\s+3D)\b[^|\n]*|"
+    r"\b\d+\s*frames\b|\b\d+\s*fps\b|\bscore\s+\d+\s*/\s*100\b)",
     re.I,
 )
 _INTERNAL_ID_TOKEN_RE = re.compile(r"\b(?:ed_gh|ed_surg|ed_\d{8})[A-Za-z0-9_-]*\b", re.I)
+_BAD_OUTLET_NAME_RE = re.compile(
+    r"(?:verified\s+sources|asset\s+log|sources\s+used|episode|queue_id|job\s*id|"
+    r"\b\d+\s*frames\b|\b\d+\s*fps\b|score\s+\d+|llm_checked|local\s+3d|palette|"
+    r"style\s+rotation|date\s+lock|=)",
+    re.I,
+)
+
+
+def sanitize_yt_text(text: str, *, max_len: int = 4900) -> str:
+    """Convert ASCII arrows/comparisons to Unicode and strip remaining < or > (prevents YT HTTP 400)."""
+    s = str(text or "")
+    s = s.replace("->", "→").replace("<-", "←").replace("<=", "≤").replace(">=", "≥")
+    s = s.replace("<", "").replace(">", "")
+    lines = [re.sub(r"[ \t]{2,}", " ", ln).rstrip() for ln in s.splitlines()]
+    out = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    return out[:max_len]
 
 
 def _sanitize_public_description(desc: str, *, strip_trailing_hashtags: bool = False) -> str:
-    """Strip JOB_ID/VISION_QA/RENDER debug tokens (and optionally trailing hashtag lines) from descriptions."""
+    """Strip JOB_ID/VISION_QA/RENDER/asset-log debug tokens (and optionally trailing hashtag lines) from descriptions."""
     lines: List[str] = []
     for raw in str(desc or "").splitlines():
         st = raw.strip()
@@ -340,14 +363,14 @@ def _sanitize_public_description(desc: str, *, strip_trailing_hashtags: bool = F
         if _PUBLIC_DEBUG_LINE_RE.match(st):
             continue
         cleaned = _PUBLIC_DEBUG_INLINE_RE.sub("", raw).rstrip()
-        if st and not cleaned.strip():
+        cleaned = re.sub(r"\|\s*\|", "|", cleaned).strip()
+        if st and not cleaned.strip(" |-•"):
             continue
         lines.append(cleaned)
     # Remove dangling empty "Verified Sources:" header when all source lines were debug tokens
     compact: List[str] = []
     for idx, ln in enumerate(lines):
         if ln.strip().lower() in ("verified sources:", "sources:"):
-            # Look ahead to next non-empty line
             nxt = ""
             for j in range(idx + 1, len(lines)):
                 if lines[j].strip():
@@ -368,16 +391,17 @@ def _sanitize_public_description(desc: str, *, strip_trailing_hashtags: bool = F
                 compact.pop()
                 continue
             break
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(compact)).strip()
+    return sanitize_yt_text("\n".join(compact), max_len=4900)
 
 
 def build_youtube_video_metadata(seo: Dict[str, Any], compliance: Dict[str, Any], *, is_verified_app: bool = False, requested_privacy: str = "public") -> Dict[str, Any]:
     privacy = requested_privacy if is_verified_app else "private"
     tags = [str(t).lstrip("#") for t in (seo.get("yt_hashtags") or ["#Shorts"]) if str(t).strip()][:10]
+    clean_title = sanitize_yt_text(str(seo.get("yt_title") or "Short Update"), max_len=90)
     clean_desc = _sanitize_public_description(str(seo.get("description") or ""))[:4900]
     return {
         "snippet": {
-            "title": str(seo.get("yt_title") or "Short Update")[:90],
+            "title": clean_title,
             "description": clean_desc,
             "tags": tags,
             "categoryId": "25",
@@ -746,6 +770,7 @@ def format_instagram_caption(seo: Dict[str, Any], topic: str = "") -> str:
                 and len(name) >= 2
                 and "#" not in name
                 and not _PUBLIC_DEBUG_LINE_RE.match(name + ":")
+                and not _BAD_OUTLET_NAME_RE.search(name)
                 and not _INTERNAL_ID_TOKEN_RE.search(name)
                 and not re.search(r"\.(jpg|jpeg|png|webp|mp4)$", name, re.I)
             ):
@@ -757,18 +782,21 @@ def format_instagram_caption(seo: Dict[str, Any], topic: str = "") -> str:
                         continue
 
     body = "\n".join(body_lines).strip()
-    body = re.sub(r"https?://\S+", "", body).strip()
-    if len(body) > 900:
-        body = body[:897].rstrip() + "..."
+    body = re.sub(r"https?://\S+", "", body)
+    body = re.sub(r"(?i)#shorts?\b", "", body)
+    body = sanitize_yt_text(body, max_len=900)
 
     tags_raw = s.get("ig_hashtags") if isinstance(s.get("ig_hashtags"), list) and s.get("ig_hashtags") else (s.get("yt_hashtags") if isinstance(s.get("yt_hashtags"), list) else [])
-    tags = [str(t).strip() for t in tags_raw if str(t).strip().startswith("#")][:12]
+    tags = [
+        str(t).strip() for t in tags_raw
+        if str(t).strip().startswith("#") and str(t).strip().lower() not in ("#shorts", "#short")
+    ][:12]
     if not tags:
         tags = ["#Reels", "#ReelsIndia", "#India", "#HindiReels"]
 
     parts: List[str] = []
     if hook:
-        parts.append(hook)
+        parts.append(re.sub(r"(?i)#shorts?\b", "", hook).strip())
     if body and body.lower() != hook.lower():
         parts.append(body)
     if source_names:
@@ -1316,7 +1344,18 @@ def _send_telegram_ig_publish_kit(
                 json={"chat_id": chat_id, "text": f"IG Reel #{qid} Vault: {vault_link}", "disable_web_page_preview": True},
                 timeout=30.0,
             )
-        return {"ok": bool(sent_via or ig_cap), "sent_via": sent_via or "text_only"}
+        first_q = str(seo_d.get("pinned_comment_question") or "").strip()
+        if first_q:
+            httpx.post(
+                f"{base}/sendMessage",
+                json={
+                    "chat_id": chat_id,
+                    "text": f"💬 First comment (copy):\n{first_q[:500]}",
+                    "disable_web_page_preview": True,
+                },
+                timeout=30.0,
+            )
+        return {"ok": bool(sent_via or ig_cap), "sent_via": sent_via or "text_only", "first_comment_sent": bool(first_q)}
     except Exception as exc:
         print(f"[SOCIAL SYNC WARN] IG kit failed for #{qid}: {type(exc).__name__}", flush=True)
         return {"ok": False, "error": type(exc).__name__}
@@ -1419,13 +1458,22 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
                 if first_q:
                     try:
                         if plat == "youtube":
+                            is_priv_yt = str(meta.get("privacy") or "").lower() == "private"
                             fc_ok, fc_st = _post_youtube_first_comment(ch, str(meta["video_id"]), first_q, env)
+                            if fc_ok:
+                                first_comment_posted = True
+                                persist_review_metadata(qid, {"yt_first_comment_posted": True, "yt_first_comment_pending": False}, env=env)
+                            else:
+                                # Keep pending whenever YT is private or rejects comment temporarily
+                                if is_priv_yt or fc_st in ("HTTP_403", "HTTP_400", "HTTP_404", "HTTP_401"):
+                                    persist_review_metadata(qid, {"yt_first_comment_pending": True, "yt_first_comment_posted": False}, env=env)
+                                print(f"[SOCIAL SYNC WARN] First comment skipped ({plat}): {fc_st}", flush=True)
                         else:
                             fc_ok, fc_st = _post_instagram_first_comment(ch, str(meta["video_id"]), first_q, env)
-                        if fc_ok:
-                            first_comment_posted = True
-                        else:
-                            print(f"[SOCIAL SYNC WARN] First comment skipped ({plat}): {fc_st}", flush=True)
+                            if fc_ok:
+                                first_comment_posted = True
+                            else:
+                                print(f"[SOCIAL SYNC WARN] First comment skipped ({plat}): {fc_st}", flush=True)
                     except Exception as fc_exc:
                         print(f"[SOCIAL SYNC WARN] First comment exc ({plat}): {type(fc_exc).__name__}", flush=True)
             else:
@@ -1445,7 +1493,9 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
             if not any("INSTAGRAM [" in _x for _x in pub_links):
                 _send_telegram_ig_publish_kit(qid, str(j.get("topic") or ""), mp4_bytes, seo, env)
         elif errs:
+            short_err = "; ".join(errs)[:240]
             _sb_rest("PATCH", f"episode_queue?id=eq.{qid}", body={"error_log": "; ".join(errs)[:600]}, env=env)
+            send_telegram_alert(f"❌ Publish failed #{qid}: {short_err}", env=env)
     return {"ok": True, "published": pub_count}
 
 
@@ -1467,21 +1517,47 @@ def run_analytics_sync(env: Dict[str, str]) -> Dict[str, Any]:
     for v in vids:
         if v.get("platform") == "youtube" and v.get("channel_id") in ch_map:
             yt_groups.setdefault(int(v["channel_id"]), []).append(v)
+    deferred_comments_posted = 0
     for cid, grp in yt_groups.items():
         tok = _refresh_youtube_token(ch_map[cid], env)
         if not tok:
             continue
         ids = ",".join(str(x["platform_video_id"]) for x in grp[:40])
-        r = httpx.get("https://www.googleapis.com/youtube/v3/videos", params={"part": "statistics", "id": ids}, headers={"Authorization": f"Bearer {tok}"}, timeout=20.0)
+        r = httpx.get("https://www.googleapis.com/youtube/v3/videos", params={"part": "statistics,status", "id": ids}, headers={"Authorization": f"Bearer {tok}"}, timeout=20.0)
         if r.status_code == 200:
             _add_yt_quota(YT_COST_LIST, env)
-            st_map = {it["id"]: it.get("statistics", {}) for it in (r.json().get("items") or [])}
+            item_map = {it["id"]: it for it in (r.json().get("items") or [])}
             for x in grp:
-                st = st_map.get(x["platform_video_id"])
+                it = item_map.get(x["platform_video_id"]) or {}
+                st = it.get("statistics") or {}
                 if st:
                     x["views"] = int(st.get("viewCount") or 0)
                     x["likes"] = int(st.get("likeCount") or 0)
                     x["comments_count"] = int(st.get("commentCount") or 0)
+                priv_now = str((it.get("status") or {}).get("privacyStatus") or "").strip().lower()
+                if priv_now:
+                    x["privacy_status"] = priv_now
+                # Deferred first-comment auto-post once video flips private -> public
+                qid_v = int(x.get("queue_id") or 0)
+                if priv_now == "public" and qid_v:
+                    ok_q, _, qr, _ = _sb_rest("GET", f"episode_queue?id=eq.{qid_v}&select=seo_json&limit=1", env=env)
+                    seo_q = qr[0].get("seo_json") if (ok_q and isinstance(qr, list) and qr and isinstance(qr[0].get("seo_json"), dict)) else {}
+                    pq = str(seo_q.get("pinned_comment_question") or "").strip()
+                    if seo_q.get("yt_first_comment_pending") and not seo_q.get("yt_first_comment_posted") and pq:
+                        fc_ok, fc_st = _post_youtube_first_comment(ch_map[cid], str(x["platform_video_id"]), pq, env)
+                        if fc_ok:
+                            deferred_comments_posted += 1
+                            persist_review_metadata(qid_v, {"yt_first_comment_posted": True, "yt_first_comment_pending": False}, env=env)
+                            send_telegram_alert(f"💬 First comment posted on public YT #{qid_v}: {x.get('url') or ''}\n{pq[:200]}", env=env)
+                        elif fc_st in ("HTTP_401", "HTTP_403"):
+                            if not seo_q.get("yt_first_comment_auth_alerted"):
+                                persist_review_metadata(qid_v, {"yt_first_comment_auth_alerted": True}, env=env)
+                                send_telegram_alert(
+                                    f"⚠️ YT first-comment auth fail #{qid_v} ({fc_st}): reconnect YouTube OAuth with youtube.force-ssl scope.",
+                                    env=env,
+                                )
+                        else:
+                            print(f"[SOCIAL SYNC WARN] Deferred YT first comment #{qid_v}: {fc_st}", flush=True)
 
     # Instagram stats
     for v in vids:
@@ -1504,20 +1580,28 @@ def run_analytics_sync(env: Dict[str, str]) -> Dict[str, Any]:
 
     compute_engagement_and_ranks(vids)
     for v in vids:
+        patch_body: Dict[str, Any] = {
+            "views": int(v.get("views") or 0),
+            "likes": int(v.get("likes") or 0),
+            "comments_count": int(v.get("comments_count") or 0),
+            "engagement_rate": float(v.get("engagement_rate") or 0.0),
+            "rank_position": v.get("rank_position"),
+            "last_synced_at": _utc_iso(),
+        }
+        if v.get("privacy_status"):
+            patch_body["privacy_status"] = str(v["privacy_status"]).strip().lower()
         _sb_rest(
             "PATCH",
             f"published_videos?id=eq.{v['id']}",
-            body={
-                "views": int(v.get("views") or 0),
-                "likes": int(v.get("likes") or 0),
-                "comments_count": int(v.get("comments_count") or 0),
-                "engagement_rate": float(v.get("engagement_rate") or 0.0),
-                "rank_position": v.get("rank_position"),
-                "last_synced_at": _utc_iso(),
-            },
+            body=patch_body,
             env=env,
         )
-    return {"ok": True, "synced": len(vids)}
+    try:
+        from scripts.growth_agent import run_growth_analysis
+        run_growth_analysis(env=env)
+    except Exception as ga_exc:
+        print(f"[SOCIAL SYNC WARN] growth_agent skipped: {type(ga_exc).__name__}", flush=True)
+    return {"ok": True, "synced": len(vids), "deferred_comments_posted": deferred_comments_posted}
 
 
 # ---------------------------------------------------------------------------
@@ -1719,14 +1803,14 @@ def run_dry_run(env: Dict[str, str]) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Social Sync, Publish, Analytics & Comments Worker (Phase 3B)")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--mode", default="all", choices=["all", "publish", "analytics", "comments"])
+    ap.add_argument("--mode", default="all", choices=["all", "publish", "publish_due", "analytics", "comments"])
     args = ap.parse_args()
     env = load_env()
     if args.dry_run:
         return run_dry_run(env)
 
     out: Dict[str, Any] = {}
-    if args.mode in ("all", "publish"):
+    if args.mode in ("all", "publish", "publish_due"):
         out["publish"] = run_publish_due(env)
     if args.mode in ("all", "analytics"):
         out["analytics"] = run_analytics_sync(env)

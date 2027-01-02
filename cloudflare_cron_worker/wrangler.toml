@@ -1,0 +1,11 @@
+name = "newspaper-exact-publish-cron"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+# Set secrets via Wrangler (NEVER commit values here!):
+#   wrangler secret put SUPABASE_URL
+#   wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+#   wrangler secret put GH_PAT

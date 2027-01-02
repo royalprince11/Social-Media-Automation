@@ -364,6 +364,133 @@ def _fetch_rss_feed(url: str, source_tag: str, niche_hint: str = "", limit: int 
     return out
 
 
+DEFAULT_REDDIT_SUBREDDITS: Tuple[str, ...] = (
+    "Cricket",
+    "india",
+    "IndianStockMarket",
+    "technology",
+    "science",
+    "worldnews",
+)
+_REDDIT_NICHE_MAP: Dict[str, str] = {
+    "cricket": "cricket_sports",
+    "india": "india_stories",
+    "indianstockmarket": "finance_business",
+    "technology": "tech_ai",
+    "science": "science_mystery",
+    "worldnews": "india_geopolitics",
+}
+_SCOUT_UA = {"User-Agent": "NewspaperExclusiveScout/1.0 (+https://github.com/royalprince11/Social-Media-Automation)"}
+
+
+def parse_google_trends_in_rss(xml_text: str, limit: int = 12) -> List[Dict[str, Any]]:
+    """Parse Google Trends India RSS XML (`trends.google.com/trending/rss?geo=IN`). Fail-soft -> []."""
+    if not str(xml_text or "").strip():
+        return []
+    out: List[Dict[str, Any]] = []
+    try:
+        root = ET.fromstring(xml_text)
+        ht_ns = {"ht": "https://trends.google.com/trending/rss"}
+        for item in root.findall(".//item")[:max(1, int(limit))]:
+            kw = _clean_headline_title(item.findtext("title", "") or "")
+            news_t = _clean_headline_title(item.findtext("ht:news_item/ht:news_item_title", "", ht_ns) or "")
+            news_u = str(item.findtext("ht:news_item/ht:news_item_url", "", ht_ns) or item.findtext("link", "") or "").strip()
+            pub = str(item.findtext("pubDate", "") or "").strip()
+            traffic_raw = str(item.findtext("ht:approx_traffic", "", ht_ns) or "").strip()
+            nums = re.sub(r"[^\d]", "", traffic_raw)
+            traffic = int(nums) if nums else 10000
+            title = news_t if len(news_t) >= 24 else kw
+            if len(title) < 20:
+                continue
+            heat = min(10.0, max(3.5, traffic / 100000.0 * 4.0 + 3.0))
+            out.append({
+                "title": title,
+                "url": news_u,
+                "source": f"google_trends_IN:{traffic_raw or 'trending'}",
+                "niche": infer_niche_key(title, "breaking_news"),
+                "age_hours": round(_age_hours(pub), 1),
+                "heat": round(heat, 2),
+                "is_india": True,
+            })
+    except Exception:
+        return []
+    return out
+
+
+def fetch_google_trends_in(limit: int = 12) -> List[Dict[str, Any]]:
+    try:
+        r = httpx.get("https://trends.google.com/trending/rss?geo=IN", headers=_SCOUT_UA, follow_redirects=True, timeout=8.0)
+        if r.status_code != 200:
+            return []
+        return parse_google_trends_in_rss(r.text, limit=limit)
+    except Exception:
+        return []
+
+
+def parse_reddit_listing_json(payload: Any, subreddit: str, limit: int = 8) -> List[Dict[str, Any]]:
+    """Parse Reddit public `.json` listing into trend candidates. Fail-soft -> []."""
+    if not isinstance(payload, dict):
+        return []
+    children = ((payload.get("data") or {}).get("children") or [])
+    if not isinstance(children, list):
+        return []
+    sub_low = str(subreddit or "").strip().lower()
+    niche_hint = _REDDIT_NICHE_MAP.get(sub_low, "breaking_news")
+    now_ts = datetime.now(timezone.utc).timestamp()
+    out: List[Dict[str, Any]] = []
+    for ch in children:
+        if len(out) >= max(1, int(limit)):
+            break
+        d = ch.get("data") if isinstance(ch, dict) else None
+        if not isinstance(d, dict):
+            continue
+        if d.get("stickied") or d.get("over_18") or d.get("removed_by_category"):
+            continue
+        title = _clean_headline_title(str(d.get("title") or ""))
+        if len(title) < 22:
+            continue
+        ups = max(0, int(d.get("ups") or 0))
+        cmts = max(0, int(d.get("num_comments") or 0))
+        created_utc = float(d.get("created_utc") or now_ts)
+        age_h = max(0.2, (now_ts - created_utc) / 3600.0)
+        engagement = ups + cmts * 3
+        heat = min(10.0, max(2.0, engagement / 400.0))
+        perma = str(d.get("permalink") or "").strip()
+        url = f"https://www.reddit.com{perma}" if perma.startswith("/") else str(d.get("url") or "")
+        out.append({
+            "title": title,
+            "url": url,
+            "source": f"reddit:r/{subreddit}",
+            "niche": niche_hint,
+            "age_hours": round(age_h, 1),
+            "heat": round(heat, 2),
+            "is_india": (sub_low in ("cricket", "india", "indianstockmarket")) or bool(_INDIA_BOOST_RE.search(title)),
+        })
+    return out
+
+
+def fetch_reddit_public_trends(
+    subreddits: Optional[Tuple[str, ...]] = None,
+    limit_per_sub: int = 6,
+) -> List[Dict[str, Any]]:
+    subs = subreddits or DEFAULT_REDDIT_SUBREDDITS
+    out: List[Dict[str, Any]] = []
+    for sub in subs:
+        try:
+            r = httpx.get(
+                f"https://www.reddit.com/r/{sub}/hot.json?limit={max(4, int(limit_per_sub) + 4)}",
+                headers=_SCOUT_UA,
+                follow_redirects=True,
+                timeout=8.0,
+            )
+            if r.status_code != 200:
+                continue
+            out.extend(parse_reddit_listing_json(r.json(), sub, limit=limit_per_sub))
+        except Exception:
+            continue
+    return out
+
+
 def _get_live_india_yt_feeds(limit_channels: int = 5) -> List[Tuple[str, str, str]]:
     feeds: List[Tuple[str, str, str]] = []
     if BRAIN_DB.is_file():
@@ -661,6 +788,8 @@ def fetch_indian_trends(
 
     with ThreadPoolExecutor(max_workers=10) as pool:
         futs = [pool.submit(_fetch_rss_feed, u, tag, nh, 8) for u, tag, nh in feed_jobs]
+        futs.append(pool.submit(fetch_google_trends_in, 12))
+        futs.append(pool.submit(fetch_reddit_public_trends, DEFAULT_REDDIT_SUBREDDITS, 5))
         for fut in as_completed(futs):
             raw_items.extend(fut.result())
 

@@ -142,13 +142,20 @@ def _clean_tags(tags: List[str], limit: int, required: str) -> List[str]:
 
 
 _DEBUG_LINE_RE = re.compile(
-    r"^\s*(?:JOB_ID|RUNNER|TOPIC|NICHE_WORLD|COMPLIANCE|RENDER_MODE|TEMPLATES_USED|"
+    r"^\s*(?:JOB_ID|JOB\s+ID|RUNNER|TOPIC|NICHE_WORLD|COMPLIANCE|RENDER_MODE|TEMPLATES_USED|"
     r"USED_MEDIA_COUNT|VISION_QA|DURATION_SEC|RENDER|DEBUG|QUEUE_ID|ERROR_LOG|"
-    r"LOCAL_WORKER|CLIP_CREDIT|SHA256|PHOTO_ASPECT)\s*:",
+    r"LOCAL_WORKER|CLIP_CREDIT|SHA256|PHOTO_ASPECT|VERIFIED\s+SOURCES\s*&\s*ASSET\s+LOG|"
+    r"SOURCES\s+USED|EPISODE|PALETTE\s*/\s*STYLE\s*ROTATION|DATE\s+LOCK|LLM_CHECKED|"
+    r"LOCAL\s+3D)\s*[:=]|"
+    r"^\s*(?:VERIFIED\s+SOURCES\s*&\s*ASSET\s+LOG|SOURCES\s+USED)\s*$",
     re.I,
 )
 _DEBUG_INLINE_RE = re.compile(
-    r"\b(?:JOB_ID|VISION_QA|RENDER|RENDER_MODE|TEMPLATES_USED|USED_MEDIA_COUNT|DURATION_SEC|QUEUE_ID)\s*:\s*[^|\n]*",
+    r"(?:\b(?:JOB_ID|JOB\s+ID|VISION_QA|RENDER|RENDER_MODE|TEMPLATES_USED|USED_MEDIA_COUNT|"
+    r"DURATION_SEC|QUEUE_ID|LLM_CHECKED)\s*[:=]\s*[^|\n]*|"
+    r"\b(?:VERIFIED\s+SOURCES\s*&\s*ASSET\s+LOG|SOURCES\s+USED|Palette\s*/\s*Style\s*Rotation|"
+    r"Date\s+Lock|LOCAL\s+3D)\b[^|\n]*|"
+    r"\b\d+\s*frames\b|\b\d+\s*fps\b|\bscore\s+\d+\s*/\s*100\b)",
     re.I,
 )
 
@@ -217,7 +224,7 @@ def build_seo_package(
     summary = " | ".join(str(b.get("headline") or "").strip() for b in (beats or [])[:3] if b.get("headline"))[:220]
     yt_tags = list(DEFAULT_YT_TAGS)
     ig_tags = list(DEFAULT_IG_TAGS)
-    pinned_q = "Is update par aapka kya manna hai? Comment mein batao!"
+    pinned_q = "Sahi faisla ya badi galti? Comment mein apna vote likho!"
 
     if use_llm:
         e = env if env is not None else load_env()
@@ -227,7 +234,7 @@ def build_seo_package(
             "Return STRICT JSON ONLY:\n"
             '{"yt_title":"catchy non-clickbait title <= 90 chars","summary":"2 punchy honest lines",'
             '"yt_hashtags":["#Shorts",... up to 8],"ig_hashtags":["#Reels",... up to 12],'
-            '"pinned_comment_question":"1 engaging Hindi/Hinglish question"}'
+            '"pinned_comment_question":"1 short, sharp A/B polarizing Hindi/Hinglish question (<= 85 chars, e.g. \'CAPTAIN ya MANAGEMENT? Comment mein batao!\' — NEVER generic \'Aapke hisaab se kya lagta hai?\')"}'
         )
         try:
             d, _meta = call_agent_json(

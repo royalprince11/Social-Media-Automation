@@ -400,19 +400,36 @@ def run_full_growth_and_health_sync() -> Dict[str, Any]:
         "detail": "Token configured & ready" if gh_tok else "GH_PAT not in local env (check Actions Secrets)",
     })
 
-    # 3. Check & Sync Connected YouTube Channels (channel_credentials -> channels table -> env fallback)
-    yt_rows = [v for k, v in creds.items() if k.startswith("youtube:") and v.get("refresh_token")]
+    # 3. Check & Sync Connected YouTube Channels (skip placeholder/universal rows lacking real OAuth!)
+    def _is_universal_or_placeholder(row: Dict[str, Any]) -> bool:
+        rk = str(row.get("key") or "").strip().lower()
+        rn = str(row.get("niche") or row.get("default_niche") or "").strip().lower()
+        ra = str(row.get("account_handle") or row.get("account_name") or "").strip().lower()
+        has_any_tok = bool(str(row.get("refresh_token") or "").strip() or str(row.get("access_token") or "").strip())
+        if not has_any_tok:
+            return True
+        if rn in ("universal", "placeholder", "none") or rk.endswith(":universal") or "placeholder" in ra:
+            return True
+        return False
+
+    yt_rows = [v for k, v in creds.items() if k.startswith("youtube:") and not _is_universal_or_placeholder(v)]
     if not yt_rows:
         db_yt_ch = _sb_select_table("channels?platform=eq.youtube&select=id,account_name,external_id,default_niche,access_token,refresh_token&limit=20")
         for ch in db_yt_ch:
-            if ch.get("refresh_token") or ch.get("access_token"):
-                yt_rows.append({
-                    "key": f"youtube:{ch.get('default_niche') or ch.get('id')}",
-                    "niche": str(ch.get("default_niche") or "breaking_news"),
-                    "account_handle": str(ch.get("account_name") or ch.get("external_id") or "YouTube Channel"),
-                    "access_token": str(ch.get("access_token") or "").strip(),
-                    "refresh_token": str(ch.get("refresh_token") or "").strip(),
-                })
+            cand = {
+                "key": f"youtube:{ch.get('default_niche') or ch.get('id')}",
+                "niche": str(ch.get("default_niche") or "breaking_news"),
+                "account_handle": str(ch.get("account_name") or ch.get("external_id") or "YouTube Channel"),
+                "access_token": str(ch.get("access_token") or "").strip(),
+                "refresh_token": str(ch.get("refresh_token") or "").strip(),
+            }
+            if not _is_universal_or_placeholder(cand):
+                yt_rows.append(cand)
+    # Fall back to youtube:universal ONLY if no specific channels exist AND it actually holds a usable token
+    if not yt_rows:
+        for k, v in creds.items():
+            if k.startswith("youtube:") and str(v.get("access_token") or "").strip():
+                yt_rows.append(v)
     if not yt_rows and (os.getenv("YT_REFRESH_TOKEN") or os.getenv("YOUTUBE_REFRESH_TOKEN")):
         yt_rows = [{
             "key": "youtube:global",
