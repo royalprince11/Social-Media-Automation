@@ -82,7 +82,8 @@ WATCH_POLL_SEC = 45
 WORKER_HEARTBEAT_SEC = 150  # 2.5 min (online threshold in Supabase/Cloudflare is 240s = 4 min)
 SLEEP_BACKOFF_SEC = 20  # transient Wi-Fi / DNS reconnect grace after Windows Sleep
 HEARTBEAT_SEC = 180
-JOB_TIMEOUT_SEC = 3600  # 60 min hard cap (for heavy 3D/2.5D Remotion renders)
+JOB_TIMEOUT_SEC = 21600  # 6h safety ceiling (NOT a target; jobs finish as soon as QA passes)
+STALL_TIMEOUT_SEC = 2700  # 45m zero new frame/heartbeat/log growth triggers abort
 META_POLL_SEC = 25
 TERMINAL_OK_STATUSES = {"awaiting_approval", "approved", "scheduled", "published", "completed"}
 
@@ -1057,20 +1058,112 @@ def _actionable_missing_env_msg(reason: str) -> str:
     )
 
 
+def evaluate_activity_timeout(
+    elapsed_sec: float,
+    idle_activity_sec: float,
+    *,
+    safety_ceiling_sec: float = JOB_TIMEOUT_SEC,
+    stall_timeout_sec: float = STALL_TIMEOUT_SEC,
+) -> Tuple[bool, str]:
+    """Pure timeout decision: abort ONLY on safety ceiling (6h / format ceiling) OR true stall (>45m idle)."""
+    if float(elapsed_sec) >= float(safety_ceiling_sec):
+        return True, f"safety_ceiling_exceeded({int(elapsed_sec)}s>={int(safety_ceiling_sec)}s)"
+    if float(idle_activity_sec) >= float(stall_timeout_sec):
+        return True, f"stall_no_progress({int(idle_activity_sec)}s>={int(stall_timeout_sec)}s)"
+    return False, "active"
+
+
+def _latest_job_activity_mtime() -> float:
+    newest = WORKER_LOG_FILE.stat().st_mtime if WORKER_LOG_FILE.is_file() else 0.0
+    for rel in ("boardroom_output", "v3_output", "engines/blender_3d"):
+        bp = ROOT_DIR / rel
+        if not bp.is_dir():
+            continue
+        try:
+            base_depth = len(bp.parts)
+            for cur_root, dirs, files in os.walk(bp):
+                cp = Path(cur_root)
+                if len(cp.parts) - base_depth >= 3:
+                    dirs[:] = []
+                for fn in files:
+                    try:
+                        mt = (cp / fn).stat().st_mtime
+                        if mt > newest:
+                            newest = mt
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return newest
+
+
+def cleanup_heavy_intermediates(job_dir: Path, *, dry_run: bool = False) -> Dict[str, Any]:
+    """Remove heavy frame dumps & raw_video.mp4 after safe upload or terminal fail, preserving final MP4/dossier/logs."""
+    jd = Path(job_dir)
+    removed_dirs: list[str] = []
+    removed_files: list[str] = []
+    if not jd.is_dir():
+        return {"ok": True, "removed_dirs": removed_dirs, "removed_files": removed_files}
+
+    keep_names = {"qa_gate_report.json", "compliance.json", "seo_package.json", "chapter_dossier.md", "sources_used.txt", "audit_bundle.json", "timings.json", "cover.jpg"}
+    for child in list(jd.iterdir()):
+        low = child.name.lower()
+        if child.is_dir() and any(low.startswith(pref) or pref in low for pref in ("frames", "cycles_frames", "png_frames", "_render_tmp")):
+            if not dry_run:
+                shutil.rmtree(child, ignore_errors=True)
+            removed_dirs.append(child.name)
+        elif child.is_file():
+            if low in keep_names or low.endswith("_final.mp4") or low.endswith(".log"):
+                continue
+            if low == "raw_video.mp4" or low.endswith(".exr"):
+                if not dry_run:
+                    try:
+                        child.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                removed_files.append(child.name)
+    return {"ok": True, "removed_dirs": removed_dirs, "removed_files": removed_files}
+
+
 def _poll_agent_until_done(
     conv_id: str,
     queue_id: int,
     child_env: Optional[Dict[str, str]] = None,
     timeout_sec: int = JOB_TIMEOUT_SEC,
+    *,
+    stall_sec: int = STALL_TIMEOUT_SEC,
+    orchestrator: Any = None,
+    activity_fn: Any = None,
 ) -> Tuple[str, str]:
-    deadline = time.monotonic() + timeout_sec
+    start_mono = time.monotonic()
+    last_activity_mono = start_mono
+    act_fn = activity_fn or _latest_job_activity_mtime
+    last_mtime = float(act_fn() or 0.0)
+    last_card_refresh = start_mono
     last_state = "running"
-    while time.monotonic() < deadline:
+
+    while True:
+        now_m = time.monotonic()
+        elapsed = now_m - start_mono
+        cur_mtime = float(act_fn() or 0.0)
+        if cur_mtime > last_mtime:
+            last_mtime = cur_mtime
+            last_activity_mono = now_m
+
         q_status = _check_queue_row_status(queue_id)
         if q_status in TERMINAL_OK_STATUSES:
             return "completed", f"queue_status={q_status}"
         if q_status == "failed":
             return "failed", "queue_marked_failed"
+
+        should_abort, abort_reason = evaluate_activity_timeout(
+            elapsed,
+            now_m - last_activity_mono,
+            safety_ceiling_sec=timeout_sec,
+            stall_timeout_sec=stall_sec,
+        )
+        if should_abort:
+            return "timeout", f"{abort_reason}_last={last_state}"
 
         try:
             res = subprocess.run(
@@ -1099,8 +1192,14 @@ def _poll_agent_until_done(
         except Exception as exc:
             last_state = f"meta_exc_{type(exc).__name__}"
 
+        if orchestrator is not None and (now_m - last_card_refresh) >= 120.0:
+            last_card_refresh = now_m
+            try:
+                orchestrator.transition("Visual Producer", "active", detail=f"{int(elapsed // 60)}m elapsed", stage="rendering", progress_pct=min(85, 25 + int(elapsed // 60)))
+            except Exception:
+                pass
+
         time.sleep(META_POLL_SEC)
-    return "timeout", f"exceeded_{timeout_sec}s_last={last_state}"
 
 
 class _KeepSystemAwake:
@@ -1207,8 +1306,39 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
     topic = str(job.get("topic") or "Untitled")
     niche = str(job.get("niche") or "breaking_news")
     approval_mode = job_queue.get_approval_mode(env=env)
-    print(f"[LOCAL-WORKER] Claimed queue_id={qid} ({jtype}/{niche}) topic={topic}", flush=True)
-    emit_event(qid, "coding_tsx", 5, f"Claimed by local worker ({jtype}, approval={approval_mode})", env=env)
+    is_evergreen = "[EVERGREEN_BANK]" in str(job.get("edit_instructions") or "").upper() or (
+        isinstance(job.get("seo_json"), dict) and bool(job["seo_json"].get("is_evergreen_bank"))
+    )
+
+    from scripts.agent_orchestrator import AgentOrchestrator, is_quiet_hours_ist
+    from scripts.format_router import count_heavy_used_today_ist, get_max_heavy_per_day, route_job_format
+
+    quiet_now = is_quiet_hours_ist()
+    heavy_today = 0
+    try:
+        ok_ht, _, ht_rows, _ = job_queue._rest_request("GET", job_queue.TABLE, "select=created_at,seo_json,edit_instructions&order=id.desc&limit=40", env=env)
+        if ok_ht and isinstance(ht_rows, list):
+            heavy_today = count_heavy_used_today_ist(ht_rows)
+    except Exception:
+        pass
+    gs_state = job_queue.get_setting("growth_strategy_state", None, env=env)
+    routed = route_job_format(
+        topic,
+        niche,
+        heavy_used_today=heavy_today,
+        max_heavy_per_day=get_max_heavy_per_day(env, default=1),
+        growth_strategy=gs_state if isinstance(gs_state, dict) else None,
+    )
+    format_ceiling_sec = int(routed.get("ceiling_sec") or JOB_TIMEOUT_SEC)
+    try:
+        from scripts.social_sync import persist_review_metadata
+        persist_review_metadata(qid, {"format_id": routed["format_id"], "format_ceiling_sec": format_ceiling_sec}, env=env)
+    except Exception:
+        pass
+
+    orch = AgentOrchestrator(qid, topic, env, format_id=routed["format_id"])
+    print(f"[LOCAL-WORKER] Claimed queue_id={qid} ({jtype}/{routed['niche']}/{routed['format_id']}) ceiling={format_ceiling_sec}s quiet={quiet_now} topic={topic}", flush=True)
+    orch.start(stage="coding_tsx", progress_pct=5)
 
     hb = HeartbeatLoop(qid, interval_sec=HEARTBEAT_SEC)
     with _KeepSystemAwake():
@@ -1217,7 +1347,9 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
             if not AGENTAPI_BAT.is_file():
                 msg = f"[LOCAL v15] agentapi.bat missing at {AGENTAPI_BAT}. Releasing #{qid} for GH fallback."
                 job_queue.mark_failed(qid, "agentapi_bat_missing", release_to_pending=True, env=env)
-                send_telegram_alert(msg, env=env)
+                orch.transition("Super Brain", "failed", detail="agentapi missing", stage="error", progress_pct=0)
+                if not quiet_now:
+                    send_telegram_alert(msg, env=env)
                 return 1
 
             env_ready, child_env, env_reason = _resolve_agent_runtime_env(env)
@@ -1225,8 +1357,14 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                 action_msg = _actionable_missing_env_msg(env_reason)
                 print(f"[LOCAL-WORKER] {action_msg}", flush=True)
                 job_queue.mark_failed(qid, env_reason, release_to_pending=True, env=env)
-                send_telegram_alert(f"[LOCAL v15] #{qid} re-queued: {action_msg}", env=env)
+                orch.transition("Super Brain", "failed", detail=env_reason[:40], stage="error", progress_pct=0)
+                if not quiet_now:
+                    send_telegram_alert(f"[LOCAL v15] #{qid} re-queued: {action_msg}", env=env)
                 return 1
+
+            orch.transition("Super Brain", "done", detail=routed["format_id"], stage="research", progress_pct=8)
+            orch.transition("Growth Agent", "done", detail=f"slots={','.join(routed['recommended_slots_ist'])}", stage="research", progress_pct=10)
+            orch.transition("Scout Agent", "done", detail="verified", stage="research", progress_pct=12)
 
             try:
                 from scripts.viral_brain import sync_learnings_to_md
@@ -1255,40 +1393,56 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                 )
                 cmd = _build_launch_cmd(qid, prompt_file, topic, job_type=jtype)
                 if retry_attempt == 0:
-                    send_telegram_alert(
-                        f"[LOCAL v15] Started queue #{qid} ({jtype})\nTopic: {topic}\nNiche: {niche}\nApproval: {approval_mode}",
-                        env=env,
-                    )
+                    if not is_quiet_hours_ist():
+                        send_telegram_alert(
+                            f"[LOCAL v15] Started queue #{qid} ({jtype}/{routed['format_id']})\nTopic: {topic}\nNiche: {routed['niche']}\nApproval: {approval_mode}",
+                            env=env,
+                        )
                 else:
-                    send_telegram_alert(
-                        f"[LOCAL v15] Boss QA self-fix retry {retry_attempt}/{max_boss_qa_retries} for #{qid}\nFixes: {'; '.join((qa_fix_instructions or [])[:3])[:260]}",
-                        env=env,
-                    )
+                    if not is_quiet_hours_ist():
+                        send_telegram_alert(
+                            f"[LOCAL v15] Boss QA self-fix retry {retry_attempt}/{max_boss_qa_retries} for #{qid}\nFixes: {'; '.join((qa_fix_instructions or [])[:3])[:260]}",
+                            env=env,
+                        )
 
                 try:
                     proc = subprocess.run(cmd, cwd=str(ROOT_DIR), env=child_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90, creationflags=_NO_WIN)
                 except Exception as exc:
                     reason = f"agentapi_launch_exception:{type(exc).__name__}:{str(exc)[:180]}"
                     job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-                    send_telegram_alert(f"[LOCAL v15] Desktop app unreachable for #{qid}: {reason}. Re-queued.", env=env)
+                    orch.transition("Script Director", "failed", detail="launch exc", stage="error", progress_pct=10)
+                    if not (is_quiet_hours_ist() and is_evergreen):
+                        send_telegram_alert(f"[LOCAL v15] Desktop app unreachable for #{qid}: {reason}. Re-queued.", env=env)
                     return 1
 
                 combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
                 if proc.returncode != 0:
                     reason = f"agentapi_rc_{proc.returncode}:{combined[:240]}"
                     job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-                    send_telegram_alert(f"[LOCAL v15] Launch failed for #{qid}: {reason}. Re-queued.", env=env)
+                    orch.transition("Script Director", "failed", detail=f"rc_{proc.returncode}", stage="error", progress_pct=10)
+                    if not (is_quiet_hours_ist() and is_evergreen):
+                        send_telegram_alert(f"[LOCAL v15] Launch failed for #{qid}: {reason}. Re-queued.", env=env)
                     return 1
 
                 conv_id = _extract_conversation_id(combined)
                 if not conv_id:
                     reason = f"no_conversation_id_parsed:{combined[:220]}"
                     job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
-                    send_telegram_alert(f"[LOCAL v15] Could not parse conversation_id for #{qid}: {reason}", env=env)
+                    orch.transition("Script Director", "failed", detail="no conv id", stage="error", progress_pct=10)
+                    if not (is_quiet_hours_ist() and is_evergreen):
+                        send_telegram_alert(f"[LOCAL v15] Could not parse conversation_id for #{qid}: {reason}", env=env)
                     return 1
 
-                emit_event(qid, "coding_tsx", 12, f"Launched Antigravity Pro conv={conv_id} (attempt={retry_attempt})", env=env)
-                outcome, detail = _poll_agent_until_done(conv_id, qid, child_env=child_env, timeout_sec=JOB_TIMEOUT_SEC)
+                orch.transition("Script Director", "done", detail=f"attempt {retry_attempt}", stage="coding_tsx", progress_pct=18)
+                orch.transition("Visual Producer", "active", detail=f"{routed['format_id']}", stage="rendering", progress_pct=25)
+                outcome, detail = _poll_agent_until_done(
+                    conv_id,
+                    qid,
+                    child_env=child_env,
+                    timeout_sec=format_ceiling_sec,
+                    stall_sec=STALL_TIMEOUT_SEC,
+                    orchestrator=orch,
+                )
                 print(f"[LOCAL-WORKER] Finished queue_id={qid} attempt={retry_attempt} outcome={outcome} detail={detail}", flush=True)
 
                 if outcome == "timeout":
@@ -1306,15 +1460,23 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                         outcome = "completed"
                     else:
                         job_queue.mark_failed(qid, f"timeout:{detail}", release_to_pending=False, env=env)
-                        send_telegram_alert(f"[LOCAL v15] Timeout ({int(JOB_TIMEOUT_SEC // 60)}m) on #{qid} ({topic}). conv={conv_id}.", env=env)
-                        send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
+                        orch.transition("Visual Producer", "failed", detail="stall/ceiling", stage="error", progress_pct=50)
+                        if not (is_quiet_hours_ist() and is_evergreen):
+                            send_telegram_alert(f"[LOCAL v15] Timeout/Stall on #{qid} ({topic}): {detail}. conv={conv_id}.", env=env)
+                            send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
                         return 1
 
                 if outcome != "completed":
                     job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
-                    send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
-                    send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
+                    orch.transition("Visual Producer", "failed", detail=outcome[:30], stage="error", progress_pct=50)
+                    if not (is_quiet_hours_ist() and is_evergreen):
+                        send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
+                        send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
                     return 1
+
+                orch.transition("Visual Producer", "done", detail="rendered", stage="qa", progress_pct=78)
+                orch.transition("Audio Engineer", "done", detail="muxed", stage="qa", progress_pct=84)
+                orch.transition("Boss QA & Publisher", "active", detail="checking", stage="qa", progress_pct=90)
 
                 qa_chk = _inspect_boss_qa_after_complete(qid, env)
                 if (not qa_chk["passed"]) and (not qa_chk["already_notified"]) and max(retry_attempt, qa_chk["retry_count"]) < max_boss_qa_retries:
@@ -1335,8 +1497,32 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                     print(f"[LOCAL-WORKER] Boss QA failed ({qa_chk['reason']}) — triggering targeted self-fix retry {retry_attempt}/{max_boss_qa_retries}", flush=True)
                     continue
 
+                ship_res: Dict[str, Any] = {}
                 if not qa_chk["already_notified"]:
-                    ship_temp_video_and_buttons(qid, qa_chk["job_id"], Path(""), qa_chk["topic"] or topic, env)
+                    ship_res = ship_temp_video_and_buttons(qid, qa_chk["job_id"], Path(""), qa_chk["topic"] or topic, env)
+                orch.transition("Boss QA & Publisher", "done", detail="PASS" if qa_chk["passed"] else "HOLD", stage="done", progress_pct=100)
+
+                # Cleanup heavy intermediate Cycles/PNG dumps & raw_video.mp4 after safe upload
+                if qa_chk.get("job_id") and (ship_res.get("vault_ok") or ship_res.get("bucket_ok") or qa_chk["already_notified"]):
+                    jdir = ROOT_DIR / "boardroom_output" / str(qa_chk["job_id"]).strip()
+                    if jdir.is_dir():
+                        cleanup_heavy_intermediates(jdir)
+
+                if is_quiet_hours_ist():
+                    v_cid = str(env.get("TELEGRAM_VAULT_CHANNEL_ID") or "")
+                    v_mid = 0
+                    try:
+                        ok_s, _, sr, _ = job_queue._rest_request("GET", job_queue.TABLE, f"id=eq.{qid}&select=seo_json&limit=1", env=env)
+                        if ok_s and isinstance(sr, list) and sr and isinstance(sr[0].get("seo_json"), dict):
+                            v_cid = str(sr[0]["seo_json"].get("vault_channel_id") or v_cid)
+                            v_mid = int(sr[0]["seo_json"].get("vault_video_msg_id") or 0)
+                    except Exception:
+                        pass
+                    orch.send_quiet_completion_summary(
+                        status_label="PASS" if qa_chk["passed"] else "HOLD",
+                        vault_channel_id=v_cid,
+                        vault_msg_id=v_mid,
+                    )
                 seo_packager.cleanup_old_assets(keep_latest=3)
                 return 0
         except Exception as exc:
@@ -1506,6 +1692,32 @@ EVERGREEN_TOPIC_POOL: list[Tuple[str, str]] = [
 ]
 
 
+def count_evergreen_runs_today_ist(rows: Any, *, now_utc: Optional[datetime] = None) -> int:
+    """Count today's IST evergreen runs (completed + failed/timeout + active) to protect weekly quota."""
+    ist_tz = timezone(timedelta(hours=5, minutes=30))
+    today_dk = (now_utc or datetime.now(timezone.utc)).astimezone(ist_tz).strftime("%Y-%m-%d")
+    cnt = 0
+    for r in (rows if isinstance(rows, list) else []):
+        if not isinstance(r, dict):
+            continue
+        seo = r.get("seo_json") if isinstance(r.get("seo_json"), dict) else {}
+        einst = str(r.get("edit_instructions") or "").upper()
+        if not (bool(seo.get("is_evergreen_bank")) or "[EVERGREEN_BANK]" in einst):
+            continue
+        raw_ts = str(r.get("created_at") or r.get("completed_at") or "").strip()
+        if not raw_ts:
+            continue
+        try:
+            dt = datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if dt.astimezone(ist_tz).strftime("%Y-%m-%d") == today_dk:
+                cnt += 1
+        except Exception:
+            continue
+    return cnt
+
+
 def _maybe_enqueue_evergreen_or_night_batch(env: Dict[str, str]) -> Optional[Dict[str, Any]]:
     """Run Night Batch scan (22:00-06:00 IST) or enqueue 1 Evergreen Bank topic when strictly idle on AC."""
     _pct, on_ac = _get_battery_status()
@@ -1556,6 +1768,19 @@ def _maybe_enqueue_evergreen_or_night_batch(env: Dict[str, str]) -> Optional[Dic
         idle_min = float(job_queue.get_setting("evergreen_idle_minutes", 10, env=env) or 10)
     except Exception:
         idle_min = 10.0
+
+    try:
+        daily_bk_cap = int(job_queue.get_setting("evergreen_daily_render_cap", 2, env=env) or 2)
+    except Exception:
+        daily_bk_cap = 2
+    ok_day, _, day_rows, _ = job_queue._rest_request(
+        "GET", job_queue.TABLE,
+        "select=id,status,created_at,completed_at,seo_json,edit_instructions&order=id.desc&limit=80",
+        env=env,
+    )
+    if ok_day and count_evergreen_runs_today_ist(day_rows) >= max(0, daily_bk_cap):
+        print(f"[LOCAL-WORKER] Quota shield: evergreen_daily_render_cap ({daily_bk_cap}) reached today.", flush=True)
+        return None
 
     ok_bk, _, bk_rows, _ = job_queue._rest_request(
         "GET", job_queue.TABLE,

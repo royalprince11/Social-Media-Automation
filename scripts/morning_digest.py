@@ -165,7 +165,7 @@ def _count_today_or_active_jobs(env: Dict[str, str], today_dk: str) -> int:
     ok, _, rows, _ = _sb_rest(
         "GET",
         "episode_queue?status=in.(pending,claimed_local,claimed_gh,awaiting_approval,approved,scheduled,published,completed)"
-        "&select=id,status,job_type,created_at&order=id.desc&limit=40",
+        "&select=id,status,job_type,created_at,seo_json,edit_instructions&order=id.desc&limit=60",
         env=env,
     )
     if not (ok and isinstance(rows, list)):
@@ -173,6 +173,10 @@ def _count_today_or_active_jobs(env: Dict[str, str], today_dk: str) -> int:
     cnt = 0
     for r in rows:
         if str(r.get("job_type") or "create") != "create":
+            continue
+        seo = r.get("seo_json") if isinstance(r.get("seo_json"), dict) else {}
+        einst = str(r.get("edit_instructions") or "").upper()
+        if bool(seo.get("is_evergreen_bank")) or "[EVERGREEN_BANK]" in einst:
             continue
         st = str(r.get("status") or "")
         if st in ("pending", "claimed_local", "claimed_gh"):
@@ -474,6 +478,13 @@ def run_pulse(env: Dict[str, str], dry_run: bool = False) -> int:
     if job_queue.is_automation_paused():
         print("[PULSE] automation_paused=true — skipping.", flush=True)
         return 0
+    try:
+        from scripts.agent_orchestrator import is_quiet_hours_ist
+        if is_quiet_hours_ist():
+            print("[PULSE] Quiet hours (23:00-06:00 IST) — suppressing NEWS PULSE.", flush=True)
+            return 0
+    except Exception:
+        pass
     today_dk = _today_ist()
     policy = _get_posting_policy(env, default_cap=1)
     if int(policy["remaining_uploads"]) <= 0 and not dry_run:
@@ -721,6 +732,9 @@ def run_briefing(env: Dict[str, str], dry_run: bool = False) -> int:
             overdue_items.append(r)
 
     state = _load_state(env, STATE_KEY)
+    if state.get("briefing_sent_date_ist") == today_dk and bool(state.get("alarm_seen")):
+        print(f"[BRIEFING] Already sent & seen today ({today_dk}).", flush=True)
+        return 0
     should_ring, reason = should_ring_morning_alarm(state, today_dk, now_utc, first_sched_utc=first_sched_utc)
     if not should_ring and not dry_run:
         print(f"[BRIEFING] Skip alarm ({reason}).", flush=True)
@@ -765,6 +779,7 @@ def run_briefing(env: Dict[str, str], dry_run: bool = False) -> int:
     new_cnt = (int(state.get("alarm_count") or 0) if same_day else 0) + 1
     state.update({
         "date_ist": today_dk,
+        "briefing_sent_date_ist": today_dk,
         "alarm_date_ist": today_dk,
         "alarm_seen": False,
         "alarm_count": new_cnt,

@@ -156,11 +156,11 @@ def evaluate_stuck_render(
     claimed_row: Optional[Dict[str, Any]] = None,
     now_unix: Optional[float] = None,
     stuck_min: float = STUCK_RENDER_MIN,
-    blender_idle_min: float = 30.0,
-    blender_max_runtime_min: float = 120.0,
+    blender_idle_min: float = 35.0,
+    blender_max_runtime_min: float = 360.0,
     stale_claim_min: float = STALE_CLAIM_MIN,
 ) -> Dict[str, Any]:
-    """Pure decision helper: blender kills ONLY on >30m zero-progress OR >120m total runtime; ffmpeg/chrome at 60m."""
+    """Pure decision helper: blender kills ONLY on >35m zero-progress OR >360m (6h) safety ceiling; ffmpeg/chrome at 60m."""
     now = float(now_unix if now_unix is not None else time.time())
     hung_pids: List[int] = []
     target_names = {"ffmpeg.exe", "chrome-headless-shell.exe", "blender.exe"}

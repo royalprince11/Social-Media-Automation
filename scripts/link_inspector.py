@@ -29,9 +29,17 @@ from boardroom_engine.commander import send_telegram_alert  # noqa: E402
 from studio_v14 import job_queue  # noqa: E402
 
 VALID_NICHES = {
-    "ai_tech", "geopolitics", "cricket_sports", "bollywood_ent",
-    "finance_business", "breaking_disaster", "india_stories", "history_culture",
+    "tech_ai", "ai_tech", "geopolitics", "india_geopolitics", "cricket_sports", "bollywood_ent",
+    "finance_business", "breaking_disaster", "india_stories", "history_culture", "history_untold",
+    "science_mystery",
 }
+
+
+def _normalize_niche(raw: str) -> str:
+    n = str(raw or "").strip().lower()
+    if n == "ai_tech":
+        return "tech_ai"
+    return n
 
 
 def detect_platform_and_id(url: str) -> Tuple[str, str]:
@@ -162,7 +170,7 @@ def _fetch_yt_captions(video_id: str, max_chars: int = 1600) -> str:
 def _detect_niche_fb(text: str) -> str:
     t = str(text or "").lower()
     if re.search(r"\b(isro|ai|openai|gemini|chip|gpu|tech|space|rocket|science|quantum)\b", t):
-        return "ai_tech"
+        return "tech_ai"
     if re.search(r"\b(rbi|sebi|upi|gdp|nifty|stock|finance|bank|tax|economy|startup)\b", t):
         return "finance_business"
     if re.search(r"\b(cricket|ipl|bcci|kohli|rohit|match|t20|odi)\b", t):
@@ -197,9 +205,10 @@ def _analyze_link_with_ai(platform: str, url: str, meta: Dict[str, Any], caption
             vs = round(max(1.0, min(10.0, float(parsed.get("viral_score") or 7.0))), 1)
         except Exception:
             vs = 7.0
-        niche = str(parsed.get("niche") or "").strip().lower()
+        niche = _normalize_niche(str(parsed.get("niche") or ""))
         if niche not in VALID_NICHES:
             niche = _detect_niche_fb(f"{title} {parsed.get('original_topic', '')}")
+        niche = _normalize_niche(niche)
         kpts = [str(k).strip()[:160] for k in (parsed.get("key_points") or []) if str(k).strip()][:5]
         return {
             "original_topic": str(parsed.get("original_topic") or title or "Inspected Topic").strip()[:180],

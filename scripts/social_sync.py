@@ -1361,6 +1361,56 @@ def _send_telegram_ig_publish_kit(
         return {"ok": False, "error": type(exc).__name__}
 
 
+def maybe_send_private_video_call_alarm(
+    queue_id: int,
+    video_id: str,
+    seo_obj: Optional[Dict[str, Any]],
+    env: Dict[str, str],
+    *,
+    now_utc: Optional[datetime] = None,
+    max_alerts: int = 3,
+    cooldown_min: float = 30.0,
+) -> Dict[str, Any]:
+    """Emit MacroDroid [CALL] alarm for private YT uploads (quiet hours 23-06 IST, max 3/video)."""
+    now = now_utc or _utc_now()
+    seo_d = seo_obj if isinstance(seo_obj, dict) else {}
+    try:
+        from scripts.agent_orchestrator import is_quiet_hours_ist
+        if is_quiet_hours_ist(now):
+            return {"sent": False, "reason": "quiet_hours_ist"}
+    except Exception:
+        pass
+    if seo_d.get("private_call_alarm_acked"):
+        return {"sent": False, "reason": "already_acked"}
+    cnt = int(seo_d.get("private_call_alarm_count") or 0)
+    if cnt >= int(max_alerts):
+        return {"sent": False, "reason": f"cap_reached({cnt}/{max_alerts})"}
+    last_dt = _parse_iso_utc(seo_d.get("private_call_alarm_last_utc"))
+    if last_dt is not None and (now - last_dt.astimezone(timezone.utc)).total_seconds() < float(cooldown_min) * 60.0:
+        return {"sent": False, "reason": "cooldown"}
+    try:
+        from scripts.local_hybrid_worker import send_call_alert
+        res = send_call_alert(
+            "ready",
+            f"YouTube queue {queue_id} uploaded as private. Please open Studio and set it public.",
+            env=env,
+        )
+        sent = bool(res.get("sent"))
+    except Exception:
+        sent = False
+    if sent and queue_id:
+        persist_review_metadata(
+            int(queue_id),
+            {
+                "private_call_alarm_count": cnt + 1,
+                "private_call_alarm_last_utc": _utc_iso(now),
+                "private_call_alarm_vid": str(video_id or ""),
+            },
+            env=env,
+        )
+    return {"sent": sent, "count": cnt + (1 if sent else 0), "reason": "sent" if sent else "send_failed"}
+
+
 def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
     promoted_ids = _auto_promote_timed_out_approvals(env)
     if promoted_ids:
@@ -1490,6 +1540,8 @@ def run_publish_due(env: Dict[str, str]) -> Dict[str, Any]:
             _priv_warn = "\n⚠️ YouTube Private hai — YT Studio mein flip karo (unverified OAuth app)." if any("YOUTUBE [PRIVATE]" in _x for _x in pub_links) else ""
             _fc_note = "\n💬 First comment posted (YT Studio/IG mein pin aur like kar dena — APIs support nahi karti)" if first_comment_posted else ""
             send_telegram_alert(f"✅ Published queue #{qid}: {str(j.get('topic') or '')[:120]}{_links_txt}{_priv_warn}{_fc_note}" + (f"\nNotes: {'; '.join(errs)}" if errs else ""), env=env)
+            if any("YOUTUBE [PRIVATE]" in _x for _x in pub_links):
+                maybe_send_private_video_call_alarm(qid, "", seo, env)
             if not any("INSTAGRAM [" in _x for _x in pub_links):
                 _send_telegram_ig_publish_kit(qid, str(j.get("topic") or ""), mp4_bytes, seo, env)
         elif errs:
@@ -1537,9 +1589,13 @@ def run_analytics_sync(env: Dict[str, str]) -> Dict[str, Any]:
                 priv_now = str((it.get("status") or {}).get("privacyStatus") or "").strip().lower()
                 if priv_now:
                     x["privacy_status"] = priv_now
-                # Deferred first-comment auto-post once video flips private -> public
+                # Deferred first-comment auto-post once video flips private -> public (or re-ring private [CALL] alarm max 3)
                 qid_v = int(x.get("queue_id") or 0)
-                if priv_now == "public" and qid_v:
+                if priv_now == "private" and qid_v:
+                    ok_qp, _, qrp, _ = _sb_rest("GET", f"episode_queue?id=eq.{qid_v}&select=seo_json&limit=1", env=env)
+                    seo_qp = qrp[0].get("seo_json") if (ok_qp and isinstance(qrp, list) and qrp and isinstance(qrp[0].get("seo_json"), dict)) else {}
+                    maybe_send_private_video_call_alarm(qid_v, str(x["platform_video_id"]), seo_qp, env)
+                elif priv_now == "public" and qid_v:
                     ok_q, _, qr, _ = _sb_rest("GET", f"episode_queue?id=eq.{qid_v}&select=seo_json&limit=1", env=env)
                     seo_q = qr[0].get("seo_json") if (ok_q and isinstance(qr, list) and qr and isinstance(qr[0].get("seo_json"), dict)) else {}
                     pq = str(seo_q.get("pinned_comment_question") or "").strip()

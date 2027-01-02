@@ -1045,6 +1045,8 @@ def enqueue_job(
         pref = "auto"
 
     clean_niche = re.sub(r"[^a-z0-9_]+", "_", str(niche or "breaking_news").lower()).strip("_") or "breaking_news"
+    if clean_niche == "ai_tech":
+        clean_niche = "tech_ai"
     clean_source = str(source or "local_cli").strip().lower()
     if clean_source not in VALID_SOURCES:
         clean_source = "local_cli"
