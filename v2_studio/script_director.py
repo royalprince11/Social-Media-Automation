@@ -22,9 +22,12 @@ TAVILY_URL = "https://api.tavily.com/search"
 IST = timezone(timedelta(hours=5, minutes=30))
 
 BANNED_OPENERS = (
-    "kya aapko pata hai", "did you know", "aaj hum baat karenge",
+    "kya aapko pata hai", "kya aap jaante hain", "kya aap jante hain",
+    "did you know", "aaj hum baat karenge",
     "namaskar dosto", "hello friends", "isi kadi mein",
 )
+
+V16_BANNED_ROBOTIC_WORDS = ("pratishat", "satah", "thos partein", "shulk", "shunya atirikt")
 
 BANNED_CREATOR_RE = re.compile(
     r"\b(?:facttechz|dhruv\s*rathee|aevy\s*tv|nitish\s*rajput|mohak\s*mangal|vox|veritasium|tavily\s*news|tavily)\b",

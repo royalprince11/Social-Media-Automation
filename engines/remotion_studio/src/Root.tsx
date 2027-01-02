@@ -1,4 +1,9 @@
 import { V6CinemaComposition, V6_DEFAULT_PROPS } from "./v6/V6CinemaComposition";
+import {
+  V16CinemaEpisode,
+  V16_DEFAULT_TIMELINE,
+  resolveOutroDurationSec,
+} from "./v16_cinema";
 import { EpisodeUpiCanada, UPI_CANADA_TOTAL_FRAMES } from "./episodes/upi_canada_v1/Episode";
 import { STUDIO_KIT_DEFAULT_PROPS, StudioKitEpisode } from "./studio_kit";
 import { V4BroadcastComposition, V4_DEFAULT_PROPS } from "./v4/V4BroadcastComposition";
@@ -618,6 +623,35 @@ export const RemotionRoot: React.FC = () => {
         fps={30}
         width={1080}
         height={1920}
+      />
+      <Composition
+        id="V16CinemaEpisode"
+        component={V16CinemaEpisode as any}
+        durationInFrames={V16_DEFAULT_TIMELINE.total_frames}
+        fps={30}
+        width={1080}
+        height={1920}
+        defaultProps={{ timeline: V16_DEFAULT_TIMELINE } as any}
+        calculateMetadata={({ props }: any) => {
+          const tl = props?.timeline || V16_DEFAULT_TIMELINE;
+          const fps = Number(tl?.fps || 30);
+          const outroFrames = Math.round(resolveOutroDurationSec(tl?.outro?.duration_sec) * fps);
+          const maxBeatEnd = Array.isArray(tl?.beats)
+            ? tl.beats.reduce(
+                (acc: number, b: any) =>
+                  Math.max(acc, Number(b?.start_frame || 0) + Number(b?.duration_frames || 0)),
+                0,
+              )
+            : 0;
+          const declared = Number(tl?.total_frames || 0);
+          const requiredTotal = Math.max(declared, maxBeatEnd + outroFrames, outroFrames + 90);
+          return {
+            durationInFrames: Math.max(90, Math.min(4800, requiredTotal)),
+            fps,
+            width: 1080,
+            height: 1920,
+          };
+        }}
       />
       <Composition
         id="StudioKitEpisode"

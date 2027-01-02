@@ -460,6 +460,141 @@ def resolve_gemini_voice_name(speaker: str = "", voice_override: str = "") -> st
     return _SPEAKER_TO_GEMINI_VOICE.get(spk_key, "Fenrir")
 
 
+_FEMALE_MOOD_TOKENS = ("urgent", "roundup", "emotional", "human", "heartwarming", "breaking_digest", "empathy")
+_MALE_MOOD_TOKENS = ("dark", "dramatic", "tech", "science", "crime", "mystery", "geopolitics", "finance", "explainer")
+
+
+def resolve_voice_persona(
+    mood: str = "",
+    format_id: str = "",
+    persona: str = "auto",
+) -> Dict[str, str]:
+    """Select dual-persona narrator voice for v16 continuous paragraphs.
+
+    - `female` (urgent roundups / emotional stories) -> `Kore` / `Aoede`
+    - `male` (dark / dramatic / tech / science / crime) -> `Fenrir` / `Puck`
+    """
+    p_req = str(persona or "auto").strip().lower()
+    m_low = str(mood or "").strip().lower()
+    f_low = str(format_id or "").strip().lower()
+
+    if p_req in ("female", "f", "ritu", "priya", "kore", "aoede"):
+        chosen = "female"
+    elif p_req in ("male", "m", "shubh", "aditya", "rahul", "fenrir", "puck"):
+        chosen = "male"
+    elif any(tok in m_low for tok in _FEMALE_MOOD_TOKENS):
+        chosen = "female"
+    elif any(tok in m_low for tok in _MALE_MOOD_TOKENS) or f_low == "format_c_tech":
+        chosen = "male"
+    else:
+        chosen = "male"
+
+    if chosen == "female":
+        g_voice = "Aoede" if ("emotional" in m_low or "human" in m_low or "empathy" in m_low) else "Kore"
+        return {
+            "persona": "female",
+            "speaker": "priya" if g_voice == "Aoede" else "ritu",
+            "gemini_voice": g_voice,
+            "edge_voice": "en-IN-NeerjaNeural",
+            "style_prompt": (
+                "Speak warm, sharp, conversational Indian Hinglish like a top newsroom storyteller. "
+                "Keep natural breathing pauses and crisp emotional emphasis; avoid flat news-bulletin monotone."
+            ),
+        }
+    g_voice = "Puck" if ("tech" in m_low or "science" in m_low or f_low == "format_c_tech") else "Fenrir"
+    return {
+        "persona": "male",
+        "speaker": "rahul" if g_voice == "Puck" else "shubh",
+        "gemini_voice": g_voice,
+        "edge_voice": "hi-IN-MadhurNeural",
+        "style_prompt": (
+            "Speak grounded, intense, conversational Indian Hinglish like a documentary narrator. "
+            "Vary pace naturally across short punches and explanations; avoid robotic textbook monotone."
+        ),
+    }
+
+
+def build_continuous_paragraphs(beats: List[Dict[str, Any]], max_paragraphs: int = 4) -> List[str]:
+    """Merge beat scripts into 3-4 flowing narrative paragraphs (avoids choppy 12+ clip TTS seams)."""
+    lines: List[str] = []
+    for b in beats or []:
+        if not isinstance(b, dict):
+            continue
+        raw = str(b.get("tts_devanagari") or b.get("narration") or b.get("caption_text") or "").strip()
+        if not raw:
+            continue
+        if not raw.endswith(("।", "?", "!", ".")):
+            raw += "।"
+        lines.append(raw)
+    if not lines:
+        return []
+    n_para = max(1, min(int(max_paragraphs or 4), 4, len(lines)))
+    if len(lines) <= 3:
+        return [" ".join(lines)]
+    chunk_sz = max(1, math.ceil(len(lines) / float(n_para)))
+    return [" ".join(lines[i : i + chunk_sz]) for i in range(0, len(lines), chunk_sz)][:4]
+
+
+def extract_whisper_word_timestamps(audio_path: Path, *, model_size: str = "tiny") -> List[Dict[str, Any]]:
+    """Fail-soft word-timestamp alignment using existing `faster-whisper` install (returns [] if absent)."""
+    ap = Path(audio_path)
+    if not ap.is_file():
+        return []
+    try:
+        from faster_whisper import WhisperModel
+
+        model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(str(ap), word_timestamps=True, language="hi")
+        words: List[Dict[str, Any]] = []
+        for seg in segments:
+            for w in getattr(seg, "words", None) or []:
+                txt = str(getattr(w, "word", "") or "").strip()
+                if txt:
+                    words.append({
+                        "word": txt,
+                        "start": round(float(getattr(w, "start", 0.0)), 3),
+                        "end": round(float(getattr(w, "end", 0.0)), 3),
+                    })
+        return words
+    except Exception:
+        return []
+
+
+def _synthesize_modal_voice(
+    text: str,
+    *,
+    env: Optional[Dict[str, str]] = None,
+    ref_audio_b64: str = "",
+    ref_text: str = "",
+    timeout: float = 25.0,
+) -> Optional[Tuple[bytes, str, str]]:
+    """Optional fail-soft fallback to `MODAL_VOICE_URL` (`cloud/modal_voice.py`). NEVER deploys Modal."""
+    e = os.environ if env is None else env
+    modal_url = str(e.get("MODAL_VOICE_URL") or "").strip()
+    if not modal_url or not modal_url.startswith("https://"):
+        return None
+    if not str(text or "").strip() or not str(ref_audio_b64 or "").strip():
+        return None
+    try:
+        with httpx.Client(timeout=timeout) as cli:
+            r = cli.post(
+                modal_url,
+                json={"text": text[:1600], "ref_audio_b64": ref_audio_b64, "ref_text": ref_text[:400]},
+            )
+            if r.status_code != 200:
+                return None
+            data = r.json() if r.content else {}
+            b64 = str(data.get("audio_b64") or "").strip()
+            if not b64:
+                return None
+            raw = base64.b64decode(b64)
+            if len(raw) > 2000:
+                return raw, "audio/wav", "modal_indicf5"
+    except Exception:
+        return None
+    return None
+
+
 def find_ffmpeg() -> str:
     for cand in (
         os.getenv("FFMPEG_BIN"),
@@ -950,14 +1085,20 @@ def _synthesize_chunk_gemini_tts(
     tts_text: str,
     speaker: str,
     voice_name_override: str = "",
+    style_prompt: str = "",
 ) -> Tuple[bytes, str, str]:
-    """Synthesize spoken Hindi/Hinglish via Gemini TTS (no systemInstruction, no English style directions)."""
+    """Synthesize spoken Hindi/Hinglish via Gemini TTS.
+
+    Legacy callers omit `style_prompt` (preserves exact prior payload); v16 continuous-paragraph
+    callers may pass an acting/style prompt to match persona delivery.
+    """
     voice_name = resolve_gemini_voice_name(speaker, voice_name_override)
     keys = get_gemini_keys("tts")
     if not keys:
         raise RuntimeError("No GEMINI_API_KEY / GEMINI_API_KEYS configured for TTS")
     # Accent-lock guard: ensure first spoken token is Devanagari (no foreign English lead)
     safe_tts_text = _ensure_devanagari_lead(tts_text)[:3200]
+    prompt_text = f"{style_prompt.strip()}\n\n{safe_tts_text}" if style_prompt and style_prompt.strip() else safe_tts_text
 
     errors: List[str] = []
     for k_idx, g_key in enumerate(keys, 1):
@@ -967,7 +1108,7 @@ def _synthesize_chunk_gemini_tts(
                 continue
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={g_key}"
             payload = {
-                "contents": [{"parts": [{"text": safe_tts_text}]}],
+                "contents": [{"parts": [{"text": prompt_text}]}],
                 "generationConfig": {
                     "responseModalities": ["AUDIO"],
                     "speechConfig": {

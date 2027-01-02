@@ -764,6 +764,7 @@ def build_episode_prompt(
     *,
     qa_fix_instructions: Optional[list[str]] = None,
     retry_attempt: int = 0,
+    failing_beats: Optional[list[int]] = None,
 ) -> str:
     qid = job.get("id", 0)
     jtype = str(job.get("job_type") or "create").strip().lower()
@@ -777,12 +778,13 @@ def build_episode_prompt(
     cur_year = ist_now.year
 
     retry_banner = ""
-    if retry_attempt > 0 and qa_fix_instructions:
-        fix_lines = "\n".join(f"  - {str(fx).strip()}" for fx in qa_fix_instructions[:8] if str(fx).strip())
+    if retry_attempt > 0 and (qa_fix_instructions or failing_beats):
+        beat_scope = f"ONLY BEAT(S) {failing_beats}" if failing_beats else "ONLY FAILED ITEMS"
+        fix_lines = "\n".join(f"  - {str(fx).strip()}" for fx in (qa_fix_instructions or [])[:8] if str(fx).strip())
         retry_banner = (
-            f"🎯 TARGETED BOSS QA SELF-FIX RETRY ({retry_attempt}/2) — FIX ONLY THESE EXACT FAILED ITEMS:\n"
+            f"🎯 TARGETED BOSS QA BEAT-LEVEL RETRY ({retry_attempt}/2) — FIX {beat_scope}:\n"
             f"{fix_lines}\n"
-            f"Preserve all already-passing beats, re-run scripts/qa_gate.py, update compliance.json + qa_gate_report.json, and re-complete queue #{qid}.\n\n"
+            f"Preserve all already-passing beats (do NOT rebuild the entire episode!), re-run scripts/qa_gate.py, update compliance.json + qa_gate_report.json, and re-complete queue #{qid}.\n\n"
         )
 
     if jtype == "edit_episode":
@@ -837,6 +839,13 @@ CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & You
 - Masthead Lock: Always lock newspaper mastheads to `"NEWSPAPER EXCLUSIVE"` — NEVER invent fake publication names.
 - Zero Fabricated Tweets, Quotes, or Filler Stats: NEVER invent fake `@GoI_MeitY` / official tweets (only use `SocialPostCard` if an actual verified tweet/post exists in scraped sources). Only use `NewspaperQuote` with a real named person & quote present in verified scraped articles (strictly ban placeholder names like `Rajeev Sharma`, `Anil Kumar`, `Amit Verma`, `Priya Singh`, `John Doe`, `Expert Panel`, `Technology Analyst`, `Analysts`). Reject fake `"100%"` filler stats unless explicitly backed by scraped sources.
 - Strict Visual Uniqueness: ZERO duplicate photo or cutout reuse across beats — every beat with a photo or cutout MUST use a unique filename/asset.
+- V16 CINEMA ENGINE, SCRIPT, VOICE & HARD VISUAL BANS (PRIORITY):
+  * **JSON-Driven Composition:** Prefer `V16CinemaEpisode` (`engines/remotion_studio/src/v16_cinema/`) driven purely by `timeline.json` (`scripts/media_waterfall.py:validate_v16_timeline()`), ALWAYS using `<OffthreadVideo>` (never `<Video>`), locked dark-charcoal/yellow Newspaper Exclusive theme, and locked animated `LiveEditionBrand` outro (`1.8-2.5s`, default `2.2s`).
+  * **Runtimes & Hook:** Target `50-80s` (`format_a` / `format_c_tech`) or `90-130s` (`format_b`). Mandatory **Question / Shock / Alert hook** inside `0-3s`. Max **4-5 anchor numbers** per video (optional seamless audio loop ending).
+  * **Natural Spoken Hinglish Bans:** Strictly ban `"Aaj hum baat karenge"`, `"Kya aap jaante hain"`, `"pratishat"`, `"satah"`, `"thos partein"`, `"shulk"`, `"shunya atirikt"`.
+  * **Hard Visual Bans:** NO Blender-coded rigged human acting, NO heavy CPU fire/smoke/liquid/cloth sims, NO scratch-coded cube/cylinder hero objects, NO constant small bottom subtitles (use word-synced `KineticImpactText` only), NO moving-object tracking on shaky viral clips.
+  * **Continuous Dual-Persona Voice & Audio Mix:** Build **3-4 flowing narrative paragraphs** (`v2_studio/voice_engine.py:build_continuous_paragraphs`), select persona via `resolve_voice_persona()` (`female`: Kore/Aoede for urgent roundups/emotional; `male`: Fenrir/Puck for dark/dramatic/tech/science/crime), preserve `trim_voice_pauses.py` (`120-160ms` micro-breaths, `15-25ms` micro-crossfades), and mix via `scripts/audio_mixer.py` (Narrator `-14 LUFS`, soundbite `-15 LUFS`, meme `-16 LUFS`, SFX `-18 LUFS`, BGM `-28 LUFS` under voice / `-18 LUFS` swell, `150ms` mute crossfade).
+  * **Combined Media Quota:** Keep `real_media_pct + depth3d_pct + real_3d_pct >= 80%` (`scripts/media_waterfall.py`).
 - V2.1 BRAIN & AUTHENTIC NEWSPAPER MIX (READ FIRST — overrides dark AI-heavy habits):
   1. Read `brand/brand-voice.md`, `brand/editing-style.md`, `brand/sound-rules.md`, `brand/review-checklist.md`, `memory/learnings.md`, and `memory/learnings_live.md` (if present) FIRST.
   2. Apply **5-Hooks-Pick-1** (draft 5 hooks for first 1.5s, score 1-10, use only #1). For breaking news/geopolitics/finance: **45-55% real verified editorial photos & video clips** (cream/off-white cutout frames, torn/taped edges, shutter flashes, stamps, real face photos for quoted public figures — never plain initials like `SN`, and NEVER wrong-entity photos like NSE for NPCI/UPI!) + crisp 2D/3D data cards. For explainer/evergreen niches (`tech_ai`, `science_mystery`, `history_untold`, `india_stories`, `evergreen_bank`): **40-50% of total video duration MUST be REAL animated 3D** (see `PRIMITIVE_3D_BAN` below!) + verified real photos/clips (max 2 consecutive AI stills; static AI stills do NOT count as 3D!).
@@ -1238,11 +1247,12 @@ class _KeepSystemAwake:
 
 
 def _inspect_boss_qa_after_complete(queue_id: int, env: Dict[str, str]) -> Dict[str, Any]:
-    """Read Boss QA status, score, retry count, and fix instructions after an Antigravity render completes."""
+    """Read Boss QA status, score, retry count, failing beats, and fix instructions after an Antigravity render completes."""
     res: Dict[str, Any] = {
         "passed": True,
         "retry_count": 0,
         "fix_instructions": [],
+        "failing_beats": [],
         "reason": "ok",
         "job_id": "",
         "topic": "",
@@ -1281,8 +1291,16 @@ def _inspect_boss_qa_after_complete(queue_id: int, env: Dict[str, str]) -> Dict[
         res["passed"] = passed
         res["reason"] = reason
         fixes: list[str] = []
+        fbeats: list[int] = []
         for src in (comp_j, comp_j.get("boss_qa"), comp_j.get("qa_gate")):
             if isinstance(src, dict):
+                for fb in (src.get("failing_beats") or []):
+                    try:
+                        fbi = int(fb)
+                        if 1 <= fbi <= 40 and fbi not in fbeats:
+                            fbeats.append(fbi)
+                    except Exception:
+                        pass
                 for fx in (src.get("fix_instructions") or []):
                     s = str(fx).strip()
                     if s and s not in fixes:
@@ -1295,6 +1313,7 @@ def _inspect_boss_qa_after_complete(queue_id: int, env: Dict[str, str]) -> Dict[
         if not fixes and not passed:
             fixes.append(f"Fix Boss QA failure ({reason}) and re-run scripts/qa_gate.py.")
         res["fix_instructions"] = fixes[:8]
+        res["failing_beats"] = sorted(fbeats)[:10]
     except Exception as exc:
         print(f"[LOCAL-WORKER WARN] Boss QA inspect skipped: {type(exc).__name__}", flush=True)
     return res
@@ -1379,6 +1398,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
 
             max_boss_qa_retries = 2
             qa_fix_instructions: Optional[list[str]] = None
+            qa_failing_beats: list[int] = []
             retry_attempt = 0
 
             while True:
@@ -1389,6 +1409,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                         approval_mode=approval_mode,
                         qa_fix_instructions=qa_fix_instructions,
                         retry_attempt=retry_attempt,
+                        failing_beats=qa_failing_beats,
                     ),
                 )
                 cmd = _build_launch_cmd(qid, prompt_file, topic, job_type=jtype)
@@ -1482,9 +1503,10 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                 if (not qa_chk["passed"]) and (not qa_chk["already_notified"]) and max(retry_attempt, qa_chk["retry_count"]) < max_boss_qa_retries:
                     retry_attempt = max(retry_attempt, qa_chk["retry_count"]) + 1
                     qa_fix_instructions = qa_chk["fix_instructions"]
+                    qa_failing_beats = list(qa_chk.get("failing_beats") or [])
                     try:
                         from scripts.social_sync import persist_review_metadata
-                        persist_review_metadata(qid, {"boss_qa_retry_count": retry_attempt}, env=env)
+                        persist_review_metadata(qid, {"boss_qa_retry_count": retry_attempt, "last_failing_beats": qa_failing_beats}, env=env)
                     except Exception:
                         pass
                     job_queue._rest_request(
@@ -1494,8 +1516,25 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                         body={"status": "claimed_local", "heartbeat_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
                         env=env,
                     )
-                    print(f"[LOCAL-WORKER] Boss QA failed ({qa_chk['reason']}) — triggering targeted self-fix retry {retry_attempt}/{max_boss_qa_retries}", flush=True)
+                    print(f"[LOCAL-WORKER] Boss QA failed ({qa_chk['reason']}, beats={qa_failing_beats}) — triggering targeted beat-level retry {retry_attempt}/{max_boss_qa_retries}", flush=True)
                     continue
+
+                if not qa_chk["passed"]:
+                    # Exhausted beat-level retries: hold awaiting_approval with bank_ready=False and exact defect log
+                    try:
+                        from scripts.social_sync import persist_review_metadata
+                        persist_review_metadata(
+                            qid,
+                            {
+                                "bank_ready": False,
+                                "qa_hold_reason": str(qa_chk.get("reason") or "qa_failed")[:240],
+                                "defect_log": list(qa_chk.get("fix_instructions") or [])[:6],
+                                "last_failing_beats": list(qa_chk.get("failing_beats") or []),
+                            },
+                            env=env,
+                        )
+                    except Exception:
+                        pass
 
                 ship_res: Dict[str, Any] = {}
                 if not qa_chk["already_notified"]:
