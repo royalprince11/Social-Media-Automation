@@ -665,7 +665,7 @@ def ship_temp_video_and_buttons(
         mb = resolved_mp4.stat().st_size / (1024 * 1024)
         _bqa_sc = row_comp.get("boss_qa_score")
         _qa_lbl = f"{int(round(float(_bqa_sc)))}/100 {row_comp_status or 'REVIEW'}" if _bqa_sc is not None else (row_comp_status or "REVIEW")
-        vcap = f"[LOCAL v15] #{queue_id} | {str(title or row_topic)[:170]}\n{row_dur:.1f}s | {mb:.1f} MB | Boss QA: {_qa_lbl}"
+        vcap = f"[LOCAL v16] #{queue_id} | {str(title or row_topic)[:170]}\n{row_dur:.1f}s | {mb:.1f} MB | Boss QA: {_qa_lbl}"
         ok_vid, vid_info, vid_meta = send_telegram_video_meta(
             resolved_mp4, caption=vcap, env=env, width=1080, height=1920, duration=int(round(row_dur)),
         )
@@ -798,7 +798,7 @@ Current Date (IST): {cur_date_ist} (Year: {cur_year})
 Requested Edit Instructions:
 {edit_instructions}
 
-Runner Tag: [LOCAL v15]
+Runner Tag: [LOCAL v16]
 Target Final Queue Status: {final_status} (approval_mode={approval_mode})
 
 Channel Brand: @newspaper.exclusive (Professor of How / FactTechz style, 1 Analogy + Max 3 Facts, avoid repeating the last 2 visual themes, CTA <= 3.5s with rotated backdrop + mandatory animated `LiveEditionBrand` Newspaper Exclusive outro 2.0-2.5s).
@@ -831,7 +831,7 @@ Workspace: {ROOT_DIR}
 Topic: {topic}
 Niche: {niche}
 Current Date (IST): {cur_date_ist} (Year: {cur_year})
-Runner Tag: [LOCAL v15]
+Runner Tag: [LOCAL v16]
 Target Final Queue Status: {final_status} (approval_mode={approval_mode})
 
 CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & YouTube Shorts):
@@ -840,11 +840,12 @@ CHANNEL IDENTITY & EDITORIAL RULES (@newspaper.exclusive - Instagram Reels & You
 - Zero Fabricated Tweets, Quotes, or Filler Stats: NEVER invent fake `@GoI_MeitY` / official tweets (only use `SocialPostCard` if an actual verified tweet/post exists in scraped sources). Only use `NewspaperQuote` with a real named person & quote present in verified scraped articles (strictly ban placeholder names like `Rajeev Sharma`, `Anil Kumar`, `Amit Verma`, `Priya Singh`, `John Doe`, `Expert Panel`, `Technology Analyst`, `Analysts`). Reject fake `"100%"` filler stats unless explicitly backed by scraped sources.
 - Strict Visual Uniqueness: ZERO duplicate photo or cutout reuse across beats — every beat with a photo or cutout MUST use a unique filename/asset.
 - V16 CINEMA ENGINE, SCRIPT, VOICE & HARD VISUAL BANS (PRIORITY):
-  * **JSON-Driven Composition:** Prefer `V16CinemaEpisode` (`engines/remotion_studio/src/v16_cinema/`) driven purely by `timeline.json` (`scripts/media_waterfall.py:validate_v16_timeline()`), ALWAYS using `<OffthreadVideo>` (never `<Video>`), locked dark-charcoal/yellow Newspaper Exclusive theme, and locked animated `LiveEditionBrand` outro (`1.8-2.5s`, default `2.2s`).
-  * **Runtimes & Hook:** Target `50-80s` (`format_a` / `format_c_tech`) or `90-130s` (`format_b`). Mandatory **Question / Shock / Alert hook** inside `0-3s`. Max **4-5 anchor numbers** per video (optional seamless audio loop ending).
-  * **Natural Spoken Hinglish Bans:** Strictly ban `"Aaj hum baat karenge"`, `"Kya aap jaante hain"`, `"pratishat"`, `"satah"`, `"thos partein"`, `"shulk"`, `"shunya atirikt"`.
-  * **Hard Visual Bans:** NO Blender-coded rigged human acting, NO heavy CPU fire/smoke/liquid/cloth sims, NO scratch-coded cube/cylinder hero objects, NO constant small bottom subtitles (use word-synced `KineticImpactText` only), NO moving-object tracking on shaky viral clips.
-  * **Continuous Dual-Persona Voice & Audio Mix:** Build **3-4 flowing narrative paragraphs** (`v2_studio/voice_engine.py:build_continuous_paragraphs`), select persona via `resolve_voice_persona()` (`female`: Kore/Aoede for urgent roundups/emotional; `male`: Fenrir/Puck for dark/dramatic/tech/science/crime), preserve `trim_voice_pauses.py` (`120-160ms` micro-breaths, `15-25ms` micro-crossfades), and mix via `scripts/audio_mixer.py` (Narrator `-14 LUFS`, soundbite `-15 LUFS`, meme `-16 LUFS`, SFX `-18 LUFS`, BGM `-28 LUFS` under voice / `-18 LUFS` swell, `150ms` mute crossfade).
+  * **JSON-Driven Composition & Full-Bleed Lock:** Prefer `V16CinemaEpisode` (`engines/remotion_studio/src/v16_cinema/`) driven purely by `timeline.json` (`scripts/media_waterfall.py:validate_v16_timeline()`), ALWAYS using `<OffthreadVideo>` (never `<Video>`), locked dark-charcoal/yellow Newspaper Exclusive theme, and locked animated `LiveEditionBrand` outro (`1.8-2.5s`, default `2.2s`). **Reserve `DashedMediaCard` strictly for `format_a`!** For `format_b` and `format_c_tech`, render primary visuals **100% full-bleed (`FullBleedCinemaStage`, edge-to-edge 1080x1920)** with Ken Burns / camera-drift parallax — NEVER shrink beats into a tilted box with dead black borders!
+  * **Runtimes, Hook & Exact Analogy Match:** Target `50-80s` (`format_a` / `format_c_tech`) or `90-130s` (`format_b`; `<85s` blocked by QA!). Mandatory **Question / Shock / Alert hook** inside `0-3s`. Max **4-5 anchor numbers**. Every beat's image/video MUST depict the **exact analogy or object spoken** (e.g., if narration says `"scooter vs racing bike"`, fetch/generate scooter vs racing bike — NOT a generic server rack!).
+  * **Natural Spoken Hinglish Bans:** Strictly ban `"Aaj hum baat karenge"`, `"Kya aap jaante hain"`, `"pratishat"`, `"satah"`, `"thos partein"`, `"shulk"`, `"shunya atirikt"`, `"संकट"/"sankat"` (`mushkil`/`problem`), `"नलियों"/"naliyon"` (`pipes`), `"प्राथमिकता"/"prathmikta"` (`priority`), `"कमेंट करें"/"comment karein"` (`comment mein batao`).
+  * **Scratch Procedural Blender 3D Permanently Banned + `3D VIEW` Badge Lock:** NEVER write scratch procedural `bpy` hero objects from cubes/cylinders/spheres/rings! Waterfall: (a) Real high-detail `.glb` (`fetch_3d_asset.py`) -> `cycles_cinema_preset.py` + `render_lookdev_frame()`, (b) else photorealistic AI 3D cutaway/octane-render still + `v3_studio/depth3d_engine.py` parallax (`badge="AI IMAGE"`). **Display `3D VIEW` badge ONLY on verified `.glb` 3D renders or real I2V clips — NEVER on static photos or plain `depth3d`!**
+  * **Hard Visual Bans:** NO Blender-coded rigged human acting, NO heavy CPU fire/smoke/liquid/cloth sims, NO frozen/static Wikimedia/stock photos, NO constant small bottom subtitles (use word-synced `KineticImpactText` only), NO moving-object tracking on shaky viral clips.
+  * **Continuous Dual-Persona Voice & Dark/Cinematic BGM Mix:** Build **3-4 flowing narrative paragraphs** (`v2_studio/voice_engine.py:build_continuous_paragraphs`), select persona via `resolve_voice_persona()`, preserve `trim_voice_pauses.py` (`120-160ms` micro-breaths, `15-25ms` micro-crossfades), pick dark/cinematic/tech-thriller BGM via `scripts/audio_mixer.py:select_bgm_track(format_id, niche)` (NO soft lofi/elevator tracks for `format_b`/`format_c_tech`!), and mix via `scripts/audio_mixer.py` (Narrator `-14 LUFS`, soundbite `-15 LUFS`, meme `-16 LUFS`, SFX `-18 LUFS`, BGM `-28 LUFS` under voice / `-18 LUFS` swell, `150ms` mute crossfade).
   * **Combined Media Quota:** Keep `real_media_pct + depth3d_pct + real_3d_pct >= 80%` (`scripts/media_waterfall.py`).
 - V2.1 BRAIN & AUTHENTIC NEWSPAPER MIX (READ FIRST — overrides dark AI-heavy habits):
   1. Read `brand/brand-voice.md`, `brand/editing-style.md`, `brand/sound-rules.md`, `brand/review-checklist.md`, `memory/learnings.md`, and `memory/learnings_live.md` (if present) FIRST.
@@ -912,7 +913,7 @@ MANDATORY INSTRUCTIONS:
    - **Self-Improving Flywheel:** Reuse `src/studio_kit/` helpers (`AdaptiveCaptions`, `SegmentedProgress`, `StudioSfxTrigger`, `VideoClipBeat`, `NumberedCauseCards`, `MapPinPolaroid`, `AccountabilityStack`, `LiveEditionBrand`, `DiegeticMasthead`) without mutating `StudioKitEpisode.tsx` for one-off episodes. Zero SaaS boxes, zero dev/QA text, opens alive on frame 0-5.
 9. Compile (`npx --no-install tsc --noEmit` -> exit 0), render `1080x1920 @ 30fps`, mux master WAV & compress with ffmpeg (`-c:v libx264 -crf 24 -preset medium -movflags +faststart -c:a aac -b:a 128k`, target `8-14 MB`, hard cap `18 MB` to protect Supabase/Telegram quota).
 10. Boss QA Gate (`scripts/qa_gate.py`) + Top-30 Visual Benchmarking + dual-frame inspection:
-    Run `python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --voice-sec <voice_sec> --sources "boardroom_output/<job_id>/sources_used.txt" --dossier "boardroom_output/<job_id>/chapter_dossier.md" --audit "boardroom_output/<job_id>/audit_bundle.json" --niche "{niche}" {"--evergreen " if "[EVERGREEN_BANK]" in edit_instructions.upper() else ""}--report-out "boardroom_output/<job_id>/qa_gate_report.json"` AND inspect extracted `start+5f`, `mid-beat`, and final `2.5s` JPGs via `read_file`.
+    Run `python scripts/qa_gate.py --mp4 "<final_mp4_path>" --tsx "<episode_tsx>" --timeline "boardroom_output/<job_id>/timeline.json" --queue-id {qid} --voice-sec <voice_sec> --sources "boardroom_output/<job_id>/sources_used.txt" --dossier "boardroom_output/<job_id>/chapter_dossier.md" --audit "boardroom_output/<job_id>/audit_bundle.json" --niche "{niche}" {"--evergreen " if "[EVERGREEN_BANK]" in edit_instructions.upper() else ""}--report-out "boardroom_output/<job_id>/qa_gate_report.json"` AND inspect extracted `start+5f`, `mid-beat`, and final `2.5s` JPGs via `read_file`.
     Merge the Boss QA summary (`qa_status`, `verdict`, `boss_qa_score`, `boss_qa_min_score`, `subscores`, `critical_defects`, `warnings`, `fix_instructions`, `benchmark_refs`) directly into `compliance.json`!
     If Boss QA flags ANY fatal code (`WRONG_ENTITY_PHOTO`, `PRIMITIVE_3D_REJECT`, `DEAD_BLACK_VOID`, `LOW_REAL_3D_RATIO`, `BROKEN_EMOJI_OR_TINY_TEXT`) or `boss_qa_score < boss_qa_min_score`, fix cleanly before finalizing or finalize honestly as `WARN`/`QA_FAILED` so `local_hybrid_worker.py` triggers targeted self-fix retries (NEVER fake `PASS`!).
 11. Run `studio_v14.seo_packager`: `extract_cover_frame`, `upload_cover_to_supabase`, `build_seo_package`, and `cleanup_old_assets(keep_latest=3)`.
@@ -1335,9 +1336,9 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
     quiet_now = is_quiet_hours_ist()
     heavy_today = 0
     try:
-        ok_ht, _, ht_rows, _ = job_queue._rest_request("GET", job_queue.TABLE, "select=created_at,seo_json,edit_instructions&order=id.desc&limit=40", env=env)
+        ok_ht, _, ht_rows, _ = job_queue._rest_request("GET", job_queue.TABLE, "select=id,status,created_at,seo_json,edit_instructions&order=id.desc&limit=40", env=env)
         if ok_ht and isinstance(ht_rows, list):
-            heavy_today = count_heavy_used_today_ist(ht_rows)
+            heavy_today = count_heavy_used_today_ist(ht_rows, exclude_queue_id=qid)
     except Exception:
         pass
     gs_state = job_queue.get_setting("growth_strategy_state", None, env=env)
@@ -1364,7 +1365,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
         hb.start()
         try:
             if not AGENTAPI_BAT.is_file():
-                msg = f"[LOCAL v15] agentapi.bat missing at {AGENTAPI_BAT}. Releasing #{qid} for GH fallback."
+                msg = f"[LOCAL v16] agentapi.bat missing at {AGENTAPI_BAT}. Releasing #{qid} for GH fallback."
                 job_queue.mark_failed(qid, "agentapi_bat_missing", release_to_pending=True, env=env)
                 orch.transition("Super Brain", "failed", detail="agentapi missing", stage="error", progress_pct=0)
                 if not quiet_now:
@@ -1378,7 +1379,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                 job_queue.mark_failed(qid, env_reason, release_to_pending=True, env=env)
                 orch.transition("Super Brain", "failed", detail=env_reason[:40], stage="error", progress_pct=0)
                 if not quiet_now:
-                    send_telegram_alert(f"[LOCAL v15] #{qid} re-queued: {action_msg}", env=env)
+                    send_telegram_alert(f"[LOCAL v16] #{qid} re-queued: {action_msg}", env=env)
                 return 1
 
             orch.transition("Super Brain", "done", detail=routed["format_id"], stage="research", progress_pct=8)
@@ -1416,13 +1417,13 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                 if retry_attempt == 0:
                     if not is_quiet_hours_ist():
                         send_telegram_alert(
-                            f"[LOCAL v15] Started queue #{qid} ({jtype}/{routed['format_id']})\nTopic: {topic}\nNiche: {routed['niche']}\nApproval: {approval_mode}",
+                            f"[LOCAL v16] Started queue #{qid} ({jtype}/{routed['format_id']})\nTopic: {topic}\nNiche: {routed['niche']}\nApproval: {approval_mode}",
                             env=env,
                         )
                 else:
                     if not is_quiet_hours_ist():
                         send_telegram_alert(
-                            f"[LOCAL v15] Boss QA self-fix retry {retry_attempt}/{max_boss_qa_retries} for #{qid}\nFixes: {'; '.join((qa_fix_instructions or [])[:3])[:260]}",
+                            f"[LOCAL v16] Boss QA self-fix retry {retry_attempt}/{max_boss_qa_retries} for #{qid}\nFixes: {'; '.join((qa_fix_instructions or [])[:3])[:260]}",
                             env=env,
                         )
 
@@ -1433,7 +1434,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                     job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
                     orch.transition("Script Director", "failed", detail="launch exc", stage="error", progress_pct=10)
                     if not (is_quiet_hours_ist() and is_evergreen):
-                        send_telegram_alert(f"[LOCAL v15] Desktop app unreachable for #{qid}: {reason}. Re-queued.", env=env)
+                        send_telegram_alert(f"[LOCAL v16] Desktop app unreachable for #{qid}: {reason}. Re-queued.", env=env)
                     return 1
 
                 combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
@@ -1442,7 +1443,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                     job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
                     orch.transition("Script Director", "failed", detail=f"rc_{proc.returncode}", stage="error", progress_pct=10)
                     if not (is_quiet_hours_ist() and is_evergreen):
-                        send_telegram_alert(f"[LOCAL v15] Launch failed for #{qid}: {reason}. Re-queued.", env=env)
+                        send_telegram_alert(f"[LOCAL v16] Launch failed for #{qid}: {reason}. Re-queued.", env=env)
                     return 1
 
                 conv_id = _extract_conversation_id(combined)
@@ -1451,7 +1452,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                     job_queue.mark_failed(qid, reason, release_to_pending=True, env=env)
                     orch.transition("Script Director", "failed", detail="no conv id", stage="error", progress_pct=10)
                     if not (is_quiet_hours_ist() and is_evergreen):
-                        send_telegram_alert(f"[LOCAL v15] Could not parse conversation_id for #{qid}: {reason}", env=env)
+                        send_telegram_alert(f"[LOCAL v16] Could not parse conversation_id for #{qid}: {reason}", env=env)
                     return 1
 
                 orch.transition("Script Director", "done", detail=f"attempt {retry_attempt}", stage="coding_tsx", progress_pct=18)
@@ -1483,7 +1484,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                         job_queue.mark_failed(qid, f"timeout:{detail}", release_to_pending=False, env=env)
                         orch.transition("Visual Producer", "failed", detail="stall/ceiling", stage="error", progress_pct=50)
                         if not (is_quiet_hours_ist() and is_evergreen):
-                            send_telegram_alert(f"[LOCAL v15] Timeout/Stall on #{qid} ({topic}): {detail}. conv={conv_id}.", env=env)
+                            send_telegram_alert(f"[LOCAL v16] Timeout/Stall on #{qid} ({topic}): {detail}. conv={conv_id}.", env=env)
                             send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
                         return 1
 
@@ -1491,7 +1492,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
                     job_queue.mark_failed(qid, f"{outcome}:{detail}", release_to_pending=False, env=env)
                     orch.transition("Visual Producer", "failed", detail=outcome[:30], stage="error", progress_pct=50)
                     if not (is_quiet_hours_ist() and is_evergreen):
-                        send_telegram_alert(f"[LOCAL v15] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
+                        send_telegram_alert(f"[LOCAL v16] Stopped without completion on #{qid} ({topic}): {outcome} ({detail})", env=env)
                         send_call_alert("fail", f"Queue {qid} failed while rendering. Please check Telegram for details.", env=env)
                     return 1
 
@@ -1573,7 +1574,7 @@ def execute_one_job(job: Dict[str, Any], env: Dict[str, str]) -> int:
             except Exception:
                 pass
             try:
-                send_telegram_alert(f"[LOCAL v15] Worker crash on #{qid} ({topic}): {reason}. Released cleanly.", env=env)
+                send_telegram_alert(f"[LOCAL v16] Worker crash on #{qid} ({topic}): {reason}. Released cleanly.", env=env)
                 send_call_alert("crash", "Newspaper Exclusive worker crashed. Please check your laptop or Telegram.", env=env)
             except Exception:
                 pass

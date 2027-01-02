@@ -23,6 +23,45 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_SFX_DIR = ROOT_DIR / "assets" / "sfx_v7"
+DEFAULT_BGM_DIR = ROOT_DIR / "assets" / "bgm" / "generated_v2"
+STUDIO_BGM_DIR = ROOT_DIR / "assets" / "bgm" / "studio_kit"
+
+# Dark / cinematic / suspense / tech-thriller BGM selection (NO soft lofi/elevator tracks for format_b / format_c_tech)
+CINEMATIC_BGM_CANDIDATES: Dict[str, Tuple[Path, ...]] = {
+    "format_c_tech": (
+        DEFAULT_BGM_DIR / "tech_futuristic.mp3",
+        DEFAULT_BGM_DIR / "dark_tension_v7.mp3",
+        STUDIO_BGM_DIR / "tense_doc.mp3",
+    ),
+    "format_b": (
+        DEFAULT_BGM_DIR / "investigative_tension.mp3",
+        DEFAULT_BGM_DIR / "dark_tension_v7.mp3",
+        DEFAULT_BGM_DIR / "epic_editorial.mp3",
+        STUDIO_BGM_DIR / "tense_doc.mp3",
+    ),
+    "format_a": (
+        DEFAULT_BGM_DIR / "epic_editorial.mp3",
+        DEFAULT_BGM_DIR / "sports_hype.mp3",
+        DEFAULT_BGM_DIR / "dark_tension_v7.mp3",
+        STUDIO_BGM_DIR / "tech_pulse.mp3",
+    ),
+}
+
+
+def select_bgm_track(format_id: str = "format_a", niche: str = "") -> Optional[Path]:
+    """Select an existing cinematic/suspense/tech-thriller BGM track (never soft lofi for format_b/format_c_tech)."""
+    fmt = str(format_id or "format_a").strip().lower()
+    n_low = str(niche or "").strip().lower()
+    if fmt == "format_a" and any(k in n_low for k in ("cricket", "sport")):
+        cands = (DEFAULT_BGM_DIR / "sports_hype.mp3",) + CINEMATIC_BGM_CANDIDATES["format_a"]
+    elif fmt == "format_a" and any(k in n_low for k in ("crime", "mystery", "breaking")):
+        cands = (DEFAULT_BGM_DIR / "dark_tension_v7.mp3", DEFAULT_BGM_DIR / "investigative_tension.mp3")
+    else:
+        cands = CINEMATIC_BGM_CANDIDATES.get(fmt, CINEMATIC_BGM_CANDIDATES["format_a"])
+    for p in cands:
+        if p.is_file():
+            return p
+    return None
 
 LUFS_TARGETS: Dict[str, float] = {
     "narrator": -14.0,

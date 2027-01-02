@@ -338,7 +338,8 @@ _INTERNAL_ID_TOKEN_RE = re.compile(r"\b(?:ed_gh|ed_surg|ed_\d{8})[A-Za-z0-9_-]*\
 _BAD_OUTLET_NAME_RE = re.compile(
     r"(?:verified\s+sources|asset\s+log|sources\s+used|episode|queue_id|job\s*id|"
     r"\b\d+\s*frames\b|\b\d+\s*fps\b|score\s+\d+|llm_checked|local\s+3d|palette|"
-    r"style\s+rotation|date\s+lock|=)",
+    r"style\s+rotation|date\s+lock|=|"
+    r"^(?:puck|kore|aoede|charon|fenrir|orus|zephyr)$)",
     re.I,
 )
 

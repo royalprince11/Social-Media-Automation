@@ -89,6 +89,15 @@ export const DashedMediaCard: React.FC<DashedMediaCardProps> = ({ beat }) => {
       ? interpolate(enter, [0, 1], [160, 0], CLAMP)
       : 0;
   const tilt = isSplit ? -1.4 : 1.6;
+  const isReal3dOrI2v = Boolean(beat.is_video) && (beat.media_kind === "real_3d" || beat.media_kind === "i2v");
+  const safeBadge =
+    beat.badge === "3D VIEW" && !isReal3dOrI2v
+      ? beat.media_kind === "ai_still"
+        ? "AI IMAGE"
+        : beat.media_kind === "depth3d"
+          ? ""
+          : "FILE PHOTO"
+      : beat.badge;
 
   return (
     <div
@@ -167,7 +176,7 @@ export const DashedMediaCard: React.FC<DashedMediaCardProps> = ({ beat }) => {
           }}
         >
           {renderMediaSlot(beat.media_url || "", Boolean(beat.is_video), kenBurns)}
-          {beat.badge && (
+          {safeBadge && (
             <div
               style={{
                 position: "absolute",
@@ -176,7 +185,7 @@ export const DashedMediaCard: React.FC<DashedMediaCardProps> = ({ beat }) => {
                 padding: "8px 18px",
                 borderRadius: 6,
                 backgroundColor:
-                  beat.badge === "AI IMAGE"
+                  safeBadge === "AI IMAGE"
                     ? "rgba(220,38,38,0.94)"
                     : "rgba(20,21,24,0.9)",
                 border: "2px solid #F5B82E",
@@ -187,7 +196,7 @@ export const DashedMediaCard: React.FC<DashedMediaCardProps> = ({ beat }) => {
                 letterSpacing: 1.5,
               }}
             >
-              {beat.badge}
+              {safeBadge}
             </div>
           )}
         </div>

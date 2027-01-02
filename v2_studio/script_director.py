@@ -27,7 +27,21 @@ BANNED_OPENERS = (
     "namaskar dosto", "hello friends", "isi kadi mein",
 )
 
-V16_BANNED_ROBOTIC_WORDS = ("pratishat", "satah", "thos partein", "shulk", "shunya atirikt")
+V16_BANNED_ROBOTIC_WORDS = (
+    "pratishat", "satah", "thos partein", "shulk", "shunya atirikt",
+    "sankat", "संकट", "naliyon", "नलियों", "prathmikta", "प्राथमिकता",
+    "comment karein", "कमेंट करें",
+)
+V16_HINGLISH_REPLACEMENTS = {
+    "sankat": "mushkil / problem",
+    "संकट": "mushkil / problem",
+    "naliyon": "pipes",
+    "नलियों": "pipes",
+    "prathmikta": "priority",
+    "प्राथमिकता": "priority",
+    "comment karein": "comment mein batao",
+    "कमेंट करें": "comment mein batao",
+}
 
 BANNED_CREATOR_RE = re.compile(
     r"\b(?:facttechz|dhruv\s*rathee|aevy\s*tv|nitish\s*rajput|mohak\s*mangal|vox|veritasium|tavily\s*news|tavily)\b",

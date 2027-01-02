@@ -8,6 +8,7 @@ export type V16MediaKind =
   | "video"
   | "depth3d"
   | "real_3d"
+  | "i2v"
   | "ai_still"
   | "meme"
   | "graphic";
@@ -17,6 +18,7 @@ export type V16MediaBadge = "FILE PHOTO" | "AI IMAGE" | "ARCHIVE" | "3D VIEW" | 
 export type V16TransitionType = "none" | "ink_splatter" | "page_curl" | "slide_left";
 
 export type V16BeatType =
+  | "full_bleed"
   | "extruded_map"
   | "dashed_media"
   | "route_tracker"

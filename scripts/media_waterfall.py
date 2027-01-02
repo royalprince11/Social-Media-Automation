@@ -255,16 +255,34 @@ def fetch_glb_or_procedural_fallback(
     out_dir: Path,
     *,
     glb_fetcher: Optional[Callable[[str, Path], Dict[str, Any]]] = None,
+    still_fetcher: Optional[Callable[[str, Path], Tuple[bool, str]]] = None,
+    parallax_runner: Optional[Callable[..., Dict[str, Any]]] = None,
     still_path: Optional[Path] = None,
+    duration_sec: float = 4.8,
 ) -> Dict[str, Any]:
-    """Resolve real `.glb`, else return rich procedural PBR spec (bevel + shade_smooth + Look-Dev), else parallax."""
+    """Ban scratch procedural `bpy` primitives!
+
+    Waterfall:
+      1. Real high-detail `.glb` model (`scripts/fetch_3d_asset.py` / Sketchfab / PolyHaven / local library)
+         -> render via `cycles_cinema_preset.py` + `render_lookdev_frame()` (`badge='3D VIEW'`).
+      2. If no genuine `.glb` exists -> photorealistic 3D-style cutaway / octane-render still
+         + `v3_studio/depth3d_engine.py` 2D-to-3D parallax (`badge='AI IMAGE'`, NEVER `'3D VIEW'`).
+    """
     od = Path(out_dir)
     od.mkdir(parents=True, exist_ok=True)
     try:
         if glb_fetcher is not None:
             res = glb_fetcher(query, od)
             if isinstance(res, dict) and res.get("ok") and res.get("path"):
-                return {"ok": True, "tier": "glb_asset", "media_kind": "real_3d", **res}
+                return {
+                    "ok": True,
+                    "tier": "glb_asset",
+                    "media_kind": "real_3d",
+                    "badge": "3D VIEW",
+                    "is_video": True,
+                    "render_preset": "cycles_cinema_preset.py:render_lookdev_frame",
+                    **res,
+                }
         else:
             script = ROOT_DIR / "scripts" / "fetch_3d_asset.py"
             if script.is_file():
@@ -277,33 +295,66 @@ def fetch_glb_or_procedural_fallback(
                 if r.returncode == 0 and r.stdout.strip():
                     parsed = json.loads(r.stdout.strip().splitlines()[-1])
                     if isinstance(parsed, dict) and parsed.get("ok"):
-                        return {"ok": True, "tier": "glb_asset", "media_kind": "real_3d", **parsed}
+                        return {
+                            "ok": True,
+                            "tier": "glb_asset",
+                            "media_kind": "real_3d",
+                            "badge": "3D VIEW",
+                            "is_video": True,
+                            "render_preset": "cycles_cinema_preset.py:render_lookdev_frame",
+                            **parsed,
+                        }
     except Exception:
         pass
 
-    # Fallback 2: rich procedural PBR spec (explicitly NOT bare flat cubes!)
-    if str(query or "").strip():
+    # Tier 2 (scratch bpy primitives permanently BANNED): AI 3D cutaway / octane still + depth3d parallax
+    cutaway_prompt = (
+        f"Photorealistic 3D technical cutaway octane render of {str(query or '').strip()}, "
+        f"studio rim lighting, crisp editorial detail, clean dark charcoal background, vertical 9:16"
+    )
+    active_still = Path(still_path) if (still_path is not None and Path(still_path).is_file()) else (od / "cutaway_3d_still.jpg")
+    still_ok = active_still.is_file()
+    if not still_ok and str(query or "").strip():
+        try:
+            if still_fetcher is not None:
+                ok_s, res_p = still_fetcher(cutaway_prompt, active_still)
+                still_ok = bool(ok_s)
+                if ok_s and res_p:
+                    active_still = Path(res_p)
+            else:
+                from v3_studio.depth3d_engine import generate_photorealistic_scene
+
+                still_ok, _ = generate_photorealistic_scene(cutaway_prompt, active_still)
+        except Exception:
+            still_ok = False
+
+    if still_ok:
+        pr = parallax_runner or depth3d_parallax_fallback
+        px_mp4 = od / "cutaway_depth3d.mp4"
+        try:
+            px_res = pr(active_still, px_mp4, duration_sec=duration_sec)
+            if isinstance(px_res, dict) and px_res.get("ok"):
+                return {
+                    "ok": True,
+                    "tier": "ai_cutaway_depth3d",
+                    "path": str(px_res.get("path") or px_mp4),
+                    "still_path": str(active_still),
+                    "is_video": True,
+                    "media_kind": "depth3d",
+                    "badge": "AI IMAGE",
+                }
+        except Exception:
+            pass
         return {
             "ok": True,
-            "tier": "procedural_pbr_spec",
-            "media_kind": "real_3d",
-            "spec": {
-                "subject": str(query).strip(),
-                "bevel_width": 0.035,
-                "bevel_segments": 4,
-                "shade_smooth": True,
-                "look_dev": "studio_hdr_agx_pbr",
-                "roughness": 0.28,
-                "metallic": 0.45,
-                "allow_bare_primitives": False,
-            },
+            "tier": "ai_cutaway_still",
+            "path": str(active_still),
+            "is_video": False,
+            "media_kind": "ai_still",
+            "badge": "AI IMAGE",
         }
 
-    # Fallback 3: 2D-to-3D parallax
-    if still_path is not None and Path(still_path).is_file():
-        return depth3d_parallax_fallback(Path(still_path), od / "procedural_parallax.mp4")
-
-    return {"ok": False, "tier": "glb_fallback_exhausted", "reason": "no_glb_or_query"}
+    return {"ok": False, "tier": "glb_fallback_exhausted", "badge": "", "reason": "no_glb_and_cutaway_failed"}
 
 
 def check_drama_i2v_health_or_fallback(
@@ -388,15 +439,27 @@ def validate_v16_timeline(
     total_frames = int(timeline.get("total_frames") or 0)
     outro_frames = int(round(outro_sec * fps)) if outro_sec > 0 else 0
     max_beat_end = 0
+    dashed_count = 0
     for idx, b in enumerate(beats):
         if not isinstance(b, dict):
             errors.append(f"beat_{idx}_not_dict")
             continue
+        b_id = b.get("id", idx + 1)
+        b_type = str(b.get("type") or "").strip().lower()
+        b_kind = str(b.get("media_kind") or "").strip().lower()
+        b_badge = str(b.get("badge") or "").strip().upper()
+        if b_type == "dashed_media":
+            dashed_count += 1
+        if b_badge == "3D VIEW" and not (bool(b.get("is_video")) and b_kind in ("real_3d", "i2v")):
+            errors.append(f"fake_3d_badge_on_beat_{b_id}(kind={b_kind or 'unknown'})")
         sf = int(b.get("start_frame") or 0)
         df = int(b.get("duration_frames") or 0)
         if df <= 0:
-            errors.append(f"beat_{b.get('id', idx)}_invalid_duration:{df}")
+            errors.append(f"beat_{b_id}_invalid_duration:{df}")
         max_beat_end = max(max_beat_end, sf + max(0, df))
+
+    if fmt in ("format_b", "format_c_tech") and beats and (dashed_count / float(len(beats))) > 0.25:
+        errors.append(f"dashed_media_overuse_for_{fmt}:{dashed_count}/{len(beats)}")
 
     if outro_sec > 0 and total_frames > 0 and total_frames < max_beat_end + outro_frames:
         errors.append(f"total_frames_clips_outro({total_frames}<{max_beat_end + outro_frames})")

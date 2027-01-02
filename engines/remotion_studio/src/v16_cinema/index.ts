@@ -1,4 +1,5 @@
 export { V16CinemaEpisode, type V16CinemaEpisodeProps } from "./V16CinemaEpisode";
+export { FullBleedCinemaStage, isVerified3DOrI2VBeat, type FullBleedCinemaStageProps } from "./FullBleedCinemaStage";
 export {
   V16_DEFAULT_TIMELINE,
   V16_OUTRO_DEFAULT_SEC,

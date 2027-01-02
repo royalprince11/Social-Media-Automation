@@ -74,11 +74,26 @@ def normalize_niche(niche: str) -> str:
     return _NICHE_ALIAS.get(clean, clean)
 
 
-def count_heavy_used_today_ist(queue_rows: Sequence[Dict[str, Any]], *, now_utc: Optional[datetime] = None) -> int:
+def count_heavy_used_today_ist(
+    queue_rows: Sequence[Dict[str, Any]],
+    *,
+    exclude_queue_id: Optional[int] = None,
+    now_utc: Optional[datetime] = None,
+) -> int:
     today_dk = (now_utc or datetime.now(timezone.utc)).astimezone(IST_TZ).strftime("%Y-%m-%d")
+    excl_id = int(exclude_queue_id) if exclude_queue_id is not None and int(exclude_queue_id) > 0 else None
     cnt = 0
     for r in (queue_rows or []):
         if not isinstance(r, dict):
+            continue
+        if excl_id is not None and r.get("id") is not None:
+            try:
+                if int(r["id"]) == excl_id:
+                    continue
+            except Exception:
+                pass
+        st = str(r.get("status") or "").strip().lower()
+        if st in ("rejected", "cancelled"):
             continue
         raw_ts = str(r.get("created_at") or r.get("completed_at") or "").strip()
         if not raw_ts:

@@ -23,6 +23,7 @@ import { getPalette } from "../studio_kit/tokens";
 import type { StudioBeatSpec } from "../studio_kit/types";
 import { DashedMediaCard } from "./DashedMediaCard";
 import { ExtrudedStateMap3D } from "./ExtrudedStateMap3D";
+import { FullBleedCinemaStage } from "./FullBleedCinemaStage";
 import { HandDrawnCircle } from "./HandDrawnCircle";
 import { InkSplatterTransition } from "./InkSplatterTransition";
 import { KineticImpactText } from "./KineticImpactText";
@@ -96,13 +97,21 @@ function toStudioBeat(beat: V16Beat): StudioBeatSpec {
 
 const BeatRenderer: React.FC<{
   beat: V16Beat;
+  formatId: V16Timeline["format_id"];
   nichePalette: ReturnType<typeof getPalette>;
   showConstantSubtitles: boolean;
-}> = ({ beat, nichePalette, showConstantSubtitles }) => {
+}> = ({ beat, formatId, nichePalette, showConstantSubtitles }) => {
   let content: React.ReactNode;
   const studioBeat = toStudioBeat(beat);
+  // Reserve DashedMediaCard strictly for format_a (quick list/roundup beats).
+  const isFullBleedFormat = formatId === "format_b" || formatId === "format_c_tech";
+  const resolvedType =
+    beat.type === "dashed_media" && isFullBleedFormat ? "full_bleed" : beat.type;
 
-  switch (beat.type) {
+  switch (resolvedType) {
+    case "full_bleed":
+      content = <FullBleedCinemaStage beat={beat} />;
+      break;
     case "extruded_map":
       content = <ExtrudedStateMap3D beat={beat} />;
       break;
@@ -240,7 +249,7 @@ const BeatRenderer: React.FC<{
       content = <SocialPostCard beat={studioBeat} palette={nichePalette} />;
       break;
     default:
-      content = <DashedMediaCard beat={beat} />;
+      content = isFullBleedFormat ? <FullBleedCinemaStage beat={beat} /> : <DashedMediaCard beat={beat} />;
       break;
   }
 
@@ -326,6 +335,7 @@ export const V16CinemaEpisode: React.FC<V16CinemaEpisodeProps> = ({
           <Sequence key={`beat-${beat.id}`} from={safeStart} durationInFrames={safeDur}>
             <BeatRenderer
               beat={{ ...beat, duration_frames: safeDur }}
+              formatId={timeline.format_id}
               nichePalette={nichePalette}
               showConstantSubtitles={showConstantSubtitles}
             />
@@ -412,7 +422,15 @@ export const V16CinemaEpisode: React.FC<V16CinemaEpisodeProps> = ({
       )}
 
       {/* Permanently locked original dark-charcoal/yellow Newspaper Exclusive outro (1.8-2.5s) */}
-      <div style={{ position: "absolute", inset: 0, zIndex: 90, pointerEvents: "none" }}>
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          zIndex: 90,
+          pointerEvents: "none",
+          backgroundColor: inOutro ? V16_CHARCOAL : "transparent",
+        }}
+      >
         <LiveEditionBrand
           brandName={timeline.outro?.brand_name || "NEWSPAPER EXCLUSIVE"}
           handle={timeline.outro?.handle || timeline.handle || "@newspaper.exclusive"}

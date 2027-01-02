@@ -160,7 +160,125 @@ FATAL_DEFECT_CODES = (
     "LOW_REAL_3D_RATIO",
     "LOW_COMBINED_MEDIA_RATIO",
     "BROKEN_EMOJI_OR_TINY_TEXT",
+    "RUNTIME_TOO_SHORT",
+    "DASHED_CARD_OVERUSE",
+    "STATIC_BEAT_FROZEN",
+    "FAKE_3D_BADGE",
 )
+
+FORMAT_MIN_RUNTIME_SEC = {
+    "format_a": 50.0,
+    "format_c_tech": 50.0,
+    "format_b": 85.0,
+}
+
+
+def check_v16_timeline_qa(
+    timeline_obj: Optional[Dict[str, Any]],
+    duration_sec: float,
+    *,
+    format_id: str = "",
+) -> Dict[str, Any]:
+    """Strict v16.1 timeline & runtime QA checks:
+    - Runtime floor (`< 50s` for format_a/format_c_tech, `< 85s` for format_b)
+    - `DashedMediaCard` overuse (`> 25%` of beats in format_b / format_c_tech)
+    - Fake `3D VIEW` badge on non-real_3d / non-i2v (or non-video) beat
+    """
+    defects: List[str] = []
+    fixes: List[str] = []
+    beats_bad: List[int] = []
+
+    tl = timeline_obj if isinstance(timeline_obj, dict) else {}
+    fmt = str(format_id or tl.get("format_id") or "").strip().lower()
+    min_rt = FORMAT_MIN_RUNTIME_SEC.get(fmt, 0.0)
+    if min_rt > 0 and duration_sec > 0 and duration_sec < min_rt:
+        defects.append(f"RUNTIME_TOO_SHORT({duration_sec:.1f}s<{min_rt:.0f}s_for_{fmt})")
+        fixes.append(f"Expand script/narration so total runtime is >= {min_rt:.0f}s for {fmt}.")
+
+    beats = tl.get("beats") if isinstance(tl.get("beats"), list) else []
+    if beats:
+        dashed_ids: List[int] = []
+        for idx, b in enumerate(beats):
+            if not isinstance(b, dict):
+                continue
+            bid = int(b.get("id") or (idx + 1))
+            btype = str(b.get("type") or "").strip().lower()
+            bkind = str(b.get("media_kind") or "").strip().lower()
+            bbadge = str(b.get("badge") or "").strip().upper()
+            if btype == "dashed_media":
+                dashed_ids.append(bid)
+            if bbadge == "3D VIEW" and not (bool(b.get("is_video")) and bkind in ("real_3d", "i2v")):
+                defects.append(f"FAKE_3D_BADGE(beat={bid},kind={bkind or 'unknown'})")
+                fixes.append(f"Beat {bid}: Remove fake '3D VIEW' badge (only valid on real .glb 3D or I2V clips).")
+                beats_bad.append(bid)
+        if fmt in ("format_b", "format_c_tech") and (len(dashed_ids) / float(len(beats))) > 0.25:
+            defects.append(f"DASHED_CARD_OVERUSE({len(dashed_ids)}/{len(beats)}_in_{fmt})")
+            fixes.append(f"Replace DashedMediaCard on beat(s) {dashed_ids[:6]} with full-bleed 1080x1920 FullBleedCinemaStage.")
+            beats_bad.extend(dashed_ids[:6])
+
+    return {
+        "format_id": fmt,
+        "defects": defects,
+        "fix_instructions": fixes,
+        "failing_beats": sorted(set(beats_bad)),
+    }
+
+
+def _probe_static_beats(mp4_path: Path, timeline_obj: Optional[Dict[str, Any]], duration_sec: float) -> List[Dict[str, Any]]:
+    """Fail-soft per-beat static/frozen frame check using ffmpeg/Pillow (or OpenCV if installed)."""
+    tl = timeline_obj if isinstance(timeline_obj, dict) else {}
+    beats = tl.get("beats") if isinstance(tl.get("beats"), list) else []
+    fps = float(tl.get("fps") or 30.0)
+    if not beats or fps <= 0 or duration_sec < 3.0:
+        return []
+    frozen: List[Dict[str, Any]] = []
+    for idx, b in enumerate(beats[:14]):
+        if not isinstance(b, dict):
+            continue
+        bid = int(b.get("id") or (idx + 1))
+        t0 = float(b.get("start_frame") or 0) / fps + 0.35
+        t1 = (float(b.get("start_frame") or 0) + float(b.get("duration_frames") or 0)) / fps - 0.35
+        if t1 - t0 < 1.2 or t1 > duration_sec:
+            continue
+        s0 = _extract_frame_stats(mp4_path, t0)
+        s1 = _extract_frame_stats(mp4_path, t1)
+        if s0 is None or s1 is None:
+            continue
+        mad = sum(abs(a - b_) for a, b_ in zip(s0[2], s1[2])) / float(max(1, len(s0[2])))
+        if mad < 0.8:
+            frozen.append({"beat": bid, "mad": round(mad, 2)})
+    return frozen
+
+
+def persist_qa_metadata_to_seo(
+    queue_id: int,
+    report: Dict[str, Any],
+    *,
+    format_id: str = "",
+    env: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Merge-update Boss QA fields into `episode_queue.seo_json` without wiping existing keys."""
+    qid = int(queue_id or 0)
+    if qid <= 0:
+        return {"ok": False, "reason": "no_queue_id"}
+    rub = report.get("rubric") if isinstance(report.get("rubric"), dict) else {}
+    patch_seo = {
+        "qa_score": int(report.get("boss_qa_score") or 0),
+        "qa_verdict": str(report.get("verdict") or "FAIL"),
+        "qa_defects": list(report.get("critical_defects") or [])[:10],
+        "failing_beats": list(report.get("failing_beats") or [])[:12],
+        "format_id": str(format_id or report.get("format_id") or "").strip(),
+        "real_3d_pct": rub.get("real_3d_pct"),
+        "depth3d_pct": rub.get("depth3d_pct"),
+        "real_media_pct": rub.get("real_media_pct"),
+    }
+    try:
+        from scripts.social_sync import persist_review_metadata
+
+        ok = persist_review_metadata(qid, patch_seo, env=env)
+        return {"ok": bool(ok), "merged": patch_seo}
+    except Exception as exc:
+        return {"ok": False, "reason": f"persist_exc:{type(exc).__name__}", "merged": patch_seo}
 
 _BENCHMARK_EXCLUDE_RE = re.compile(r"\blive\s*:|\(\s*fiction\s*\)", re.I)
 _BEAT_NUM_RE = re.compile(r"\bbeats?\s*#?(\d+)\b", re.I)
@@ -886,6 +1004,8 @@ def evaluate_qa_gate_result(
     min_score: int = DEFAULT_BOSS_QA_MIN_SCORE,
     niche: str = "",
     is_evergreen_bank: bool = False,
+    format_id: str = "",
+    timeline_obj: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Combine objective FFmpeg/FFprobe, fact cross-check, and visual rubric into Boss QA verdict."""
     det_failed = list(det_result.get("failed_checks") or [])
@@ -1073,6 +1193,21 @@ def evaluate_qa_gate_result(
     if fix_instruction and fix_instruction not in fix_instructions:
         fix_instructions.insert(0, fix_instruction)
 
+    # v16.1 strict runtime, layout & fake-badge gates (MUST run before score cap / verdict!)
+    det_dur = float((det_result.get("metrics") or {}).get("duration_sec") or 0.0)
+    tl_qa = check_v16_timeline_qa(timeline_obj, det_dur, format_id=format_id)
+    for df in tl_qa["defects"]:
+        if df not in critical_defects:
+            critical_defects.append(df)
+    for fx in tl_qa["fix_instructions"]:
+        if fx not in fix_instructions:
+            fix_instructions.append(fx)
+    for sb in ((det_result.get("metrics") or {}).get("static_beats") or []):
+        if isinstance(sb, dict) and sb.get("beat"):
+            bnum = int(sb["beat"])
+            critical_defects.append(f"STATIC_BEAT_FROZEN(beat={bnum},mad={sb.get('mad')})")
+            fix_instructions.append(f"Beat {bnum}: Replace frozen static frame with depth3d parallax or continuous Ken Burns motion.")
+
     # Deduplicate cleanly while preserving order
     critical_defects = list(dict.fromkeys(x for x in critical_defects if x))
     warnings = list(dict.fromkeys(x for x in warnings if x))
@@ -1103,6 +1238,8 @@ def evaluate_qa_gate_result(
         comp_status = "QA_FAILED"
 
     failing_beats = _extract_failing_beats(visual_qa_json, critical_defects, fix_instructions)
+    if tl_qa["failing_beats"]:
+        failing_beats = sorted(set(failing_beats) | set(tl_qa["failing_beats"]))
 
     return {
         "ok": passes_boss,
@@ -1111,6 +1248,7 @@ def evaluate_qa_gate_result(
         "compliance_status": comp_status,
         "boss_qa_score": boss_qa_score,
         "boss_qa_min_score": min_sc,
+        "format_id": tl_qa["format_id"],
         "subscores": subscores,
         "critical_defects": critical_defects,
         "warnings": warnings,
@@ -1236,12 +1374,25 @@ def main() -> int:
     ap.add_argument("--creator", default="")
     ap.add_argument("--min-score", type=int, default=None)
     ap.add_argument("--report-out", default="")
+    ap.add_argument("--timeline", default="")
+    ap.add_argument("--format-id", default="")
+    ap.add_argument("--queue-id", type=int, default=0)
     ap.add_argument("--skip-vision", action="store_true")
     args = ap.parse_args()
 
     from boardroom_engine.brains import load_env
 
     mp4_p = Path(args.mp4)
+    timeline_obj: Optional[Dict[str, Any]] = None
+    tl_cand = Path(args.timeline) if args.timeline else (mp4_p.parent / "timeline.json")
+    if tl_cand.is_file():
+        try:
+            loaded_tl = json.loads(tl_cand.read_text(encoding="utf-8"))
+            if isinstance(loaded_tl, dict):
+                timeline_obj = loaded_tl
+        except Exception:
+            pass
+    eff_fmt = str(args.format_id or (timeline_obj or {}).get("format_id") or "").strip().lower()
     src_paths: List[Path] = [Path(x) for x in args.sources if x]
     if args.dossier:
         src_paths.append(Path(args.dossier))
@@ -1253,6 +1404,13 @@ def main() -> int:
         source_files=tsx_paths,
         voice_duration_sec=args.voice_sec,
     )
+    if timeline_obj and det.get("metrics", {}).get("duration_sec"):
+        frozen_b = _probe_static_beats(mp4_p, timeline_obj, float(det["metrics"]["duration_sec"]))
+        if frozen_b:
+            det["metrics"]["static_beats"] = frozen_b
+            det["ok"] = False
+            for fb in frozen_b:
+                det["failed_checks"].append(f"STATIC_BEAT_FROZEN(beat={fb['beat']},mad={fb['mad']})")
     fact_check = cross_check_facts_against_sources(
         src_paths,
         script_paths=tsx_paths,
@@ -1306,8 +1464,12 @@ def main() -> int:
         min_score=min_score,
         niche=args.niche,
         is_evergreen_bank=bool(args.evergreen),
+        format_id=eff_fmt,
+        timeline_obj=timeline_obj,
     )
     _write_report_file(report, report_path)
+    if int(args.queue_id or 0) > 0:
+        persist_qa_metadata_to_seo(int(args.queue_id), report, format_id=eff_fmt, env=env)
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["ok"] else 2
 

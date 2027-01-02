@@ -160,8 +160,11 @@ _DEBUG_INLINE_RE = re.compile(
 )
 
 
+_TTS_VOICE_NAME_RE = re.compile(r"\b(?:puck|kore|aoede|charon|fenrir|orus|zephyr)\b", re.I)
+
+
 def sanitize_public_sources(sources_txt: str) -> str:
-    """Strip internal debug tokens (JOB_ID, VISION_QA, RENDER, PHOTOS_USED, etc.) from public-facing text."""
+    """Strip internal debug tokens (JOB_ID, VISION_QA, RENDER, PHOTOS_USED, TTS voice names, etc.) from public-facing text."""
     out_lines: List[str] = []
     for raw in str(sources_txt or "").splitlines():
         st = raw.strip()
@@ -172,6 +175,15 @@ def sanitize_public_sources(sources_txt: str) -> str:
         if _DEBUG_LINE_RE.match(st):
             continue
         cleaned = _DEBUG_INLINE_RE.sub("", st).strip(" |•-")
+        # Strip standalone TTS voice names (e.g., "Sources: Puck" or "Puck, Reuters")
+        if _TTS_VOICE_NAME_RE.fullmatch(re.sub(r"^(?:sources?|voice|narrator)\s*[:\-]\s*", "", cleaned, flags=re.I).strip()):
+            continue
+        if re.match(r"^(?:sources?)\s*:", cleaned, re.I):
+            hdr, rest = cleaned.split(":", 1)
+            parts = [p.strip() for p in rest.split(",") if p.strip() and not _TTS_VOICE_NAME_RE.fullmatch(p.strip())]
+            if not parts:
+                continue
+            cleaned = f"{hdr}: {', '.join(parts)}"
         if not cleaned or cleaned == "...":
             continue
         # Drop pure hashtag lines accidentally embedded inside sources text

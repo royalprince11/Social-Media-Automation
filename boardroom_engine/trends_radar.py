@@ -469,25 +469,83 @@ def parse_reddit_listing_json(payload: Any, subreddit: str, limit: int = 8) -> L
     return out
 
 
+def parse_reddit_rss(xml_text: str, subreddit: str, limit: int = 8) -> List[Dict[str, Any]]:
+    """Parse Reddit Atom/RSS XML feed (fallback when www.reddit.com `.json` returns 403/429)."""
+    if not xml_text or "<" not in xml_text:
+        return []
+    out: List[Dict[str, Any]] = []
+    try:
+        root = ET.fromstring(xml_text)
+        ns = {"atom": "http://www.w3.org/2005/Atom"}
+        entries = root.findall("atom:entry", ns) or root.findall(".//entry") or root.findall(".//item")
+        for ent in entries:
+            title_el = ent.find("atom:title", ns)
+            if title_el is None:
+                title_el = ent.find("title")
+            link_el = ent.find("atom:link", ns)
+            if link_el is None:
+                link_el = ent.find("link")
+            title = str(title_el.text or "").strip() if title_el is not None else ""
+            if len(title) < 18 or title.lower().startswith(("daily ", "weekly ", "monthly ", "megathread")):
+                continue
+            href = ""
+            if link_el is not None:
+                href = str(link_el.attrib.get("href") or link_el.text or "").strip()
+            out.append({
+                "title": title[:160],
+                "url": href,
+                "source": f"reddit_rss:r/{subreddit}",
+                "published_at": "",
+                "score": 4.0,
+            })
+            if len(out) >= limit:
+                break
+    except Exception:
+        return []
+    return out
+
+
 def fetch_reddit_public_trends(
     subreddits: Optional[Tuple[str, ...]] = None,
     limit_per_sub: int = 6,
 ) -> List[Dict[str, Any]]:
+    """Fetch Reddit trends via `.json`, logging HTTP status and falling back fail-soft to `old.reddit.com/.rss`."""
     subs = subreddits or DEFAULT_REDDIT_SUBREDDITS
+    rss_ua = {"User-Agent": "NewspaperExclusiveBot/1.0 (+https://github.com/royalprince11/Social-Media-Automation)"}
     out: List[Dict[str, Any]] = []
     for sub in subs:
+        lim = max(4, int(limit_per_sub) + 4)
+        got_sub = False
         try:
             r = httpx.get(
-                f"https://www.reddit.com/r/{sub}/hot.json?limit={max(4, int(limit_per_sub) + 4)}",
+                f"https://www.reddit.com/r/{sub}/hot.json?limit={lim}",
                 headers=_SCOUT_UA,
                 follow_redirects=True,
                 timeout=8.0,
             )
-            if r.status_code != 200:
-                continue
-            out.extend(parse_reddit_listing_json(r.json(), sub, limit=limit_per_sub))
-        except Exception:
-            continue
+            if r.status_code == 200:
+                parsed = parse_reddit_listing_json(r.json(), sub, limit=limit_per_sub)
+                if parsed:
+                    out.extend(parsed)
+                    got_sub = True
+            else:
+                print(f"[REDDIT SCOUT] r/{sub} hot.json -> HTTP_{r.status_code} (trying old.reddit RSS fallback)", flush=True)
+        except Exception as exc:
+            print(f"[REDDIT SCOUT] r/{sub} hot.json error={type(exc).__name__} (trying old.reddit RSS fallback)", flush=True)
+        if not got_sub:
+            try:
+                rr = httpx.get(
+                    f"https://old.reddit.com/r/{sub}/hot/.rss?limit={lim}",
+                    headers=rss_ua,
+                    follow_redirects=True,
+                    timeout=8.0,
+                )
+                if rr.status_code == 200:
+                    out.extend(parse_reddit_rss(rr.text, sub, limit=limit_per_sub))
+                else:
+                    print(f"[REDDIT SCOUT] r/{sub} old.reddit RSS -> HTTP_{rr.status_code}", flush=True)
+            except Exception as exc2:
+                print(f"[REDDIT SCOUT] r/{sub} old.reddit RSS error={type(exc2).__name__}", flush=True)
     return out
 
 
