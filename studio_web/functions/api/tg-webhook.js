@@ -20,19 +20,26 @@ import {
 } from "./commander.js";
 import { dispatchEditorialWorkflow as _dispatchEditorial } from "./boardroom.js";
 import {
+  acknowledgePrivateYtAlarm,
+  appendChatHistory,
+  buildEvergreenBankPayload,
   buildRescheduleMenuPayload,
   executeBrainTool,
+  executeSendVideoBatch,
+  executeV16ConfirmCallback,
   getDailyPostCap,
   getRenderPolicy,
   handleEpisodeCallbackAction,
   isAdOrSponsoredCopy,
   LOCAL_WORKER_OFFLINE_HELP,
+  normalizeTelegramPayload,
   parseScheduleDateIst,
   performRescheduleWithCapCheck,
   performSwapSchedule,
   performUnapproveHold,
   resolveRunnerOverride,
   runSharedBrain,
+  sanitizeForLog,
   scoreIndiaRelevance,
 } from "../_lib/brain.js";
 import { addWatchlistCreator, isInstagramConnected, loadWatchlist, removeWatchlistCreator } from "./watchlist.js";
@@ -419,7 +426,11 @@ async function tgApi(token, method, payload) {
   const bodyObj = { ...(payload || {}) };
   if (method === "sendMessage" && typeof bodyObj.text === "string") {
     delete bodyObj.parse_mode;
-    bodyObj.text = cleanPlainText(bodyObj.text);
+    const norm = normalizeTelegramPayload(bodyObj.text);
+    bodyObj.text = cleanPlainText(norm.text);
+    if (!bodyObj.reply_markup && norm.reply_markup) {
+      bodyObj.reply_markup = norm.reply_markup;
+    }
   }
   const r = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
@@ -1080,7 +1091,10 @@ async function processTelegramUpdate(update, env, origin = "") {
         } else {
           _lines.push(`• Queue unavailable: ${_q.missingTable ? "run studio_v14/episode_queue.sql" : _q.error}`);
         }
-        await _cmdSendTg(env, _lines.join("\n"), _cChatId);
+        const _hText = _lines.join("\n");
+        await _cmdSendTg(env, _hText, _cChatId);
+        await appendChatHistory(env, "telegram", "user", _cText, sbRest);
+        await appendChatHistory(env, "telegram", "assistant", _hText, sbRest);
         return;
       }
       if (_cCmd === "/schedule") {
@@ -1110,33 +1124,21 @@ async function processTelegramUpdate(update, env, origin = "") {
             { text: `⏸️ Hold #${_r.id}`, callback_data: `eq_unapprove:${_r.id}` },
           ]);
         }
-        await tgApi(tg.token, "sendMessage", { chat_id: _cChatId, text: _sl.join("\n"), reply_markup: { inline_keyboard: _kb } });
+        const _sText = _sl.join("\n");
+        await tgApi(tg.token, "sendMessage", { chat_id: _cChatId, text: _sText, reply_markup: { inline_keyboard: _kb } });
+        await appendChatHistory(env, "telegram", "user", _cText, sbRest);
+        await appendChatHistory(env, "telegram", "assistant", _sText, sbRest);
         return;
       }
       if (_cCmd === "/bank") {
-        const [_bRes, _capRes] = await Promise.all([
-          sbRest(env, "episode_queue?status=in.(pending,claimed_local,awaiting_approval)&select=id,status,topic,niche,seo_json,edit_instructions,compliance_status&order=id.desc&limit=100"),
-          sbRest(env, "system_settings?key=eq.evergreen_bank_cap&select=value_json&limit=1"),
-        ]);
-        const _capB = Number(_capRes.ok && _capRes.data?.[0]?.value_json) || 30;
-        const _bankRows = (_bRes.ok && Array.isArray(_bRes.data) ? _bRes.data : []).filter((r) => {
-          const seo = r?.seo_json && typeof r.seo_json === "object" ? r.seo_json : {};
-          const ei = String(r?.edit_instructions || "").toUpperCase();
-          return Boolean(seo.is_evergreen_bank) || ei.includes("[EVERGREEN_BANK]");
+        const _bOut = await buildEvergreenBankPayload(env, 0, sbRest, 15);
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: _cChatId,
+          text: _bOut.text,
+          ...(_bOut.reply_markup ? { reply_markup: _bOut.reply_markup } : {}),
         });
-        const _ready = _bankRows.filter((r) => r.status === "awaiting_approval");
-        const _backed = _ready.filter((r) => r?.seo_json?.vault_video_file_id);
-        const _bl = [
-          `🏦 Evergreen Bank: ${_ready.length}/${_capB} ready (${_backed.length} Vault-backed)`,
-          _bankRows.length > _ready.length ? `⏳ In progress: ${_bankRows.length - _ready.length}` : "",
-          "",
-          _ready.length ? "Latest 5 banked topics:" : "(Bank abhi khaali hai — laptop AC + 10m idle pe auto-fill hoga.)",
-        ].filter(Boolean);
-        for (const _br of _ready.slice(0, 5)) {
-          const _vMark = _br?.seo_json?.vault_video_file_id ? "Vault✅" : "Local";
-          _bl.push(`• #${_br.id} [${_vMark} · ${_br.compliance_status || "QA"}] ${String(_br.topic || "").slice(0, 52)}`);
-        }
-        await _cmdSendTg(env, _bl.join("\n"), _cChatId);
+        await appendChatHistory(env, "telegram", "user", _cText, sbRest);
+        await appendChatHistory(env, "telegram", "assistant", _bOut.text, sbRest);
         return;
       }
       if (_cCmd === "/queue") {
@@ -1159,7 +1161,10 @@ async function processTelegramUpdate(update, env, origin = "") {
             _ql.push(`#${_it.id} [${_it.status}${_flag}${_run}] (${_it.niche}) ${String(_it.topic || "").slice(0, 62)}`);
           }
         }
-        await _cmdSendTg(env, _ql.join("\n"), _cChatId);
+        const _qText = _ql.join("\n");
+        await _cmdSendTg(env, _qText, _cChatId);
+        await appendChatHistory(env, "telegram", "user", _cText, sbRest);
+        await appendChatHistory(env, "telegram", "assistant", _qText, sbRest);
         return;
       }
       if (_cCmd === "/make") {
@@ -1476,6 +1481,86 @@ async function processTelegramUpdate(update, env, origin = "") {
       }
       const [cmd, idStr, extraArg] = String(cq.data || "").split(":");
       const draftId = Number(idStr || 0);
+
+      // Phase v16 Universal Bot Callbacks: confirmation, pagination, private-YT alarm ack
+      if (cmd === "v16_ok" || cmd === "v16_no") {
+        await tgApi(tg.token, "answerCallbackQuery", {
+          callback_query_id: cq.id,
+          text: cmd === "v16_ok" ? "Running..." : "Cancelled",
+        });
+        if (cq.message?.message_id) {
+          await tgApi(tg.token, "editMessageReplyMarkup", {
+            chat_id: chatId,
+            message_id: cq.message.message_id,
+            reply_markup: { inline_keyboard: [] },
+          }).catch(() => {});
+        }
+        const cbOut = await executeV16ConfirmCallback({
+          env,
+          data: String(cq.data || ""),
+          tgToken: tg.token,
+          chatId,
+          sbRestFn: sbRest,
+        });
+        const norm = normalizeTelegramPayload(cbOut);
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: norm.text,
+          ...(norm.reply_markup ? { reply_markup: norm.reply_markup } : {}),
+        });
+        await appendChatHistory(env, "telegram", "tool", `${cmd} ${String(cq.data || "")} -> ${sanitizeForLog(cbOut)}`, sbRest);
+        await appendChatHistory(env, "telegram", "assistant", norm.text, sbRest);
+        return;
+      }
+      if (cmd === "v16_vnext") {
+        const parts = String(cq.data || "").split(":");
+        const off = Number(parts[1] || 0);
+        const idsStr = parts.slice(2).join(":");
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Sending videos..." });
+        const vOut = await executeSendVideoBatch({
+          env,
+          tgToken: tg.token,
+          chatId,
+          queueIds: idsStr,
+          offset: off,
+          restFn: sbRest,
+        });
+        const norm = normalizeTelegramPayload(vOut);
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: norm.text,
+          ...(norm.reply_markup ? { reply_markup: norm.reply_markup } : {}),
+        });
+        await appendChatHistory(env, "telegram", "tool", `v16_vnext off=${off} -> ${sanitizeForLog(vOut)}`, sbRest);
+        return;
+      }
+      if (cmd === "v16_bnext") {
+        const off = Number(idStr || 0);
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Loading more..." });
+        const bOut = await buildEvergreenBankPayload(env, off, sbRest, 15);
+        await tgApi(tg.token, "sendMessage", {
+          chat_id: chatId,
+          text: bOut.text,
+          ...(bOut.reply_markup ? { reply_markup: bOut.reply_markup } : {}),
+        });
+        await appendChatHistory(env, "telegram", "assistant", bOut.text, sbRest);
+        return;
+      }
+      if (cmd === "yt_pub_ack" || cmd === "eq_pub_ack") {
+        await tgApi(tg.token, "answerCallbackQuery", { callback_query_id: cq.id, text: "Alarm stopped ✅" });
+        const ackOut = await acknowledgePrivateYtAlarm({ env, queueId: draftId, sbRestFn: sbRest });
+        if (ackOut.ok && cq.message?.message_id) {
+          await tgApi(tg.token, "editMessageReplyMarkup", {
+            chat_id: chatId,
+            message_id: cq.message.message_id,
+            reply_markup: { inline_keyboard: [] },
+          }).catch(() => {});
+        }
+        await tgApi(tg.token, "sendMessage", { chat_id: chatId, text: ackOut.summary || "Alarm acknowledged." });
+        await appendChatHistory(env, "telegram", "tool", `${cmd}:${draftId} -> ${sanitizeForLog(ackOut)}`, sbRest);
+        await appendChatHistory(env, "telegram", "assistant", ackOut.summary || "Alarm acknowledged.", sbRest);
+        return;
+      }
 
       // Phase 3B shared episode_queue inline buttons
       if (cmd === "eq_edit") {
@@ -2112,11 +2197,12 @@ async function processTelegramUpdate(update, env, origin = "") {
             message_id: msg.reply_to_message?.message_id || 0,
           }
         : null;
-      const brainOut = await runSharedBrain({ env, source: "telegram", userText, replyTo, origin });
+      const brainOut = await runSharedBrain({ env, source: "telegram", userText, replyTo, origin, tgToken: tg.token, chatId });
+      const normBrain = normalizeTelegramPayload(brainOut);
       await tgApi(tg.token, "sendMessage", {
         chat_id: chatId,
-        text: brainOut.reply,
-        ...(brainOut.reply_markup ? { reply_markup: brainOut.reply_markup } : {}),
+        text: normBrain.text,
+        ...(normBrain.reply_markup ? { reply_markup: normBrain.reply_markup } : {}),
       });
       return;
     }

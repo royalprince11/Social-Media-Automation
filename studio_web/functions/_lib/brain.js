@@ -298,12 +298,332 @@ async function loadChatHistory(env, limit = 35, sbRestFn = sbRest) {
 export async function appendChatHistory(env, source, role, content, sbRestFn = sbRest) {
   const src = source === "telegram" ? "telegram" : "web_ui";
   const rl = ["user", "assistant", "tool"].includes(role) ? role : "assistant";
-  const safe = String(content || "").slice(0, 1800);
+  const safe = sanitizeSecretText(String(content || "")).slice(0, 1800);
   if (!safe.trim()) return;
   await sbRestFn(env, "chat_history", {
     method: "POST",
     body: { source: src, role: rl, content: safe },
   }).catch(() => {});
+}
+
+export function sanitizeSecretText(raw) {
+  return String(raw || "")
+    .replace(/AIza[0-9A-Za-z_-]{16,}/g, "[REDACTED_KEY]")
+    .replace(/ghp_[0-9A-Za-z]{16,}/g, "[REDACTED_TOKEN]")
+    .replace(/github_pat_[0-9A-Za-z_]{16,}/g, "[REDACTED_TOKEN]")
+    .replace(/sk-[0-9A-Za-z_-]{16,}/g, "[REDACTED_KEY]")
+    .replace(/eyJ[0-9A-Za-z_-]{25,}\.[0-9A-Za-z_-]{15,}\.[0-9A-Za-z_-]{10,}/g, "[REDACTED_JWT]")
+    .replace(/Bearer\s+[0-9A-Za-z_.-]{16,}/gi, "Bearer [REDACTED]");
+}
+
+export function sanitizeForLog(value) {
+  try {
+    if (value == null) return "";
+    if (typeof value === "string") return sanitizeSecretText(value).slice(0, 900);
+    const cleaned = JSON.stringify(value, (k, v) => {
+      if (/(token|secret|password|api_?key|authorization|csrf)/i.test(k)) return "[REDACTED]";
+      return typeof v === "string" ? sanitizeSecretText(v) : v;
+    });
+    return sanitizeSecretText(cleaned).slice(0, 900);
+  } catch {
+    return "[unserializable]";
+  }
+}
+
+export function normalizeTelegramPayload(out) {
+  if (!out) return { text: "Done.", reply_markup: null };
+  if (typeof out === "string") {
+    const trimmed = out.trim();
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object" && (parsed.text || parsed.summary || parsed.reply_markup)) {
+          return {
+            text: String(parsed.text || parsed.summary || "Done."),
+            reply_markup: parsed.reply_markup && typeof parsed.reply_markup === "object" ? parsed.reply_markup : null,
+          };
+        }
+      } catch {}
+    }
+    return { text: out, reply_markup: null };
+  }
+  if (typeof out === "object") {
+    return {
+      text: String(out.reply || out.text || out.summary || "Done."),
+      reply_markup: out.reply_markup && typeof out.reply_markup === "object" ? out.reply_markup : null,
+    };
+  }
+  return { text: String(out), reply_markup: null };
+}
+
+export function isEvergreenReadyRow(row) {
+  const seo = row?.seo_json && typeof row.seo_json === "object" ? row.seo_json : {};
+  const ei = String(row?.edit_instructions || "").toUpperCase();
+  const isBank = Boolean(seo.is_evergreen_bank) || ei.includes("[EVERGREEN_BANK]");
+  const st = String(row?.status || "").toLowerCase();
+  return isBank && seo.bank_ready !== false && !["rejected", "failed"].includes(st);
+}
+
+export async function buildEvergreenBankPayload(env, offset = 0, restFn = sbRest, pageSize = 15) {
+  const safeOff = Math.max(0, Number(offset) || 0);
+  const safePg = Math.max(1, Math.min(25, Number(pageSize) || 15));
+  const [bRes, capRes] = await Promise.all([
+    restFn(env, "episode_queue?status=in.(pending,claimed_local,claimed_gh,awaiting_approval,approved,scheduled)&select=id,status,topic,niche,seo_json,edit_instructions,compliance_status,job_id&order=id.desc&limit=200"),
+    restFn(env, "system_settings?key=eq.evergreen_bank_cap&select=value_json&limit=1"),
+  ]);
+  const cap = Number(capRes.ok && capRes.data?.[0]?.value_json) || 30;
+  const allRows = bRes.ok && Array.isArray(bRes.data) ? bRes.data : [];
+  const bankRows = allRows.filter((r) => {
+    const seo = r?.seo_json && typeof r.seo_json === "object" ? r.seo_json : {};
+    const ei = String(r?.edit_instructions || "").toUpperCase();
+    return Boolean(seo.is_evergreen_bank) || ei.includes("[EVERGREEN_BANK]");
+  });
+  const ready = bankRows.filter((r) => isEvergreenReadyRow(r) && r.status === "awaiting_approval");
+  const heldCount = bankRows.filter((r) => r?.seo_json?.bank_ready === false).length;
+  const backed = ready.filter((r) => Boolean(r?.seo_json?.vault_video_msg_id || r?.seo_json?.vault_video_file_id));
+  const slice = ready.slice(safeOff, safeOff + safePg);
+  const lines = [
+    `🏦 Evergreen Bank: ${ready.length}/${cap} ready (${backed.length} Vault-backed${heldCount ? `, ${heldCount} held excluded` : ""})`,
+  ];
+  if (!ready.length) {
+    lines.push("", "(Ready bank abhi khaali hai — AC + idle par auto-fill hoga.)");
+  } else {
+    lines.push(`Showing ${safeOff + 1}–${safeOff + slice.length} of ${ready.length}:`, "");
+    for (const r of slice) {
+      const seo = r?.seo_json && typeof r.seo_json === "object" ? r.seo_json : {};
+      const vMark = seo.vault_video_msg_id || seo.vault_video_file_id ? "Vault✅" : "Local";
+      lines.push(`• #${r.id} [${vMark} · ${r.compliance_status || "QA"}] ${String(r.topic || "").slice(0, 56)}`);
+    }
+  }
+  const kbRows = [];
+  if (slice.length) {
+    const sendIds = slice.slice(0, 15).map((r) => r.id).join(",");
+    kbRows.push([{ text: `🎬 Send Videos (${Math.min(5, slice.length)})`, callback_data: `v16_vnext:0:${sendIds}`.slice(0, 64) }]);
+  }
+  if (safeOff + safePg < ready.length) {
+    kbRows.push([{ text: `➡️ Show More (${ready.length - (safeOff + safePg)} left)`, callback_data: `v16_bnext:${safeOff + safePg}` }]);
+  }
+  return {
+    ok: true,
+    total_ready: ready.length,
+    held_excluded: heldCount,
+    offset: safeOff,
+    items: slice,
+    text: lines.join("\n"),
+    reply_markup: kbRows.length ? { inline_keyboard: kbRows } : null,
+  };
+}
+
+const SETTING_SHORT_KEY = {
+  daily_post_cap: "dc",
+  evergreen_daily_render_cap: "ec",
+  max_heavy_3d_per_day: "hc",
+  render_policy: "rp",
+  approval_mode: "am",
+};
+const SHORT_TO_SETTING_KEY = {
+  dc: "daily_post_cap",
+  ec: "evergreen_daily_render_cap",
+  hc: "max_heavy_3d_per_day",
+  rp: "render_policy",
+  am: "approval_mode",
+};
+const SHORT_TO_VAL = {
+  lo: "local_only_default",
+  ha: "hybrid_auto",
+  af: "approve_first",
+  at: "approve_with_timeout",
+  ap: "auto_publish",
+};
+const VAL_TO_SHORT = {
+  local_only_default: "lo",
+  hybrid_auto: "ha",
+  approve_first: "af",
+  approve_with_timeout: "at",
+  auto_publish: "ap",
+};
+const V16_SETTING_ALLOWLIST = new Set([
+  "daily_post_cap",
+  "evergreen_daily_render_cap",
+  "max_heavy_3d_per_day",
+  "render_policy",
+  "approval_mode",
+]);
+
+function buildV16ConfirmCard(actionKey, promptLine) {
+  return {
+    ok: true,
+    confirm_required: true,
+    action_key: actionKey,
+    summary: promptLine,
+    reply_markup: {
+      inline_keyboard: [[
+        { text: "✅ Haan, kar do", callback_data: `v16_ok:${actionKey}`.slice(0, 64) },
+        { text: "❌ Cancel", callback_data: `v16_no:${actionKey}`.slice(0, 64) },
+      ]],
+    },
+  };
+}
+
+export function decodeV16ConfirmCallback(data) {
+  const parts = String(data || "").split(":");
+  if (parts[0] !== "v16_ok" && parts[0] !== "v16_no") return null;
+  const kind = parts[0] === "v16_ok" ? "confirm" : "cancel";
+  const op = parts[1] || "";
+  if (op === "pn") return { kind, tool: "manage_job", args: { action: "post_now", queue_id: Number(parts[2] || 0), confirmed: true } };
+  if (op === "cn") return { kind, tool: "manage_job", args: { action: "cancel", queue_id: Number(parts[2] || 0), confirmed: true } };
+  if (op === "ap") return { kind, tool: "manage_job", args: { action: "approve", queue_id: Number(parts[2] || 0), confirmed: true } };
+  if (op === "rt") return { kind, tool: "manage_job", args: { action: "retry", queue_id: Number(parts[2] || 0), confirmed: true } };
+  if (op === "mt") return { kind, tool: "manage_job", args: { action: "move_to_tomorrow", queue_id: Number(parts[2] || 0), confirmed: true } };
+  if (op === "rs") {
+    const ds = String(parts[3] || "");
+    const ts = String(parts[4] || "1930");
+    const ist = /^\d{8}$/.test(ds) && /^\d{4}$/.test(ts)
+      ? `${ds.slice(0, 4)}-${ds.slice(4, 6)}-${ds.slice(6, 8)} ${ts.slice(0, 2)}:${ts.slice(2, 4)}`
+      : "";
+    return { kind, tool: "manage_job", args: { action: "reschedule", queue_id: Number(parts[2] || 0), scheduled_for_ist: ist, confirmed: true } };
+  }
+  if (op === "pa") return { kind, tool: "manage_system", args: { action: "pause", confirmed: true } };
+  if (op === "rm") return { kind, tool: "manage_system", args: { action: "resume", confirmed: true } };
+  if (op === "tp") return { kind, tool: "manage_system", args: { action: "trigger_publish_due", confirmed: true } };
+  if (op === "st") {
+    const fullKey = SHORT_TO_SETTING_KEY[parts[2]] || parts[2];
+    const fullVal = SHORT_TO_VAL[parts[3]] || parts[3];
+    return { kind, tool: "manage_system", args: { action: "update_setting", key: fullKey, value: fullVal, confirmed: true } };
+  }
+  if (op === "qt") {
+    return { kind, tool: "queue_pending_reply", args: { token: String(parts[2] || ""), runner: parts[3] === "gh" ? "github" : "local" } };
+  }
+  return null;
+}
+
+export async function executeSendVideoBatch({ env, tgToken, chatId, queueIds, offset = 0, restFn = sbRest, fetchFn = fetch }) {
+  const rawList = Array.isArray(queueIds)
+    ? queueIds
+    : String(queueIds || "").split(/[\s,]+/).filter(Boolean);
+  const allIds = [...new Set(rawList.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0))];
+  if (!allIds.length) {
+    return { ok: false, summary: "Kaunsa video bhejun? Koi valid queue_id nahi mila." };
+  }
+  const safeOff = Math.max(0, Number(offset) || 0);
+  const batchIds = allIds.slice(safeOff, safeOff + 5);
+  const remaining = Math.max(0, allIds.length - (safeOff + batchIds.length));
+  const vaultChatId = String(env.TELEGRAM_VAULT_CHANNEL_ID || "").trim();
+
+  const [eqR, pvR] = await Promise.all([
+    restFn(env, `episode_queue?id=in.(${batchIds.join(",")})&select=id,job_id,topic,status,seo_json`),
+    restFn(env, `published_videos?queue_id=in.(${batchIds.join(",")})&select=queue_id,platform,url`),
+  ]);
+  const eqRows = eqR.ok && Array.isArray(eqR.data) ? eqR.data : [];
+  const pvRows = pvR.ok && Array.isArray(pvR.data) ? pvR.data : [];
+  const pvMap = new Map();
+  for (const p of pvRows) {
+    const qk = Number(p.queue_id || 0);
+    if (qk && p.url) {
+      if (!pvMap.has(qk)) pvMap.set(qk, []);
+      pvMap.get(qk).push(`${p.platform || "YT"}: ${p.url}`);
+    }
+  }
+
+  let copiedCount = 0;
+  const notes = [];
+  for (const qid of batchIds) {
+    const row = eqRows.find((r) => Number(r.id) === qid);
+    if (!row) {
+      notes.push(`• #${qid}: row nahi mila.`);
+      continue;
+    }
+    const seo = row?.seo_json && typeof row.seo_json === "object" ? row.seo_json : {};
+    const vMsgId = Number(seo.vault_video_msg_id || 0);
+    if (vaultChatId && vMsgId > 0 && tgToken && chatId) {
+      try {
+        const cr = await fetchFn(`https://api.telegram.org/bot${tgToken}/copyMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: chatId,
+            from_chat_id: vaultChatId,
+            message_id: vMsgId,
+          }),
+        });
+        const cd = await cr.json().catch(() => ({ ok: false }));
+        if (cd?.ok) {
+          copiedCount += 1;
+          notes.push(`• #${qid}: Vault se bhej diya ✅`);
+          continue;
+        }
+      } catch {}
+    }
+    const links = pvMap.get(qid) || [];
+    const localPath = row.job_id ? `boardroom_output\\${row.job_id}` : "(no local job_id)";
+    notes.push(`• #${qid} (${String(row.topic || "").slice(0, 48)}): Vault msg_id missing.\n  Local: ${localPath}${links.length ? `\n  Link: ${links.join(" | ")}` : ""}`);
+  }
+
+  const nextMarkup = remaining > 0
+    ? {
+        inline_keyboard: [[{
+          text: `➡️ Send Next (${Math.min(5, remaining)} of ${remaining} left)`,
+          callback_data: `v16_vnext:${safeOff + batchIds.length}:${allIds.join(",")}`.slice(0, 64),
+        }]],
+      }
+    : null;
+  const header = `🎬 Videos batch ${safeOff + 1}–${safeOff + batchIds.length} of ${allIds.length} (Vault copied: ${copiedCount}):`;
+  return {
+    ok: true,
+    copied_count: copiedCount,
+    remaining,
+    batch_ids: batchIds,
+    summary: [header, ...notes].join("\n"),
+    reply_markup: nextMarkup,
+  };
+}
+
+export async function executeV16ConfirmCallback({ env, data, tgToken = "", chatId = "", sbRestFn = null, fetchFn = fetch }) {
+  const dec = decodeV16ConfirmCallback(data);
+  if (!dec) return { ok: false, summary: "Invalid confirmation button." };
+  if (dec.kind === "cancel") return { ok: true, cancelled: true, summary: "Theek hai bhai, cancel kar diya." };
+  const rest = sbRestFn || sbRest;
+  const cbCtx = {
+    env,
+    source: "telegram",
+    tgToken,
+    chatId,
+    sbRestFn: rest,
+    fetchFn,
+    explicitDestructiveConfirmed: true,
+    explicitApproveConfirmed: true,
+    autoPublishConfirmed: true,
+  };
+  if (dec.tool === "queue_pending_reply") {
+    const store = await getSystemSetting(env, "tg_pending_reply_actions", {}, rest);
+    const rec = store && typeof store === "object" ? store[dec.args.token] : null;
+    if (!rec?.topic) return { ok: false, summary: "Yeh pending alert expire ho gaya — topic dobara bhej do bhai." };
+    return executeBrainTool("create_or_edit_video", {
+      job_type: "create",
+      topic: rec.topic,
+      niche: rec.niche || "breaking_news",
+      runner_preference: dec.args.runner,
+      bypass_india_gate: true,
+    }, cbCtx);
+  }
+  return executeBrainTool(dec.tool, dec.args, cbCtx);
+}
+
+export async function acknowledgePrivateYtAlarm({ env, queueId, sbRestFn = sbRest }) {
+  const qid = Number(queueId || 0);
+  if (!qid) return { ok: false, summary: "Valid queue_id nahi mila." };
+  const r = await sbRestFn(env, `episode_queue?id=eq.${qid}&select=id,topic,seo_json&limit=1`);
+  const row = r.ok && Array.isArray(r.data) && r.data[0] ? r.data[0] : null;
+  if (!row) return { ok: false, summary: `Queue #${qid} nahi mila.` };
+  const seo = row.seo_json && typeof row.seo_json === "object" ? { ...row.seo_json } : {};
+  seo.private_call_alarm_acked = true;
+  seo.private_call_alarm_acked_at_utc = new Date().toISOString();
+  const upd = await sbRestFn(env, `episode_queue?id=eq.${qid}`, {
+    method: "PATCH",
+    body: { seo_json: seo },
+  });
+  if (!upd.ok) return { ok: false, summary: `Ack save nahi hua (#${qid}): ${upd.error || "unknown"}` };
+  return { ok: true, queue_id: qid, seo_json: seo, summary: `✅ Queue #${qid} private-YT alarm stopped (seen/public acknowledged). Ab dobara call nahi aayegi.` };
 }
 
 async function getSystemSetting(env, key, fallback, sbRestFn = sbRest) {
@@ -1048,6 +1368,75 @@ export const TOOL_DECLARATIONS = [
       required: ["action"],
     },
   },
+  {
+    name: "search_videos",
+    description: "Search episode_queue and published_videos by keyword, topic, status, or niche (e.g., 'cricket', 'evergreen bank', 'aaj raat', 'failed'). NEVER truncates silently to 4-5 rows.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        query: { type: "STRING", description: "Keyword/topic phrase (empty returns recent matching rows)" },
+        status: { type: "STRING", description: "Optional status filter (e.g. pending, awaiting_approval, scheduled, published, failed)" },
+        niche: { type: "STRING", description: "Optional niche filter" },
+        limit: { type: "INTEGER", description: "Max rows to return (default 25, max 100)" },
+      },
+    },
+  },
+  {
+    name: "send_video_to_chat",
+    description: "Send playable videos to Telegram chat via Vault copyMessage (batches of 5 with Send Next pagination button). Falls back to exact YouTube URL / local boardroom_output folder path when no Vault msg_id exists.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        queue_ids: { type: "ARRAY", items: { type: "INTEGER" }, description: "One or more episode_queue.id values to send" },
+        offset: { type: "INTEGER", description: "Pagination offset (default 0)" },
+      },
+      required: ["queue_ids"],
+    },
+  },
+  {
+    name: "get_schedule",
+    description: "Get the FULL upcoming IST schedule grouped by day, plus any overdue scheduled rows and failed/stuck rows with exact error_log.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        days_ahead: { type: "INTEGER", description: "Days ahead to show (default 14, max 30)" },
+      },
+    },
+  },
+  {
+    name: "manage_job",
+    description: "Manage a specific episode_queue job: post_now, reschedule, cancel, retry, move_to_tomorrow, approve, or get_local_path. Mutating actions return confirmation inline buttons unless confirmed=true.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        action: { type: "STRING", enum: ["post_now", "reschedule", "cancel", "retry", "move_to_tomorrow", "approve", "get_local_path"] },
+        queue_id: { type: "INTEGER" },
+        scheduled_for_ist: { type: "STRING", description: "Optional IST date/time for reschedule (e.g. '2027-01-03 19:30')" },
+        runner: { type: "STRING", enum: ["local", "auto", "github"] },
+        confirmed: { type: "BOOLEAN" },
+      },
+      required: ["action", "queue_id"],
+    },
+  },
+  {
+    name: "get_analytics_report",
+    description: "Full analytics report from published_videos (real synced privacy_status, views, likes, comments) + system_settings.growth_strategy_state (top niches, best IST slots, pending private videos).",
+    parameters: { type: "OBJECT", properties: {} },
+  },
+  {
+    name: "manage_system",
+    description: "Inspect or update system state: get_system_state (incl. 7-agent live status from pipeline_events), pause, resume, update_setting (allowlist: daily_post_cap, evergreen_daily_render_cap, max_heavy_3d_per_day, render_policy, approval_mode), or trigger_publish_due.",
+    parameters: {
+      type: "OBJECT",
+      properties: {
+        action: { type: "STRING", enum: ["get_system_state", "pause", "resume", "update_setting", "trigger_publish_due"] },
+        key: { type: "STRING" },
+        value: { type: "STRING" },
+        confirmed: { type: "BOOLEAN" },
+      },
+      required: ["action"],
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1216,6 +1605,18 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
   }
 
   if (name === "update_job_runner") {
+    // Reply-to guard: if user replied to a bot message without queue_id and didn't type #ID, NEVER touch an unrelated pending job!
+    if (ctx.replyTo && !Number(args.job_id || 0) && !(Array.isArray(args.queue_ids) && args.queue_ids.length) && args.apply_to_all_pending !== true) {
+      const rQid = extractTargetQueueId(ctx.rawUserText || "", ctx.replyTo, []);
+      if (!rQid) {
+        return {
+          ok: false,
+          blocked_reason: "reply_missing_queue_id",
+          summary: "Reply kiye gaye message mein koi queue #ID nahi tha — kisi random job ko touch nahi kiya. Topic bhejo ya #ID batao bhai!",
+        };
+      }
+      args.job_id = rQid;
+    }
     const pref = resolveRunnerOverride(ctx.rawUserText || "", args.runner_preference);
     if (!["auto", "local", "github"].includes(pref)) return { ok: false, error: "Invalid runner_preference (must be 'auto', 'local', or 'github')." };
 
@@ -1750,6 +2151,347 @@ export async function executeBrainTool(toolName, rawArgs, ctx = {}) {
     return { ok: false, error: `Unknown manage_watchlist action: ${act}` };
   }
 
+  if (name === "search_videos") {
+    const qRaw = String(args.query || "").trim().toLowerCase();
+    const wantStatus = String(args.status || "").trim().toLowerCase();
+    const wantNiche = String(args.niche || "").trim().toLowerCase();
+    const lim = Math.max(1, Math.min(100, Number(args.limit || 25)));
+    const qFilters = [];
+    if (wantStatus) qFilters.push(`status=eq.${encodeURIComponent(wantStatus)}`);
+    if (wantNiche) qFilters.push(`niche=eq.${encodeURIComponent(wantNiche)}`);
+    const filterStr = qFilters.length ? `${qFilters.join("&")}&` : "";
+    const [eqR, pvR] = await Promise.all([
+      rest(env, `episode_queue?${filterStr}select=id,job_id,topic,niche,status,scheduled_for,error_log,seo_json,edit_instructions,compliance_status,created_at&order=id.desc&limit=150`),
+      rest(env, "published_videos?select=queue_id,title,platform,privacy_status,views,url,published_at&order=published_at.desc&limit=80"),
+    ]);
+    const rows = eqR.ok && Array.isArray(eqR.data) ? eqR.data : [];
+    const pubs = pvR.ok && Array.isArray(pvR.data) ? pvR.data : [];
+    const pubByQ = new Map();
+    for (const p of pubs) {
+      if (p.queue_id && !pubByQ.has(Number(p.queue_id))) pubByQ.set(Number(p.queue_id), p);
+    }
+
+    const isEvergreenQuery = /\b(evergreen|bank)\b/i.test(qRaw);
+    const isTonightQuery = /\b(aaj\s+raat|tonight|last\s+night)\b/i.test(qRaw);
+    const tonightCutoffMs = _istToUtcMs(_istParts(Date.now()).y, _istParts(Date.now()).m, _istParts(Date.now()).d, 0, 0) - 4 * 3600000;
+    const kwTokens = qRaw
+      .replace(/\b(wala|wali|ka|ki|ke|do|de|bhejo|dikhao|sara|saare|all|video|videos|se|bane|hua|the|list|show)\b/gi, " ")
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 2);
+
+    const matched = rows.filter((r) => {
+      if (isEvergreenQuery && !isEvergreenReadyRow(r)) return false;
+      if (isTonightQuery) {
+        const cms = r.created_at ? Date.parse(r.created_at) : 0;
+        if (!cms || cms < tonightCutoffMs) return false;
+      }
+      if (!kwTokens.length || isEvergreenQuery) return true;
+      const pv = pubByQ.get(Number(r.id));
+      const hay = `${r.topic || ""} ${r.niche || ""} ${r.status || ""} ${r.job_id || ""} ${pv?.title || ""}`.toLowerCase();
+      return kwTokens.some((tok) => hay.includes(tok));
+    });
+    const outRows = matched.slice(0, lim);
+    const lines = [
+      outRows.length
+        ? `🔎 Found ${matched.length} video(s)${qRaw ? ` for "${String(args.query).trim()}"` : ""}${matched.length > outRows.length ? ` (showing ${outRows.length})` : ""}:`
+        : `🔎 Koi video nahi mila${qRaw ? ` for "${String(args.query).trim()}"` : ""}.`,
+    ];
+    for (const r of outRows) {
+      const pv = pubByQ.get(Number(r.id));
+      const slot = r.scheduled_for ? ` · ${_istParts(Date.parse(r.scheduled_for)).label}` : "";
+      const vTag = r.seo_json?.vault_video_msg_id ? " [Vault]" : "";
+      const errTag = r.error_log ? ` · err: ${String(r.error_log).slice(0, 60)}` : "";
+      const urlTag = pv?.url ? ` · ${pv.url}` : "";
+      lines.push(`• #${r.id} [${r.status}${vTag}] (${r.niche || "-"}) ${String(r.topic || "").slice(0, 56)}${slot}${errTag}${urlTag}`);
+    }
+    const kbRows = [];
+    if (outRows.length) {
+      const ids = outRows.slice(0, 15).map((r) => r.id).join(",");
+      kbRows.push([{ text: `🎬 Send Videos (${Math.min(5, outRows.length)})`, callback_data: `v16_vnext:0:${ids}`.slice(0, 64) }]);
+    }
+    return {
+      ok: true,
+      total_matches: matched.length,
+      videos: outRows,
+      summary: lines.join("\n"),
+      reply_markup: kbRows.length ? { inline_keyboard: kbRows } : null,
+    };
+  }
+
+  if (name === "send_video_to_chat") {
+    return executeSendVideoBatch({
+      env,
+      tgToken: ctx.tgToken || String(env.TELEGRAM_BOT_TOKEN || "").trim(),
+      chatId: ctx.chatId || String(env.TELEGRAM_CHAT_ID || "").trim(),
+      queueIds: args.queue_ids,
+      offset: Number(args.offset || 0),
+      restFn: rest,
+      fetchFn: ctx.fetchFn || fetch,
+    });
+  }
+
+  if (name === "get_schedule") {
+    const daysAhead = Math.max(1, Math.min(30, Number(args.days_ahead || 14)));
+    const nowMs = Date.now();
+    const horizonMs = nowMs + daysAhead * 86400000;
+    const [schedR, failR, cap] = await Promise.all([
+      rest(env, "episode_queue?status=in.(scheduled,approved)&select=id,topic,niche,status,scheduled_for,error_log&order=scheduled_for.asc&limit=100"),
+      rest(env, "episode_queue?status=eq.failed&select=id,topic,niche,status,error_log,updated_at,created_at&order=id.desc&limit=15"),
+      getDailyPostCap(env, rest),
+    ]);
+    const schedRows = schedR.ok && Array.isArray(schedR.data) ? schedR.data : [];
+    const failRows = failR.ok && Array.isArray(failR.data) ? failR.data : [];
+    const overdue = [];
+    const byDay = new Map();
+    for (const r of schedRows) {
+      const ms = r.scheduled_for ? Date.parse(r.scheduled_for) : NaN;
+      if (r.status === "scheduled" && Number.isFinite(ms) && ms < nowMs - 15 * 60000) {
+        overdue.push(r);
+      }
+      if (Number.isFinite(ms) && ms > horizonMs) continue;
+      const p = Number.isFinite(ms) ? _istParts(ms) : { dateKey: "IMMEDIATE", label: "immediate" };
+      if (!byDay.has(p.dateKey)) byDay.set(p.dateKey, []);
+      byDay.get(p.dateKey).push({ ...r, _istLabel: p.label });
+    }
+    const lines = [`📅 Schedule (next ${daysAhead}d · cap ${cap}/day · total ${schedRows.length}):`];
+    if (!byDay.size) {
+      lines.push("(Abhi koi upcoming scheduled video nahi hai.)");
+    } else {
+      for (const [dk, list] of [...byDay.entries()].sort()) {
+        lines.push("", `📆 ${dk} (${list.length}):`);
+        for (const it of list) {
+          const ov = it.status === "scheduled" && it.scheduled_for && Date.parse(it.scheduled_for) < nowMs - 15 * 60000 ? " ⚠️ OVERDUE" : "";
+          const err = it.error_log ? ` | err: ${String(it.error_log).slice(0, 90)}` : "";
+          lines.push(`  • #${it.id} [${it._istLabel} · ${it.status}]${ov} ${String(it.topic || "").slice(0, 52)}${err}`);
+        }
+      }
+    }
+    if (overdue.length) {
+      lines.push("", `⚠️ Overdue Scheduled (${overdue.length}): ${overdue.map((x) => `#${x.id}${x.error_log ? ` (${String(x.error_log).slice(0, 60)})` : ""}`).join(", ")}`);
+    }
+    if (failRows.length) {
+      lines.push("", `❌ Failed Rows (${failRows.length}):`);
+      for (const f of failRows.slice(0, 8)) {
+        lines.push(`  • #${f.id}: ${String(f.topic || "").slice(0, 44)} — err: ${String(f.error_log || "(no error_log)").slice(0, 120)}`);
+      }
+    }
+    return { ok: true, scheduled_count: schedRows.length, overdue, failed: failRows, summary: lines.join("\n") };
+  }
+
+  if (name === "manage_job") {
+    const act = String(args.action || "").trim().toLowerCase();
+    const qid = Number(args.queue_id || 0);
+    if (!qid) return { ok: false, summary: "Kaunsa job? Exact #ID batao bhai." };
+    const rRes = await rest(env, `episode_queue?id=eq.${qid}&select=id,job_id,topic,niche,status,scheduled_for,runner_preference,runner_used,error_log,seo_json&limit=1`);
+    const row = rRes.ok && Array.isArray(rRes.data) && rRes.data[0] ? rRes.data[0] : null;
+    if (!row) return { ok: false, summary: `Queue #${qid} nahi mila bhai.` };
+
+    if (act === "get_local_path") {
+      const pvR = await rest(env, `published_videos?queue_id=eq.${qid}&select=platform,url,privacy_status`);
+      const links = pvR.ok && Array.isArray(pvR.data) ? pvR.data.filter((x) => x.url).map((x) => `${x.platform} (${x.privacy_status || "?"}): ${x.url}`) : [];
+      const pth = row.job_id ? `boardroom_output\\${row.job_id}` : "(no local folder yet)";
+      return {
+        ok: true,
+        queue_id: qid,
+        local_path: pth,
+        vault_msg_id: row.seo_json?.vault_video_msg_id || null,
+        summary: [
+          `📁 Queue #${qid} (${row.status}): ${String(row.topic || "").slice(0, 70)}`,
+          `Local: ${pth}`,
+          row.seo_json?.vault_video_msg_id ? `Vault msg_id: ${row.seo_json.vault_video_msg_id}` : "Vault msg_id: (not archived)",
+          links.length ? `Links: ${links.join(" | ")}` : "",
+        ].filter(Boolean).join("\n"),
+      };
+    }
+
+    const isMutating = ["post_now", "reschedule", "cancel", "retry", "move_to_tomorrow", "approve"].includes(act);
+    if (!isMutating) return { ok: false, summary: `Unknown manage_job action: ${act}` };
+
+    if (args.confirmed !== true) {
+      if (act === "post_now") return buildV16ConfirmCard(`pn:${qid}`, `⚡ Queue #${qid} abhi publish_due workflow se post kar du? ("${String(row.topic || "").slice(0, 56)}")`);
+      if (act === "cancel") return buildV16ConfirmCard(`cn:${qid}`, `🗑️ Queue #${qid} cancel/reject kar du? ("${String(row.topic || "").slice(0, 56)}")`);
+      if (act === "approve") return buildV16ConfirmCard(`ap:${qid}`, `✅ Queue #${qid} approve & smart-schedule kar du? ("${String(row.topic || "").slice(0, 56)}")`);
+      if (act === "retry") return buildV16ConfirmCard(`rt:${qid}`, `🔁 Queue #${qid} retry (status→pending) kar du? ("${String(row.topic || "").slice(0, 56)}")`);
+      if (act === "move_to_tomorrow") return buildV16ConfirmCard(`mt:${qid}`, `📅 Queue #${qid} kal ke slot par shift kar du?`);
+      if (act === "reschedule") {
+        const parsed = parseScheduleDateIst(String(args.scheduled_for_ist || ""));
+        if (parsed.ok) {
+          return buildV16ConfirmCard(`rs:${qid}:${parsed.compactDate}:${parsed.compactTime}`, `📅 Queue #${qid} ko ${parsed.istLabel} par reschedule kar du?`);
+        }
+        return { ok: true, queue_id: qid, ...buildRescheduleMenuPayload(qid) };
+      }
+    }
+
+    if (act === "post_now") {
+      if (String(row.status) === "published") return { ok: false, summary: `⚠️ Queue #${qid} pehle hi published hai.` };
+      const upd = await rest(env, `episode_queue?id=eq.${qid}`, { method: "PATCH", body: { status: "approved" } });
+      if (!upd.ok) return { ok: false, summary: `❌ Queue #${qid} approve update fail: ${upd.error}` };
+      const disp = await dispatchSocialSync(env, "publish_due");
+      return {
+        ok: true,
+        queue_id: qid,
+        new_status: "approved",
+        dispatched: Boolean(disp?.ok),
+        summary: disp?.ok
+          ? `⚡ Queue #${qid} approved & GitHub Actions publish_due triggered! (~1–2 min mein live ho jayega, laptop worker ki zaroorat nahi hai.)`
+          : `⚠️ Queue #${qid} marked approved, par GH dispatch error (${disp?.error || "GITHUB_PAT missing"}). Next publish_due run mein post hoga.`,
+      };
+    }
+    if (act === "cancel") {
+      const upd = await rest(env, `episode_queue?id=eq.${qid}`, { method: "PATCH", body: { status: "rejected", error_log: "Cancelled via Super Brain" } });
+      return { ok: upd.ok, queue_id: qid, summary: upd.ok ? `🗑️ Queue #${qid} cancel (rejected) kar diya.` : `❌ Cancel fail: ${upd.error}` };
+    }
+    if (act === "retry") {
+      const safePref = args.runner && ["local", "auto", "github"].includes(args.runner)
+        ? args.runner
+        : (row.runner_used === "antigravity_local" ? "local" : (row.runner_preference || "local"));
+      const upd = await rest(env, `episode_queue?id=eq.${qid}`, {
+        method: "PATCH",
+        body: { status: "pending", retry_count: 0, error_log: null, claimed_by: null, claimed_at: null, heartbeat_at: null, runner_preference: safePref },
+      });
+      return { ok: upd.ok, queue_id: qid, runner_preference: safePref, summary: upd.ok ? `🔁 Queue #${qid} retry ke liye pending kar diya (runner=${safePref}).` : `❌ Retry fail: ${upd.error}` };
+    }
+    if (act === "approve") {
+      return executeBrainTool("approve_schedule_or_reject", { queue_id: qid, action: "approve" }, { ...ctx, explicitApproveConfirmed: true });
+    }
+    if (act === "move_to_tomorrow") {
+      const baseMs = row.scheduled_for ? Date.parse(row.scheduled_for) : NaN;
+      const oldIst = Number.isFinite(baseMs) ? _istParts(baseMs) : { hh: 19, mm: 30 };
+      const tom = _istParts(Date.now() + 86400000);
+      return performRescheduleWithCapCheck(env, rest, { queueId: qid, dateKey: tom.dateKey, hh: oldIst.hh, mm: oldIst.mm, overrideCap: false });
+    }
+    if (act === "reschedule") {
+      const parsed = parseScheduleDateIst(String(args.scheduled_for_ist || ""));
+      if (!parsed.ok) return { ok: true, queue_id: qid, ...buildRescheduleMenuPayload(qid) };
+      return performRescheduleWithCapCheck(env, rest, { queueId: qid, dateKey: parsed.dateKey, hh: parsed.hh, mm: parsed.mm, overrideCap: false });
+    }
+  }
+
+  if (name === "get_analytics_report") {
+    const [pvR, gsRaw] = await Promise.all([
+      rest(env, "published_videos?select=queue_id,platform,title,views,likes,comments_count,engagement_rate,privacy_status,url,published_at&order=published_at.desc&limit=40"),
+      getSystemSetting(env, "growth_strategy_state", null, rest),
+    ]);
+    const rows = pvR.ok && Array.isArray(pvR.data) ? pvR.data : [];
+    const totals = rows.reduce(
+      (a, r) => ({ views: a.views + Number(r.views || 0), likes: a.likes + Number(r.likes || 0), comments: a.comments + Number(r.comments_count || 0) }),
+      { views: 0, likes: 0, comments: 0 }
+    );
+    const privRows = rows.filter((r) => String(r.privacy_status || "").toLowerCase() === "private");
+    const gs = gsRaw && typeof gsRaw === "object" ? gsRaw : null;
+    const lines = [
+      `📊 Analytics Report (${rows.length} synced videos):`,
+      `• Totals: ${totals.views} views | ${totals.likes} likes | ${totals.comments} comments`,
+    ];
+    if (gs) {
+      const topN = Array.isArray(gs.top_niches) ? gs.top_niches.map((x) => (typeof x === "string" ? x : x.niche)).filter(Boolean).join(", ") : "";
+      const bestSlots = Array.isArray(gs.recommended_slots_ist || gs.best_slots_ist) ? (gs.recommended_slots_ist || gs.best_slots_ist).join(", ") : "";
+      if (topN) lines.push(`• Top Niches: ${topN}`);
+      if (bestSlots) lines.push(`• Best IST Slots: ${bestSlots}`);
+    }
+    if (rows.length) {
+      lines.push("", "Recent Performance:");
+      for (const r of rows.slice(0, 5)) {
+        lines.push(`  • #${r.queue_id || "-"} [${r.privacy_status || "?"}] ${r.views || 0} views · ${String(r.title || "").slice(0, 48)}`);
+      }
+    }
+    const kbRows = [];
+    if (privRows.length) {
+      lines.push("", `🔒 Private YT Videos Pending Public (${privRows.length}):`);
+      for (const pr of privRows.slice(0, 5)) {
+        lines.push(`  • #${pr.queue_id || "-"}: ${String(pr.title || "").slice(0, 48)}${pr.url ? ` (${pr.url})` : ""}`);
+        if (pr.queue_id && kbRows.length < 3) {
+          kbRows.push([{ text: `✅ Public Kar Diya / Seen (#${pr.queue_id})`, callback_data: `yt_pub_ack:${pr.queue_id}` }]);
+        }
+      }
+    }
+    return {
+      ok: true,
+      totals,
+      private_videos: privRows,
+      growth_strategy_state: gs,
+      summary: lines.join("\n"),
+      reply_markup: kbRows.length ? { inline_keyboard: kbRows } : null,
+    };
+  }
+
+  if (name === "manage_system") {
+    const act = String(args.action || "get_system_state").trim().toLowerCase();
+    if (act === "get_system_state") {
+      const [paused, cap, rp, am, ec, hc, evR, worker] = await Promise.all([
+        getSystemSetting(env, "automation_paused", false, rest),
+        getDailyPostCap(env, rest),
+        getRenderPolicy(env, rest),
+        getSystemSetting(env, "approval_mode", "approve_first", rest),
+        getSystemSetting(env, "evergreen_daily_render_cap", 2, rest),
+        getSystemSetting(env, "max_heavy_3d_per_day", 1, rest),
+        rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=12"),
+        getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest),
+      ]);
+      const evs = evR.ok && Array.isArray(evR.data) ? evR.data : [];
+      const agentMap = {};
+      for (const ev of evs) {
+        const msg = String(ev.message || "");
+        const m = msg.match(/\b(Super Brain|Growth Agent|Scout Agent|Script Director|Visual Producer|Audio Engineer|Boss QA & Publisher)\b/i);
+        if (m && !agentMap[m[1]]) agentMap[m[1]] = `#${ev.queue_id || "-"} ${ev.stage} (${ev.progress_pct}%) ${msg.slice(0, 48)}`;
+      }
+      const lines = [
+        `⚙️ System State (${istNow().display}):`,
+        `• automation_paused: ${Boolean(paused)} (publishing via GitHub Actions stays independent!)`,
+        `• daily_post_cap: ${cap} | render_policy: ${rp} | approval_mode: ${am}`,
+        `• evergreen_daily_render_cap: ${ec} | max_heavy_3d_per_day: ${hc}`,
+        `• laptop_worker: ${worker.online ? `ONLINE (${worker.age_sec}s ago)` : `OFFLINE (${worker.reason})`}`,
+      ];
+      if (Object.keys(agentMap).length) {
+        lines.push("", "Live 7-Agent Activity:");
+        for (const [k, v] of Object.entries(agentMap)) lines.push(`  • ${k}: ${v}`);
+      }
+      return { ok: true, paused: Boolean(paused), cap, render_policy: rp, approval_mode: am, worker, agents: agentMap, summary: lines.join("\n") };
+    }
+
+    if (act === "pause") {
+      if (args.confirmed !== true) return buildV16ConfirmCard("pa:1", "⏸️ Rendering automation pause kar du? (Already-scheduled GH uploads unaffected rahenge.)");
+      const s = await setSystemSetting(env, "automation_paused", true);
+      return { ok: s.ok, summary: "⏸️ automation_paused = true set kar diya." };
+    }
+    if (act === "resume") {
+      if (args.confirmed !== true) return buildV16ConfirmCard("rm:1", "▶️ Rendering automation resume kar du?");
+      const s = await setSystemSetting(env, "automation_paused", false);
+      return { ok: s.ok, summary: "▶️ automation_paused = false (resumed!)." };
+    }
+    if (act === "trigger_publish_due") {
+      if (args.confirmed !== true) return buildV16ConfirmCard("tp:1", "🚀 GitHub Actions social_sync_and_publish.yml (mode=publish_due) abhi trigger kar du?");
+      const disp = await dispatchSocialSync(env, "publish_due");
+      return { ok: Boolean(disp?.ok), summary: disp?.ok ? "🚀 publish_due triggered on GitHub Actions!" : `❌ Dispatch fail: ${disp?.error || "GITHUB_PAT missing"}` };
+    }
+    if (act === "update_setting") {
+      const k = String(args.key || "").trim();
+      const rawV = String(args.value ?? "").trim();
+      if (!V16_SETTING_ALLOWLIST.has(k)) {
+        return { ok: false, summary: `❌ "${k}" allowlist mein nahi hai. Allowed: ${[...V16_SETTING_ALLOWLIST].join(", ")}` };
+      }
+      let typedV = rawV;
+      if (["daily_post_cap", "evergreen_daily_render_cap", "max_heavy_3d_per_day"].includes(k)) {
+        const n = Number(rawV);
+        if (!Number.isFinite(n) || n < 0 || n > 15) return { ok: false, summary: `❌ Invalid number for ${k}: ${rawV}` };
+        typedV = Math.floor(n);
+      } else if (k === "render_policy") {
+        typedV = rawV === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
+      } else if (k === "approval_mode") {
+        typedV = ["approve_first", "approve_with_timeout", "auto_publish"].includes(rawV) ? rawV : "approve_first";
+      }
+      if (args.confirmed !== true) {
+        const sk = SETTING_SHORT_KEY[k] || k;
+        const sv = VAL_TO_SHORT[String(typedV)] || String(typedV);
+        return buildV16ConfirmCard(`st:${sk}:${sv}`, `⚙️ Setting update kar du: ${k} → ${typedV}?`);
+      }
+      const s = await setSystemSetting(env, k, typedV);
+      return { ok: s.ok, key: k, value: typedV, summary: s.ok ? `✅ ${k} = ${typedV} update ho gaya.` : `❌ Update fail: ${s.error}` };
+    }
+    return { ok: false, summary: `Unknown manage_system action: ${act}` };
+  }
+
   return { ok: false, error: `Unknown tool: ${name}` };
 }
 
@@ -1930,7 +2672,10 @@ function summarizeToolResultForUser(toolName, res) {
     const lines = (res.comments || []).slice(0, 5).map((c) => `• #${c.id} [${c.sentiment}/${c.reply_status}] ${c.author_name}: ${String(c.comment_text || "").slice(0, 80)}`);
     return [head, ...lines].join("\n");
   }
-  return JSON.stringify(res).slice(0, 500);
+  if (typeof res.text === "string" && res.text.trim()) return res.text;
+  if (typeof res.message === "string" && res.message.trim()) return res.message;
+  if (typeof res.error === "string" && res.error.trim()) return `Action failed: ${res.error}`;
+  return "Done bhai! Update ho gaya.";
 }
 
 // ---------------------------------------------------------------------------
@@ -1960,20 +2705,26 @@ export function detectShortConfirmAction(userMsg, historyRows) {
 }
 
 async function fetchLivePipelineSnapshot(env, rest) {
-  const [activeRes, recentRes, evRes, pausedRes, modeRes, rpRes, worker] = await Promise.all([
-    rest(env, "episode_queue?status=in.(pending,claimed_local,claimed_gh)&select=id,status,niche,runner_preference,runner_used,topic,error_log,created_at&order=id.asc&limit=50"),
+  const [activeRes, schedRes, failedRes, recentRes, evRes, pausedRes, modeRes, rpRes, capRes, gsRes, worker] = await Promise.all([
+    rest(env, "episode_queue?status=in.(pending,claimed_local,claimed_gh,awaiting_approval)&select=id,status,niche,runner_preference,runner_used,topic,error_log,created_at&order=id.asc&limit=50"),
+    rest(env, "episode_queue?status=in.(scheduled,approved)&select=id,status,niche,topic,scheduled_for,error_log&order=scheduled_for.asc&limit=40"),
+    rest(env, "episode_queue?status=eq.failed&select=id,status,niche,topic,error_log,created_at&order=id.desc&limit=10"),
     rest(env, "episode_queue?select=id,status,niche,runner_preference,runner_used,topic,error_log,created_at&order=created_at.desc&limit=8"),
-    rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=8"),
+    rest(env, "pipeline_events?select=queue_id,stage,progress_pct,message,created_at&order=created_at.desc&limit=10"),
     rest(env, "system_settings?key=eq.automation_paused&select=value_json&limit=1"),
     rest(env, "system_settings?key=eq.approval_mode&select=value_json&limit=1"),
     rest(env, "system_settings?key=eq.render_policy&select=value_json&limit=1"),
+    getDailyPostCap(env, rest),
+    rest(env, "system_settings?key=eq.growth_strategy_state&select=value_json&limit=1"),
     getLocalWorkerStatus(env, WORKER_ONLINE_MAX_AGE_SEC, rest),
   ]);
   const activeRows = activeRes.ok && Array.isArray(activeRes.data) ? activeRes.data : [];
+  const schedRows = schedRes.ok && Array.isArray(schedRes.data) ? schedRes.data : [];
+  const failedRows = failedRes.ok && Array.isArray(failedRes.data) ? failedRes.data : [];
   const recentRows = recentRes.ok && Array.isArray(recentRes.data) ? recentRes.data : [];
   const seen = new Set();
   const jobs = [];
-  for (const r of [...activeRows, ...recentRows]) {
+  for (const r of [...activeRows, ...schedRows, ...failedRows, ...recentRows]) {
     if (r?.id == null || seen.has(r.id)) continue;
     seen.add(r.id);
     jobs.push(r);
@@ -1982,13 +2733,23 @@ async function fetchLivePipelineSnapshot(env, rest) {
   const paused = pausedRes.ok && pausedRes.data?.[0] ? Boolean(pausedRes.data[0].value_json) : false;
   const approvalMode = modeRes.ok && modeRes.data?.[0] ? String(modeRes.data[0].value_json) : "approve_first";
   const renderPolicy = rpRes.ok && rpRes.data?.[0]?.value_json === "hybrid_auto" ? "hybrid_auto" : "local_only_default";
-  return { jobs, activeRows, recentRows, events, paused, approvalMode, renderPolicy, worker };
+  const growthState = gsRes.ok && gsRes.data?.[0]?.value_json && typeof gsRes.data[0].value_json === "object" ? gsRes.data[0].value_json : null;
+  return { jobs, activeRows, schedRows, failedRows, recentRows, events, paused, approvalMode, renderPolicy, dailyPostCap: capRes, growthState, worker };
+}
+
+function _extractNewsTopicFromReply(replyText) {
+  const clean = String(replyText || "").replace(/\s+/g, " ").trim();
+  const stripped = clean
+    .replace(/^(?:🚨|🔥|⚡|📰|URGENT\s*BREAKING|BREAKING\s*NEWS|NEWS\s*PULSE)[:\s\-–—]*/i, "")
+    .replace(/\[(?:SKIP|QUEUE)\].*$/i, "")
+    .trim();
+  return stripped.slice(0, 140);
 }
 
 // ---------------------------------------------------------------------------
 // Main Entrypoint: Unified Conversational AI Brain
 // ---------------------------------------------------------------------------
-export async function runSharedBrain({ env, source = "telegram", userText = "", replyTo = null, origin = "", sbRestFn = null }) {
+export async function runSharedBrain({ env, source = "telegram", userText = "", replyTo = null, origin = "", sbRestFn = null, tgToken = "", chatId = "", fetchFn = fetch }) {
   const msg = String(userText || "").trim();
   if (!msg) return { ok: false, reply: "Kuch likho bhai!", tool_used: "", provider: "guard" };
 
@@ -2000,6 +2761,10 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     source: src,
     origin,
     sbRestFn: rest,
+    tgToken: tgToken || String(env.TELEGRAM_BOT_TOKEN || "").trim(),
+    chatId: chatId || String(env.TELEGRAM_CHAT_ID || "").trim(),
+    fetchFn,
+    replyTo,
     rawUserText: msg,
     explicitDestructiveConfirmed: false,
     autoPublishConfirmed: /\bconfirm\s+auto[_\s-]?publish\b/i.test(msg),
@@ -2013,6 +2778,37 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     await appendChatHistory(env, src, "user", promptText, rest);
     await appendChatHistory(env, src, "assistant", reply, rest);
     return { ok: true, reply, tool_used: "get_live_status", tool_result: res, provider: "shortcut" };
+  }
+  if (low === "/bank") {
+    const bOut = await buildEvergreenBankPayload(env, 0, rest);
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", bOut.text, rest);
+    return { ok: true, reply: bOut.text, reply_markup: bOut.reply_markup, tool_used: "evergreen_bank", tool_result: bOut, provider: "shortcut" };
+  }
+  // Reply-To Context Guard: if user replies to a bot alert WITHOUT queue_id (e.g. URGENT BREAKING) asking to render on GitHub/local,
+  // NEVER mutate an unrelated pending job (#53 etc.) — offer confirmation buttons to queue THAT topic!
+  const RENDER_DIRECTIVE_RE = /\b(github|cloud|gh|local|laptop|antigravity)\b.*\b(render|bana|bna|run|kar|kro|karo|chalao)\b|\b(render|bana|bna|chalao)\b.*\b(github|cloud|gh|local|laptop|antigravity)\b/i;
+  if (replyTo && String(replyTo.text || "").trim() && RENDER_DIRECTIVE_RE.test(msg)) {
+    const explicitMsgId = extractTargetQueueId(msg, null, []);
+    const replyQid = extractTargetQueueId("", replyTo, []);
+    if (!explicitMsgId && !replyQid) {
+      const topicGuess = _extractNewsTopicFromReply(replyTo.text);
+      const wantGh = GH_OVERRIDE_RE.test(msg);
+      const tok = Math.random().toString(36).slice(2, 8);
+      const prev = (await getSystemSetting(env, "tg_pending_reply_actions", {}, rest)) || {};
+      const next = { ...(typeof prev === "object" ? prev : {}), [tok]: { topic: topicGuess, niche: detectNicheHeuristic(topicGuess), ts: Date.now() } };
+      await setSystemSetting(env, "tg_pending_reply_actions", next).catch(() => {});
+      const reply = `Is alert mein koi queue #ID nahi tha, isliye maine kisi purane job ko touch nahi kiya.\nKya "${topicGuess.slice(0, 90)}" ko naya job bana kar ${wantGh ? "GitHub Cloud" : "Local 3D"} par queue kar du?`;
+      const markup = {
+        inline_keyboard: [[
+          { text: wantGh ? "⚡ Haan, GitHub par queue karo" : "💻 Haan, Local par queue karo", callback_data: `v16_ok:qt:${tok}:${wantGh ? "gh" : "lo"}` },
+          { text: "❌ Cancel", callback_data: `v16_no:qt:${tok}` },
+        ]],
+      };
+      await appendChatHistory(env, src, "user", promptText, rest);
+      await appendChatHistory(env, src, "assistant", reply, rest);
+      return { ok: true, reply, reply_markup: markup, tool_used: "reply_context_guard", provider: "guard" };
+    }
   }
   // Explicit 'approve #ID' text shortcut (strictly requires explicit ID)
   const expApproveMatch = msg.match(/^approve\s*#?(\d{1,6})[.!\s]*$/i);
@@ -2044,6 +2840,15 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     await appendChatHistory(env, src, "assistant", reply, rest);
     return { ok: true, reply, tool_used: "generic_start_guard", provider: "guard" };
   }
+  // Deterministic read/fetch routing for Evergreen Bank / video-list phrases (NEVER hijack into reschedule!)
+  const READ_FETCH_RE = /\b(list|show|do|bhejo|dikhao|location|videos?|sara|saare|kab\s+hai|schedule\s+dikhao|schedule\s+batao)\b/i;
+  const RESCHED_MUTATION_RE = /\b(reschedule|re-?schedule|shift|move|postpone|time\s+badlo|slot\s+badlo|schedule\s+(?:it|this|kar|kro|karo))\b/i;
+  if (/\b(evergreen|bank)\b/i.test(msg) && READ_FETCH_RE.test(msg) && !RESCHED_MUTATION_RE.test(msg)) {
+    const bOut = await buildEvergreenBankPayload(env, 0, rest);
+    await appendChatHistory(env, src, "user", promptText, rest);
+    await appendChatHistory(env, src, "assistant", bOut.text, rest);
+    return { ok: true, reply: bOut.text, reply_markup: bOut.reply_markup, tool_used: "search_videos", tool_result: bOut, provider: "bank_read_guard" };
+  }
   // Deterministic status query guard (lists ALL claimed/pending/awaiting_approval; never says offline while rendering)
   const STATUS_QUERY_RE = /^(?:hua\s+nhi|hua\s+nahi|kya\s+hua|avi\s+tak|abhi\s+tak|status|update|progress|kitna\s+hua|video\s+hua)\b|\b(?:hua\s+nhi\s+kya|hua\s+nahi\s+kya|avi\s+tak\s+nhi|abhi\s+tak\s+nahi)\b/i;
   if (STATUS_QUERY_RE.test(msg) && !/\b(?:reschedule|approve|cancel|reject|post\s+now)\b/i.test(msg)) {
@@ -2053,9 +2858,8 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     await appendChatHistory(env, src, "assistant", reply, rest);
     return { ok: true, reply, tool_used: "get_live_status", tool_result: res, provider: "status_guard" };
   }
-  // Deterministic reschedule / date-slot guard (NEVER silently approves an awaiting_approval row!)
-  const RESCHED_TEXT_RE = /\b(?:reschedule|re-?schedule|postpone|shift\s+slot|move\s+slot|tomorrow|kal|parso|aaj\s+raat|schedule\s+(?:it|this|kar|kro|for|on))\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
-  if (RESCHED_TEXT_RE.test(msg) && !/^\s*(?:\/make|\/trend|\/force_gh|make\s+video|video\s+banao)\b/i.test(msg)) {
+  // Deterministic reschedule guard: ONLY triggers on EXPLICIT mutation verbs (never on list/show/do/bhejo/dikhao/kab hai!)
+  if (RESCHED_MUTATION_RE.test(msg) && !/^\s*(?:\/make|\/trend|\/force_gh|make\s+video|video\s+banao)\b/i.test(msg) && !(READ_FETCH_RE.test(msg) && !/\b(reschedule|re-?schedule|shift|move|postpone|time\s+badlo|slot\s+badlo)\b/i.test(msg))) {
     const qAll = await rest(env, "episode_queue?status=in.(scheduled,approved,awaiting_approval)&select=id,status,topic,scheduled_for,seo_json&order=id.desc&limit=40");
     const rows = qAll.ok && Array.isArray(qAll.data) ? qAll.data : [];
     const targetId = extractTargetQueueId(msg, replyTo, rows);
@@ -2138,7 +2942,7 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
   }
 
   const [history, snap] = await Promise.all([
-    loadChatHistory(env, 35, rest),
+    loadChatHistory(env, 20, rest),
     fetchLivePipelineSnapshot(env, rest),
   ]);
 
@@ -2148,21 +2952,30 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     if (confirmAction.confirmAutoPublish) ctx.autoPublishConfirmed = true;
     await appendChatHistory(env, src, "user", promptText, rest);
     const toolResult = await executeBrainTool(confirmAction.tool, confirmAction.args, ctx);
-    await appendChatHistory(env, src, "tool", `${confirmAction.tool} -> ${JSON.stringify(toolResult).slice(0, 800)}`, rest);
+    await appendChatHistory(env, src, "tool", `${confirmAction.tool} -> ${sanitizeForLog(toolResult)}`, rest);
     const reply = summarizeToolResultForUser(confirmAction.tool, toolResult);
     await appendChatHistory(env, src, "assistant", reply, rest);
-    return { ok: true, reply, tool_used: confirmAction.tool, tool_result: toolResult, provider: "short_confirm" };
+    return { ok: true, reply, reply_markup: toolResult?.reply_markup || null, tool_used: confirmAction.tool, tool_result: toolResult, provider: "short_confirm" };
   }
 
-  const activeIds = new Set((snap.activeRows || []).map((r) => r.id));
-  const nonActiveRecent = (snap.recentRows || []).filter((r) => !activeIds.has(r.id)).slice(0, 6);
-  const fmtJob = (j) => `#${j.id} [${j.status}|pref=${j.runner_preference}|used=${j.runner_used || "-"}|${j.niche}] ${String(j.topic || "").slice(0, 64)}${j.error_log ? ` (err=${String(j.error_log).slice(0, 48)})` : ""}`;
+  const fmtJob = (j) => `#${j.id} [${j.status}|pref=${j.runner_preference || "-"}|used=${j.runner_used || "-"}|${j.niche || "-"}] ${String(j.topic || "").slice(0, 64)}${j.error_log ? ` (error_log=${String(j.error_log).slice(0, 96)})` : ""}`;
+  const fmtSched = (j) => {
+    const slot = j.scheduled_for ? _istParts(Date.parse(j.scheduled_for)).label : "immediate";
+    const ov = j.status === "scheduled" && j.scheduled_for && Date.parse(j.scheduled_for) < Date.now() - 15 * 60000 ? " OVERDUE" : "";
+    return `#${j.id} [${slot} · ${j.status}${ov}] ${String(j.topic || "").slice(0, 56)}${j.error_log ? ` (error_log=${String(j.error_log).slice(0, 96)})` : ""}`;
+  };
   const activeLine = (snap.activeRows || []).length
     ? snap.activeRows.map(fmtJob).join("\n  ")
     : "(none)";
-  const jobsLine = nonActiveRecent.length
-    ? nonActiveRecent.map(fmtJob).join("\n  ")
-    : "(empty)";
+  const schedLine = (snap.schedRows || []).length
+    ? snap.schedRows.map(fmtSched).join("\n  ")
+    : "(none)";
+  const failLine = (snap.failedRows || []).length
+    ? snap.failedRows.map(fmtJob).join("\n  ")
+    : "(none)";
+  const growthLine = snap.growthState
+    ? JSON.stringify(snap.growthState).slice(0, 280)
+    : "(not computed yet)";
   const eventsLine = snap.events.length
     ? snap.events
         .map((e) => `#${e.queue_id || "-"} ${e.stage} ${e.progress_pct}% (${String(e.created_at || "").slice(11, 16)} UTC): ${String(e.message || "").slice(0, 72)}`)
@@ -2170,30 +2983,29 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     : "(none)";
   const wLine = snap.worker.online
     ? `ONLINE (${snap.worker.age_sec}s ago, antigravity_ready=true, host=${snap.worker.host || "local"})`
-    : `OFFLINE (${snap.worker.reason}${snap.worker.age_sec !== null ? `, ${snap.worker.age_sec}s ago` : ""}) — ${LOCAL_WORKER_OFFLINE_HELP}`;
+    : `OFFLINE (${snap.worker.reason}${snap.worker.age_sec !== null ? `, ${snap.worker.age_sec}s ago` : ""})`;
 
   const systemPrompt = [
-    `You are Shorts Empire's smart, context-aware AI Studio Co-Founder chatting with Prince (male creator) on ${src === "telegram" ? "Telegram" : "Web Studio"}.`,
+    `You are Newspaper Exclusive's friendly, sharp AI Studio Partner chatting with Prince (male creator) on ${src === "telegram" ? "Telegram" : "Web Studio"}.`,
     `Current IST time: ${istNow().display}.`,
-    `Style: Talk naturally like a sharp Hinglish (Roman script) co-founder (masculine: "kar raha hoon", "dekh raha hoon"). Keep replies crisp, direct, honest, and plain-text friendly.`,
-    `GENERAL INTELLIGENCE:`,
-    `- You can answer ANY general question (coding, strategy, ideas, explanations, facts, brainstorming) freely — do NOT force video commands or refuse just because the user is chatting.`,
-    `- Understand natural Hinglish, follow-ups, sarcasm, "?", "kyu", "kya hua", and references like "isko", "wo wala", "pichla" using the 35-turn history AND live snapshot below.`,
-    `- Clearly distinguish CHATTING/ASKING (answer directly, NO tool call!) vs EXPLICIT ACTION REQUEST (call the right tool).`,
-    `LIVE PIPELINE SNAPSHOT (always check this to explain what happened even when external workers send notifications outside the webhook!):`,
-    `- Automation Paused: ${snap.paused} | Approval Mode: ${snap.approvalMode} | Render Policy: ${snap.renderPolicy || "local_only_default"}`,
-    `- Local Laptop Worker: ${wLine}`,
-    `- ALL Pending / Claimed Active Jobs (${(snap.activeRows || []).length}):\n  ${activeLine}`,
-    `- Recent Completed / Rejected / Other Jobs:\n  ${jobsLine}`,
-    `- Latest 8 pipeline_events:\n  ${eventsLine}`,
-    `STRICT SAFETY & ANTI-BLUFF RULES:`,
-    `- NEVER call cancel_job, reject, or pause unless the user's CURRENT message explicitly asks to cancel/stop/reject/delete/pause/hatao.`,
-    `- NEVER claim a job was queued, updated, switched, cancelled, approved, scheduled, or dispatched unless a tool call IN THIS SAME TURN actually returned ok:true.`,
-    `- If the user says "github", "cloud", "laptop mat", or "pc off" -> pass runner_preference='github' (triggers GH immediately even if laptop worker is online!).`,
-    `- If the user says "local", "laptop", or "antigravity se" -> pass runner_preference='local'.`,
-    `- To switch existing pending jobs to GitHub/local/auto, call update_job_runner (supports single job_id, bulk queue_ids array, or apply_to_all_pending=true) — DO NOT call create_or_edit_video again!`,
-    `- NEVER queue ads, PR slogans, or sponsored copy. Respect India-First gate (>= 7/10) and 8-niche rotation (ai_tech, geopolitics, cricket_sports, bollywood_ent, finance_business, breaking_disaster, india_stories, history_culture).`,
-    `- NEVER expose tokens/secrets or fake connected/published statuses.`,
+    `TONE: Warm, helpful, masculine Hinglish peer ("kar raha hoon", "dekh raha hoon", "bhej raha hoon"). Never robotic, never scolding ("aise bolo tab karunga" is BANNED), never dump raw JSON.`,
+    `CRITICAL DOMAIN RULE (DO NOT GET THIS WRONG):`,
+    `- Publishing already-scheduled or rendered videos runs on GitHub Actions (social_sync.py) and does NOT require the local laptop worker to be online or /resume.`,
+    `- ONLY NEW video rendering requires the local laptop worker (Antigravity) and /resume.`,
+    `- NEVER blame an upload/publish failure (like #20 HTTP 400 invalid description) on "laptop offline" or "automation_paused". ALWAYS inspect and quote the real error_log from the snapshot/tools!`,
+    `UNIVERSAL LIVE DB SNAPSHOT:`,
+    `- automation_paused: ${snap.paused} | daily_post_cap: ${snap.dailyPostCap} | render_policy: ${snap.renderPolicy} | approval_mode: ${snap.approvalMode}`,
+    `- Local Laptop Worker (for NEW renders only): ${wLine}`,
+    `- growth_strategy_state: ${growthLine}`,
+    `- Active / Pending / Awaiting Jobs (${(snap.activeRows || []).length}):\n  ${activeLine}`,
+    `- FULL Scheduled List (IST):\n  ${schedLine}`,
+    `- Failed / Error Rows (exact error_log):\n  ${failLine}`,
+    `- Latest pipeline_events:\n  ${eventsLine}`,
+    `TOOL & SAFETY RULES:`,
+    `- Use search_videos, send_video_to_chat, get_schedule, manage_job, get_analytics_report, and manage_system freely to give exact live answers.`,
+    `- For mutating actions (post_now, cancel, reschedule, approve, move_to_tomorrow, retry, pause, resume, update_setting, trigger_publish_due), pass confirmed=false so Telegram shows clean [✅ Haan, kar do] / [❌ Cancel] confirmation buttons.`,
+    `- If the user replies to a bot alert without a queue_id, NEVER mutate an unrelated job! Ask confirmation to queue that alert's topic instead.`,
+    `- Never expose tokens/secrets or claim an action succeeded unless a tool call returned ok:true in this turn.`,
   ].join("\n");
 
   await appendChatHistory(env, src, "user", promptText, rest);
@@ -2206,10 +3018,10 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     const latestJob = snap.jobs[0];
     const latestEv = snap.events[0];
     const honest = [
-      `Abhi free AI APIs busy hain (${llm.error}).`,
+      `Abhi AI APIs thoda busy lag rahi hain (${llm.error}), par DB live hai:`,
       latestJob ? `Latest job: #${latestJob.id} [${latestJob.status}] ${String(latestJob.topic || "").slice(0, 60)}` : "",
       latestEv ? `Latest event: #${latestEv.queue_id || "-"} ${latestEv.stage} ${latestEv.progress_pct}%` : "",
-      `Shortcuts live hain: /status, /pause, /resume.`,
+      `Direct commands try karo: /status, /schedule, /bank, /pause, /resume.`,
     ].filter(Boolean).join("\n");
     await appendChatHistory(env, src, "assistant", honest, rest);
     return { ok: true, reply: honest, tool_used: "", provider: "offline_guard" };
@@ -2222,11 +3034,11 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
   if (llm.functionCall?.name) {
     toolUsed = llm.functionCall.name;
     toolResult = await executeBrainTool(toolUsed, llm.functionCall.args || {}, ctx);
-    await appendChatHistory(env, src, "tool", `${toolUsed} -> ${JSON.stringify(toolResult).slice(0, 800)}`, rest);
+    await appendChatHistory(env, src, "tool", `${toolUsed} -> ${sanitizeForLog(toolResult)}`, rest);
     const toolText = summarizeToolResultForUser(toolUsed, toolResult);
     const targetPref = toolResult?.runner_preference || toolResult?.job?.runner_preference || "";
     const failedDispatch = (toolUsed === "update_job_runner" || toolUsed === "create_or_edit_video") && targetPref === "github" && toolResult?.gh_dispatched === false;
-    if (!toolResult?.ok || failedDispatch) {
+    if (!toolResult?.ok || failedDispatch || toolResult?.confirm_required) {
       finalReply = toolText;
     } else {
       finalReply = finalReply ? `${finalReply}\n\n${toolText}` : toolText;
@@ -2236,22 +3048,20 @@ export async function runSharedBrain({ env, source = "telegram", userText = "", 
     !/\b(nahi|not |can'?t|cannot|unable|failed|would you|chahte ho|kya main|should i|hua tha|ho chuka tha|already|previous)\b|\?/i.test(finalReply)
   ) {
     finalReply =
-      "Wait — is turn mein koi backend tool run nahi hua hai, toh koi naya action execute nahi hua. " +
-      "Seedha batao (jaise 'job #7 ko github pe bhej do' ya 'cancel job #7') aur main real tool chala dunga.";
+      "Bhai abhi sirf status dekh raha hoon — koi DB change nahi hua hai. " +
+      "Batao kya karna hai aur main confirmation buttons ke saath kar deta hoon!";
   }
 
-  if (!finalReply) {
-    const lj = snap.jobs[0];
-    finalReply = lj
-      ? `Abhi latest state: #${lj.id} [${lj.status}] ${String(lj.topic || "").slice(0, 60)}. Batao isko aage kaise badhana hai?`
-      : "Queue abhi khaali hai bhai — batao kya discuss ya execute karna hai.";
-  }
-  await appendChatHistory(env, src, "assistant", finalReply, rest);
+  const normalized = normalizeTelegramPayload({
+    reply: finalReply || (snap.jobs[0] ? `Latest state: #${snap.jobs[0].id} [${snap.jobs[0].status}] ${String(snap.jobs[0].topic || "").slice(0, 60)}. Batao aage kya karein?` : "Bolo bhai, kya help chahiye?"),
+    reply_markup: toolResult?.reply_markup || null,
+  });
+  await appendChatHistory(env, src, "assistant", normalized.text, rest);
 
   return {
     ok: true,
-    reply: finalReply,
-    reply_markup: toolResult?.reply_markup || null,
+    reply: normalized.text,
+    reply_markup: normalized.reply_markup,
     tool_used: toolUsed,
     tool_result: toolResult,
     provider: llm.provider,
